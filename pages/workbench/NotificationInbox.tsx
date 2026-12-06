@@ -1,0 +1,506 @@
+/**
+ * Unified Notification Inbox (replaces noisy footer chips with a calm, Linear/GitHub-style
+ * Top Bar inbox aggregating approvals, blocked/failed sessions, failed CI, open review
+ * comments, and provider failovers — with inline one-click resolution).
+ */
+import { useEffect, useRef, useState } from 'react';
+import { summarizeApprovalPreview } from '../workbenchHelpers.ts';
+import { UiIcon } from './uiPrimitives.tsx';
+
+export type InboxFilter = 'all' | 'approvals' | 'reviews';
+
+export interface InboxApprovalEntry {
+  readonly id: number;
+  readonly sessionId: number;
+  readonly sessionTitle: string;
+  readonly toolName: string;
+  readonly commandPreview: string;
+  readonly riskLevel: string;
+}
+
+export interface InboxSessionAlert {
+  readonly sessionId: number;
+  readonly sessionTitle: string;
+  readonly status: string;
+  readonly role: string;
+}
+
+export interface InboxCiAlert {
+  readonly workspaceId: number;
+  readonly repoLabel: string;
+  readonly prNumber?: number;
+  readonly ciFailed: number;
+  readonly ciPassed: number;
+}
+
+export interface InboxCommentAlert {
+  readonly id: number;
+  readonly workspaceId: number;
+  readonly sessionId: number | null;
+  readonly filePath: string;
+  readonly lineNumber: number;
+  readonly body: string;
+}
+
+export interface InboxProviderAlert {
+  readonly id: number;
+  readonly name: string;
+  readonly modelId: string;
+}
+
+export interface NotificationInboxProps {
+  readonly open: boolean;
+  readonly onOpenChange: (next: boolean) => void;
+  readonly approvals: readonly InboxApprovalEntry[];
+  readonly sessionAlerts: readonly InboxSessionAlert[];
+  readonly ciAlerts: readonly InboxCiAlert[];
+  readonly openComments: readonly InboxCommentAlert[];
+  readonly coolingProviders: readonly InboxProviderAlert[];
+  readonly runningCount: number;
+  readonly busy: boolean;
+  readonly onApprove: (id: number) => void;
+  readonly onDeny: (id: number) => void;
+  readonly onApproveAll: (ids: readonly number[]) => void;
+  readonly onJumpToSession: (sessionId: number) => void;
+  readonly onFixCi: () => void;
+  readonly onSendComment: (commentId: number) => void;
+  readonly onOpenCommentFile: (workspaceId: number, filePath: string) => void;
+  readonly onOpenLiveObserver: () => void;
+}
+
+export function NotificationInbox({
+  open,
+  onOpenChange,
+  approvals,
+  sessionAlerts,
+  ciAlerts,
+  openComments,
+  coolingProviders,
+  runningCount,
+  busy,
+  onApprove,
+  onDeny,
+  onApproveAll,
+  onJumpToSession,
+  onFixCi,
+  onSendComment,
+  onOpenCommentFile,
+  onOpenLiveObserver,
+}: NotificationInboxProps) {
+  const [filter, setFilter] = useState<InboxFilter>('all');
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  const urgentCount = approvals.length + sessionAlerts.length + ciAlerts.length;
+  const reviewCount = ciAlerts.length + openComments.length + coolingProviders.length;
+  const totalCount = approvals.length + sessionAlerts.length + ciAlerts.length + openComments.length + coolingProviders.length;
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (ev: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(ev.target as Node)) {
+        onOpenChange(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') onOpenChange(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, onOpenChange]);
+
+  const showApprovals = filter === 'all' || filter === 'approvals';
+  const showReviews = filter === 'all' || filter === 'reviews';
+  const visibleCount =
+    (showApprovals ? approvals.length + sessionAlerts.length : 0) +
+    (showReviews ? ciAlerts.length + openComments.length + coolingProviders.length : 0);
+
+  return (
+    <div ref={rootRef} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+      <button
+        type="button"
+        className="tk-pane-btn tk-num"
+        data-active={open ? 'true' : undefined}
+        onClick={() => onOpenChange(!open)}
+        title={
+          urgentCount > 0
+            ? `Unified Inbox · ${urgentCount} item(s) need attention (⌘I)`
+            : 'Unified Notification Inbox (⌘I)'
+        }
+        aria-label={totalCount > 0 ? `Inbox (${totalCount})` : 'Inbox'}
+        aria-expanded={open}
+        style={
+          urgentCount > 0 && !open
+            ? {
+                color: 'var(--status-warning)',
+                borderColor: 'color-mix(in srgb, var(--status-warning) 35%, transparent)',
+                background: 'color-mix(in srgb, var(--status-warning) 9%, transparent)',
+              }
+            : undefined
+        }
+      >
+        <UiIcon name="bell" size={13} />
+        {totalCount > 0 && (
+          <span
+            style={{
+              fontSize: 10.5,
+              fontWeight: 700,
+              fontFamily: 'var(--mono)',
+              color: urgentCount > 0 ? 'var(--status-warning)' : 'var(--ink-muted)',
+            }}
+          >
+            {totalCount}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <section
+          className="tk-inbox-popover"
+          aria-label="Unified Notification Inbox"
+          style={{
+            position: 'absolute',
+            top: 'calc(100% + 6px)',
+            right: 0,
+            width: 'min(420px, calc(100vw - 24px))',
+            maxHeight: 'min(540px, calc(100vh - 76px))',
+            zIndex: 70,
+            borderRadius: 'var(--radius)',
+            border: '1px solid var(--line)',
+            background: 'var(--surface)',
+            color: 'var(--ink)',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+          }}
+        >
+          {/* Inbox Header */}
+          <div
+            className="tk-chrome-rail"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '9px 12px',
+              borderBottom: '1px solid var(--line)',
+              flexShrink: 0,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <strong style={{ fontSize: 12.5 }}>Inbox</strong>
+              <div className="tk-seg-track">
+                {(
+                  [
+                    ['all', `All ${totalCount}`],
+                    ['approvals', `Needs You ${approvals.length + sessionAlerts.length}`],
+                    ['reviews', `Reviews & CI ${reviewCount}`],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="tk-seg tk-num"
+                    data-active={filter === id ? 'true' : undefined}
+                    onClick={() => setFilter(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              aria-label="Close inbox"
+              onClick={() => onOpenChange(false)}
+            >
+              <UiIcon name="close" size={12} />
+            </button>
+          </div>
+
+          {/* Batch Approve Strip */}
+          {showApprovals && approvals.length >= 2 && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                padding: '6px 12px',
+                borderBottom: '1px solid var(--line)',
+                background: 'var(--raised)',
+                fontSize: 11.5,
+                flexShrink: 0,
+              }}
+            >
+              <span className="tk-num" style={{ color: 'var(--ink-muted)' }}>
+                {approvals.length} pending approval requests
+              </span>
+              <button
+                type="button"
+                className="tk-primary-cta"
+                style={{ padding: '3px 9px', fontSize: 11 }}
+                disabled={busy}
+                onClick={() => onApproveAll(approvals.map((a) => a.id))}
+              >
+                Approve All
+              </button>
+            </div>
+          )}
+
+          {/* Unified Feed */}
+          <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
+            {visibleCount === 0 ? (
+              <div style={{ padding: '28px 16px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 12 }}>
+                All clear — no sessions waiting for help or approval.
+              </div>
+            ) : (
+              <>
+                {showApprovals &&
+                  approvals.map((ap) => {
+                    const parsed = summarizeApprovalPreview(ap.toolName, ap.commandPreview);
+                    return (
+                      <div
+                        key={`ap-${ap.id}`}
+                        style={{
+                          padding: '10px 12px',
+                          borderBottom: '1px solid var(--line)',
+                          borderLeft: '2px solid var(--status-warning)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 600, minWidth: 0 }}>
+                            <span style={{ color: 'var(--status-warning)', display: 'inline-flex' }}>
+                              <UiIcon name="alert" size={12} />
+                            </span>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {ap.sessionTitle}
+                            </span>
+                          </span>
+                          <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--status-warning)', flexShrink: 0 }}>
+                            {ap.riskLevel}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            fontFamily: 'var(--mono)',
+                            color: 'var(--ink-muted)',
+                            background: 'var(--raised)',
+                            padding: '4px 7px',
+                            borderRadius: 'var(--radius)',
+                            border: '1px solid var(--line)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={parsed.summary}
+                        >
+                          {parsed.summary}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-sm"
+                            onClick={() => {
+                              onJumpToSession(ap.sessionId);
+                              onOpenChange(false);
+                            }}
+                          >
+                            Open session
+                          </button>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <button
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              disabled={busy}
+                              onClick={() => onDeny(ap.id)}
+                            >
+                              Deny
+                            </button>
+                            <button
+                              type="button"
+                              className="tk-primary-cta"
+                              style={{ padding: '3px 10px', fontSize: 11 }}
+                              disabled={busy}
+                              onClick={() => onApprove(ap.id)}
+                            >
+                              Approve
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                {showApprovals &&
+                  sessionAlerts.map((sa) => (
+                    <div
+                      key={`sess-${sa.sessionId}`}
+                      style={{
+                        padding: '10px 12px',
+                        borderBottom: '1px solid var(--line)',
+                        borderLeft: `2px solid ${sa.status === 'failed' ? 'var(--status-critical)' : 'var(--status-warning)'}`,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {sa.sessionTitle}
+                        </div>
+                        <div style={{ fontSize: 11, color: sa.status === 'failed' ? 'var(--status-critical)' : 'var(--status-warning)' }}>
+                          {sa.status === 'failed' ? 'Session failed — needs intervention' : 'Paused waiting for operator input'} · {sa.role}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="tk-btn-secondary"
+                        style={{ padding: '3px 9px', fontSize: 11 }}
+                        onClick={() => {
+                          onJumpToSession(sa.sessionId);
+                          onOpenChange(false);
+                        }}
+                      >
+                        Inspect
+                      </button>
+                    </div>
+                  ))}
+
+                {showReviews &&
+                  ciAlerts.map((ci) => (
+                    <div
+                      key={`ci-${ci.workspaceId}`}
+                      style={{
+                        padding: '10px 12px',
+                        borderBottom: '1px solid var(--line)',
+                        borderLeft: '2px solid var(--status-critical)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 12, fontWeight: 600 }}>
+                          CI failing on {ci.repoLabel} {ci.prNumber ? `PR #${ci.prNumber}` : ''}
+                        </div>
+                        <div className="tk-num" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                          {ci.ciFailed} failed · {ci.ciPassed} passed
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="tk-btn-secondary"
+                        style={{ padding: '3px 9px', fontSize: 11, color: 'var(--status-critical)' }}
+                        disabled={busy}
+                        onClick={() => {
+                          onFixCi();
+                          onOpenChange(false);
+                        }}
+                      >
+                        Fix CI
+                      </button>
+                    </div>
+                  ))}
+
+                {showReviews &&
+                  openComments.slice(0, 6).map((c) => (
+                    <div
+                      key={`cmt-${c.id}`}
+                      style={{
+                        padding: '9px 12px',
+                        borderBottom: '1px solid var(--line)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-sm tk-num"
+                          style={{ padding: 0, fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--accent)' }}
+                          onClick={() => {
+                            onOpenCommentFile(c.workspaceId, c.filePath);
+                            onOpenChange(false);
+                          }}
+                        >
+                          {c.filePath}:{c.lineNumber}
+                        </button>
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          disabled={busy}
+                          onClick={() => onSendComment(c.id)}
+                        >
+                          Send to agent
+                        </button>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {c.body}
+                      </div>
+                    </div>
+                  ))}
+
+                {showReviews &&
+                  coolingProviders.map((p) => (
+                    <div
+                      key={`prov-${p.id}`}
+                      style={{
+                        padding: '9px 12px',
+                        borderBottom: '1px solid var(--line)',
+                        borderLeft: '2px solid var(--status-info)',
+                        fontSize: 11.5,
+                      }}
+                    >
+                      <strong>{p.name}</strong> ({p.modelId}) is cooling down — failover chain active.
+                    </div>
+                  ))}
+              </>
+            )}
+          </div>
+
+          {/* Quiet Footer Link to Live Observer Fleet */}
+          <div
+            className="tk-chrome-rail"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '7px 12px',
+              borderTop: '1px solid var(--line)',
+              fontSize: 11.5,
+              flexShrink: 0,
+            }}
+          >
+            <span className="tk-num" style={{ color: 'var(--ink-muted)' }}>
+              {runningCount} active session{runningCount === 1 ? '' : 's'} running
+            </span>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              style={{ color: 'var(--ink)', fontWeight: 500 }}
+              onClick={() => {
+                onOpenLiveObserver();
+                onOpenChange(false);
+              }}
+            >
+              Open Live Observer
+            </button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

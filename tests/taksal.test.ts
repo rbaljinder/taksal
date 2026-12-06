@@ -1,0 +1,737 @@
+/**
+ * Taksal 1.4.0 unit, ACP worktree sandbox, failover `onFallback`, native pause/resume
+ * (`resumeAgentTurn`), and sandboxed `runAgentEval` tests.
+ */
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { promisify } from 'node:util';
+import { createCliAgentAdapter } from '@mistriwork/acp';
+import { withModelFallback, type ModelFallbackEvent } from '@mistriwork/mistri/agents';
+import {
+  assessRisk,
+  buildCodingAgent,
+  createAcpRuntimeForKind,
+  executeStandaloneApprovedTool,
+  redactSecrets,
+  resolveRepoTarget,
+} from '../server/agent.ts';
+import { runTaksalEvals } from '../server/evals.ts';
+import {
+  buildLinkedPrBody,
+  fetchGithubPrSnapshot,
+  inspectBranchTracking,
+  parseGithubSlug,
+  summarizeStatusChecks,
+} from '../server/github.ts';
+import { createLocalCodingModel, resolveProviderChain, type ProviderAccountRecord } from '../server/providers.ts';
+import {
+  commitWorktree,
+  inspectWorktreeDiff,
+  mergeWorktreeBranch,
+  openWorktreeSandbox,
+  provisionWorktree,
+  removeWorktree,
+  revertWorktreeFile,
+  searchMultiWorktreeFiles,
+  searchWorktreeFiles,
+} from '../server/worktree.ts';
+import {
+  allocateWorkspacePort,
+  composeProjectName,
+  detectServiceKind,
+  extractPortFromLogs,
+  injectDockerLabels,
+  inspectLocalPreviewUrl,
+  normalizeLoopbackPreviewUrl,
+  startManagedService,
+  stopManagedService,
+} from '../server/processes.ts';
+import {
+  buildCompactionSummary,
+  discoverRepoPlugins,
+  discoverRepoSkills,
+  estimateContextBudget,
+} from '../server/skills.ts';
+import {
+  checkSessionBudget,
+  computeCacheHitPct,
+  deriveTurnTokenSplit,
+  estimateSplitTokenCost,
+  pruneStaleToolHistory,
+  selectAccountForRole,
+} from '../server/efficiency.ts';
+import { executeRoutineRun } from '../server/routines.ts';
+import { captureViewportMatrix, parseSpecContract, runVerificationContract } from '../server/verify.ts';
+import {
+  buildCompactReviewTree,
+  detectRichPreviewKind,
+  extractPrNumber,
+  sanitizePreviewHref,
+  shortRepoLabel,
+  splitUnifiedPatchByFile,
+} from '../pages/workbenchHelpers.ts';
+
+const execFileAsync = promisify(execFile);
+
+test('ACP createWorktreeSandbox provisions real Git worktree, blocks traversal, diffs untracked files, and commits', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'taksal-wt-test-'));
+  const repoDir = join(root, 'repo');
+  const wtDir = join(root, 'wt-feat');
+
+  try {
+    await execFileAsync('git', ['init', '-b', 'main', repoDir]);
+    await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    await execFileAsync('git', ['config', 'user.email', 'test@taksal.local'], { cwd: repoDir });
+    await writeFile(join(repoDir, 'index.ts'), 'export const v = 1;\n', 'utf8');
+    await execFileAsync('git', ['add', '-A'], { cwd: repoDir });
+    await execFileAsync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+
+    const prov = await provisionWorktree({
+      repoPath: repoDir,
+      repoSlug: 'test-repo',
+      branch: 'feat/test-branch',
+      baseBranch: 'main',
+      worktreePath: wtDir,
+    });
+    assert.equal(prov.mode, 'git-worktree');
+
+    const sandbox = openWorktreeSandbox(wtDir);
+    await assert.rejects(
+      () => sandbox.readFile('../../etc/passwd'),
+      /escapes workspace root/i,
+    );
+
+    await sandbox.writeFile('src/hello.ts', 'export const hello = "world";\n');
+    const content = await sandbox.readFile('src/hello.ts');
+    assert.match(content, /hello = "world"/);
+
+    const diff = await inspectWorktreeDiff(wtDir);
+    assert.equal(diff.filesChanged, 1);
+    assert.ok(diff.insertions >= 1);
+    assert.match(diff.unifiedDiff, /hello = "world"/);
+
+    const committed = await commitWorktree(wtDir, 'feat: add hello helper');
+    assert.ok(committed.sha.length >= 4);
+
+    const cleanDiff = await inspectWorktreeDiff(wtDir);
+    assert.equal(cleanDiff.filesChanged, 0);
+
+    await removeWorktree(repoDir, wtDir);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('resolveProviderChain respects priority, skips cooldowns, and fires Mistri 1.4.0 onFallback telemetry', async () => {
+  const nowIso = '2026-12-05T12:00:00.000Z';
+  const accounts: ProviderAccountRecord[] = [
+    {
+      id: 1,
+      name: 'Disabled Primary',
+      provider: 'anthropic',
+      model_id: 'claude-sonnet-4-6',
+      base_url: null,
+      api_key_env: 'UNSET_TEST_KEY_1',
+      priority: 1,
+      status: 'disabled',
+      cooldown_until: null,
+    },
+    {
+      id: 2,
+      name: 'Cooling OpenAI',
+      provider: 'openai',
+      model_id: 'gpt-5',
+      base_url: null,
+      api_key_env: 'UNSET_TEST_KEY_2',
+      priority: 2,
+      status: 'rate_limited',
+      cooldown_until: '2026-12-05T13:00:00.000Z',
+    },
+    {
+      id: 3,
+      name: 'Ready Gemini',
+      provider: 'google',
+      model_id: 'gemini-2.5-pro',
+      base_url: null,
+      api_key_env: 'UNSET_TEST_KEY_3',
+      priority: 3,
+      status: 'ready',
+      cooldown_until: null,
+    },
+  ];
+
+  const chain = resolveProviderChain({ accounts, nowIso });
+  assert.equal(chain.accountId, 3);
+  assert.equal(chain.modelId, 'gemini-2.5-pro');
+  assert.equal(chain.isOfflineFallback, true);
+
+  const events: ModelFallbackEvent[] = [];
+  const failingPrimary = {
+    async stream() {
+      const err = new Error('429 rate limited');
+      err.name = 'ModelUnavailable';
+      throw err;
+    },
+  };
+  const resilient = withModelFallback(
+    failingPrimary,
+    [{ model: 'backup-model', provider: createLocalCodingModel('backup') }],
+    { onFallback: (ev: ModelFallbackEvent) => events.push(ev) },
+  );
+  const reply = await resilient.stream(
+    {
+      model: 'primary-model',
+      system: 'test',
+      tools: [],
+      messages: [{ role: 'user', content: 'Say hello' }],
+      maxTokens: 256,
+    },
+    () => undefined,
+    new AbortController().signal,
+  );
+  assert.equal(reply.stopReason, 'end_turn');
+  assert.equal(events.length, 1);
+  assert.equal(events[0]?.from, 'primary-model');
+  assert.equal(events[0]?.to, 'backup-model');
+});
+
+test('redactSecrets strips Anthropic, OpenAI, GitHub, and Gemini keys', () => {
+  const dirty = 'keys: sk-ant-api03-1234567890abcdef sk-1234567890abcdef12 ghp_1234567890abcdefghij1234 AIzaSyD1234567890abcdefghijkl';
+  const clean = redactSecrets(dirty);
+  assert.doesNotMatch(clean, /sk-ant-|sk-1234|ghp_|AIza/);
+  assert.match(clean, /\[REDACTED_SECRET\]/);
+});
+
+test('Mistri 1.4.0 sandboxed runAgentEval passes Plan refusal, native Ask { pause } + resumeAgentTurn, and Auto delegation', async () => {
+  const { report, pausedAndResumed } = await runTaksalEvals();
+  assert.equal(report.failed, 0, `Eval failures: ${JSON.stringify(report.cases, null, 2)}`);
+  assert.equal(report.passed, 3);
+  assert.equal(pausedAndResumed, true, 'Expected native resumeAgentTurn to execute paused write_file and complete turn');
+
+  // Verify standalone fallback executor works for seeded approvals without checkpoint_json.
+  const root = await mkdtemp(join(tmpdir(), 'taksal-approve-test-'));
+  try {
+    const prov = await provisionWorktree({
+      repoPath: root,
+      repoSlug: 'approve-repo',
+      branch: 'feat/approved-exec',
+      baseBranch: 'main',
+      worktreePath: join(root, 'wt'),
+    });
+    const execRes = await executeStandaloneApprovedTool(
+      prov.worktreePath,
+      JSON.stringify({ tool: 'write_file', input: { path: 'approved.txt', content: 'approved by operator\n' } }),
+    );
+    assert.equal(execRes.ok, true);
+    const diff = await inspectWorktreeDiff(prov.worktreePath);
+    assert.equal(diff.filesChanged, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('ACP v1 runtime presets and CLI adapter initialize cleanly', async () => {
+  const claude = createAcpRuntimeForKind('acp_claude', process.cwd());
+  const codex = createAcpRuntimeForKind('acp_codex', process.cwd());
+  const gemini = createAcpRuntimeForKind('acp_gemini', process.cwd());
+  assert.equal(claude.id, 'claude-code');
+  assert.equal(codex.id, 'codex');
+  assert.equal(gemini.id, 'gemini');
+  await Promise.all([claude.close?.(), codex.close?.(), gemini.close?.()]);
+
+  const customCli = createCliAgentAdapter({
+    kind: 'custom',
+    command: process.execPath,
+    buildArgs: (prompt) => ['-e', `console.log(${JSON.stringify(prompt)})`],
+  });
+  assert.equal(await customCli.isAvailable(), true);
+  const run = await customCli.run('taksal-acp-ok');
+  assert.equal(run.exitCode, 0);
+  assert.match(run.stdout, /taksal-acp-ok/);
+});
+
+test('worktree search, per-file revert (blocking traversal), clean merge, and conflict abort', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'taksal-wave2-test-'));
+  const repoDir = join(root, 'repo');
+  const wtClean = join(root, 'wt-clean');
+  const wtConflict = join(root, 'wt-conflict');
+
+  try {
+    await execFileAsync('git', ['init', '-b', 'main', repoDir]);
+    await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    await execFileAsync('git', ['config', 'user.email', 'test@taksal.local'], { cwd: repoDir });
+    await writeFile(join(repoDir, 'app.ts'), 'export const version = "1.0.0";\nexport const greeting = "hello";\n');
+    await execFileAsync('git', ['add', '-A'], { cwd: repoDir });
+    await execFileAsync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+
+    const prov1 = await provisionWorktree({
+      repoPath: repoDir,
+      repoSlug: 'wave2',
+      branch: 'feat/search-revert',
+      baseBranch: 'main',
+      worktreePath: wtClean,
+    });
+    const prov2 = await provisionWorktree({
+      repoPath: repoDir,
+      repoSlug: 'wave2',
+      branch: 'feat/conflict-branch',
+      baseBranch: 'main',
+      worktreePath: wtConflict,
+    });
+
+    // Search works case-insensitively across worktree files.
+    await writeFile(join(prov1.worktreePath, 'feature.ts'), 'export function computeRateLimit(x: number) { return x * 2; }\n');
+    const search = await searchWorktreeFiles(prov1.worktreePath, 'computeratelimit');
+    assert.equal(search.totalMatches, 1);
+    assert.equal(search.hits[0]?.path, 'feature.ts');
+    assert.equal(search.hits[0]?.line, 1);
+
+    // Revert rejects path traversal.
+    await assert.rejects(() => revertWorktreeFile(prov1.worktreePath, '../repo/app.ts'), /unsafe path/i);
+
+    // Modify tracked file + keep untracked file -> revert untracked file cleanly.
+    await writeFile(join(prov1.worktreePath, 'app.ts'), 'export const version = "1.4.0";\nexport const greeting = "hello";\n');
+    const reverted = await revertWorktreeFile(prov1.worktreePath, 'feature.ts');
+    assert.equal(reverted.diff.filesChanged, 1);
+    assert.equal(reverted.diff.files[0]?.path, 'app.ts');
+
+    // Commit prov1 and merge cleanly into main.
+    await commitWorktree(prov1.worktreePath, 'feat: bump version to 1.4.0');
+    const merged = await mergeWorktreeBranch(repoDir, 'feat/search-revert', 'main');
+    assert.equal(merged.ok, true);
+    assert.equal(merged.targetBranch, 'main');
+    assert.ok(merged.sha.length >= 6);
+
+    // Conflicting edit on prov2 -> merge detects conflict and aborts cleanly!
+    await writeFile(join(prov2.worktreePath, 'app.ts'), 'export const version = "2.0.0-conflict";\nexport const greeting = "bye";\n');
+    await commitWorktree(prov2.worktreePath, 'feat: conflicting version');
+    const conflict = await mergeWorktreeBranch(repoDir, 'feat/conflict-branch', 'main');
+    assert.equal(conflict.ok, false);
+    assert.ok(conflict.conflicts.includes('app.ts'));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('GitHub workflow helpers parse slugs, summarize CI rollups, build linked PR bodies, and track local branches', async () => {
+  assert.equal(parseGithubSlug('https://github.com/rbaljinder/taksal.git'), 'rbaljinder/taksal');
+  assert.equal(parseGithubSlug('git@github.com:rbaljinder/mistri.git'), 'rbaljinder/mistri');
+  assert.equal(parseGithubSlug('https://gitlab.com/foo/bar'), null);
+
+  const ci = summarizeStatusChecks([
+    { name: 'typecheck', status: 'COMPLETED', conclusion: 'SUCCESS' },
+    { name: 'unit-tests', status: 'COMPLETED', conclusion: 'FAILURE' },
+    { name: 'build', status: 'IN_PROGRESS', conclusion: '' },
+  ]);
+  assert.equal(ci.ciOverall, 'failing');
+  assert.equal(ci.ciPassed, 1);
+  assert.equal(ci.ciFailed, 1);
+  assert.equal(ci.ciPending, 1);
+  assert.equal(ci.checks.length, 3);
+
+  const linked = buildLinkedPrBody('## Summary\nAuth update', 'org/api', [
+    { repoSlug: 'org/api', branch: 'feat/auth', prUrl: 'https://github.com/org/api/pull/42', prNumber: 42 },
+    { repoSlug: 'org/web', branch: 'feat/auth-web', prUrl: 'https://github.com/org/web/pull/19', prNumber: 19 },
+  ]);
+  assert.match(linked, /Linked Multi-Repo Changes/);
+  assert.match(linked, /org\/web.*#19/);
+  assert.doesNotMatch(linked, /\*\*org\/api\*\*/);
+
+  const root = await mkdtemp(join(tmpdir(), 'taksal-gh-test-'));
+  try {
+    await execFileAsync('git', ['init', '-b', 'main', root]);
+    await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: root });
+    await execFileAsync('git', ['config', 'user.email', 'test@taksal.local'], { cwd: root });
+    await writeFile(join(root, 'README.md'), '# hello\n');
+    await execFileAsync('git', ['add', '-A'], { cwd: root });
+    await execFileAsync('git', ['commit', '-m', 'init'], { cwd: root });
+    await execFileAsync('git', ['checkout', '-b', 'feat/gh-ahead'], { cwd: root });
+    await writeFile(join(root, 'new.ts'), 'export const ok = true;\n');
+    await execFileAsync('git', ['add', '-A'], { cwd: root });
+    await execFileAsync('git', ['commit', '-m', 'feat: add new.ts'], { cwd: root });
+
+    const tracking = await inspectBranchTracking(root, 'feat/gh-ahead', 'main');
+    assert.equal(tracking.hasRemote, false);
+    assert.equal(tracking.ahead, 1);
+    assert.equal(tracking.behind, 0);
+
+    const snap = await fetchGithubPrSnapshot({ repoPath: root, branch: 'feat/gh-ahead', baseBranch: 'main' });
+    assert.equal(snap.ahead, 1);
+    assert.equal(snap.prState, 'NONE');
+    assert.equal(snap.ciOverall, 'none');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Multi-repo agent target resolution, attach_repository risk gating, and cross-repo worktree search', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'taksal-multirepo-test-'));
+  const repoA = join(root, 'api');
+  const repoB = join(root, 'web');
+
+  try {
+    await execFileAsync('git', ['init', '-b', 'main', repoA]);
+    await execFileAsync('git', ['init', '-b', 'main', repoB]);
+    await writeFile(join(repoA, 'token.ts'), 'export const SHARED_TOKEN_HEADER = "x-taksal-token";\n');
+    await writeFile(join(repoB, 'client.ts'), 'const hdr = "x-taksal-token";\n');
+
+    const ctx = {
+      workspaceName: 'api-main',
+      branch: 'feat/oauth',
+      worktreePath: repoA,
+      agentRole: 'lead' as const,
+      permissionMode: 'ask' as const,
+      modelId: 'test-model',
+      steeringNotes: [],
+      attachedWorkspaces: [
+        {
+          workspaceId: 1,
+          repoSlug: 'org/taksal-api',
+          alias: 'api',
+          branch: 'feat/oauth',
+          baseBranch: 'main',
+          worktreePath: repoA,
+          role: 'primary' as const,
+        },
+        {
+          workspaceId: 2,
+          repoSlug: 'org/taksal-web',
+          alias: 'web',
+          branch: 'feat/oauth-web',
+          baseBranch: 'main',
+          worktreePath: repoB,
+          role: 'secondary' as const,
+        },
+      ],
+    };
+
+    assert.equal(resolveRepoTarget(ctx, undefined).worktreePath, repoA);
+    assert.equal(resolveRepoTarget(ctx, 'web').worktreePath, repoB);
+    assert.equal(resolveRepoTarget(ctx, 'org/taksal-web').worktreePath, repoB);
+    assert.throws(() => resolveRepoTarget(ctx, 'unknown-repo'), /not attached to this session/i);
+    assert.equal(assessRisk('attach_repository', { repo_slug: 'org/sdk' }), 'medium');
+
+    const search = await searchMultiWorktreeFiles(
+      [
+        { workspaceId: 1, repoAlias: 'api', rootPath: repoA },
+        { workspaceId: 2, repoAlias: 'web', rootPath: repoB },
+      ],
+      'x-taksal-token',
+    );
+    assert.equal(search.totalMatches, 2);
+    assert.deepEqual(
+      search.hits.map((h) => h.repoAlias).sort(),
+      ['api', 'web'],
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('workbenchHelpers splits multi-file unified diffs cleanly for Pierre PatchDiff', () => {
+  const multi = [
+    'diff --git a/src/a.ts b/src/a.ts',
+    '--- a/src/a.ts',
+    '+++ b/src/a.ts',
+    '@@ -1 +1,2 @@',
+    ' export const a = 1;',
+    '+export const a2 = 2;',
+    'diff --git a/src/b.ts b/src/b.ts',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/src/b.ts',
+    '@@ -0,0 +1 @@',
+    '+export const b = 3;',
+  ].join('\n');
+
+  const files = splitUnifiedPatchByFile(multi);
+  assert.equal(files.length, 2);
+  assert.equal(files[0]?.path, 'src/a.ts');
+  assert.equal(files[0]?.additions, 1);
+  assert.equal(files[0]?.status, 'M');
+  assert.equal(files[1]?.path, 'src/b.ts');
+  assert.equal(files[1]?.status, 'A');
+  assert.equal(extractPrNumber('https://github.com/rbaljinder/taksal/pull/190'), 190);
+  assert.equal(shortRepoLabel('rbaljinder/taksal'), 'taksal');
+
+  // Compact hierarchical multi-repo review file tree groups repos and compacts single-child folders.
+  const tree = buildCompactReviewTree([
+    { key: '1:server/worktree.ts', path: 'server/worktree.ts', workspaceId: 1, shortRepo: 'taksal-core', additions: 4, deletions: 1, status: 'M' },
+    { key: '1:commands.ts', path: 'commands.ts', workspaceId: 1, shortRepo: 'taksal-core', additions: 6, deletions: 1, status: 'M' },
+    { key: '2:packages/agent-ui/src/pierreAdapter.tsx', path: 'packages/agent-ui/src/pierreAdapter.tsx', workspaceId: 2, shortRepo: 'mistri-platform', additions: 6, deletions: 1, status: 'M' },
+  ]);
+  assert.equal(tree.length, 2);
+  const mistriRepo = tree.find((n) => n.kind === 'dir' && n.name === 'mistri-platform');
+  assert.ok(mistriRepo && mistriRepo.kind === 'dir' && mistriRepo.isRepoRoot);
+  assert.equal(mistriRepo.children[0]?.kind, 'dir');
+  assert.equal(mistriRepo.children[0]?.name, 'packages/agent-ui/src');
+  assert.equal(mistriRepo.children[0]?.kind === 'dir' && mistriRepo.children[0].children[0]?.name, 'pierreAdapter.tsx');
+});
+
+test('Sandbox-first permissions auto-approve local worktree edits/tests, pause git push & attach_repository, and Full Access overrides', () => {
+  assert.equal(assessRisk('run_shell', { command: 'npm test' }), 'medium');
+  assert.equal(assessRisk('run_shell', { command: 'git push origin feat/auth' }), 'high');
+  assert.equal(assessRisk('run_shell', { command: 'gh pr create --title "x"' }), 'high');
+
+  const sandboxAgent = buildCodingAgent({
+    workspaceName: 'sandbox-test',
+    branch: 'feat/sandbox',
+    worktreePath: '/tmp/taksal-sandbox',
+    agentRole: 'lead',
+    permissionMode: 'auto',
+    fullAccess: false,
+    modelId: 'taksal-local',
+    steeringNotes: [],
+  });
+  const beforeTool = sandboxAgent.hooks?.beforeTool as (call: { name: string; input: Record<string, unknown> }) => unknown;
+
+  // Local worktree edits & local test commands run freely in Sandbox mode.
+  assert.equal(beforeTool({ name: 'write_file', input: { path: 'src/a.ts', content: 'x' } }), undefined);
+  assert.equal(beforeTool({ name: 'run_shell', input: { command: 'npm test' } }), undefined);
+
+  // External / scope-expanding commands pause for operator approval in Sandbox mode.
+  const pushGate = beforeTool({ name: 'run_shell', input: { command: 'git push origin feat/sandbox' } }) as { pause?: unknown };
+  assert.ok(pushGate?.pause, 'Expected git push to pause in Sandbox mode');
+  const attachGate = beforeTool({ name: 'attach_repository', input: { repo_slug: 'org/web' } }) as { pause?: unknown };
+  assert.ok(attachGate?.pause, 'Expected attach_repository to pause in Sandbox mode');
+
+  // Full Access bypasses Sandbox pauses.
+  const fullAgent = buildCodingAgent({
+    workspaceName: 'sandbox-test',
+    branch: 'feat/sandbox',
+    worktreePath: '/tmp/taksal-sandbox',
+    agentRole: 'lead',
+    permissionMode: 'auto',
+    fullAccess: true,
+    modelId: 'taksal-local',
+    steeringNotes: [],
+  });
+  const fullBeforeTool = fullAgent.hooks?.beforeTool as (call: { name: string; input: Record<string, unknown> }) => unknown;
+  assert.equal(fullBeforeTool({ name: 'run_shell', input: { command: 'git push origin feat/sandbox' } }), undefined);
+  assert.equal(fullBeforeTool({ name: 'attach_repository', input: { repo_slug: 'org/web' } }), undefined);
+});
+
+test('detectRichPreviewKind and sanitizePreviewHref classify Markdown/Mermaid/HTML/SVG safely', () => {
+  assert.equal(detectRichPreviewKind('docs/ARCHITECTURE_1.4.md'), 'markdown');
+  assert.equal(detectRichPreviewKind('flows/auth.mmd'), 'mermaid');
+  assert.equal(detectRichPreviewKind('reports/dashboard.html'), 'html');
+  assert.equal(detectRichPreviewKind('assets/logo.svg'), 'svg');
+  assert.equal(detectRichPreviewKind('server/worktree.ts'), null);
+  assert.equal(detectRichPreviewKind('snippet-1.txt', 'mermaid'), 'mermaid');
+  assert.equal(detectRichPreviewKind('snippet-2.txt', 'html'), 'html');
+
+  assert.equal(sanitizePreviewHref('https://github.com/rbaljinder/taksal'), 'https://github.com/rbaljinder/taksal');
+  assert.equal(sanitizePreviewHref('docs/spec.md#section'), 'docs/spec.md#section');
+  assert.equal(sanitizePreviewHref('#outline-1'), '#outline-1');
+  assert.equal(sanitizePreviewHref(['java', 'script:alert(1)'].join('')), null);
+  assert.equal(sanitizePreviewHref('data:text/html,<script>alert(1)</script>'), null);
+});
+
+test('Session process manager allocates isolated ports, tags Docker containers, guards loopback preview, and tears down cleanly', async () => {
+  assert.equal(allocateWorkspacePort(1, 0), 4200);
+  assert.equal(allocateWorkspacePort(2, 1), 4211);
+  assert.equal(composeProjectName(3, 7), 'taksal-s3-w7');
+  assert.equal(detectServiceKind('docker compose up -d'), 'compose');
+  assert.equal(detectServiceKind('docker run -d postgres:16'), 'docker');
+  assert.equal(detectServiceKind('npm run dev'), 'process');
+  assert.match(injectDockerLabels('docker run -d redis:7', 5, 9), /--label taksal\.session=5 --label taksal\.workspace=9/);
+  assert.equal(extractPortFromLogs('Server listening on http://127.0.0.1:4299/'), 4299);
+
+  // SSRF guard: non-loopback hosts must be rejected.
+  assert.throws(() => normalizeLoopbackPreviewUrl('http://169.254.169.254/latest/meta-data/'), /loopback/i);
+  assert.equal(normalizeLoopbackPreviewUrl('http://127.0.0.1:4255', '/health').toString(), 'http://127.0.0.1:4255/health');
+
+  // Live round-trip: spawn isolated Node HTTP server, inspect preview, then stop process tree cleanly.
+  const snap = await startManagedService({
+    sessionId: 99,
+    workspaceId: 42,
+    cwd: process.cwd(),
+    name: 'unit-http',
+    port: 4591,
+    command:
+      'node -e "const h=require(\'http\');h.createServer((q,s)=>{s.writeHead(200,{\'content-type\':\'text/html\'});s.end(\'<title>Unit Preview</title><h1>OK \'+process.env.TAKSAL_SESSION_ID+\'</h1>\');}).listen(process.env.PORT,()=>console.log(\'Listening on http://127.0.0.1:\'+process.env.PORT));"',
+  });
+  try {
+    assert.equal(snap.port, 4591);
+    assert.equal(snap.status, 'healthy');
+    const preview = await inspectLocalPreviewUrl({ url: snap.previewUrl!, path: '/' });
+    assert.equal(preview.ok, true);
+    assert.equal(preview.statusCode, 200);
+    assert.equal(preview.title, 'Unit Preview');
+    assert.match(preview.html, /OK 99/);
+  } finally {
+    await stopManagedService({ pid: snap.pid, pgid: snap.pgid, kind: snap.kind });
+  }
+});
+
+test('Skills/plugins discovery, context window budget, and conversation compaction work cleanly', () => {
+  const skills = discoverRepoSkills(process.cwd());
+  assert.ok(skills.some((s) => s.id === 'visual-qa' && s.source === 'repo'));
+  assert.ok(skills.some((s) => s.id === 'code-review' && s.source === 'builtin'));
+
+  const plugins = discoverRepoPlugins(process.cwd());
+  assert.ok(plugins.some((p) => p.id === 'visual-preview'));
+
+  const messages = Array.from({ length: 8 }, (_, i) => ({
+    role: i % 2 === 0 ? 'user' : 'assistant',
+    content: `Turn ${i + 1}: Inspect server/worktree.ts and verify diff review feedback across multi-repo worktrees.`.repeat(4),
+    tool_name: i % 2 === 1 ? 'git_diff' : null,
+  }));
+
+  const compacted = buildCompactionSummary(messages);
+  assert.equal(compacted.compactedCount, 4);
+  assert.equal(compacted.keptCount, 4);
+  assert.ok(compacted.tokensSaved > 0);
+  assert.match(compacted.summary, /Compacted 4 earlier turn/);
+
+  const budget = estimateContextBudget({
+    messages,
+    contextItems: [
+      { kind: 'spec', ref: 'SPEC.md', title: 'SPEC.md', tokens_est: 200, enabled: true },
+      { kind: 'compaction', ref: 'history-compaction', title: 'Compacted', content: compacted.summary, tokens_est: 120, enabled: true },
+    ],
+    modelId: 'claude-sonnet-4-6',
+    catalogSkillsCount: skills.length,
+  });
+  assert.equal(budget.limitTokens, 200_000);
+  assert.equal(budget.status, 'healthy');
+  assert.ok(budget.compactedTokens === 120);
+});
+
+test('Repo-native SPEC.md parser, multi-viewport screenshot matrix, and verification contract run end-to-end', async () => {
+  const spec = parseSpecContract(
+    [
+      '# Feature Spec',
+      'Updates `server/verify.ts` and `pages/workbench.page.tsx`.',
+      '- [ ] `cmd: git status --short` — Verify worktree',
+      '- [ ] `preview: / @ desktop,mobile` — Verify responsive UI',
+    ].join('\n'),
+    'SPEC.md',
+  );
+  assert.equal(spec.title, 'Feature Spec');
+  assert.ok(spec.referencedFiles.includes('server/verify.ts'));
+  assert.equal(spec.checks.length, 2);
+
+  // Spin up isolated test app and run multi-viewport Playwright matrix + full verification contract!
+  const srv = await startManagedService({
+    sessionId: 77,
+    workspaceId: 44,
+    cwd: process.cwd(),
+    name: 'verify-http',
+    port: 4593,
+    command: 'taksal:demo-http',
+  });
+  try {
+    const caps = await captureViewportMatrix({
+      url: srv.previewUrl!,
+      path: '/',
+      viewports: ['desktop', 'mobile'],
+      colorScheme: 'dark',
+    });
+    assert.equal(caps.length, 2);
+    assert.equal(caps[0]!.viewport, 'desktop');
+    assert.equal(caps[0]!.width, 1280);
+    assert.equal(caps[1]!.viewport, 'mobile');
+    assert.equal(caps[1]!.width, 390);
+    assert.equal(caps.every((c) => c.ok && c.httpStatus === 200), true);
+
+    const report = await runVerificationContract({
+      worktreePath: process.cwd(),
+      specPath: 'SPEC.md',
+      previewUrl: srv.previewUrl!,
+      colorScheme: 'dark',
+    });
+    assert.equal(report.status, 'passed');
+    assert.ok(report.passedChecks >= 3);
+    assert.equal(report.consoleErrors, 0);
+    assert.ok(report.viewportsCaptured >= 2);
+  } finally {
+    await stopManagedService({ pid: srv.pid, pgid: srv.pgid, kind: srv.kind });
+  }
+});
+
+test('Token efficiency prunes stale tool outputs, prices cached splits, routes fast tier by role, and enforces budgets', () => {
+  const msgs = [
+    { role: 'user', content: 'Read server/worktree.ts' },
+    { role: 'assistant', content: '```ts\n' + 'const x = 1;\n'.repeat(120) + '```', tool_name: 'read_file' },
+    { role: 'user', content: 'Now check commands.ts' },
+    { role: 'assistant', content: 'diff --git a/commands.ts b/commands.ts\n' + '+line\n'.repeat(120), tool_name: 'git_diff' },
+    { role: 'user', content: 'Turn 3 question' },
+    { role: 'assistant', content: 'Turn 3 reply' },
+    { role: 'user', content: 'Turn 4 question' },
+    { role: 'assistant', content: 'Turn 4 reply' },
+  ];
+
+  const pruned = pruneStaleToolHistory(msgs, { keepRecent: 4 });
+  assert.equal(pruned.prunedCount, 2);
+  assert.ok(pruned.tokensSaved > 400);
+  assert.match(pruned.history[1]!.content, /\[Pruned read_file output/);
+
+  const split = deriveTurnTokenSplit({
+    totalTokens: 10_000,
+    promptChars: 24_000,
+    outputChars: 4_000,
+    prefixChars: 12_000,
+    turnIndex: 2,
+  });
+  assert.ok(split.cachedTokens > 0);
+  assert.ok(computeCacheHitPct(split.inputTokens, split.cachedTokens) >= 40);
+
+  const cachedCost = estimateSplitTokenCost({
+    inputTokens: 100_000,
+    cachedTokens: 80_000,
+    outputTokens: 5_000,
+    modelId: 'claude-sonnet-4-6',
+  });
+  const uncachedCost = estimateSplitTokenCost({
+    inputTokens: 100_000,
+    cachedTokens: 0,
+    outputTokens: 5_000,
+    modelId: 'claude-sonnet-4-6',
+  });
+  assert.ok(cachedCost < uncachedCost);
+
+  const accounts = [
+    { id: 1, status: 'ready', priority: 1, tier: 'flagship', model_id: 'claude-sonnet-4-6' },
+    { id: 2, status: 'ready', priority: 2, tier: 'fast', model_id: 'gemini-2.5-flash' },
+  ];
+  assert.equal(selectAccountForRole({ accounts, role: 'researcher', preferredAccountId: 1 })?.id, 2);
+  assert.equal(selectAccountForRole({ accounts, role: 'lead', preferredAccountId: 1 })?.id, 1);
+
+  assert.equal(checkSessionBudget({ tokensUsed: 250_000, tokenBudget: 250_000 }).exceeded, true);
+  assert.equal(checkSessionBudget({ tokensUsed: 15_000, tokenBudget: 250_000 }).exceeded, false);
+});
+
+test('Worktree routines execute cleanup and security_audit checks within token budgets', async () => {
+  const cleanup = await executeRoutineRun({
+    kind: 'cleanup',
+    name: 'Orphan Reconciler',
+    repoPath: process.cwd(),
+    worktreePath: process.cwd(),
+    branch: 'main',
+    tokenBudget: 10_000,
+    activeProcesses: [],
+  });
+  assert.equal(cleanup.status, 'passed');
+  assert.equal(cleanup.tokensUsed, 0);
+
+  const audit = await executeRoutineRun({
+    kind: 'security_audit',
+    name: 'Diff Hygiene Audit',
+    repoPath: process.cwd(),
+    worktreePath: process.cwd(),
+    branch: 'main',
+    tokenBudget: 60_000,
+  });
+  assert.equal(audit.status, 'passed');
+  assert.ok(audit.tokensUsed > 0 && audit.tokensUsed <= 60_000);
+  assert.ok(audit.estimatedCostUsd >= 0);
+});
+
+
+
+

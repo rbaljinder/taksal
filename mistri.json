@@ -1,0 +1,15 @@
+{
+  "app": {
+    "dir": "."
+  },
+  "connections": [
+    {
+      "name": "taksal",
+      "url": "taksal.db",
+      "writable": true,
+      "migrations": {
+        "dir": "db/migrations"
+      }
+    }
+  ]
+}

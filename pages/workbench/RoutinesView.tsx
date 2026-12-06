@@ -1,0 +1,362 @@
+/**
+ * Taksal Worktree Routines View (Scheduled & Event-Driven Coding Jobs).
+ *
+ * Keeps autonomous routines safe and code-grounded:
+ * - Every routine runs with explicit permission mode (`plan` or `ask`/sandbox) and hard token budget.
+ * - Never pushes blindly to `main`; every run logs cost/tokens/findings and links straight back to the worktree diff.
+ */
+import { useState } from 'react';
+import { Select, TextField } from '@mistriwork/mistri/page';
+import { formatTokens } from '../workbenchHelpers.ts';
+
+export interface RoutineRow {
+  readonly id: number;
+  readonly repository_id: number;
+  readonly name: string;
+  readonly description: string | null;
+  readonly kind: string;
+  readonly trigger_kind: string;
+  readonly cron_expr: string | null;
+  readonly prompt: string;
+  readonly permission_mode: string;
+  readonly token_budget: number | null;
+  readonly enabled: boolean | number | null;
+  readonly last_status: string;
+  readonly last_run_at: string | null;
+}
+
+export interface RoutineRunRow {
+  readonly id: number;
+  readonly routine_id: number;
+  readonly session_id: number | null;
+  readonly workspace_id: number | null;
+  readonly status: string;
+  readonly trigger_source: string;
+  readonly tokens_used: number | null;
+  readonly estimated_cost_usd: number | null;
+  readonly duration_ms: number | null;
+  readonly findings_count: number | null;
+  readonly summary: string | null;
+  readonly created_at: string;
+}
+
+export interface RoutineRepoOption {
+  readonly id: number;
+  readonly name: string;
+  readonly slug: string;
+}
+
+export interface RoutinesViewProps {
+  readonly routines: readonly RoutineRow[];
+  readonly runs: readonly RoutineRunRow[];
+  readonly repositories: readonly RoutineRepoOption[];
+  readonly busy: boolean;
+  readonly onBackToWorkspace: () => void;
+  readonly onRunRoutineNow: (routineId: number) => void;
+  readonly onToggleRoutine: (routineId: number) => void;
+  readonly onCreateRoutine: (input: {
+    repositoryId: number;
+    name: string;
+    kind: 'visual_qa' | 'ci_triage' | 'security_audit' | 'cleanup' | 'custom';
+    triggerKind: 'schedule' | 'on_ci_fail' | 'on_pr_comment' | 'manual';
+    cronExpr: string;
+    prompt: string;
+    permissionMode: 'plan' | 'ask';
+    tokenBudget: number;
+  }) => void;
+  readonly onInspectSessionDiff: (sessionId: number) => void;
+}
+
+export function RoutinesView({
+  routines,
+  runs,
+  repositories,
+  busy,
+  onRunRoutineNow,
+  onToggleRoutine,
+  onCreateRoutine,
+  onInspectSessionDiff,
+}: RoutinesViewProps) {
+  const [showCreate, setShowCreate] = useState(false);
+  const [repoId, setRepoId] = useState(String(repositories[0]?.id ?? 1));
+  const [name, setName] = useState('');
+  const [kind, setKind] = useState<'visual_qa' | 'ci_triage' | 'security_audit' | 'cleanup' | 'custom'>('visual_qa');
+  const [triggerKind, setTriggerKind] = useState<'schedule' | 'on_ci_fail' | 'on_pr_comment' | 'manual'>('schedule');
+  const [cronExpr, setCronExpr] = useState('0 2 * * *');
+  const [permissionMode, setPermissionMode] = useState<'plan' | 'ask'>('plan');
+  const [tokenBudget, setTokenBudget] = useState('80000');
+  const [prompt, setPrompt] = useState(
+    'Run verify_spec and capture_preview across desktop, tablet, and mobile viewports; surface any console or diff hygiene regressions.',
+  );
+
+  const enabledCount = routines.filter((r) => Boolean(r.enabled)).length;
+  const totalCost = runs.reduce((sum, r) => sum + (r.estimated_cost_usd ?? 0), 0);
+  const totalTokens = runs.reduce((sum, r) => sum + (r.tokens_used ?? 0), 0);
+  const flaggedRuns = runs.filter((r) => r.status === 'failed' || r.status === 'warning').length;
+  const routineById = new Map(routines.map((r) => [r.id, r]));
+  const repoById = new Map(repositories.map((r) => [r.id, r]));
+
+  const statusTone = (st: string) =>
+    st === 'passed'
+      ? 'var(--status-good)'
+      : st === 'failed'
+        ? 'var(--status-critical)'
+        : st === 'warning'
+          ? 'var(--status-warning)'
+          : 'var(--ink-muted)';
+
+  return (
+    <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* Header */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+        <div>
+          <strong style={{ fontSize: 14 }}>Worktree Routines</strong>
+          <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--ink-muted)' }}>
+            Scheduled &amp; event-driven coding checks with hard token budgets — every finding links back to code diffs
+          </span>
+        </div>
+        <button
+          type="button"
+          className="tk-primary-cta"
+          onClick={() => setShowCreate((v) => !v)}
+        >
+          {showCreate ? 'Close Form' : '+ New Routine'}
+        </button>
+      </div>
+
+      {/* Compact Metrics Strip */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
+        {[
+          { label: 'Active Routines', value: `${enabledCount} / ${routines.length}`, tone: 'var(--status-good)' },
+          { label: 'Flagged Runs', value: String(flaggedRuns), tone: flaggedRuns > 0 ? 'var(--status-warning)' : 'var(--ink)' },
+          { label: 'Routine Tokens', value: formatTokens(totalTokens), tone: 'var(--ink)' },
+          { label: 'Routine Spend', value: `$${totalCost.toFixed(4)}`, tone: 'var(--accent)' },
+        ].map((stat) => (
+          <div
+            key={stat.label}
+            style={{
+              border: '1px solid var(--line)',
+              borderRadius: 'var(--radius)',
+              background: 'var(--surface)',
+              padding: '9px 12px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
+            }}
+          >
+            <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{stat.label}</span>
+            <strong className="tk-num" style={{ fontSize: 15, fontFamily: 'var(--mono)', color: stat.tone }}>
+              {stat.value}
+            </strong>
+          </div>
+        ))}
+      </div>
+
+      {/* Create Routine Inline Form */}
+      {showCreate && (
+        <form
+          style={{
+            border: '1px solid var(--line)',
+            borderRadius: 'var(--radius)',
+            background: 'var(--raised)',
+            padding: 14,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!name.trim() || !prompt.trim()) return;
+            onCreateRoutine({
+              repositoryId: Number(repoId) || repositories[0]?.id || 1,
+              name: name.trim(),
+              kind,
+              triggerKind,
+              cronExpr: cronExpr.trim() || '0 2 * * *',
+              prompt: prompt.trim(),
+              permissionMode,
+              tokenBudget: Math.max(5_000, Number(tokenBudget) || 80_000),
+            });
+            setName('');
+            setShowCreate(false);
+          }}
+        >
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+            <TextField label="Routine name" value={name} onValueChange={setName} placeholder="e.g. Morning Mobile Visual QA" />
+            <Select
+              label="Repository"
+              value={repoId}
+              onValueChange={setRepoId}
+              options={repositories.map((r) => ({ value: String(r.id), label: r.name }))}
+            />
+            <Select
+              label="Kind"
+              value={kind}
+              onValueChange={(v) => setKind(v as typeof kind)}
+              options={[
+                { value: 'visual_qa', label: 'Visual QA & SPEC' },
+                { value: 'ci_triage', label: 'CI Failure Triage' },
+                { value: 'security_audit', label: 'Diff & Secret Audit' },
+                { value: 'cleanup', label: 'Process / Docker Cleanup' },
+                { value: 'custom', label: 'Custom Routine' },
+              ]}
+            />
+            <Select
+              label="Trigger"
+              value={triggerKind}
+              onValueChange={(v) => setTriggerKind(v as typeof triggerKind)}
+              options={[
+                { value: 'schedule', label: 'Schedule (cron)' },
+                { value: 'on_ci_fail', label: 'On CI Failure' },
+                { value: 'on_pr_comment', label: 'On PR Review Comment' },
+                { value: 'manual', label: 'Manual only' },
+              ]}
+            />
+            <TextField label="Schedule / event" value={cronExpr} onValueChange={setCronExpr} placeholder="0 2 * * *" />
+            <Select
+              label="Safety Mode"
+              value={permissionMode}
+              onValueChange={(v) => setPermissionMode(v as 'plan' | 'ask')}
+              options={[
+                { value: 'plan', label: 'Plan (read-only audit)' },
+                { value: 'ask', label: 'Sandbox (pause external)' },
+              ]}
+            />
+            <TextField label="Token budget cap" value={tokenBudget} onValueChange={setTokenBudget} placeholder="80000" />
+          </div>
+          <TextField label="Routine instructions" value={prompt} onValueChange={setPrompt} placeholder="What should this routine verify?" />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+            <button type="button" className="tk-ghost" onClick={() => setShowCreate(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="tk-primary-cta" disabled={busy || !name.trim() || !prompt.trim()}>
+              Save Routine
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Routines Grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 10 }}>
+        {routines.map((rt) => {
+          const isEnabled = Boolean(rt.enabled);
+          const repo = repoById.get(rt.repository_id);
+          return (
+            <div
+              key={rt.id}
+              style={{
+                border: '1px solid var(--line)',
+                borderLeft: `2px solid ${isEnabled ? statusTone(rt.last_status) : 'var(--line)'}`,
+                borderRadius: 'var(--radius)',
+                background: 'var(--surface)',
+                padding: '11px 13px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 7,
+                opacity: isEnabled ? 1 : 0.72,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                  <span className="tk-dot" style={{ background: statusTone(rt.last_status) }} />
+                  <strong style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {rt.name}
+                  </strong>
+                </div>
+                <span className="tk-badge">{rt.kind}</span>
+              </div>
+
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                {rt.description || rt.prompt}
+              </div>
+
+              <div className="tk-num" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                <span>{repo?.slug ?? `repo #${rt.repository_id}`}</span>
+                <span>{rt.cron_expr || rt.trigger_kind}</span>
+                <span>mode: {rt.permission_mode === 'plan' ? 'plan' : 'sandbox'}</span>
+                <span>cap: {formatTokens(rt.token_budget)}</span>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
+                <span style={{ fontSize: 11, color: statusTone(rt.last_status), fontWeight: 600 }}>
+                  Last: {rt.last_status}
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    disabled={busy}
+                    onClick={() => onToggleRoutine(rt.id)}
+                  >
+                    {isEnabled ? 'Pause' : 'Enable'}
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-primary-cta"
+                    style={{ padding: '3px 9px', fontSize: 11 }}
+                    disabled={busy}
+                    onClick={() => onRunRoutineNow(rt.id)}
+                  >
+                    Run Now
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Recent Routine Runs */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+          Recent Routine Runs ({runs.length})
+        </div>
+        {runs.slice(0, 12).map((run) => {
+          const parent = routineById.get(run.routine_id);
+          return (
+            <div
+              key={run.id}
+              style={{
+                border: '1px solid var(--line)',
+                borderLeft: `2px solid ${statusTone(run.status)}`,
+                borderRadius: 'var(--radius)',
+                background: 'var(--surface)',
+                padding: '8px 12px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                fontSize: 12,
+              }}
+            >
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <strong>{parent?.name ?? `Routine #${run.routine_id}`}</strong>
+                  <span className="tk-badge">{run.trigger_source}</span>
+                  <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', color: statusTone(run.status), fontWeight: 600 }}>
+                    {run.status}
+                  </span>
+                  <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                    {formatTokens(run.tokens_used)} · ${(run.estimated_cost_usd ?? 0).toFixed(4)} · {run.duration_ms ?? 0}ms
+                  </span>
+                </div>
+                {run.summary && (
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>{run.summary}</div>
+                )}
+              </div>
+              {run.session_id != null && (
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  onClick={() => onInspectSessionDiff(run.session_id!)}
+                >
+                  Inspect Diff
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

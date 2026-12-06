@@ -1,0 +1,527 @@
+/**
+ * Taksal Git worktree & sandbox helpers built directly on `@mistriwork/acp`
+ * (`createWorktreeSandbox`, `createWorkspaceSandbox`).
+ */
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
+import {
+  createWorkspaceSandbox,
+  createWorktreeSandbox,
+  type WorkspaceSandbox,
+  type WorktreeSandbox,
+} from '@mistriwork/acp';
+
+export interface ProvisionedWorktree {
+  readonly worktreePath: string;
+  readonly branch: string;
+  readonly baseBranch: string;
+  readonly mode: 'git-worktree' | 'isolated-sandbox';
+  readonly setupOutput?: string;
+  readonly sandbox: WorkspaceSandbox | WorktreeSandbox;
+}
+
+export interface DiffFileStat {
+  readonly path: string;
+  readonly status: 'M' | 'A' | 'D' | 'R' | 'U';
+  readonly additions: number;
+  readonly deletions: number;
+}
+
+export interface WorktreeDiffReport {
+  readonly branch: string;
+  readonly filesChanged: number;
+  readonly insertions: number;
+  readonly deletions: number;
+  readonly files: readonly DiffFileStat[];
+  readonly unifiedDiff: string;
+  readonly diffSummary: string;
+}
+
+const IGNORED_DIRS = new Set(['.git', 'node_modules', '.mistri', '.taksal', 'dist', '.next']);
+
+export function defaultWorktreePath(repoSlug: string, branch: string): string {
+  const safeSlug = repoSlug.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'repo';
+  const safeBranch = branch.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'branch';
+  return resolve(process.cwd(), '.taksal/worktrees', safeSlug, safeBranch);
+}
+
+export function openWorktreeSandbox(worktreePath: string): WorkspaceSandbox {
+  return createWorkspaceSandbox({ rootDir: resolve(worktreePath), defaultTimeoutMs: 30_000 });
+}
+
+/**
+ * Provision an isolated Git worktree via `@mistriwork/acp`'s `createWorktreeSandbox`.
+ * Falls back to an initialized local Git sandbox directory when `repoPath` is not a
+ * committed Git repository (for example, synthetic test fixtures or fresh folders).
+ */
+export async function provisionWorktree(options: {
+  readonly repoPath: string;
+  readonly repoSlug: string;
+  readonly branch: string;
+  readonly baseBranch?: string;
+  readonly worktreePath?: string;
+  readonly setupScript?: string | null;
+}): Promise<ProvisionedWorktree> {
+  const repoDir = resolve(options.repoPath);
+  const baseBranch = options.baseBranch?.trim() || 'main';
+  const worktreeDir = resolve(options.worktreePath ?? defaultWorktreePath(options.repoSlug, options.branch));
+
+  let mode: 'git-worktree' | 'isolated-sandbox' = 'git-worktree';
+  let sandbox: WorkspaceSandbox | WorktreeSandbox;
+
+  const repoProbe = existsSync(repoDir)
+    ? await createWorkspaceSandbox({ rootDir: repoDir }).exec('git rev-parse --verify HEAD')
+    : { exitCode: 1, stdout: '', stderr: '' };
+
+  if (repoProbe.exitCode === 0) {
+    try {
+      const baseRefProbe = await createWorkspaceSandbox({ rootDir: repoDir }).exec(
+        `git rev-parse --verify ${JSON.stringify(baseBranch)}`,
+      );
+      sandbox = await createWorktreeSandbox({
+        repoDir,
+        branch: options.branch,
+        worktreeDir,
+        baseRef: baseRefProbe.exitCode === 0 ? baseBranch : 'HEAD',
+        createBranch: true,
+      });
+    } catch {
+      mode = 'isolated-sandbox';
+      await mkdir(worktreeDir, { recursive: true });
+      sandbox = createWorkspaceSandbox({ rootDir: worktreeDir });
+      await sandbox.exec(`git init -b ${JSON.stringify(options.branch)}`);
+    }
+  } else {
+    mode = 'isolated-sandbox';
+    await mkdir(worktreeDir, { recursive: true });
+    sandbox = createWorkspaceSandbox({ rootDir: worktreeDir });
+    await sandbox.exec(`git init -b ${JSON.stringify(options.branch)}`);
+  }
+
+  let setupOutput: string | undefined;
+  if (options.setupScript?.trim()) {
+    const res = await sandbox.exec(options.setupScript.trim(), { timeoutMs: 45_000 });
+    const combined = `${res.stdout}\n${res.stderr}`.trim();
+    if (combined) setupOutput = combined.slice(0, 1200);
+  }
+
+  return {
+    worktreePath: worktreeDir,
+    branch: options.branch,
+    baseBranch,
+    mode,
+    setupOutput,
+    sandbox,
+  };
+}
+
+/** List relative file paths inside a worktree (for `<DefaultFileTree>` and `list_files` tool). */
+export async function listWorktreeFiles(worktreePath: string, limit = 120): Promise<string[]> {
+  const root = resolve(worktreePath);
+  if (!existsSync(root)) return [];
+
+  const results: string[] = [];
+  async function walk(dir: string): Promise<void> {
+    if (results.length >= limit) return;
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (results.length >= limit) break;
+      if (IGNORED_DIRS.has(entry.name)) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full);
+      } else if (entry.isFile()) {
+        results.push(relative(root, full).split('\\').join('/'));
+      }
+    }
+  }
+  await walk(root);
+  return results.sort();
+}
+
+/**
+ * Inspect tracked AND untracked worktree changes, returning accurate counts plus
+ * valid unified `diff --git` text ready for `@mistriwork/agent-ui`'s `parseUnifiedDiff`.
+ */
+export async function inspectWorktreeDiff(worktreePath: string): Promise<WorktreeDiffReport> {
+  const root = resolve(worktreePath);
+  if (!existsSync(root)) {
+    return {
+      branch: 'detached',
+      filesChanged: 0,
+      insertions: 0,
+      deletions: 0,
+      files: [],
+      unifiedDiff: '',
+      diffSummary: 'Worktree path not yet materialized on disk.',
+    };
+  }
+
+  const sandbox = createWorkspaceSandbox({ rootDir: root });
+  const branchRes = await sandbox.exec('git rev-parse --abbrev-ref HEAD');
+  const branch = branchRes.exitCode === 0 && branchRes.stdout.trim() ? branchRes.stdout.trim() : 'HEAD';
+
+  const statusRes = await sandbox.exec('git status --porcelain -uall');
+  const statusLines = statusRes.stdout
+    .split('\n')
+    .map((line: string) => line.replace(/\r$/, ''))
+    .filter((line: string) => line.length >= 4);
+
+  const numstatRes = await sandbox.exec('git diff --numstat');
+  const statMap = new Map<string, { additions: number; deletions: number }>();
+  for (const line of numstatRes.stdout.split('\n')) {
+    const parts = line.split('\t');
+    if (parts.length >= 3) {
+      const additions = Number.parseInt(parts[0] ?? '0', 10) || 0;
+      const deletions = Number.parseInt(parts[1] ?? '0', 10) || 0;
+      statMap.set(parts[2]!.trim(), { additions, deletions });
+    }
+  }
+
+  const trackedDiff = (await sandbox.exec('git diff --no-color')).stdout;
+  const untrackedPatches: string[] = [];
+  const files: DiffFileStat[] = [];
+
+  for (const line of statusLines) {
+    const code = line.slice(0, 2);
+    const rawPath = line.slice(3).trim();
+    const path = rawPath.includes(' -> ') ? rawPath.split(' -> ').pop()!.trim() : rawPath;
+
+    let status: DiffFileStat['status'] = 'M';
+    if (code === '??') status = 'U';
+    else if (code.includes('A')) status = 'A';
+    else if (code.includes('D')) status = 'D';
+    else if (code.includes('R')) status = 'R';
+
+    if (status === 'U') {
+      const content = await readFile(join(root, path), 'utf8').catch(() => '');
+      const contentLines = content.length ? content.split('\n') : [];
+      const capped = contentLines.slice(0, 80);
+      files.push({ path, status: 'A', additions: contentLines.length, deletions: 0 });
+      untrackedPatches.push(
+        [
+          `diff --git a/${path} b/${path}`,
+          'new file mode 100644',
+          '--- /dev/null',
+          `+++ b/${path}`,
+          `@@ -0,0 +1,${capped.length} @@`,
+          ...capped.map((l) => `+${l}`),
+          ...(contentLines.length > 80 ? [`+... (${contentLines.length - 80} more lines truncated)`] : []),
+        ].join('\n'),
+      );
+    } else {
+      const counts = statMap.get(path) ?? { additions: 0, deletions: 0 };
+      files.push({ path, status, additions: counts.additions, deletions: counts.deletions });
+    }
+  }
+
+  const insertions = files.reduce((sum, f) => sum + f.additions, 0);
+  const deletions = files.reduce((sum, f) => sum + f.deletions, 0);
+  const unifiedDiff = [trackedDiff.trim(), ...untrackedPatches].filter(Boolean).join('\n\n').slice(0, 22_000);
+
+  const diffSummary =
+    files.length === 0
+      ? `Working tree clean on ${branch}.`
+      : [
+          `${files.length} file(s) changed (+${insertions} / -${deletions}) on ${branch}:`,
+          ...files.map((f) => `  [${f.status}] ${f.path} (+${f.additions} -${f.deletions})`),
+          ...(unifiedDiff ? ['', unifiedDiff] : []),
+        ].join('\n');
+
+  return {
+    branch,
+    filesChanged: files.length,
+    insertions,
+    deletions,
+    files,
+    unifiedDiff,
+    diffSummary,
+  };
+}
+
+/** Stage and commit all worktree changes inside the sandbox. */
+export async function commitWorktree(
+  worktreePath: string,
+  commitMessage: string,
+): Promise<{ readonly sha: string; readonly summary: string }> {
+  const sandbox = createWorkspaceSandbox({ rootDir: resolve(worktreePath) });
+  await sandbox.exec('git add -A');
+  const msg = commitMessage.trim().replace(/"/g, '\\"');
+  const res = await sandbox.exec(
+    `git -c user.name="Taksal" -c user.email="taksal@local" commit -m "${msg}"`,
+  );
+  if (res.exitCode !== 0) {
+    throw new Error(`git commit failed: ${(res.stderr || res.stdout).trim()}`);
+  }
+  const shaRes = await sandbox.exec('git rev-parse --short HEAD');
+  return {
+    sha: shaRes.stdout.trim() || 'committed',
+    summary: commitMessage.trim(),
+  };
+}
+
+/** Remove an isolated worktree cleanly (using git worktree remove + fallback rm). */
+export async function removeWorktree(repoPath: string, worktreePath: string): Promise<void> {
+  const repoDir = resolve(repoPath);
+  const wtDir = resolve(worktreePath);
+  if (existsSync(repoDir)) {
+    const repoSandbox = createWorkspaceSandbox({ rootDir: repoDir });
+    const res = await repoSandbox.exec(`git worktree remove --force ${JSON.stringify(wtDir)}`);
+    if (res.exitCode === 0) return;
+  }
+  if (existsSync(wtDir)) {
+    await rm(wtDir, { recursive: true, force: true });
+  }
+  if (existsSync(repoDir)) {
+    await createWorkspaceSandbox({ rootDir: repoDir }).exec('git worktree prune');
+  }
+}
+
+export interface WorktreeSearchHit {
+  readonly path: string;
+  readonly line: number;
+  readonly column: number;
+  readonly preview: string;
+}
+
+export interface WorktreeSearchReport {
+  readonly query: string;
+  readonly totalMatches: number;
+  readonly truncated: boolean;
+  readonly hits: readonly WorktreeSearchHit[];
+}
+
+/**
+ * Safe, root-contained case-insensitive search across all text files in a worktree
+ * (skips `.git`, `node_modules`, build directories, and binary / oversized files).
+ */
+export async function searchWorktreeFiles(
+  rootPath: string,
+  query: string,
+  maxHits = 60,
+): Promise<WorktreeSearchReport> {
+  const root = resolve(rootPath);
+  const needle = query.trim();
+  if (!needle || !existsSync(root)) {
+    return { query: needle, totalMatches: 0, truncated: false, hits: [] };
+  }
+
+  const lowerNeedle = needle.toLowerCase();
+  const files = await listWorktreeFiles(root, 320);
+  const hits: WorktreeSearchHit[] = [];
+  let totalMatches = 0;
+  let truncated = false;
+
+  for (const relPath of files) {
+    const absPath = join(root, relPath);
+    const raw = await readFile(absPath).catch(() => null);
+    if (!raw || raw.length === 0 || raw.length > 262_144) continue;
+    // Skip binary files containing NUL bytes.
+    if (raw.includes(0)) continue;
+
+    const text = raw.toString('utf8');
+    const lines = text.split('\n');
+    for (let i = 0; i < lines.length; i += 1) {
+      const lineText = lines[i]!;
+      const col = lineText.toLowerCase().indexOf(lowerNeedle);
+      if (col < 0) continue;
+      totalMatches += 1;
+      if (hits.length < maxHits) {
+        hits.push({
+          path: relPath,
+          line: i + 1,
+          column: col + 1,
+          preview: lineText.trim().slice(0, 180),
+        });
+      } else {
+        truncated = true;
+      }
+    }
+  }
+
+  return { query: needle, totalMatches, truncated, hits };
+}
+
+export interface MultiWorktreeSearchTarget {
+  readonly workspaceId: number;
+  readonly repoAlias: string;
+  readonly rootPath: string;
+}
+
+export interface MultiWorktreeSearchHit extends WorktreeSearchHit {
+  readonly workspaceId: number;
+  readonly repoAlias: string;
+}
+
+export interface MultiWorktreeSearchReport {
+  readonly query: string;
+  readonly totalMatches: number;
+  readonly truncated: boolean;
+  readonly hits: readonly MultiWorktreeSearchHit[];
+}
+
+/** Search across multiple attached workspaces belonging to a multi-repo session. */
+export async function searchMultiWorktreeFiles(
+  targets: readonly MultiWorktreeSearchTarget[],
+  query: string,
+  maxHits = 80,
+): Promise<MultiWorktreeSearchReport> {
+  const needle = query.trim();
+  if (!needle || targets.length === 0) {
+    return { query: needle, totalMatches: 0, truncated: false, hits: [] };
+  }
+
+  const perTargetLimit = Math.max(20, Math.ceil(maxHits / Math.max(1, targets.length)) + 10);
+  const hits: MultiWorktreeSearchHit[] = [];
+  let totalMatches = 0;
+  let truncated = false;
+
+  for (const target of targets) {
+    const report = await searchWorktreeFiles(target.rootPath, needle, perTargetLimit);
+    totalMatches += report.totalMatches;
+    if (report.truncated) truncated = true;
+    for (const h of report.hits) {
+      if (hits.length < maxHits) {
+        hits.push({
+          ...h,
+          workspaceId: target.workspaceId,
+          repoAlias: target.repoAlias,
+        });
+      } else {
+        truncated = true;
+      }
+    }
+  }
+
+  return { query: needle, totalMatches, truncated, hits };
+}
+
+/**
+ * Safely revert a single modified/untracked file (or all unstaged changes when `filePath` is omitted/`*`)
+ * inside an isolated worktree, blocking any path traversal or `.git` mutation.
+ */
+export async function revertWorktreeFile(
+  worktreePath: string,
+  filePath?: string,
+): Promise<{ readonly revertedTarget: string; readonly diff: WorktreeDiffReport }> {
+  const root = resolve(worktreePath);
+  if (!existsSync(root)) {
+    throw new Error('Worktree directory is not materialized on disk.');
+  }
+
+  const sandbox = createWorkspaceSandbox({ rootDir: root });
+  const target = filePath?.trim();
+
+  if (!target || target === '*') {
+    await sandbox.exec('git reset --hard HEAD');
+    await sandbox.exec('git clean -fd');
+    return { revertedTarget: 'all uncommitted changes', diff: await inspectWorktreeDiff(root) };
+  }
+
+  const normalized = target.replace(/^\/+/, '').replace(/\\/g, '/');
+  const absTarget = resolve(root, normalized);
+  if (absTarget === root || !absTarget.startsWith(`${root}/`) || normalized === '.git' || normalized.startsWith('.git/')) {
+    throw new Error(`Refused to revert unsafe path "${target}".`);
+  }
+
+  const trackedProbe = await sandbox.exec(`git ls-files --error-unmatch -- ${JSON.stringify(normalized)}`);
+  if (trackedProbe.exitCode === 0) {
+    // Handle both modified tracked files and newly staged files.
+    await sandbox.exec(`git reset HEAD -- ${JSON.stringify(normalized)}`);
+    const checkoutRes = await sandbox.exec(`git checkout -- ${JSON.stringify(normalized)}`);
+    if (checkoutRes.exitCode !== 0 && existsSync(absTarget)) {
+      await rm(absTarget, { recursive: true, force: true });
+    }
+  } else if (existsSync(absTarget)) {
+    await rm(absTarget, { recursive: true, force: true });
+  } else {
+    throw new Error(`File "${normalized}" has no changes to revert.`);
+  }
+
+  return { revertedTarget: normalized, diff: await inspectWorktreeDiff(root) };
+}
+
+export interface MergeWorktreeResult {
+  readonly ok: boolean;
+  readonly sha: string;
+  readonly targetBranch: string;
+  readonly summary: string;
+  readonly conflicts: readonly string[];
+}
+
+/**
+ * Merge a worktree's branch into the repository's default branch with clean working-tree
+ * verification and automatic `git merge --abort` on conflicts.
+ */
+export async function mergeWorktreeBranch(
+  repoPath: string,
+  branch: string,
+  baseBranch?: string,
+): Promise<MergeWorktreeResult> {
+  const repoDir = resolve(repoPath);
+  if (!existsSync(repoDir)) {
+    throw new Error('Repository path does not exist on disk.');
+  }
+  const repoSandbox = createWorkspaceSandbox({ rootDir: repoDir });
+
+  const headCheck = await repoSandbox.exec('git rev-parse --verify HEAD');
+  if (headCheck.exitCode !== 0) {
+    throw new Error('Repository has no commits yet — commit on the repository before merging worktrees.');
+  }
+
+  const branchCheck = await repoSandbox.exec(`git rev-parse --verify ${JSON.stringify(branch)}`);
+  if (branchCheck.exitCode !== 0) {
+    throw new Error(`Branch "${branch}" was not found in ${repoDir}. Commit changes in the worktree first.`);
+  }
+
+  const dirtyCheck = await repoSandbox.exec('git status --porcelain --untracked-files=no');
+  if (dirtyCheck.stdout.trim().length > 0) {
+    throw new Error('Repository working tree has uncommitted tracked changes; commit or stash them before merging.');
+  }
+
+  const currentRes = await repoSandbox.exec('git rev-parse --abbrev-ref HEAD');
+  const currentBranch = currentRes.stdout.trim() || 'HEAD';
+  const desiredBase = baseBranch?.trim() || currentBranch;
+  let targetBranch = currentBranch;
+
+  if (desiredBase !== currentBranch) {
+    const baseExists = await repoSandbox.exec(`git rev-parse --verify ${JSON.stringify(desiredBase)}`);
+    if (baseExists.exitCode === 0) {
+      const co = await repoSandbox.exec(`git checkout ${JSON.stringify(desiredBase)}`);
+      if (co.exitCode !== 0) {
+        throw new Error(`Unable to check out target branch "${desiredBase}": ${(co.stderr || co.stdout).trim()}`);
+      }
+      targetBranch = desiredBase;
+    }
+  }
+
+  const mergeRes = await repoSandbox.exec(
+    `git -c user.name="Taksal" -c user.email="taksal@local" merge --no-edit ${JSON.stringify(branch)}`,
+  );
+
+  if (mergeRes.exitCode !== 0) {
+    const conflictRes = await repoSandbox.exec('git diff --name-only --diff-filter=U');
+    const conflicts = conflictRes.stdout
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    await repoSandbox.exec('git merge --abort');
+    return {
+      ok: false,
+      sha: '',
+      targetBranch,
+      summary: (mergeRes.stderr || mergeRes.stdout || 'Merge conflict detected; merge aborted cleanly.').trim().slice(0, 400),
+      conflicts,
+    };
+  }
+
+  const shaRes = await repoSandbox.exec('git rev-parse --short HEAD');
+  return {
+    ok: true,
+    sha: shaRes.stdout.trim() || 'merged',
+    targetBranch,
+    summary: (mergeRes.stdout || `Merged ${branch} into ${targetBranch}.`).trim().slice(0, 400),
+    conflicts: [],
+  };
+}

@@ -1,0 +1,370 @@
+/**
+ * Pure helper utilities for Taksal's Code/Diff viewer, GitHub PR summaries,
+ * and multi-repo patch slicing (no DOM or server dependencies).
+ */
+import type { AgentSessionStatus, FileGitStatus } from '@mistriwork/agent-ui';
+
+export function mapSessionStatus(status: string): AgentSessionStatus {
+  switch (status) {
+    case 'awaiting_approval':
+      return 'waiting_approval';
+    case 'running':
+      return 'running';
+    case 'completed':
+      return 'completed';
+    case 'failed':
+      return 'failed';
+    case 'stopped':
+      return 'paused';
+    default:
+      return 'idle';
+  }
+}
+
+export function formatTokens(n: number | null | undefined): string {
+  const val = Number(n ?? 0);
+  if (val >= 1000) return `${(val / 1000).toFixed(1)}k tok`;
+  return `${val} tok`;
+}
+
+export function shortRepoLabel(slugOrName: string | null | undefined): string {
+  if (!slugOrName) return 'repo';
+  const trimmed = slugOrName.trim();
+  const parts = trimmed.split('/');
+  return parts[parts.length - 1] || trimmed;
+}
+
+export function extractPrNumber(prUrl: string | null | undefined): number | null {
+  if (!prUrl) return null;
+  const m = prUrl.match(/\/pull\/(\d+)/);
+  return m ? Number.parseInt(m[1]!, 10) : null;
+}
+
+export function summarizeApprovalPreview(
+  toolName: string,
+  raw: string,
+): { summary: string; input?: Record<string, unknown> } {
+  try {
+    const parsed = JSON.parse(raw) as { tool?: string; input?: Record<string, unknown> };
+    const input = parsed.input ?? {};
+    const repoPrefix = typeof input.repo === 'string' && input.repo.trim() ? `[${input.repo.trim()}] ` : '';
+    if (typeof input.command === 'string') return { summary: `${repoPrefix}$ ${input.command}`, input };
+    if (typeof input.path === 'string') return { summary: `${repoPrefix}${toolName} ${input.path}`, input };
+    if (toolName === 'attach_repository' && typeof input.repo_slug === 'string') {
+      return { summary: `Attach repo ${input.repo_slug}`, input };
+    }
+    return { summary: `${repoPrefix}${toolName} ${JSON.stringify(input).slice(0, 120)}`, input };
+  } catch {
+    return { summary: raw.slice(0, 140) };
+  }
+}
+
+export function extractPatchFromDiffSummary(summary: string | null | undefined): string {
+  if (!summary) return '';
+  const idx = summary.indexOf('diff --git ');
+  return idx >= 0 ? summary.slice(idx) : '';
+}
+
+export interface SlicedFilePatch {
+  readonly path: string;
+  readonly patch: string;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly status: FileGitStatus;
+}
+
+/**
+ * Ensure every `@@ -oldStart,oldCount +newStart,newCount @@` hunk header matches
+ * the exact parsed line counts so `@pierre/diffs`'s strict `parsePatchContent`
+ * never emits hunk-count mismatch errors (e.g. on capped/truncated diffs).
+ */
+export function normalizeUnifiedHunkHeaders(chunk: string): string {
+  const lines = chunk.split('\n');
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    const hunkMatch = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
+    if (!hunkMatch) {
+      out.push(line);
+      i += 1;
+      continue;
+    }
+    const oldStart = hunkMatch[1]!;
+    const newStart = hunkMatch[2]!;
+    const trailer = hunkMatch[3] ?? '';
+    const body: string[] = [];
+    let oldCount = 0;
+    let newCount = 0;
+    i += 1;
+    while (i < lines.length && !lines[i]!.startsWith('@@ ') && !lines[i]!.startsWith('diff --git ')) {
+      const b = lines[i]!;
+      if (b === '' && i === lines.length - 1) {
+        i += 1;
+        break;
+      }
+      if (b.startsWith('+')) {
+        newCount += 1;
+        body.push(b);
+      } else if (b.startsWith('-')) {
+        oldCount += 1;
+        body.push(b);
+      } else if (b.startsWith('\\')) {
+        body.push(b);
+      } else {
+        oldCount += 1;
+        newCount += 1;
+        body.push(b.startsWith(' ') ? b : ` ${b}`);
+      }
+      i += 1;
+    }
+    out.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@${trailer}`);
+    out.push(...body);
+  }
+  return out.join('\n').trimEnd() + '\n';
+}
+
+/**
+ * Split a multi-file Git unified diff string into individual single-file patches
+ * suitable for `@pierre/diffs`'s `<PatchDiff>` (which expects one file per instance).
+ */
+export function splitUnifiedPatchByFile(rawPatch: string): SlicedFilePatch[] {
+  const trimmed = rawPatch.trim();
+  if (!trimmed) return [];
+
+  const chunks = trimmed.split(/(?=^diff --git )/m).filter((c) => c.trim().startsWith('diff --git '));
+  const out: SlicedFilePatch[] = [];
+
+  for (const chunk of chunks) {
+    const headerMatch = chunk.match(/^diff --git a\/(.+?) b\/(.+?)\s*$/m);
+    const plusMatch = chunk.match(/^\+\+\+ (?:b\/)?(.+?)\s*$/m);
+    const minusMatch = chunk.match(/^--- (?:a\/)?(.+?)\s*$/m);
+    const rawPath =
+      (plusMatch && plusMatch[1] !== '/dev/null' ? plusMatch[1] : null) ??
+      headerMatch?.[2] ??
+      (minusMatch && minusMatch[1] !== '/dev/null' ? minusMatch[1] : null) ??
+      'unknown';
+    const path = rawPath.replace(/^"|"$/g, '');
+
+    let status: FileGitStatus = 'M';
+    if (/^new file mode /m.test(chunk) || /^--- \/dev\/null$/m.test(chunk)) status = 'A';
+    else if (/^deleted file mode /m.test(chunk) || /^\+\+\+ \/dev\/null$/m.test(chunk)) status = 'D';
+    else if (/^rename from /m.test(chunk)) status = 'R';
+
+    let additions = 0;
+    let deletions = 0;
+    for (const line of chunk.split('\n')) {
+      if (line.startsWith('+') && !line.startsWith('+++')) additions += 1;
+      else if (line.startsWith('-') && !line.startsWith('---')) deletions += 1;
+    }
+
+    out.push({
+      path,
+      patch: normalizeUnifiedHunkHeaders(chunk),
+      additions,
+      deletions,
+      status,
+    });
+  }
+
+  return out;
+}
+
+export function extractGitStatusMap(
+  summary: string | null | undefined,
+  patchFiles: readonly { path: string; status?: string }[],
+): Map<string, FileGitStatus> {
+  const map = new Map<string, FileGitStatus>();
+  for (const pf of patchFiles) {
+    if (pf.status) map.set(pf.path, pf.status as FileGitStatus);
+  }
+  if (summary) {
+    for (const line of summary.split('\n')) {
+      const m = line.match(/^\s+\[([MADRU])\]\s+([^\s(]+)/);
+      if (m && !map.has(m[2]!)) {
+        map.set(m[2]!, m[1] as FileGitStatus);
+      }
+    }
+  }
+  return map;
+}
+
+export interface ReviewTreeFileItem {
+  readonly key: string;
+  readonly path: string;
+  readonly workspaceId: number;
+  readonly shortRepo: string;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly status: FileGitStatus;
+}
+
+export type ReviewTreeNode<T extends ReviewTreeFileItem = ReviewTreeFileItem> =
+  | {
+      readonly kind: 'dir';
+      readonly id: string;
+      readonly name: string;
+      readonly isRepoRoot?: boolean;
+      readonly fileCount: number;
+      readonly children: readonly ReviewTreeNode<T>[];
+    }
+  | {
+      readonly kind: 'file';
+      readonly id: string;
+      readonly name: string;
+      readonly file: T;
+    };
+
+interface MutableDirNode<T extends ReviewTreeFileItem> {
+  name: string;
+  id: string;
+  isRepoRoot?: boolean;
+  dirs: Map<string, MutableDirNode<T>>;
+  files: Array<{ name: string; file: T }>;
+}
+
+function finalizeDirNode<T extends ReviewTreeFileItem>(
+  dir: MutableDirNode<T>,
+  compactSingleChildDirs: boolean,
+): { nodes: ReviewTreeNode<T>[]; fileCount: number } {
+  const dirChildren: ReviewTreeNode<T>[] = [];
+  let totalFiles = dir.files.length;
+
+  const sortedDirs = Array.from(dir.dirs.values()).sort((a, b) => a.name.localeCompare(b.name));
+  for (const sub of sortedDirs) {
+    // Compact chains of single-child folders (e.g. packages -> agent-ui -> src => packages/agent-ui/src).
+    let cur = sub;
+    let label = cur.name;
+    while (compactSingleChildDirs && !cur.isRepoRoot && cur.files.length === 0 && cur.dirs.size === 1) {
+      const next = cur.dirs.values().next().value!;
+      label = `${label}/${next.name}`;
+      cur = next;
+    }
+    const built = finalizeDirNode(cur, compactSingleChildDirs);
+    totalFiles += built.fileCount;
+    dirChildren.push({
+      kind: 'dir',
+      id: cur.id,
+      name: label,
+      isRepoRoot: sub.isRepoRoot,
+      fileCount: built.fileCount,
+      children: built.nodes,
+    });
+  }
+
+  const sortedFiles: ReviewTreeNode<T>[] = [...dir.files]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((f) => ({
+      kind: 'file',
+      id: f.file.key,
+      name: f.name,
+      file: f.file,
+    }));
+
+  return { nodes: [...dirChildren, ...sortedFiles], fileCount: totalFiles };
+}
+
+/**
+ * Build a hierarchical collapsible directory tree for changed files in code review.
+ * Groups by repository when multiple repos are present and compacts single-child
+ * folder chains (GitHub PR / VS Code style) for clean horizontal ergonomics.
+ */
+export function buildCompactReviewTree<T extends ReviewTreeFileItem>(
+  items: readonly T[],
+  options?: { readonly groupByRepo?: boolean },
+): ReviewTreeNode<T>[] {
+  if (items.length === 0) return [];
+  const distinctRepos = new Set(items.map((i) => `${i.workspaceId}:${i.shortRepo}`));
+  const groupByRepo = options?.groupByRepo ?? distinctRepos.size > 1;
+
+  const root: MutableDirNode<T> = {
+    name: '',
+    id: 'root',
+    dirs: new Map(),
+    files: [],
+  };
+
+  for (const item of items) {
+    let cursor = root;
+    if (groupByRepo) {
+      const repoKey = `repo:${item.workspaceId}`;
+      let repoNode = cursor.dirs.get(repoKey);
+      if (!repoNode) {
+        repoNode = {
+          name: item.shortRepo,
+          id: repoKey,
+          isRepoRoot: true,
+          dirs: new Map(),
+          files: [],
+        };
+        cursor.dirs.set(repoKey, repoNode);
+      }
+      cursor = repoNode;
+    }
+
+    const segments = item.path.split('/').filter(Boolean);
+    const fileName = segments.pop() ?? item.path;
+    let prefix = cursor.id;
+    for (const seg of segments) {
+      prefix = `${prefix}/${seg}`;
+      let nextDir = cursor.dirs.get(seg);
+      if (!nextDir) {
+        nextDir = {
+          name: seg,
+          id: `dir:${prefix}`,
+          dirs: new Map(),
+          files: [],
+        };
+        cursor.dirs.set(seg, nextDir);
+      }
+      cursor = nextDir;
+    }
+    cursor.files.push({ name: fileName, file: item });
+  }
+
+  return finalizeDirNode(root, true).nodes;
+}
+
+export type RichPreviewKind = 'markdown' | 'mermaid' | 'html' | 'svg' | null;
+
+/**
+ * Detect whether a file path or code-block language supports Taksal's
+ * first-class Markdown, Mermaid.js, HTML, or SVG rich preview surface.
+ */
+export function detectRichPreviewKind(path?: string | null, language?: string | null): RichPreviewKind {
+  const lang = (language ?? '').trim().toLowerCase();
+  if (lang === 'mermaid' || lang === 'mmd') return 'mermaid';
+  if (lang === 'markdown' || lang === 'md' || lang === 'mdx') return 'markdown';
+  if (lang === 'html' || lang === 'htm') return 'html';
+  if (lang === 'svg') return 'svg';
+
+  const cleanPath = (path ?? '').trim().toLowerCase().split(/[?#]/)[0] ?? '';
+  if (cleanPath.endsWith('.mmd') || cleanPath.endsWith('.mermaid')) return 'mermaid';
+  if (cleanPath.endsWith('.md') || cleanPath.endsWith('.mdx') || cleanPath.endsWith('.markdown')) return 'markdown';
+  if (cleanPath.endsWith('.html') || cleanPath.endsWith('.htm')) return 'html';
+  if (cleanPath.endsWith('.svg')) return 'svg';
+  return null;
+}
+
+/**
+ * Strict allowlist URL sanitizer for Markdown links and images.
+ * Permits http(s), mailto, hash anchors, and relative paths with no scheme.
+ */
+export function sanitizePreviewHref(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('#') || trimmed.startsWith('/') || trimmed.startsWith('./') || trimmed.startsWith('../')) {
+    return trimmed;
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('https://') || lower.startsWith('http://') || lower.startsWith('mailto:')) {
+    return trimmed;
+  }
+  // Allow plain relative file paths (e.g. `docs/spec.md`) only when there is no scheme colon before `/` or `?` or `#`.
+  const firstDelimiter = trimmed.search(/[/?#]/);
+  const head = firstDelimiter === -1 ? trimmed : trimmed.slice(0, firstDelimiter);
+  if (!head.includes(':')) return trimmed;
+  return null;
+}
+

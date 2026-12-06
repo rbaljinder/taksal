@@ -1,0 +1,1061 @@
+/**
+ * Taksal Coding Agent & Dual-Engine Runtime built on Mistri 1.4.0
+ * (`@mistriwork/mistri/agents`) + `@mistriwork/acp`.
+ *
+ * Highlights:
+ * - Native Mistri 1.4.0 `{ pause }` in `beforeTool` -> serializable `AgentTurnCheckpoint`
+ *   -> `resumeAgentTurn` for true mid-turn pause & resume ("Needs You" approvals).
+ * - Live SSE streaming via `createAgentStreamBridge(String(sessionId))` -> `page.useAgentStream`.
+ * - Shared `createPermissionBroker` across both native Mistri turns and live ACP v1 workers
+ *   (`claudeCodeAcp`, `codexAcp`, `geminiAcp`, `customAcp`).
+ * - Root-contained `@mistriwork/acp` `createWorkspaceSandbox` + `inspectWorktreeDiff`.
+ * - Structured plan updates (`update_plan`) and terminal log capture for `@mistriwork/agent-ui`.
+ */
+import {
+  claudeCodeAcp,
+  codexAcp,
+  createCliAgentAdapter,
+  geminiAcp,
+  type AcpAgentRuntime,
+} from '@mistriwork/acp';
+import {
+  createAgentStreamBridge,
+  createDurableAgentWorkflow,
+  createMemoryArtifactStore,
+  createPermissionBroker,
+  defineAgent,
+  defineBlock,
+  defineSkill,
+  defineTool,
+  resumeAgentTurn,
+  runAgentTurn,
+  type AgentDefinition,
+  type AgentEvent,
+  type AgentPrincipal,
+  type AgentToolApprovalDecision,
+  type AgentToolContext,
+  type AgentTurnCheckpoint,
+  type AgentTurnResult,
+  type PermissionMode,
+  type RunAgentOptions,
+} from '@mistriwork/mistri/agents';
+import {
+  inspectWorktreeDiff,
+  listWorktreeFiles,
+  openWorktreeSandbox,
+} from './worktree.ts';
+import { discoverRepoSkills } from './skills.ts';
+import {
+  captureViewportMatrix,
+  runVerificationContract,
+  type ViewportCaptureResult,
+  type ViewportName,
+} from './verify.ts';
+
+export type { AgentTurnCheckpoint, AgentTurnResult, PermissionMode, ViewportCaptureResult };
+export type AgentRoleKind = 'lead' | 'coder' | 'researcher' | 'reviewer' | 'cli_worker';
+export type RuntimeKind = 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini' | 'acp_custom';
+
+export interface CapturedTerminalLog {
+  readonly command: string;
+  readonly output: string;
+  readonly exitCode: number;
+}
+
+export interface CapturedPlanStep {
+  readonly position: number;
+  readonly title: string;
+  readonly status: 'pending' | 'in_progress' | 'completed' | 'blocked' | 'skipped';
+  readonly detail: string | null;
+}
+
+export interface CapturedToolCall {
+  readonly callId: string;
+  readonly toolName: string;
+  readonly label: string | null;
+  readonly status: 'running' | 'completed' | 'failed';
+  readonly inputJson: string | null;
+  readonly outputPreview: string | null;
+  readonly durationMs: number;
+}
+
+export interface AttachedWorkspaceContext {
+  readonly workspaceId: number;
+  readonly repoSlug: string;
+  readonly alias: string;
+  readonly branch: string;
+  readonly baseBranch: string;
+  readonly worktreePath: string;
+  readonly role: 'primary' | 'secondary';
+}
+
+export interface AvailableRepoSummary {
+  readonly id: number;
+  readonly name: string;
+  readonly slug: string;
+  readonly defaultBranch: string;
+}
+
+export interface PinnedContextEntry {
+  readonly kind: string;
+  readonly ref: string;
+  readonly title: string;
+  readonly content: string;
+}
+
+export interface CodingAgentRunContext {
+  readonly sessionId?: number | string;
+  readonly workspaceName: string;
+  readonly branch: string;
+  readonly worktreePath: string;
+  readonly agentRole: AgentRoleKind;
+  readonly runtimeKind?: RuntimeKind;
+  readonly permissionMode: PermissionMode;
+  /** When true, bypasses Sandbox approval pauses for autonomous Full Access execution. */
+  readonly fullAccess?: boolean;
+  readonly modelId: string;
+  readonly steeringNotes: readonly string[];
+  readonly previewUrl?: string | null;
+  readonly pinnedContext?: readonly PinnedContextEntry[];
+  readonly disabledSkills?: readonly string[];
+  readonly attachedWorkspaces?: AttachedWorkspaceContext[];
+  readonly availableRepos?: readonly AvailableRepoSummary[];
+  readonly onAttachRepository?: (
+    repoSlug: string,
+    branch?: string,
+    reason?: string,
+  ) => Promise<AttachedWorkspaceContext>;
+  readonly terminalLogs?: CapturedTerminalLog[];
+  readonly planSteps?: CapturedPlanStep[];
+  readonly toolCalls?: CapturedToolCall[];
+  readonly visualSnapshots?: ViewportCaptureResult[];
+}
+
+const MUTATING_TOOLS = new Set(['write_file', 'edit_file', 'run_shell', 'acp_delegate', 'attach_repository']);
+const EXTERNAL_OR_DESTRUCTIVE_SHELL_PATTERN =
+  /\b(rm\s+-rf|git\s+push\b|gh\s+pr\b|gh\s+release\b|npm\s+publish\b|git\s+reset\s+--hard|drop\s+table|sudo\b|mkfs\b)/i;
+const SECRET_PATTERNS: readonly RegExp[] = [
+  /sk-ant-[a-zA-Z0-9_-]{12,}/g,
+  /sk-[a-zA-Z0-9_-]{16,}/g,
+  /ghp_[a-zA-Z0-9]{20,}/g,
+  /AIza[0-9A-Za-z_-]{20,}/g,
+];
+
+/** Redact accidental API keys or tokens before tool output re-enters model history. */
+export function redactSecrets(text: string): string {
+  let out = text;
+  for (const pattern of SECRET_PATTERNS) {
+    out = out.replace(pattern, '[REDACTED_SECRET]');
+  }
+  return out;
+}
+
+export function assessRisk(toolName: string, input: Record<string, unknown>): 'low' | 'medium' | 'high' {
+  if (toolName === 'run_shell') {
+    const cmd = String(input.command ?? '');
+    if (EXTERNAL_OR_DESTRUCTIVE_SHELL_PATTERN.test(cmd)) return 'high';
+    return 'medium';
+  }
+  if (toolName === 'acp_delegate') return 'high';
+  if (toolName === 'write_file' || toolName === 'edit_file' || toolName === 'attach_repository') return 'medium';
+  return 'low';
+}
+
+function summarizeToolCall(toolName: string, input: Record<string, unknown>): string {
+  const repoPrefix = typeof input.repo === 'string' && input.repo.trim() ? `[${input.repo.trim()}] ` : '';
+  if (toolName === 'run_shell' && typeof input.command === 'string') {
+    return `${repoPrefix}Run shell command: ${input.command.slice(0, 120)}`;
+  }
+  if ((toolName === 'write_file' || toolName === 'edit_file') && typeof input.path === 'string') {
+    return `${repoPrefix}${toolName === 'write_file' ? 'Write' : 'Edit'} file ${input.path}`;
+  }
+  if (toolName === 'attach_repository') {
+    return `Attach repository "${String(input.repo_slug ?? input.repo ?? 'unknown')}" to this session`;
+  }
+  if (toolName === 'acp_delegate') {
+    return `Delegate to ${String(input.runtime ?? 'acp')} worker`;
+  }
+  return `Execute ${toolName}`;
+}
+
+export function resolveRepoTarget(
+  ctx: CodingAgentRunContext,
+  repoHint: unknown,
+): { readonly alias: string; readonly worktreePath: string; readonly isPrimary: boolean } {
+  const raw = typeof repoHint === 'string' ? repoHint.trim() : '';
+  const attached = ctx.attachedWorkspaces ?? [];
+  if (!raw) {
+    const primary = attached.find((w) => w.role === 'primary');
+    return {
+      alias: primary?.alias ?? ctx.workspaceName,
+      worktreePath: primary?.worktreePath ?? ctx.worktreePath,
+      isPrimary: true,
+    };
+  }
+  const needle = raw.toLowerCase();
+  const match = attached.find(
+    (w) =>
+      w.alias.toLowerCase() === needle ||
+      w.repoSlug.toLowerCase() === needle ||
+      w.repoSlug.toLowerCase().endsWith(`/${needle}`),
+  );
+  if (match) {
+    return {
+      alias: match.alias,
+      worktreePath: match.worktreePath,
+      isPrimary: match.worktreePath === ctx.worktreePath,
+    };
+  }
+  const known = attached.map((w) => `${w.alias} (${w.repoSlug})`).join(', ') || ctx.workspaceName;
+  throw new Error(
+    `Repository "${raw}" is not attached to this session. Attached repos: ${known}. Call list_available_repos and attach_repository first.`,
+  );
+}
+
+function buildWorktreeTools(ctx: CodingAgentRunContext) {
+  const worktreePath = ctx.worktreePath;
+
+  const getSandbox = (repoHint: unknown, fallbackSandbox?: AgentToolContext['sandbox']) => {
+    const target = resolveRepoTarget(ctx, repoHint);
+    if (target.isPrimary && fallbackSandbox) {
+      return { target, sandbox: fallbackSandbox };
+    }
+    return { target, sandbox: openWorktreeSandbox(target.worktreePath) };
+  };
+
+  const listFilesTool = defineTool({
+    name: 'list_files',
+    description: 'List files inside the isolated Git worktree (pass optional `repo` alias/slug in multi-repo sessions).',
+    authority: 'readOnly',
+    input: {
+      repo: { type: 'string', description: 'Optional attached repository alias or slug (defaults to primary)' },
+      limit: { type: 'number', description: 'Max files to list (default 80)' },
+    },
+    async run(input: Record<string, unknown>) {
+      const target = resolveRepoTarget(ctx, input.repo);
+      const limit = typeof input.limit === 'number' ? Math.min(200, Math.max(1, input.limit)) : 80;
+      const files = await listWorktreeFiles(target.worktreePath, limit);
+      return {
+        label: `Listed ${files.length} files in ${target.alias}`,
+        summary: { repo: target.alias, count: files.length, files },
+      };
+    },
+  });
+
+  const readFileTool = defineTool({
+    name: 'read_file',
+    description: 'Read a UTF-8 file from an attached Git worktree (pass optional `repo` alias/slug in multi-repo sessions).',
+    authority: 'readOnly',
+    input: {
+      path: { type: 'string', required: true, description: 'Relative path inside the worktree' },
+      repo: { type: 'string', description: 'Optional attached repository alias or slug' },
+    },
+    async run(input: Record<string, unknown>, toolCtx: AgentToolContext) {
+      const path = String(input.path);
+      const { target, sandbox } = getSandbox(input.repo, toolCtx.sandbox);
+      const content = await sandbox.readFile(path);
+      return {
+        label: `Read ${target.isPrimary ? path : `${target.alias}:${path}`}`,
+        summary: { repo: target.alias, path, lines: content.split('\n').length, content },
+      };
+    },
+  });
+
+  const searchCodeTool = defineTool({
+    name: 'search_code',
+    description: 'Search files in an attached worktree (or all attached repos when `repo` is "*") for a literal substring.',
+    authority: 'readOnly',
+    input: {
+      query: { type: 'string', required: true, description: 'Text substring to search for' },
+      repo: { type: 'string', description: 'Optional repo alias/slug, or "*" to search all attached repos' },
+    },
+    async run(input: Record<string, unknown>, toolCtx: AgentToolContext) {
+      const query = String(input.query).toLowerCase();
+      const targets =
+        input.repo === '*' && ctx.attachedWorkspaces && ctx.attachedWorkspaces.length > 0
+          ? ctx.attachedWorkspaces.map((w) => ({
+              alias: w.alias,
+              worktreePath: w.worktreePath,
+              isPrimary: w.worktreePath === ctx.worktreePath,
+            }))
+          : [resolveRepoTarget(ctx, input.repo)];
+
+      const matches: Array<{ repo: string; path: string; line: number; text: string }> = [];
+      for (const target of targets) {
+        if (matches.length >= 25) break;
+        const sandbox = target.isPrimary && toolCtx.sandbox ? toolCtx.sandbox : openWorktreeSandbox(target.worktreePath);
+        const files = await listWorktreeFiles(target.worktreePath, 100);
+        for (const file of files) {
+          if (matches.length >= 25) break;
+          try {
+            const content = await sandbox.readFile(file);
+            const lines = content.split('\n');
+            for (let i = 0; i < lines.length; i += 1) {
+              if (lines[i]!.toLowerCase().includes(query)) {
+                matches.push({ repo: target.alias, path: file, line: i + 1, text: lines[i]!.trim().slice(0, 140) });
+                if (matches.length >= 25) break;
+              }
+            }
+          } catch {
+            // Skip unreadable files.
+          }
+        }
+      }
+      return {
+        label: `Found ${matches.length} matches for "${String(input.query)}"`,
+        summary: { query: input.query, matches },
+      };
+    },
+  });
+
+  const gitDiffTool = defineTool({
+    name: 'git_diff',
+    description: 'Inspect live Git status, changed file counts, and unified diff for an attached worktree.',
+    authority: 'readOnly',
+    input: {
+      repo: { type: 'string', description: 'Optional attached repository alias or slug' },
+    },
+    async run(input: Record<string, unknown>) {
+      const target = resolveRepoTarget(ctx, input.repo);
+      const report = await inspectWorktreeDiff(target.worktreePath);
+      return {
+        label: `Git diff (${target.alias}): ${report.filesChanged} files (+${report.insertions}/-${report.deletions})`,
+        summary: {
+          repo: target.alias,
+          branch: report.branch,
+          filesChanged: report.filesChanged,
+          insertions: report.insertions,
+          deletions: report.deletions,
+          files: report.files,
+          unifiedDiff: report.unifiedDiff.slice(0, 4000),
+        },
+      };
+    },
+  });
+
+  const listAvailableReposTool = defineTool({
+    name: 'list_available_repos',
+    description: 'List all repositories registered in Taksal and show which ones are already attached to this session.',
+    authority: 'readOnly',
+    async run() {
+      const attachedSlugs = new Set((ctx.attachedWorkspaces ?? []).map((w) => w.repoSlug.toLowerCase()));
+      const repos = (ctx.availableRepos ?? []).map((r) => ({
+        id: r.id,
+        name: r.name,
+        slug: r.slug,
+        defaultBranch: r.defaultBranch,
+        attached: attachedSlugs.has(r.slug.toLowerCase()),
+      }));
+      return {
+        label: `${repos.length} repositories (${attachedSlugs.size} attached)`,
+        summary: {
+          attached: (ctx.attachedWorkspaces ?? []).map((w) => ({
+            alias: w.alias,
+            repoSlug: w.repoSlug,
+            branch: w.branch,
+            role: w.role,
+          })),
+          available: repos,
+        },
+      };
+    },
+  });
+
+  const attachRepositoryTool = defineTool({
+    name: 'attach_repository',
+    description:
+      'Attach another registered Taksal repository/worktree to this session mid-flight so you can read, edit, and test across multiple repositories.',
+    authority: 'proposal',
+    roles: ['operator', 'owner', 'admin'],
+    input: {
+      repo_slug: { type: 'string', required: true, description: 'Slug or name of the repository to attach (from list_available_repos)' },
+      branch: { type: 'string', description: 'Optional feature branch name for the newly provisioned worktree' },
+      reason: { type: 'string', description: 'Short explanation of why this session needs changes in the second repo' },
+    },
+    async run(input: Record<string, unknown>) {
+      const repoSlug = String(input.repo_slug ?? '').trim();
+      if (!repoSlug) throw new Error('repo_slug is required.');
+      if (!ctx.onAttachRepository) {
+        throw new Error('Dynamic repository attachment is not configured for this runtime.');
+      }
+      const attached = await ctx.onAttachRepository(
+        repoSlug,
+        typeof input.branch === 'string' && input.branch.trim() ? input.branch.trim() : undefined,
+        typeof input.reason === 'string' && input.reason.trim() ? input.reason.trim() : undefined,
+      );
+      if (ctx.attachedWorkspaces && !ctx.attachedWorkspaces.some((w) => w.workspaceId === attached.workspaceId)) {
+        ctx.attachedWorkspaces.push(attached);
+      }
+      return {
+        label: `Attached ${attached.alias} (${attached.branch})`,
+        summary: {
+          workspaceId: attached.workspaceId,
+          alias: attached.alias,
+          repoSlug: attached.repoSlug,
+          branch: attached.branch,
+          role: attached.role,
+        },
+      };
+    },
+  });
+
+  const updatePlanTool = defineTool({
+    name: 'update_plan',
+    description: 'Record or update structured execution plan steps shown in Taksal PlanView.',
+    authority: 'readOnly',
+    input: {
+      steps: { type: 'string', required: true, description: 'JSON array of { title, status, detail } steps' },
+    },
+    async run(input: Record<string, unknown>) {
+      let parsed: Array<{ title?: string; status?: string; detail?: string }> = [];
+      try {
+        parsed = JSON.parse(String(input.steps)) as Array<{ title?: string; status?: string; detail?: string }>;
+      } catch {
+        parsed = [{ title: String(input.steps).slice(0, 140), status: 'in_progress' }];
+      }
+      if (ctx.planSteps) {
+        ctx.planSteps.length = 0;
+        parsed.forEach((step, idx) => {
+          const validStatus =
+            step.status === 'pending' ||
+            step.status === 'in_progress' ||
+            step.status === 'completed' ||
+            step.status === 'blocked' ||
+            step.status === 'skipped'
+              ? step.status
+              : 'pending';
+          ctx.planSteps!.push({
+            position: idx + 1,
+            title: String(step.title ?? `Step ${idx + 1}`).slice(0, 160),
+            status: validStatus,
+            detail: step.detail ? String(step.detail).slice(0, 300) : null,
+          });
+        });
+      }
+      return {
+        label: `Updated plan (${parsed.length} steps)`,
+        summary: { steps: parsed.length },
+      };
+    },
+  });
+
+  const writeFileTool = defineTool({
+    name: 'write_file',
+    description: 'Create or overwrite a file inside an attached Git worktree.',
+    authority: 'proposal',
+    roles: ['operator', 'owner', 'admin'],
+    input: {
+      path: { type: 'string', required: true, description: 'Relative path inside the worktree' },
+      content: { type: 'string', required: true, description: 'Complete file content to write' },
+      repo: { type: 'string', description: 'Optional attached repository alias or slug' },
+    },
+    async run(input: Record<string, unknown>, toolCtx: AgentToolContext) {
+      const path = String(input.path);
+      const content = String(input.content);
+      const { target, sandbox } = getSandbox(input.repo, toolCtx.sandbox);
+      await sandbox.writeFile(path, content);
+      return {
+        label: `Wrote ${target.isPrimary ? path : `${target.alias}:${path}`} (${content.length} bytes)`,
+        summary: { repo: target.alias, path, bytes: content.length, ok: true },
+      };
+    },
+  });
+
+  const editFileTool = defineTool({
+    name: 'edit_file',
+    description: 'Replace an exact unique string inside an attached worktree file.',
+    authority: 'proposal',
+    roles: ['operator', 'owner', 'admin'],
+    input: {
+      path: { type: 'string', required: true, description: 'Relative file path' },
+      old_text: { type: 'string', required: true, description: 'Exact existing text to replace' },
+      new_text: { type: 'string', required: true, description: 'Replacement text' },
+      repo: { type: 'string', description: 'Optional attached repository alias or slug' },
+    },
+    async run(input: Record<string, unknown>, toolCtx: AgentToolContext) {
+      const path = String(input.path);
+      const oldText = String(input.old_text);
+      const newText = String(input.new_text);
+      const { target, sandbox } = getSandbox(input.repo, toolCtx.sandbox);
+      const current = await sandbox.readFile(path);
+      const first = current.indexOf(oldText);
+      if (first === -1) throw new Error(`old_text not found in ${path}.`);
+      if (current.indexOf(oldText, first + 1) !== -1) {
+        throw new Error(`old_text is ambiguous in ${path}; include more surrounding context.`);
+      }
+      const updated = current.slice(0, first) + newText + current.slice(first + oldText.length);
+      await sandbox.writeFile(path, updated);
+      return {
+        label: `Edited ${target.isPrimary ? path : `${target.alias}:${path}`}`,
+        summary: { repo: target.alias, path, ok: true },
+      };
+    },
+  });
+
+  const runShellTool = defineTool({
+    name: 'run_shell',
+    description: 'Run a shell command inside an attached Git worktree (tests, linters, builds).',
+    authority: 'proposal',
+    roles: ['operator', 'owner', 'admin'],
+    input: {
+      command: { type: 'string', required: true, description: 'Shell command to run inside the worktree' },
+      repo: { type: 'string', description: 'Optional attached repository alias or slug' },
+    },
+    async run(input: Record<string, unknown>, toolCtx: AgentToolContext) {
+      const command = String(input.command);
+      const { target, sandbox } = getSandbox(input.repo, toolCtx.sandbox);
+      const res = await sandbox.exec(command, { timeoutMs: 25_000, signal: toolCtx.signal });
+      const combinedOutput = [res.stdout, res.stderr].filter(Boolean).join('\n').trim() || '(no output)';
+      ctx.terminalLogs?.push({
+        command: target.isPrimary ? command : `[${target.alias}] ${command}`,
+        output: redactSecrets(combinedOutput).slice(0, 8000),
+        exitCode: res.exitCode,
+      });
+      return {
+        label: `Ran "${command.slice(0, 60)}" in ${target.alias} (exit ${res.exitCode})`,
+        summary: {
+          repo: target.alias,
+          command,
+          exitCode: res.exitCode,
+          stdout: res.stdout.slice(0, 3000),
+          stderr: res.stderr.slice(0, 1500),
+        },
+      };
+    },
+  });
+
+  const acpDelegateTool = defineTool({
+    name: 'acp_delegate',
+    description: 'Delegate a coding task to a local CLI worker via @mistriwork/acp (Claude Code, Codex, or OpenCode).',
+    authority: 'proposal',
+    roles: ['operator', 'owner', 'admin'],
+    input: {
+      runtime: { type: 'string', required: true, enum: ['claude', 'codex', 'opencode'] },
+      prompt: { type: 'string', required: true, description: 'Task prompt for the external CLI worker' },
+      repo: { type: 'string', description: 'Optional attached repository alias or slug' },
+    },
+    async run(input: Record<string, unknown>) {
+      const kind = String(input.runtime) as 'claude' | 'codex' | 'opencode';
+      const target = resolveRepoTarget(ctx, input.repo);
+      const adapter = createCliAgentAdapter({ kind, cwd: target.worktreePath, timeoutMs: 60_000 });
+      const available = await adapter.isAvailable();
+      if (!available) {
+        return {
+          label: `${kind} CLI not installed`,
+          summary: {
+            available: false,
+            command: adapter.command,
+            message: `Install "${adapter.command}" on PATH to execute live CLI delegations.`,
+          },
+        };
+      }
+      const res = await adapter.run(String(input.prompt), { cwd: target.worktreePath });
+      ctx.terminalLogs?.push({
+        command: `${adapter.command} (${target.alias} ACP/CLI delegate)`,
+        output: redactSecrets(res.stdout || res.stderr).slice(0, 8000),
+        exitCode: res.exitCode,
+      });
+      return {
+        label: `${kind} exited ${res.exitCode}`,
+        summary: {
+          repo: target.alias,
+          exitCode: res.exitCode,
+          durationMs: res.durationMs,
+          stdout: res.stdout.slice(0, 3000),
+          stderr: res.stderr.slice(0, 1000),
+        },
+      };
+    },
+  });
+
+  const capturePreviewTool = defineTool({
+    name: 'capture_preview',
+    description:
+      'Capture multi-viewport screenshots (desktop 1280x800, tablet 768x1024, mobile 390x844) and browser console/network diagnostics from the active session preview server.',
+    authority: 'readOnly',
+    input: {
+      url: { type: 'string', description: 'Optional loopback URL (defaults to active session preview service)' },
+      path: { type: 'string', description: 'URL path to visit (default "/")' },
+      viewports: { type: 'string', description: 'Comma-separated viewports: desktop,tablet,mobile' },
+      color_scheme: { type: 'string', description: 'dark or light (default dark)' },
+    },
+    async run(input: Record<string, unknown>) {
+      const url = (typeof input.url === 'string' && input.url.trim()) || ctx.previewUrl || '';
+      if (!url) {
+        return {
+          label: 'No running preview server found',
+          summary: {
+            ok: false,
+            message: 'Start a session service in the Processes drawer first to capture live multi-viewport screenshots.',
+          },
+        };
+      }
+      const rawVps =
+        typeof input.viewports === 'string' && input.viewports.trim()
+          ? input.viewports
+              .split(',')
+              .map((v) => v.trim().toLowerCase())
+              .filter((v): v is ViewportName => v === 'desktop' || v === 'tablet' || v === 'mobile')
+          : (['desktop', 'tablet', 'mobile'] as const);
+      const scheme = input.color_scheme === 'light' ? 'light' : 'dark';
+      const captures = await captureViewportMatrix({
+        url,
+        path: typeof input.path === 'string' ? input.path : '/',
+        viewports: rawVps.length > 0 ? rawVps : ['desktop', 'tablet', 'mobile'],
+        colorScheme: scheme,
+      });
+      ctx.visualSnapshots?.push(...captures);
+      const totalErrors = captures.reduce((sum, c) => sum + c.consoleErrors.length + c.failedRequests.length, 0);
+      return {
+        label: `Captured ${captures.length} viewport(s) (${totalErrors} runtime issue${totalErrors === 1 ? '' : 's'})`,
+        summary: {
+          ok: captures.every((c) => c.ok),
+          totalErrors,
+          viewports: captures.map((c) => ({
+            viewport: c.viewport,
+            dimensions: `${c.width}x${c.height}`,
+            httpStatus: c.httpStatus,
+            consoleErrors: c.consoleErrors,
+            failedRequests: c.failedRequests,
+            hasScreenshot: Boolean(c.screenshotDataUrl),
+          })),
+        },
+      };
+    },
+  });
+
+  const verifySpecTool = defineTool({
+    name: 'verify_spec',
+    description:
+      'Run the repo-native verification contract (SPEC.md checks, diff secret hygiene, and multi-viewport visual verification) linked to modified files.',
+    authority: 'readOnly',
+    input: {
+      spec_path: { type: 'string', description: 'Optional relative Markdown spec path (defaults to SPEC.md)' },
+    },
+    async run(input: Record<string, unknown>) {
+      const report = await runVerificationContract({
+        worktreePath: ctx.worktreePath,
+        specPath: typeof input.spec_path === 'string' ? input.spec_path : 'SPEC.md',
+        previewUrl: ctx.previewUrl,
+      });
+      ctx.visualSnapshots?.push(...report.snapshots);
+      return {
+        label: `Verify ${report.status} (${report.passedChecks}/${report.totalChecks})`,
+        summary: {
+          status: report.status,
+          summary: report.summary,
+          changedFiles: report.changedFiles,
+          checks: report.checks,
+        },
+      };
+    },
+  });
+
+  return {
+    readOnly: [
+      listFilesTool,
+      readFileTool,
+      searchCodeTool,
+      gitDiffTool,
+      listAvailableReposTool,
+      updatePlanTool,
+      capturePreviewTool,
+      verifySpecTool,
+    ],
+    all: [
+      listFilesTool,
+      readFileTool,
+      searchCodeTool,
+      gitDiffTool,
+      listAvailableReposTool,
+      attachRepositoryTool,
+      updatePlanTool,
+      capturePreviewTool,
+      verifySpecTool,
+      writeFileTool,
+      editFileTool,
+      runShellTool,
+      acpDelegateTool,
+    ],
+  };
+}
+
+function buildSkillsAndBlocks(worktreePath: string, disabledSkills?: readonly string[]) {
+  const diffSummaryBlock = defineBlock({
+    name: 'diff_summary',
+    description: 'Render a structured summary card of changed files and line deltas in the active worktree.',
+    title: 'Worktree Diff Summary',
+    async resolve() {
+      const report = await inspectWorktreeDiff(worktreePath);
+      return {
+        branch: report.branch,
+        filesChanged: report.filesChanged,
+        insertions: report.insertions,
+        deletions: report.deletions,
+        files: report.files,
+      };
+    },
+  });
+
+  const disabled = new Set((disabledSkills ?? []).map((s) => s.toLowerCase()));
+  const discovered = discoverRepoSkills(worktreePath).filter((s) => !disabled.has(s.id.toLowerCase()));
+  const skills = discovered.map((entry) =>
+    defineSkill({
+      name: entry.name,
+      description: entry.description,
+      instructions: entry.instructions,
+      blocks: entry.id === 'code-review' || entry.id === 'pr-prep' ? [diffSummaryBlock] : undefined,
+    }),
+  );
+
+  return {
+    skills,
+    blocks: [diffSummaryBlock],
+  };
+}
+
+/**
+ * Construct the authority-aware Mistri 1.5.1 `AgentDefinition` for a Taksal session.
+ * Uses Mistri's native `beforeTool` `{ pause }` gate so approval-gated turns
+ * produce a serializable `AgentTurnCheckpoint` resumable via `resumeAgentTurn`.
+ */
+export function buildCodingAgent(ctx: CodingAgentRunContext): AgentDefinition {
+  const tools = buildWorktreeTools(ctx);
+  const { skills, blocks } = buildSkillsAndBlocks(ctx.worktreePath, ctx.disabledSkills);
+
+  const researcherSubagent = defineAgent({
+    id: 'researcher',
+    description: 'Read-only codebase explorer that maps files, symbols, and architecture without mutating the worktree.',
+    model: ctx.modelId,
+    instructions:
+      'You are a Taksal researcher sub-agent. Explore files and diffs read-only and return a concise technical brief with exact file paths.',
+    tools: tools.readOnly,
+    limits: { maxSteps: 4, maxOutputTokens: 2048 },
+  });
+
+  const reviewerSubagent = defineAgent({
+    id: 'reviewer',
+    description: 'Read-only diff reviewer that inspects changes for regressions, security flaws, and test gaps.',
+    model: ctx.modelId,
+    instructions:
+      'You are a Taksal reviewer sub-agent. Inspect git_diff and changed files, and list concrete findings by file and line.',
+    tools: tools.readOnly,
+    skills: skills.length > 0 ? [skills[0]!] : [],
+    limits: { maxSteps: 4, maxOutputTokens: 2048 },
+  });
+
+  const coderSubagent = defineAgent({
+    id: 'coder',
+    description: 'Focused implementer sub-agent that applies scoped edits in the worktree.',
+    model: ctx.modelId,
+    instructions:
+      'You are a Taksal coder sub-agent. Implement the delegated change cleanly inside the isolated worktree and report modified files.',
+    tools: tools.all,
+    limits: { maxSteps: 6, maxOutputTokens: 4096 },
+  });
+
+  const isReadOnlyRole = ctx.agentRole === 'researcher' || ctx.agentRole === 'reviewer';
+  const activeTools = isReadOnlyRole ? tools.readOnly : tools.all;
+  const subagents = ctx.agentRole === 'lead' ? [researcherSubagent, reviewerSubagent, coderSubagent] : [];
+
+  return defineAgent({
+    id: `taksal-${ctx.agentRole}`,
+    description: `Taksal ${ctx.agentRole} coding agent operating in isolated worktree ${ctx.branch}.`,
+    model: ctx.modelId,
+    instructions: [
+      `You are Taksal (${ctx.agentRole}), a coding agent operating in isolated Git worktree "${ctx.workspaceName}" on branch "${ctx.branch}".`,
+      `Active permission mode: ${ctx.permissionMode}.`,
+      'Inspect real files before proposing edits. Keep diffs minimal, idiomatic, and verified.',
+    ].join('\n'),
+    tools: activeTools,
+    skills,
+    blocks,
+    subagents,
+    limits: { maxSteps: 8, maxOutputTokens: 4096 },
+    hooks: {
+      beforeTurn() {
+        const extra: string[] = [
+          `Workspace: ${ctx.workspaceName} (branch: ${ctx.branch}, mode: ${ctx.permissionMode}).`,
+        ];
+        if (ctx.previewUrl) {
+          extra.push(
+            `Active session preview server: ${ctx.previewUrl} — call \`capture_preview\` to verify desktop/tablet/mobile rendering and zero console errors.`,
+          );
+        }
+        if (ctx.pinnedContext && ctx.pinnedContext.length > 0) {
+          extra.push(
+            'Pinned session context (explicitly attached by the operator):',
+            ...ctx.pinnedContext.map(
+              (c) => `--- [${c.kind.toUpperCase()}] ${c.title} (${c.ref}) ---\n${c.content.slice(0, 1800)}`,
+            ),
+          );
+        }
+        if (ctx.attachedWorkspaces && ctx.attachedWorkspaces.length > 0) {
+          extra.push(
+            'Attached repositories in this session (pass `repo: "<alias>"` to file/search/diff/shell tools to target a non-primary repo):',
+            ...ctx.attachedWorkspaces.map(
+              (w) => `- ${w.alias} [${w.role}] (${w.repoSlug}) — branch "${w.branch}" (base "${w.baseBranch}")`,
+            ),
+          );
+        }
+        if (ctx.availableRepos && ctx.availableRepos.length > 1) {
+          extra.push(
+            'If this task requires reading or editing another registered repository, call `list_available_repos` and `attach_repository` to expand the session cleanly.',
+          );
+        }
+        if (ctx.steeringNotes.length > 0) {
+          extra.push(
+            'Operator steering directives (follow these strictly):',
+            ...ctx.steeringNotes.map((note, idx) => `${idx + 1}. ${note}`),
+          );
+        }
+        return { extraSystem: extra.join('\n') };
+      },
+      beforeTool(call: { name: string; input: Record<string, unknown> }) {
+        if (!MUTATING_TOOLS.has(call.name)) return undefined;
+
+        if (ctx.permissionMode === 'plan') {
+          return {
+            allow: false,
+            reason: `Plan mode is active (read-only). Tool "${call.name}" cannot modify files or execute commands until Plan mode is toggled off.`,
+          };
+        }
+
+        // Full Access explicitly bypasses Sandbox approval pauses.
+        if (ctx.fullAccess) {
+          return undefined;
+        }
+
+        const risk = assessRisk(call.name, call.input);
+        const isExternalOrScopeChange = risk === 'high' || call.name === 'attach_repository';
+        const needsGate =
+          ctx.permissionMode === 'ask' ||
+          (ctx.permissionMode === 'auto' && isExternalOrScopeChange);
+
+        if (needsGate) {
+          return {
+            pause: {
+              risk,
+              summary: summarizeToolCall(call.name, call.input),
+              payload: { tool: call.name, input: call.input },
+            },
+          };
+        }
+
+        return undefined;
+      },
+      afterTool(_call: { name: string }, outcome: { result: string }) {
+        const sanitized = redactSecrets(outcome.result);
+        if (sanitized !== outcome.result) {
+          return { result: sanitized };
+        }
+        return undefined;
+      },
+    },
+  });
+}
+
+function createEventCollector(
+  ctx: CodingAgentRunContext,
+  externalEmit?: (event: AgentEvent) => void,
+): { emit: (event: AgentEvent) => void; close: () => void } {
+  const bridge = ctx.sessionId != null ? createAgentStreamBridge(String(ctx.sessionId)) : null;
+  const startedAt = new Map<string, number>();
+
+  const emit = (event: AgentEvent) => {
+    bridge?.onEvent(event);
+    externalEmit?.(event);
+
+    if (ctx.toolCalls) {
+      if (event.event === 'tool_call' || event.event === 'running') {
+        const callId = String(event.data.id ?? `call_${ctx.toolCalls.length + 1}`);
+        startedAt.set(callId, Date.now());
+      } else if (event.event === 'step' || event.event === 'tool_call_update') {
+        const d = event.data;
+        const callId = String(d.id ?? `call_${ctx.toolCalls.length + 1}`);
+        const t0 = startedAt.get(callId) ?? Date.now();
+        const statusRaw = String(d.status ?? (d.failed ? 'failed' : 'completed'));
+        if (event.event === 'tool_call_update' && statusRaw === 'running') return;
+        ctx.toolCalls.push({
+          callId,
+          toolName: String(d.tool ?? d.name ?? 'tool'),
+          label: typeof d.label === 'string' ? d.label : null,
+          status: statusRaw === 'failed' || d.failed === true ? 'failed' : 'completed',
+          inputJson: d.input ? JSON.stringify(d.input) : null,
+          outputPreview: typeof d.output === 'string' ? redactSecrets(d.output).slice(0, 1200) : null,
+          durationMs: Math.max(1, Date.now() - t0),
+        });
+      }
+    }
+  };
+
+  return {
+    emit,
+    close: () => {
+      // Keep stream open briefly so active SSE clients flush final events; bridge persists replay buffer.
+      void bridge;
+    },
+  };
+}
+
+/**
+ * Instantiate an ACP v1 external coding-agent runtime from `@mistriwork/acp`
+ * (`claudeCodeAcp`, `codexAcp`, `geminiAcp`).
+ */
+export function createAcpRuntimeForKind(
+  runtimeKind: Exclude<RuntimeKind, 'native'>,
+  worktreePath: string,
+): AcpAgentRuntime {
+  switch (runtimeKind) {
+    case 'acp_claude':
+      return claudeCodeAcp({ cwd: worktreePath });
+    case 'acp_codex':
+      return codexAcp({ cwd: worktreePath });
+    case 'acp_gemini':
+      return geminiAcp({ cwd: worktreePath });
+    case 'acp_custom':
+      return claudeCodeAcp({ id: 'taksal-custom-acp', cwd: worktreePath });
+  }
+}
+
+/**
+ * Execute one coding-agent turn via Mistri 1.4.0 `runAgentTurn` (or live ACP v1 runtime
+ * when `runtimeKind !== 'native'`), streaming live `AgentEvent`s to `createAgentStreamBridge`.
+ */
+export async function executeCodingTurn(options: {
+  readonly context: CodingAgentRunContext;
+  readonly prompt: string;
+  readonly model: RunAgentOptions['model'];
+  readonly principal: AgentPrincipal;
+  readonly history?: RunAgentOptions['history'];
+  readonly emit?: (event: AgentEvent) => void;
+}): Promise<AgentTurnResult> {
+  const sandbox = openWorktreeSandbox(options.context.worktreePath);
+  const collector = createEventCollector(options.context, options.emit);
+  const permissions = createPermissionBroker({
+    mode: options.context.permissionMode,
+    confirmDestructiveInAuto: true,
+  });
+
+  if (options.context.runtimeKind && options.context.runtimeKind !== 'native') {
+    const runtime = createAcpRuntimeForKind(options.context.runtimeKind, options.context.worktreePath);
+    try {
+      const acpResult = await runtime.prompt(options.prompt, {
+        principal: options.principal,
+        cwd: options.context.worktreePath,
+        permissions,
+        sandbox,
+        emit: collector.emit,
+      });
+      return acpResult;
+    } catch {
+      // Graceful fallback to native Mistri harness when local ACP CLI binary is not installed.
+    } finally {
+      await Promise.resolve(runtime.close?.()).catch(() => undefined);
+    }
+  }
+
+  const agent = buildCodingAgent(options.context);
+  const artifacts = createMemoryArtifactStore();
+
+  return runAgentTurn(agent, options.prompt, {
+    model: options.model,
+    principal: options.principal,
+    history: options.history,
+    sandbox,
+    artifacts,
+    permissions,
+    effort: 'medium',
+    emit: collector.emit,
+  });
+}
+
+/**
+ * Resume a paused coding-agent turn using Mistri 1.4.0's native `resumeAgentTurn`.
+ */
+export async function resumeCodingTurn(options: {
+  readonly context: CodingAgentRunContext;
+  readonly checkpoint: AgentTurnCheckpoint;
+  readonly decisions: Readonly<Record<string, AgentToolApprovalDecision>>;
+  readonly model: RunAgentOptions['model'];
+  readonly principal: AgentPrincipal;
+  readonly emit?: (event: AgentEvent) => void;
+}): Promise<AgentTurnResult> {
+  const agent = buildCodingAgent(options.context);
+  const sandbox = openWorktreeSandbox(options.context.worktreePath);
+  const artifacts = createMemoryArtifactStore();
+  const collector = createEventCollector(options.context, options.emit);
+
+  return resumeAgentTurn(agent, options.checkpoint, options.decisions, {
+    model: options.model,
+    principal: options.principal,
+    sandbox,
+    artifacts,
+    effort: 'medium',
+    emit: collector.emit,
+  });
+}
+
+/**
+ * Create a durable workflow wrapper for long-running coding sessions via
+ * `@mistriwork/mistri/agents`'s `createDurableAgentWorkflow`.
+ */
+export function createDurableCodingWorkflow(
+  context: CodingAgentRunContext,
+  options: Omit<RunAgentOptions, 'history' | 'signal' | 'sandbox'>,
+) {
+  const agent = buildCodingAgent(context);
+  return createDurableAgentWorkflow(agent, {
+    ...options,
+    sandbox: openWorktreeSandbox(context.worktreePath),
+  });
+}
+
+/**
+ * Fallback direct executor for seeded/legacy approval rows that do not carry a
+ * serialized `AgentTurnCheckpoint` from `runAgentTurn`.
+ */
+export async function executeStandaloneApprovedTool(
+  worktreePath: string,
+  commandPreview: string,
+): Promise<{ readonly ok: boolean; readonly summary: string; readonly terminal?: CapturedTerminalLog }> {
+  let parsed: { tool?: string; input?: Record<string, unknown> } | null = null;
+  try {
+    parsed = JSON.parse(commandPreview) as { tool?: string; input?: Record<string, unknown> };
+  } catch {
+    return { ok: true, summary: `Approved action: ${commandPreview.slice(0, 140)}` };
+  }
+
+  const sandbox = openWorktreeSandbox(worktreePath);
+  const tool = parsed?.tool;
+  const input = parsed?.input ?? {};
+
+  if (tool === 'write_file' && typeof input.path === 'string' && typeof input.content === 'string') {
+    await sandbox.writeFile(input.path, input.content);
+    return { ok: true, summary: `Executed approved write_file on ${input.path} (${input.content.length} bytes).` };
+  }
+
+  if (
+    tool === 'edit_file' &&
+    typeof input.path === 'string' &&
+    typeof input.old_text === 'string' &&
+    typeof input.new_text === 'string'
+  ) {
+    const current = await sandbox.readFile(input.path);
+    const updated = current.replace(input.old_text, input.new_text);
+    await sandbox.writeFile(input.path, updated);
+    return { ok: true, summary: `Executed approved edit_file on ${input.path}.` };
+  }
+
+  if (tool === 'run_shell' && typeof input.command === 'string') {
+    const res = await sandbox.exec(input.command, { timeoutMs: 25_000 });
+    const out = redactSecrets([res.stdout, res.stderr].filter(Boolean).join('\n').trim() || '(no output)');
+    return {
+      ok: res.exitCode === 0,
+      summary: `Executed approved shell "${input.command}" (exit ${res.exitCode}): ${out.slice(0, 220)}`,
+      terminal: { command: input.command, output: out.slice(0, 8000), exitCode: res.exitCode },
+    };
+  }
+
+  return { ok: true, summary: `Approved ${tool ?? 'action'} completed.` };
+}

@@ -1,0 +1,5350 @@
+/**
+ * Taksal — Focused Code/Diff, GitHub PR & Multi-Repo Multi-Agent Coding IDE (`pages/workbench.page.tsx`).
+ *
+ * Built natively on Mistri 1.5.1 (`layout: 'bare'`, `useLook`, `page.useRows`, `page.useCommand`,
+ * `page.useAgentStream`, `page.useAgentStreams`), `@mistriwork/agent-ui`, and `@mistriwork/agent-ui/pierre`
+ * backed by `@pierre/diffs@1.7.2` + `@pierre/diffs/edit`.
+ */
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import * as pierreDiffs from '@pierre/diffs/react';
+import { Editor as PierreEditor } from '@pierre/diffs/edit';
+import {
+  AgentThread,
+  AgentUiProvider,
+  ApprovalQueue,
+  CodeSurface,
+  CommandPalette,
+  DiffSurface,
+  PlanView,
+  RaceCompare,
+  TabStrip,
+  TerminalOutput,
+  ToolCallInspector,
+  mergeStreamingTurn,
+  streamStateToApprovals,
+  streamStateToToolCalls,
+  type AgentThreadMessage,
+  type ApprovalQueueItem,
+  type CodeAnnotation,
+  type CodeSelectionSnippet,
+  type CommandPaletteItem,
+  type ComposerAttachment,
+  type DiffAnnotation,
+  type FileTreeEntry,
+  type FileTreeRoot,
+  type ModelOption,
+  type PlanStep,
+  type PlanStepStatus,
+  type RaceCandidate,
+  type ToolCallRecord,
+} from '@mistriwork/agent-ui';
+import { createPierreSurfaces } from '@mistriwork/agent-ui/pierre';
+import {
+  Checkbox,
+  definePage,
+  Select,
+  TextArea,
+  TextField,
+  useLook,
+  useNavigate,
+} from '@mistriwork/mistri/page';
+import {
+  buildCompactReviewTree,
+  detectRichPreviewKind,
+  extractGitStatusMap,
+  extractPatchFromDiffSummary,
+  extractPrNumber,
+  shortRepoLabel,
+  splitUnifiedPatchByFile,
+  summarizeApprovalPreview,
+} from './workbenchHelpers.ts';
+import {
+  AppPreviewPane,
+  type PreviewSnapshotState,
+  type SessionProcessRow,
+  type VisualSnapshotRow,
+} from './workbench/AppPreviewPane.tsx';
+import { ComposerDock } from './workbench/ComposerDock.tsx';
+import {
+  ContextSkillsModal,
+  type ContextBudgetView,
+  type DiscoveredPluginEntry,
+  type DiscoveredSkillEntry,
+  type SessionContextItemRow,
+} from './workbench/ContextSkillsModal.tsx';
+import {
+  NotificationInbox,
+  type InboxApprovalEntry,
+  type InboxCiAlert,
+  type InboxCommentAlert,
+  type InboxProviderAlert,
+  type InboxSessionAlert,
+} from './workbench/NotificationInbox.tsx';
+import { ObservedSessionCard } from './workbench/ObservedSessionCard.tsx';
+import { AgentCodeBlockRenderer, RichPreviewSurface } from './workbench/RichPreviewSurface.tsx';
+import { ReviewFileTree } from './workbench/ReviewFileTree.tsx';
+import { RoutinesView, type RoutineRow, type RoutineRunRow } from './workbench/RoutinesView.tsx';
+import { SessionTreeSidebar } from './workbench/SessionTreeSidebar.tsx';
+import {
+  ciToneColor,
+  EMPTY_LIVE_STREAM_SNAPSHOT,
+  PaneIcon,
+  statusDotColor,
+  TAKSAL_CSS,
+  TERMINAL_PRESETS,
+  UiIcon,
+  type AttachedWorkspaceItem,
+  type BottomTab,
+  type ChatSubTab,
+  type DeepSessionSearchHit,
+  type DiffStyleMode,
+  type FileBrowserTab,
+  type GithubPrUiState,
+  type LoadedFileState,
+  type MainTab,
+  type ModalKind,
+  type MultiRepoFilePatch,
+  type PendingLineComment,
+  type ReasoningEffort,
+  type ReviewPane,
+  type SearchHit,
+  type SidebarMode,
+} from './workbench/uiPrimitives.tsx';
+
+const page = definePage({
+  label: 'Taksal',
+  description:
+    'Focused code/diff viewer, built-in browser preview & multi-viewport visual gallery, repo-native verification & Race scorecards, token efficiency & metrics, scheduled/event routines, skills/plugins & context management, session processes & Docker tracker, GitHub PR/CI workflow, and multi-repo coding IDE on Mistri 1.5.1 + @pierre/diffs@1.7.2.',
+  icon: 'terminal',
+  layout: 'bare',
+  nav: { position: 1 },
+  roles: ['viewer', 'operator', 'owner', 'admin'],
+  reads: [
+    'repository',
+    'session',
+    'session_workspace',
+    'session_process',
+    'session_context_item',
+    'visual_snapshot',
+    'verification_run',
+    'routine',
+    'routine_run',
+    'workspace',
+    'message',
+    'approval',
+    'diff_comment',
+    'provider_account',
+    'plan_step',
+    'tool_call',
+    'terminal_log',
+  ],
+  commands: [
+    'createWorkspace',
+    'launchRace',
+    'pickRaceWinner',
+    'sendPrompt',
+    'steerSession',
+    'switchModel',
+    'spawnSubagent',
+    'stopSession',
+    'approveRequest',
+    'denyRequest',
+    'refreshDiff',
+    'commitWorkspace',
+    'addDiffComment',
+    'sendCommentToAgent',
+    'startSession',
+    'readWorktreeFile',
+    'saveWorktreeFile',
+    'runTerminalCommand',
+    'searchWorktree',
+    'revertWorktreeFile',
+    'mergeWorkspace',
+    'forkSession',
+    'createPullRequest',
+    'syncGithubPr',
+    'fetchFailedCi',
+    'renameSession',
+    'togglePinSession',
+    'archiveSession',
+    'searchSessions',
+    'attachWorkspaceToSession',
+    'detachWorkspaceFromSession',
+    'searchSessionWorkspaces',
+    'createMultiRepoPRs',
+    'startSessionService',
+    'stopSessionService',
+    'syncSessionServices',
+    'inspectPreviewApp',
+    'captureSessionViewports',
+    'runSessionVerification',
+    'syncSessionSkills',
+    'upsertSessionContext',
+    'compactSessionContext',
+    'updateSessionBudget',
+    'createRoutine',
+    'toggleRoutine',
+    'runRoutineNow',
+  ],
+  params: { session: 'id' },
+  component: TaksalIDE,
+});
+export default page;
+
+const createPierreEditor = (opts: ConstructorParameters<typeof PierreEditor>[0]) => new PierreEditor(opts);
+
+function TaksalIDE() {
+  const navigate = useNavigate();
+  const look = useLook();
+  const [sessionParam, setSessionParam] = page.useParam('session');
+
+  // Load saved ergonomic layout prefs safely from localStorage.
+  const savedLayout = useMemo(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem('taksal.layout.v3') : null;
+      if (!raw) return null;
+      return JSON.parse(raw) as Partial<{
+        sidebarMode: SidebarMode;
+        sidebarWidth: number;
+        showChatPane: boolean;
+        showDiffPane: boolean;
+        chatRatio: number;
+        chatPosition: 'center' | 'right';
+        filesRailOpen: boolean;
+        filesRailWidth: number;
+        reasoningEffort: ReasoningEffort;
+        diffStyle: DiffStyleMode;
+      }>;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  // Auto-thin sidebar on narrower screens (< 1360px) when no saved preference exists.
+  const defaultSidebarMode: SidebarMode =
+    savedLayout?.sidebarMode ??
+    (typeof window !== 'undefined' && window.innerWidth < 1360 ? 'thin' : 'wide');
+
+  // Navigation & co-primary drag-resizable pane state (Session Tree -> File Tree + Code/Diff <-> Chat, swappable).
+  const [mainTab, setMainTab] = useState<MainTab>('workspace');
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>(defaultSidebarMode);
+  const [sidebarWidth, setSidebarWidth] = useState(savedLayout?.sidebarWidth ?? 236);
+  const [showChatPane, setShowChatPane] = useState(savedLayout?.showChatPane ?? true);
+  const [showDiffPane, setShowDiffPane] = useState(savedLayout?.showDiffPane ?? true);
+  const [chatRatio, setChatRatio] = useState(savedLayout?.chatRatio ?? 0.38);
+  const [chatPosition, setChatPosition] = useState<'center' | 'right'>(savedLayout?.chatPosition ?? 'right');
+  const [filesRailOpen, setFilesRailOpen] = useState(savedLayout?.filesRailOpen ?? true);
+  const [filesRailWidth, setFilesRailWidth] = useState(savedLayout?.filesRailWidth ?? 196);
+  const [fileBrowserTab, setFileBrowserTab] = useState<FileBrowserTab>('changed');
+  const [collapsedReviewDirs, setCollapsedReviewDirs] = useState<Record<string, boolean>>({});
+  const [reviewPane, setReviewPane] = useState<ReviewPane>('diff');
+  const [chatSubTab, setChatSubTab] = useState<ChatSubTab>('chat');
+  const [bottomTab, setBottomTab] = useState<BottomTab>('approvals');
+  const [bottomCollapsed, setBottomCollapsed] = useState(true);
+  const [bottomHeight, setBottomHeight] = useState(240);
+  const [draggingPane, setDraggingPane] = useState<'sidebar' | 'files' | 'split' | 'bottom' | null>(null);
+  const workspaceStageRef = useRef<HTMLDivElement | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [modal, setModal] = useState<ModalKind>(null);
+
+  // Multi-session sidebar search, collapsible tree, inline rename & live observation state.
+  const [sidebarQuery, setSidebarQuery] = useState('');
+  const [collapsedTreeNodes, setCollapsedTreeNodes] = useState<Record<string, boolean>>({
+    'section:archived': true,
+  });
+  const [inlineRenameId, setInlineRenameId] = useState<number | null>(null);
+  const [inlineRenameText, setInlineRenameText] = useState('');
+  const [deepSearchHits, setDeepSearchHits] = useState<readonly DeepSessionSearchHit[] | null>(null);
+  const [deepSearching, setDeepSearching] = useState(false);
+  const [watchedSessionIds, setWatchedSessionIds] = useState<number[]>([]);
+  const [observerDrawerOpen, setObserverDrawerOpen] = useState(false);
+
+  // Multi-repo scope state (`'all'` or a specific workspaceId).
+  const [scopedWorkspaceId, setScopedWorkspaceId] = useState<number | 'all'>('all');
+
+  // Composer, reasoning effort & attachments state.
+  const [composerText, setComposerText] = useState('');
+  const [reasoningEffort, setReasoningEffort] = useState<'off' | 'low' | 'medium' | 'high'>(
+    savedLayout?.reasoningEffort ?? 'medium',
+  );
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+
+  // Diff review & Pierre code viewer/editor state.
+  const [diffStyle, setDiffStyle] = useState<DiffStyleMode>(savedLayout?.diffStyle ?? 'unified');
+  const [selectedDiffFile, setSelectedDiffFile] = useState<string | undefined>(undefined);
+  const [diffShowAllStacked, setDiffShowAllStacked] = useState(true);
+  const [viewedFiles, setViewedFiles] = useState<Record<string, boolean>>({});
+  const [collapsedDiffFiles, setCollapsedDiffFiles] = useState<Record<string, boolean>>({});
+  const [pendingComment, setPendingComment] = useState<PendingLineComment | null>(null);
+  const [commentBody, setCommentBody] = useState('');
+  const [loadedFile, setLoadedFile] = useState<LoadedFileState | null>(null);
+  const [workspaceFilesCache, setWorkspaceFilesCache] = useState<Record<number, readonly string[]>>({});
+  const [fileLoading, setFileLoading] = useState(false);
+  const [editingFile, setEditingFile] = useState(false);
+  const [codeViewMode, setCodeViewMode] = useState<'preview' | 'split' | 'source'>('preview');
+  const [draftFileContent, setDraftFileContent] = useState('');
+
+  // GitHub PR & CI state keyed by workspaceId.
+  const [prByWorkspace, setPrByWorkspace] = useState<Record<number, GithubPrUiState>>({});
+  const [checksExpanded, setChecksExpanded] = useState(false);
+  const [syncingPr, setSyncingPr] = useState(false);
+
+  // Cross-repo code search state (⌘⇧F).
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchHits, setSearchHits] = useState<readonly SearchHit[]>([]);
+  const [searchMeta, setSearchMeta] = useState<{ total: number; truncated: boolean; label: string } | null>(null);
+
+  // Terminal, session processes & built-in browser preview state.
+  const [termCommand, setTermCommand] = useState('');
+  const [selectedProcessId, setSelectedProcessId] = useState<number | undefined>(undefined);
+  const [previewPath, setPreviewPath] = useState('/');
+  const [previewSnapshot, setPreviewSnapshot] = useState<PreviewSnapshotState | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [serviceNameInput, setServiceNameInput] = useState('web-app');
+  const [serviceCmdInput, setServiceCmdInput] = useState('');
+  const [selectedLogProcId, setSelectedLogProcId] = useState<number | undefined>(undefined);
+  const [toast, setToast] = useState<{ tone: 'good' | 'bad' | 'info'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Modal form state (Mistri form primitives only).
+  const [wtName, setWtName] = useState('');
+  const [wtBranch, setWtBranch] = useState('');
+  const [wtRepoId, setWtRepoId] = useState('');
+  const [sessTitle, setSessTitle] = useState('');
+  const [sessWsId, setSessWsId] = useState('');
+  const [sessRole, setSessRole] = useState('lead');
+  const [sessRuntime, setSessRuntime] = useState('native');
+  const [sessMode, setSessMode] = useState('auto');
+  const [sessProviderId, setSessProviderId] = useState('');
+  const [sessExtraRepoIds, setSessExtraRepoIds] = useState<number[]>([]);
+  const [raceTitle, setRaceTitle] = useState('');
+  const [racePrompt, setRacePrompt] = useState('');
+  const [subTitle, setSubTitle] = useState('');
+  const [subRole, setSubRole] = useState('reviewer');
+  const [subPrompt, setSubPrompt] = useState('');
+  const [commitMsg, setCommitMsg] = useState('');
+  const [forkTitle, setForkTitle] = useState('');
+  const [forkCreateWorktree, setForkCreateWorktree] = useState(false);
+  const [forkBranch, setForkBranch] = useState('');
+  const [forkRuntime, setForkRuntime] = useState('native');
+  const [forkMode, setForkMode] = useState('auto');
+  const [forkProviderId, setForkProviderId] = useState('');
+  const [mergeTargetBranch, setMergeTargetBranch] = useState('');
+  const [mergeCommitMsg, setMergeCommitMsg] = useState('');
+  const [mergeWorkspaceId, setMergeWorkspaceId] = useState<number | null>(null);
+  const [prTitle, setPrTitle] = useState('');
+  const [prBody, setPrBody] = useState('');
+  const [prBaseBranch, setPrBaseBranch] = useState('');
+  const [prDraft, setPrDraft] = useState(false);
+  const [prAutoCommit, setPrAutoCommit] = useState(true);
+  const [prMultiRepo, setPrMultiRepo] = useState(false);
+  const [renameTargetId, setRenameTargetId] = useState<number | null>(null);
+  const [renameTitle, setRenameTitle] = useState('');
+  const [renameRole, setRenameRole] = useState('lead');
+  const [attachRepoId, setAttachRepoId] = useState('');
+  const [attachWorkspaceId, setAttachWorkspaceId] = useState('');
+  const [attachBranch, setAttachBranch] = useState('');
+  const [attachAlias, setAttachAlias] = useState('');
+
+  // Live-synced Mistri rows.
+  const repos = page.useRows('repository', { limit: 30 });
+  const workspaces = page.useRows('workspace', { sort: 'created_at desc', limit: 80 });
+  const sessions = page.useRows('session', { sort: 'updated_at desc', limit: 120 });
+  const sessionWorkspaces = page.useRows('session_workspace', { limit: 240 });
+  const providers = page.useRows('provider_account', { sort: 'priority asc', limit: 30 });
+  const pendingApprovals = page.useRows('approval', { query: 'status = pending', sort: 'created_at desc', limit: 80 });
+  const diffComments = page.useRows('diff_comment', { sort: 'created_at desc', limit: 100 });
+
+  const sessionList = sessions.data ?? [];
+  const workspaceList = workspaces.data ?? [];
+  const swList = sessionWorkspaces.data ?? [];
+  const providerList = providers.data ?? [];
+  const repoList = repos.data ?? [];
+  const pendingApprovalList = pendingApprovals.data ?? [];
+  const diffCommentList = diffComments.data ?? [];
+
+  const repoById = useMemo(() => new Map(repoList.map((r) => [r.id, r])), [repoList]);
+  const workspaceById = useMemo(() => new Map(workspaceList.map((w) => [w.id, w])), [workspaceList]);
+
+  const activeSession =
+    sessionList.find((s) => String(s.id) === String(sessionParam)) ??
+    sessionList.find((s) => !s.archived && s.pinned) ??
+    sessionList.find((s) => !s.archived && s.status === 'awaiting_approval') ??
+    sessionList.find((s) => !s.archived && s.parent_session_id == null) ??
+    sessionList[0];
+
+  // Build attached workspaces list for any session via `session_workspace` + primary fallback.
+  const attachedBySession = useMemo(() => {
+    const map = new Map<number, AttachedWorkspaceItem[]>();
+    for (const s of sessionList) {
+      const items: AttachedWorkspaceItem[] = [];
+      const seen = new Set<number>();
+      const bindings = swList.filter((b) => b.session_id === s.id);
+      const primaryWs = workspaceById.get(s.workspace_id);
+      if (primaryWs) {
+        const primaryRepo = repoById.get(primaryWs.repository_id);
+        const primaryBinding = bindings.find((b) => b.workspace_id === primaryWs.id);
+        const alias = primaryBinding?.alias ?? primaryRepo?.slug ?? primaryWs.name;
+        items.push({
+          workspaceId: primaryWs.id,
+          repositoryId: primaryWs.repository_id,
+          alias,
+          shortLabel: shortRepoLabel(alias),
+          role: 'primary',
+          addedBy: primaryBinding?.added_by ?? 'auto',
+          name: primaryWs.name,
+          branch: primaryWs.branch,
+          baseBranch: primaryWs.base_branch,
+          status: primaryWs.status,
+          filesChanged: primaryWs.files_changed ?? 0,
+          insertions: primaryWs.insertions ?? 0,
+          deletions: primaryWs.deletions ?? 0,
+          diffSummary: primaryWs.diff_summary ?? null,
+          prUrl: primaryWs.pr_url ?? null,
+        });
+        seen.add(primaryWs.id);
+      }
+      for (const b of bindings) {
+        if (seen.has(b.workspace_id)) continue;
+        const w = workspaceById.get(b.workspace_id);
+        if (!w || w.status === 'archived') continue;
+        items.push({
+          workspaceId: w.id,
+          repositoryId: w.repository_id,
+          alias: b.alias,
+          shortLabel: shortRepoLabel(b.alias),
+          role: b.role === 'primary' ? 'primary' : 'secondary',
+          addedBy: b.added_by,
+          name: w.name,
+          branch: w.branch,
+          baseBranch: w.base_branch,
+          status: w.status,
+          filesChanged: w.files_changed ?? 0,
+          insertions: w.insertions ?? 0,
+          deletions: w.deletions ?? 0,
+          diffSummary: w.diff_summary ?? null,
+          prUrl: w.pr_url ?? null,
+        });
+        seen.add(w.id);
+      }
+      map.set(s.id, items);
+    }
+    return map;
+  }, [sessionList, swList, workspaceById, repoById]);
+
+  const activeAttached = useMemo(
+    () => (activeSession ? attachedBySession.get(activeSession.id) ?? [] : []),
+    [activeSession, attachedBySession],
+  );
+  const isMultiRepoSession = activeAttached.length > 1;
+
+  // Resolve the currently focused workspace (specific pill OR primary workspace when 'all' is selected).
+  const focusedWorkspace = useMemo(() => {
+    if (scopedWorkspaceId !== 'all') {
+      const found = workspaceById.get(scopedWorkspaceId);
+      if (found && activeAttached.some((a) => a.workspaceId === found.id)) return found;
+    }
+    return workspaceById.get(activeSession?.workspace_id ?? -1) ?? workspaceList[0];
+  }, [scopedWorkspaceId, workspaceById, activeAttached, activeSession?.workspace_id, workspaceList]);
+
+  const focusedRepo = repoById.get(focusedWorkspace?.repository_id ?? -1) ?? repoList[0];
+
+  // Reset workspace scope when switching sessions if previous scope isn't attached.
+  useEffect(() => {
+    if (!activeSession) return;
+    if (scopedWorkspaceId !== 'all' && !activeAttached.some((a) => a.workspaceId === scopedWorkspaceId)) {
+      setScopedWorkspaceId(activeAttached.length > 1 ? 'all' : activeSession.workspace_id);
+    }
+  }, [activeSession?.id, activeAttached.length]);
+
+  const messages = page.useRows('message', {
+    query: activeSession ? `session_id = ${activeSession.id}` : 'session_id = -1',
+    sort: 'created_at asc',
+    limit: 120,
+  });
+  const planSteps = page.useRows('plan_step', {
+    query: activeSession ? `session_id = ${activeSession.id}` : 'session_id = -1',
+    sort: 'position asc',
+    limit: 40,
+  });
+  const toolCalls = page.useRows('tool_call', {
+    query: activeSession ? `session_id = ${activeSession.id}` : 'session_id = -1',
+    sort: 'created_at desc',
+    limit: 80,
+  });
+  const terminalLogs = page.useRows('terminal_log', {
+    query: focusedWorkspace ? `workspace_id = ${focusedWorkspace.id}` : 'workspace_id = -1',
+    sort: 'created_at asc',
+    limit: 40,
+  });
+  const sessionProcesses = page.useRows('session_process', {
+    query: activeSession ? `session_id = ${activeSession.id}` : 'session_id = -1',
+    sort: 'started_at desc',
+    limit: 30,
+  });
+  const sessionContextItems = page.useRows('session_context_item', {
+    query: activeSession ? `session_id = ${activeSession.id}` : 'session_id = -1',
+    sort: 'created_at desc',
+    limit: 40,
+  });
+  const visualSnapshots = page.useRows('visual_snapshot', {
+    query: activeSession ? `session_id = ${activeSession.id}` : 'session_id = -1',
+    sort: 'created_at desc',
+    limit: 24,
+  });
+  const fleetVerifications = page.useRows('verification_run', { sort: 'created_at desc', limit: 60 });
+  const routinesQuery = page.useRows('routine', { sort: 'name asc', limit: 40 });
+  const routineRunsQuery = page.useRows('routine_run', { sort: 'created_at desc', limit: 60 });
+  const fleetMessages = page.useRows('message', { sort: 'created_at desc', limit: 200 });
+  const fleetTools = page.useRows('tool_call', { sort: 'created_at desc', limit: 80 });
+
+  const messageList = messages.data ?? [];
+  const planStepList = planSteps.data ?? [];
+  const toolCallList = toolCalls.data ?? [];
+  const terminalLogList = terminalLogs.data ?? [];
+  const sessionProcessList: readonly SessionProcessRow[] = sessionProcesses.data ?? [];
+  const sessionContextList: readonly SessionContextItemRow[] = sessionContextItems.data ?? [];
+  const visualSnapshotList: readonly VisualSnapshotRow[] = visualSnapshots.data ?? [];
+  const routineList: readonly RoutineRow[] = routinesQuery.data ?? [];
+  const routineRunList: readonly RoutineRunRow[] = routineRunsQuery.data ?? [];
+  const flaggedRoutineCount = routineList.filter((r) => r.last_status === 'failed' || r.last_status === 'warning').length;
+  const allVerificationList = fleetVerifications.data ?? [];
+  const sessionVerificationList = useMemo(
+    () => (activeSession ? allVerificationList.filter((v) => v.session_id === activeSession.id) : []),
+    [allVerificationList, activeSession?.id],
+  );
+  const latestVerification = sessionVerificationList[0] ?? null;
+  const latestVerificationBySession = useMemo(() => {
+    const map = new Map<number, (typeof allVerificationList)[number]>();
+    for (const v of allVerificationList) {
+      if (!map.has(v.session_id)) map.set(v.session_id, v);
+    }
+    return map;
+  }, [allVerificationList]);
+
+  const [contextModalTab, setContextModalTab] = useState<'context' | 'skills' | 'plugins'>('context');
+  const [discoveredSkills, setDiscoveredSkills] = useState<readonly DiscoveredSkillEntry[]>([
+    { id: 'code-review', name: 'code-review', description: 'Audit a worktree diff for bugs, security issues, and missing tests.', source: 'builtin', path: 'builtin://code-review', tokensEst: 62 },
+    { id: 'bug-triage', name: 'bug-triage', description: 'Reproduce a bug, isolate root cause, write a regression test, and fix cleanly.', source: 'builtin', path: 'builtin://bug-triage', tokensEst: 58 },
+    { id: 'pr-prep', name: 'pr-prep', description: 'Prepare a clean commit and pull request summary from the worktree diff.', source: 'builtin', path: 'builtin://pr-prep', tokensEst: 52 },
+    { id: 'visual-qa', name: 'visual-qa', description: 'Capture Desktop (1280), Tablet (768), and Mobile (390) screenshots and verify zero console/network errors.', source: 'repo', path: '.taksal/skills/visual-qa/SKILL.md', tokensEst: 76 },
+  ]);
+  const [discoveredPlugins, setDiscoveredPlugins] = useState<readonly DiscoveredPluginEntry[]>([
+    { id: 'worktree-sandbox', name: 'Worktree Sandbox & Diff', kind: 'builtin', description: 'Root-contained file read/write/search, Git worktree diffs, revert & merge tools.', transport: 'native', status: 'ready' },
+    { id: 'visual-preview', name: 'Multi-Viewport Browser & Verify', kind: 'builtin', description: 'Headless Chromium screenshots (1280/768/390), console/network telemetry, and spec verification.', transport: 'native', status: 'ready' },
+    { id: 'process-docker', name: 'Session Processes & Docker', kind: 'builtin', description: 'Deterministic per-worktree port allocation, isolated Compose projects, and process-tree cleanup.', transport: 'native', status: 'ready' },
+    { id: 'github-pr', name: 'GitHub PR & CI Sync', kind: 'builtin', description: 'Branch push, linked multi-repo PRs, CI status checks, and failing job log inspection.', transport: 'native', status: 'ready' },
+  ]);
+
+  const contextBudget = useMemo<ContextBudgetView>(() => {
+    const model = (activeSession?.model_override ?? 'claude-sonnet-4-6').toLowerCase();
+    const limitTokens = model.includes('gemini-2.5') || model.includes('gemini-3') ? 1_000_000 : model.includes('gpt-4') ? 128_000 : 200_000;
+    const systemTokens = 850;
+    const disabledSkills = new Set(
+      sessionContextList.filter((c) => c.kind === 'skill' && !c.enabled).map((c) => c.ref.toLowerCase()),
+    );
+    const activeSkills = discoveredSkills.filter((s) => !disabledSkills.has(s.id.toLowerCase()));
+    const skillsTokens = activeSkills.reduce((sum, s) => sum + s.tokensEst, 0);
+    let pinnedFilesTokens = 0;
+    let compactedTokens = 0;
+    for (const item of sessionContextList) {
+      if (!item.enabled) continue;
+      if (item.kind === 'compaction') compactedTokens += item.tokens_est ?? 0;
+      else if (item.kind === 'file' || item.kind === 'spec' || item.kind === 'note') {
+        pinnedFilesTokens += item.tokens_est ?? 120;
+      }
+    }
+    const activeMsgs = compactedTokens > 0 ? messageList.slice(-4) : messageList;
+    const historyTokens = activeMsgs.reduce(
+      (sum, m) => sum + Math.ceil(((m.content?.length ?? 0) + (m.reasoning?.length ?? 0)) / 4),
+      0,
+    );
+    const totalTokens = systemTokens + skillsTokens + pinnedFilesTokens + historyTokens + compactedTokens;
+    const utilizationPct = Math.min(100, Math.round((totalTokens / Math.max(1, limitTokens)) * 1000) / 10);
+    const status: ContextBudgetView['status'] = utilizationPct >= 80 ? 'critical' : utilizationPct >= 55 ? 'warn' : 'healthy';
+    return {
+      limitTokens,
+      systemTokens,
+      skillsTokens,
+      pinnedFilesTokens,
+      historyTokens,
+      compactedTokens,
+      totalTokens,
+      utilizationPct,
+      status,
+    };
+  }, [activeSession?.model_override, sessionContextList, discoveredSkills, messageList]);
+
+  const activeSkillsCount = useMemo(() => {
+    const disabledSkills = new Set(
+      sessionContextList.filter((c) => c.kind === 'skill' && !c.enabled).map((c) => c.ref.toLowerCase()),
+    );
+    return discoveredSkills.filter((s) => !disabledSkills.has(s.id.toLowerCase())).length;
+  }, [sessionContextList, discoveredSkills]);
+
+  const activePinnedCount = useMemo(
+    () => sessionContextList.filter((c) => Boolean(c.enabled) && c.kind !== 'skill' && c.kind !== 'plugin').length,
+    [sessionContextList],
+  );
+
+  const activeProcessCount = sessionProcessList.filter(
+    (p) => p.status === 'healthy' || p.status === 'running' || p.status === 'starting',
+  ).length;
+
+  const messagesBySession = useMemo(() => {
+    const map = new Map<number, typeof messageList>();
+    const rows = [...(fleetMessages.data ?? [])].reverse();
+    for (const m of rows) {
+      const arr = map.get(m.session_id) ?? [];
+      arr.push(m);
+      map.set(m.session_id, arr);
+    }
+    return map;
+  }, [fleetMessages.data]);
+
+  const latestToolBySession = useMemo(() => {
+    const map = new Map<number, (typeof toolCallList)[number]>();
+    for (const t of fleetTools.data ?? []) {
+      if (!map.has(t.session_id)) map.set(t.session_id, t);
+    }
+    return map;
+  }, [fleetTools.data]);
+
+  // Live SSE agent stream for the active session (Mistri 1.5.1 rAF-batched + bounded event ring buffer).
+  const stream = page.useAgentStream(activeSession ? String(activeSession.id) : null, { maxEvents: 500 });
+
+  // Mistri 1.5.1 native `@pierre/diffs@1.7.2` + `@pierre/diffs/edit` surfaces synced with `useLook().mode`.
+  const pierreSurfaces = useMemo(
+    () =>
+      createPierreSurfaces({
+        diffs: pierreDiffs,
+        createEditor: createPierreEditor,
+        themeMode: look.mode === 'dark' ? 'dark' : 'light',
+        diffStyle: 'unified',
+        unsafeCSS: '[data-diffs-header] { display: none !important; }',
+      }),
+    [look.mode],
+  );
+
+  // Typed Mistri command handles.
+  const cmdCreateWorkspace = page.useCommand('createWorkspace');
+  const cmdLaunchRace = page.useCommand('launchRace');
+  const cmdPickRaceWinner = page.useCommand('pickRaceWinner');
+  const cmdSendPrompt = page.useCommand('sendPrompt');
+  const cmdSteerSession = page.useCommand('steerSession');
+  const cmdSwitchModel = page.useCommand('switchModel');
+  const cmdSpawnSubagent = page.useCommand('spawnSubagent');
+  const cmdStopSession = page.useCommand('stopSession');
+  const cmdApprove = page.useCommand('approveRequest');
+  const cmdDeny = page.useCommand('denyRequest');
+  const cmdRefreshDiff = page.useCommand('refreshDiff');
+  const cmdCommit = page.useCommand('commitWorkspace');
+  const cmdAddDiffComment = page.useCommand('addDiffComment');
+  const cmdSendComment = page.useCommand('sendCommentToAgent');
+  const cmdStartSession = page.useCommand('startSession');
+  const cmdReadFile = page.useCommand('readWorktreeFile');
+  const cmdSaveFile = page.useCommand('saveWorktreeFile');
+  const cmdRunTerminal = page.useCommand('runTerminalCommand');
+  const cmdSearchWorktree = page.useCommand('searchWorktree');
+  const cmdRevertFile = page.useCommand('revertWorktreeFile');
+  const cmdMergeWorkspace = page.useCommand('mergeWorkspace');
+  const cmdForkSession = page.useCommand('forkSession');
+  const cmdCreatePr = page.useCommand('createPullRequest');
+  const cmdSyncGithubPr = page.useCommand('syncGithubPr');
+  const cmdFetchFailedCi = page.useCommand('fetchFailedCi');
+  const cmdRenameSession = page.useCommand('renameSession');
+  const cmdTogglePin = page.useCommand('togglePinSession');
+  const cmdArchiveSession = page.useCommand('archiveSession');
+  const cmdSearchSessions = page.useCommand('searchSessions');
+  const cmdAttachWorkspace = page.useCommand('attachWorkspaceToSession');
+  const cmdDetachWorkspace = page.useCommand('detachWorkspaceFromSession');
+  const cmdSearchSessionWorkspaces = page.useCommand('searchSessionWorkspaces');
+  const cmdCreateMultiRepoPRs = page.useCommand('createMultiRepoPRs');
+  const cmdStartService = page.useCommand('startSessionService');
+  const cmdStopService = page.useCommand('stopSessionService');
+  const cmdSyncServices = page.useCommand('syncSessionServices');
+  const cmdInspectPreview = page.useCommand('inspectPreviewApp');
+  const cmdCaptureViewports = page.useCommand('captureSessionViewports');
+  const cmdRunVerification = page.useCommand('runSessionVerification');
+  const cmdSyncSkills = page.useCommand('syncSessionSkills');
+  const cmdUpsertContext = page.useCommand('upsertSessionContext');
+  const cmdCompactContext = page.useCommand('compactSessionContext');
+  const cmdUpdateBudget = page.useCommand('updateSessionBudget');
+  const cmdCreateRoutine = page.useCommand('createRoutine');
+  const cmdToggleRoutine = page.useCommand('toggleRoutine');
+  const cmdRunRoutineNow = page.useCommand('runRoutineNow');
+
+  const notify = (tone: 'good' | 'bad' | 'info', text: string) => setToast({ tone, text });
+
+  async function runAction<T>(fn: () => Promise<T>, fallbackOk?: string): Promise<T | undefined> {
+    setBusy(true);
+    try {
+      const outcome = (await fn()) as
+        | { status?: 'applied' | 'refused' | 'closed'; output?: { message?: string }; message?: string }
+        | undefined;
+      if (outcome?.status === 'refused') {
+        notify('bad', outcome.message || 'Command refused.');
+        return undefined;
+      }
+      if (outcome?.status === 'closed') return undefined;
+      const msg = outcome?.output?.message || outcome?.message || fallbackOk;
+      if (msg) notify('good', msg);
+      return outcome as T;
+    } catch (err) {
+      notify('bad', err instanceof Error ? err.message : String(err));
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Quick pane toggles (guaranteed never to leave both Chat and Code/Diff blank).
+  const cycleSidebarMode = () => {
+    setSidebarMode((prev) => (prev === 'wide' ? 'thin' : prev === 'thin' ? 'hidden' : 'wide'));
+  };
+
+  const toggleDiffPane = () => {
+    if (mainTab !== 'workspace') {
+      setMainTab('workspace');
+      setShowDiffPane(true);
+      return;
+    }
+    if (showDiffPane) {
+      if (!showChatPane) setShowChatPane(true);
+      setShowDiffPane(false);
+    } else {
+      setShowDiffPane(true);
+    }
+  };
+
+  const toggleChatPane = () => {
+    if (mainTab !== 'workspace') {
+      setMainTab('workspace');
+      setShowChatPane(true);
+      return;
+    }
+    if (showChatPane) {
+      if (!showDiffPane) setShowDiffPane(true);
+      setShowChatPane(false);
+      setDiffStyle('split');
+    } else {
+      setShowChatPane(true);
+      setDiffStyle('unified');
+    }
+  };
+
+  const toggleFileTreeBrowser = () => {
+    if (mainTab !== 'workspace') {
+      setMainTab('workspace');
+      setShowDiffPane(true);
+      setFilesRailOpen(true);
+      return;
+    }
+    if (!showDiffPane) {
+      setShowDiffPane(true);
+      setFilesRailOpen(true);
+      return;
+    }
+    setFilesRailOpen((v) => !v);
+  };
+
+  const togglePlanMode = () => {
+    if (!activeSession || busy) return;
+    const isPlan = activeSession.permission_mode === 'plan';
+    void runAction(() =>
+      cmdSwitchModel.run(
+        { id: activeSession.id },
+        isPlan ? { permission_mode: 'auto', full_access: false } : { permission_mode: 'plan', full_access: false },
+      ),
+    );
+  };
+
+  const toggleFullAccess = () => {
+    if (!activeSession || busy) return;
+    const nextFull = !(activeSession.permission_mode !== 'plan' && Boolean(activeSession.full_access));
+    void runAction(() =>
+      cmdSwitchModel.run({ id: activeSession.id }, { permission_mode: 'auto', full_access: nextFull }),
+    );
+  };
+
+  // Pointer-captured drag resizers for Sidebar, File Tree Browser, Code/Diff <-> Chat split, and Bottom Drawer.
+  const startResizeDrag =
+    (which: 'sidebar' | 'files' | 'split' | 'bottom') => (ev: ReactPointerEvent<HTMLDivElement>) => {
+      if (!ev.isPrimary) return;
+      ev.preventDefault();
+      const target = ev.currentTarget;
+      const pointerId = ev.pointerId;
+      try {
+        target.setPointerCapture(pointerId);
+      } catch {
+        // Ignore if element is detached or synthetic event lacks an active pointer.
+      }
+      setDraggingPane(which);
+      const startX = ev.clientX;
+      const startY = ev.clientY;
+      const startSidebarW = sidebarWidth;
+      const startFilesW = filesRailWidth;
+      const startBottomH = bottomHeight;
+      const startStageW = workspaceStageRef.current?.offsetWidth ?? 0;
+      const startChatR = chatRatio;
+
+      const onMove = (moveEv: PointerEvent) => {
+        if (moveEv.pointerId !== pointerId) return;
+        if (which === 'sidebar') {
+          const nextW = Math.min(400, Math.max(196, startSidebarW + (moveEv.clientX - startX)));
+          setSidebarWidth(Math.round(nextW));
+        } else if (which === 'files') {
+          const nextW = Math.min(340, Math.max(156, startFilesW + (moveEv.clientX - startX)));
+          setFilesRailWidth(Math.round(nextW));
+        } else if (which === 'split' && startStageW > 300) {
+          const deltaRatio = (moveEv.clientX - startX) / startStageW;
+          const raw = chatPosition === 'center' ? startChatR + deltaRatio : startChatR - deltaRatio;
+          const nextRatio = Math.min(0.72, Math.max(0.24, raw));
+          setChatRatio(Number(nextRatio.toFixed(3)));
+        } else if (which === 'bottom') {
+          const nextH = Math.min(480, Math.max(140, startBottomH + (startY - moveEv.clientY)));
+          setBottomHeight(Math.round(nextH));
+        }
+      };
+
+      const onEnd = (endEv: PointerEvent) => {
+        if (endEv.pointerId !== pointerId) return;
+        setDraggingPane(null);
+        try {
+          if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+        } catch {
+          // Ignore release errors.
+        }
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
+    };
+
+  // Persist ergonomic layout preferences locally across reloads.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'taksal.layout.v3',
+        JSON.stringify({
+          sidebarMode,
+          sidebarWidth,
+          showChatPane,
+          showDiffPane,
+          chatRatio,
+          chatPosition,
+          filesRailOpen,
+          filesRailWidth,
+          reasoningEffort,
+          diffStyle,
+        }),
+      );
+    } catch {
+      // ignore private-browsing storage errors
+    }
+  }, [sidebarMode, sidebarWidth, showChatPane, showDiffPane, chatRatio, chatPosition, filesRailOpen, filesRailWidth, reasoningEffort, diffStyle]);
+
+  const applyLayoutPreset = (preset: 'build' | 'review' | 'chat') => {
+    setMainTab('workspace');
+    if (preset === 'build') {
+      setSidebarMode('wide');
+      setFilesRailOpen(true);
+      setShowDiffPane(true);
+      setShowChatPane(true);
+      setDiffStyle('unified');
+      setChatRatio(0.38);
+    } else if (preset === 'review') {
+      setSidebarMode('thin');
+      setFilesRailOpen(true);
+      setShowDiffPane(true);
+      setShowChatPane(false);
+      setDiffStyle('split');
+    } else {
+      setSidebarMode('wide');
+      setShowDiffPane(false);
+      setShowChatPane(true);
+    }
+  };
+
+  // Global IDE keyboard shortcuts (⌘B sidebar, ⌘⇧E tree, ⌘E diff, ⌘L chat, ⌘J drawer, ⌘1/2/3 presets, Shift+Tab plan).
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Tab' && ev.shiftKey && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+        if (!paletteOpen && !modal && activeSession) {
+          ev.preventDefault();
+          togglePlanMode();
+        }
+        return;
+      }
+      const mod = ev.metaKey || ev.ctrlKey;
+      if (!mod) return;
+      const k = ev.key.toLowerCase();
+      if (k === 'k') {
+        ev.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if (k === 'i') {
+        ev.preventDefault();
+        setInboxOpen((v) => !v);
+      } else if (k === '1') {
+        ev.preventDefault();
+        applyLayoutPreset('build');
+      } else if (k === '2') {
+        ev.preventDefault();
+        applyLayoutPreset('review');
+      } else if (k === '3') {
+        ev.preventDefault();
+        applyLayoutPreset('chat');
+      } else if (k === 'b') {
+        ev.preventDefault();
+        cycleSidebarMode();
+      } else if (k === 'e' && ev.shiftKey) {
+        ev.preventDefault();
+        toggleFileTreeBrowser();
+      } else if (k === 'e') {
+        ev.preventDefault();
+        toggleDiffPane();
+      } else if (k === 'l') {
+        ev.preventDefault();
+        toggleChatPane();
+      } else if (k === 'j') {
+        ev.preventDefault();
+        setBottomCollapsed((v) => !v);
+      } else if (k === '\\') {
+        ev.preventDefault();
+        toggleChatPane();
+      } else if (k === 'f' && ev.shiftKey) {
+        ev.preventDefault();
+        setMainTab((t) => (t === 'search' ? 'workspace' : 'search'));
+      } else if (k === 'o' && ev.shiftKey) {
+        ev.preventDefault();
+        setMainTab((t) => (t === 'observe' ? 'workspace' : 'observe'));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mainTab, showDiffPane, showChatPane, paletteOpen, modal, activeSession?.id, activeSession?.permission_mode, busy]);
+
+  // Seed default modal selections.
+  useEffect(() => {
+    if (!wtRepoId && repoList[0]) setWtRepoId(String(repoList[0].id));
+    if (!sessWsId && focusedWorkspace) setSessWsId(String(focusedWorkspace.id));
+    if (!sessProviderId && providerList[0]) setSessProviderId(String(providerList[0].id));
+  }, [repoList, focusedWorkspace, providerList, wtRepoId, sessWsId, sessProviderId]);
+
+  async function loadWorkspaceFile(workspaceId: number, filePath?: string) {
+    setFileLoading(true);
+    try {
+      const outcome = await cmdReadFile.run({ id: workspaceId }, filePath ? { file_path: filePath } : {});
+      if (outcome.status === 'applied' && outcome.output) {
+        const out = outcome.output;
+        const attached = activeAttached.find((a) => a.workspaceId === workspaceId);
+        setLoadedFile({
+          workspaceId,
+          repoAlias: attached?.shortLabel ?? focusedRepo?.name ?? 'repo',
+          path: out.path,
+          content: out.content,
+          language: out.language,
+          files: out.files,
+          rootMode: out.root_mode,
+        });
+        setWorkspaceFilesCache((prev) => ({ ...prev, [workspaceId]: out.files }));
+        setDraftFileContent(out.content);
+        setEditingFile(false);
+        setCodeViewMode(detectRichPreviewKind(out.path, out.language) ? 'preview' : 'source');
+      } else if (outcome.status === 'refused') {
+        notify('bad', outcome.message);
+      }
+    } catch (err) {
+      notify('bad', err instanceof Error ? err.message : String(err));
+    } finally {
+      setFileLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (
+      mainTab === 'workspace' &&
+      showDiffPane &&
+      (reviewPane === 'code' || (filesRailOpen && fileBrowserTab === 'all')) &&
+      focusedWorkspace &&
+      loadedFile?.workspaceId !== focusedWorkspace.id
+    ) {
+      void loadWorkspaceFile(focusedWorkspace.id);
+    }
+  }, [mainTab, showDiffPane, reviewPane, filesRailOpen, fileBrowserTab, focusedWorkspace?.id]);
+
+  // Aggregate per-file unified patches across either the scoped workspace OR all attached repos!
+  const scopedWorkspacesForDiff = useMemo<AttachedWorkspaceItem[]>(() => {
+    if (activeAttached.length === 0) return [];
+    if (scopedWorkspaceId === 'all') return activeAttached;
+    const one = activeAttached.find((a) => a.workspaceId === scopedWorkspaceId);
+    return one ? [one] : [activeAttached[0]!];
+  }, [activeAttached, scopedWorkspaceId]);
+
+  const multiRepoFilePatches = useMemo<MultiRepoFilePatch[]>(() => {
+    const out: MultiRepoFilePatch[] = [];
+    for (const item of scopedWorkspacesForDiff) {
+      const raw = extractPatchFromDiffSummary(item.diffSummary);
+      const sliced = splitUnifiedPatchByFile(raw);
+      for (const f of sliced) {
+        out.push({
+          ...f,
+          workspaceId: item.workspaceId,
+          repoAlias: item.alias,
+          shortRepo: item.shortLabel,
+          key: `${item.workspaceId}:${f.path}`,
+        });
+      }
+    }
+    return out;
+  }, [scopedWorkspacesForDiff]);
+
+  const reviewFileTree = useMemo(
+    () => buildCompactReviewTree(multiRepoFilePatches),
+    [multiRepoFilePatches],
+  );
+
+  const totalDiffStats = useMemo(() => {
+    let files = 0;
+    let insertions = 0;
+    let deletions = 0;
+    for (const item of scopedWorkspacesForDiff) {
+      files += item.filesChanged;
+      insertions += item.insertions;
+      deletions += item.deletions;
+    }
+    return { files, insertions, deletions };
+  }, [scopedWorkspacesForDiff]);
+
+  const activeDiffSelection =
+    multiRepoFilePatches.find((f) => f.key === selectedDiffFile || f.path === selectedDiffFile) ??
+    multiRepoFilePatches[0];
+
+  // Build file tree entries for focused workspace.
+  const fileTreeEntries = useMemo<FileTreeEntry[]>(() => {
+    const focusedPatchFiles = multiRepoFilePatches.filter((f) => f.workspaceId === focusedWorkspace?.id);
+    const statusMap = extractGitStatusMap(focusedWorkspace?.diff_summary, focusedPatchFiles);
+    const cachedPaths = focusedWorkspace ? workspaceFilesCache[focusedWorkspace.id] ?? [] : [];
+    const paths = new Set<string>(
+      cachedPaths.length > 0
+        ? cachedPaths
+        : loadedFile && focusedWorkspace && loadedFile.workspaceId === focusedWorkspace.id
+          ? loadedFile.files
+          : [],
+    );
+    for (const pf of focusedPatchFiles) paths.add(pf.path);
+    return Array.from(paths)
+      .sort((a, b) => a.localeCompare(b))
+      .map((path) => ({
+        path,
+        gitStatus: statusMap.get(path),
+      }));
+  }, [loadedFile, focusedWorkspace, workspaceFilesCache, multiRepoFilePatches]);
+
+  // Build native Mistri 1.5.1 multi-root `FileTreeRoot[]` across all attached repositories.
+  const fileTreeRoots = useMemo<FileTreeRoot[]>(() => {
+    if (activeAttached.length <= 1) return [];
+    return activeAttached.map((att) => {
+      const ws = workspaceList.find((w) => w.id === att.workspaceId);
+      const repoPatches = multiRepoFilePatches.filter((f) => f.workspaceId === att.workspaceId);
+      const statusMap = extractGitStatusMap(ws?.diff_summary, repoPatches);
+      const paths = new Set<string>(workspaceFilesCache[att.workspaceId] ?? []);
+      if (loadedFile && loadedFile.workspaceId === att.workspaceId) {
+        for (const p of loadedFile.files) paths.add(p);
+      }
+      for (const pf of repoPatches) paths.add(pf.path);
+      const entries: FileTreeEntry[] = Array.from(paths)
+        .sort((a, b) => a.localeCompare(b))
+        .map((path) => ({
+          path,
+          gitStatus: statusMap.get(path),
+        }));
+      return {
+        id: String(att.workspaceId),
+        label: att.shortLabel,
+        badge: att.filesChanged > 0 ? String(att.filesChanged) : undefined,
+        entries,
+      };
+    });
+  }, [activeAttached, workspaceList, workspaceFilesCache, loadedFile, multiRepoFilePatches]);
+
+  const activeFileAnnotations = useMemo<CodeAnnotation[]>(() => {
+    if (!loadedFile) return [];
+    return diffCommentList
+      .filter((c) => c.workspace_id === loadedFile.workspaceId && c.file_path === loadedFile.path)
+      .map((c) => ({
+        id: String(c.id),
+        line: c.line_number,
+        author: c.body.startsWith('[GH @') ? 'GitHub' : c.status,
+        body: c.body,
+      }));
+  }, [diffCommentList, loadedFile]);
+
+  const scopedComments = useMemo(() => {
+    const allowedWsIds = new Set(scopedWorkspacesForDiff.map((w) => w.workspaceId));
+    return diffCommentList.filter((c) => allowedWsIds.has(c.workspace_id));
+  }, [diffCommentList, scopedWorkspacesForDiff]);
+
+  function annotationsForPatchFile(workspaceId: number, filePath: string): DiffAnnotation[] {
+    return diffCommentList
+      .filter((c) => c.workspace_id === workspaceId && c.file_path === filePath)
+      .map((c) => ({
+        id: String(c.id),
+        side: 'additions' as const,
+        line: Math.max(1, c.line_number),
+        author: c.body.startsWith('[GH @') ? 'GitHub' : c.status,
+        body: `[${c.status}] ${c.body}`,
+      }));
+  }
+
+  // Approval queue items (live stream + DB).
+  const approvalItems = useMemo<ApprovalQueueItem[]>(() => {
+    const fromDb: ApprovalQueueItem[] = pendingApprovalList.map((a) => {
+      const s = sessionList.find((x) => x.id === a.session_id);
+      const parsed = summarizeApprovalPreview(a.tool_name, a.command_preview);
+      return {
+        id: String(a.id),
+        tool: a.tool_name,
+        summary: parsed.summary,
+        risk: a.risk_level as 'low' | 'medium' | 'high',
+        sessionTitle: s?.title,
+        input: parsed.input,
+        createdAt: String(a.created_at),
+      };
+    });
+    const fromStream = streamStateToApprovals(stream, {
+      sessionId: activeSession ? String(activeSession.id) : undefined,
+      agentLabel: activeSession?.title,
+    });
+    const seen = new Set(fromDb.map((x) => x.id));
+    return [...fromDb, ...fromStream.filter((x) => !seen.has(x.id))];
+  }, [pendingApprovalList, sessionList, stream, activeSession?.id, activeSession?.title]);
+
+  const activeSessionApprovals = useMemo(
+    () =>
+      pendingApprovalList
+        .filter((a) => a.session_id === activeSession?.id)
+        .map((a) => ({
+          id: String(a.id),
+          tool: a.tool_name,
+          summary: summarizeApprovalPreview(a.tool_name, a.command_preview).summary,
+          risk: a.risk_level as 'low' | 'medium' | 'high',
+          status: a.status as 'pending' | 'approved' | 'denied',
+        })),
+    [pendingApprovalList, activeSession?.id],
+  );
+
+  // Thread messages merged with live SSE stream (active approvals are owned by the pinned ComposerDock banner).
+  const persistedThreadMessages = useMemo<AgentThreadMessage[]>(() => {
+    return messageList.map((m) => ({
+      id: String(m.id),
+      role: m.role === 'steer' ? 'user' : (m.role as AgentThreadMessage['role']),
+      content: m.role === 'steer' ? `[STEER] ${m.content}` : m.content,
+      reasoning: m.reasoning || undefined,
+      model: m.model_used || undefined,
+      createdAt: String(m.created_at),
+      toolCalls: m.tool_name
+        ? m.tool_name
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean)
+            .map((tool, tIdx) => ({
+              id: `${m.id}-t-${tIdx}`,
+              name: tool,
+              status: 'completed' as const,
+            }))
+        : undefined,
+    }));
+  }, [messageList]);
+
+  const threadMessages = useMemo(
+    () =>
+      mergeStreamingTurn(persistedThreadMessages, stream, {
+        id: activeSession ? `stream-${activeSession.id}` : 'stream',
+        model: activeSession?.model_override || undefined,
+      }),
+    [persistedThreadMessages, stream, activeSession?.id, activeSession?.model_override],
+  );
+
+  const planViewSteps = useMemo<PlanStep[]>(
+    () =>
+      planStepList.map((step) => ({
+        id: String(step.id),
+        title: step.title,
+        status: step.status as PlanStepStatus,
+        detail: step.detail || undefined,
+      })),
+    [planStepList],
+  );
+
+  const toolCallItems = useMemo<ToolCallRecord[]>(() => {
+    const fromDb: ToolCallRecord[] = toolCallList.map((t) => {
+      let parsedInput: Readonly<Record<string, unknown>> | undefined;
+      if (t.input_json) {
+        try {
+          const raw = JSON.parse(t.input_json) as unknown;
+          parsedInput =
+            raw && typeof raw === 'object' && !Array.isArray(raw)
+              ? (raw as Record<string, unknown>)
+              : { value: raw };
+        } catch {
+          parsedInput = { raw: t.input_json };
+        }
+      }
+      return {
+        id: String(t.id),
+        name: t.tool_name,
+        label: t.label || undefined,
+        status: t.status as ToolCallRecord['status'],
+        input: parsedInput,
+        output: t.output_preview || undefined,
+        durationMs: t.duration_ms ?? undefined,
+        startedAt: String(t.created_at),
+      };
+    });
+    const live = streamStateToToolCalls(stream);
+    return [...live, ...fromDb];
+  }, [toolCallList, stream]);
+
+  const modelOptions = useMemo<ModelOption[]>(
+    () =>
+      providerList.map((p) => ({
+        id: String(p.id),
+        label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
+        badge: p.status === 'ready' ? p.provider : p.status,
+        disabled: p.status === 'disabled',
+      })),
+    [providerList],
+  );
+
+  // Race candidates.
+  const raceGroupName = useMemo(() => {
+    if (activeSession?.race_group) return activeSession.race_group;
+    return sessionList.find((s) => Boolean(s.race_group))?.race_group ?? null;
+  }, [activeSession?.race_group, sessionList]);
+
+  const raceCandidates = useMemo<RaceCandidate[]>(() => {
+    if (!raceGroupName) return [];
+    const racers = sessionList.filter((s) => s.race_group === raceGroupName);
+    return racers.map((r) => {
+      const ws = workspaceById.get(r.workspace_id);
+      const acct = providerList.find((p) => p.id === r.provider_account_id);
+      const summary = ws?.diff_summary?.split('\n').slice(0, 4).join('\n') || 'Isolated worktree ready for inspection.';
+      const status: RaceCandidate['status'] =
+        r.status === 'failed' ? 'failed' : r.status === 'running' ? 'running' : 'completed';
+      return {
+        id: String(ws?.id ?? r.id),
+        label: r.title,
+        model: r.model_override || acct?.model_id || 'taksal-local',
+        branch: ws?.branch,
+        status,
+        summary,
+        filesChanged: ws?.files_changed ?? 0,
+        insertions: ws?.insertions ?? 0,
+        deletions: ws?.deletions ?? 0,
+        tokens: r.tokens_used ?? 0,
+        checks: [
+          { label: 'Worktree', passed: Boolean(ws) },
+          {
+            label: 'Approvals',
+            passed: r.status !== 'awaiting_approval' && r.status !== 'failed',
+          },
+        ],
+      };
+    });
+  }, [raceGroupName, sessionList, workspaceById, providerList]);
+
+  const raceWinnerId = useMemo(() => {
+    const winner = workspaceList.find((w) => Boolean(w.is_race_winner));
+    return winner ? String(winner.id) : undefined;
+  }, [workspaceList]);
+
+  const toggleTreeNode = (key: string) => {
+    setCollapsedTreeNodes((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  // Single unified sidebar session tree (no filter tabs — search filters live across the whole tree).
+  const matchedSessions = useMemo(() => {
+    const q = sidebarQuery.trim().toLowerCase();
+    const deepIds = deepSearchHits ? new Set(deepSearchHits.map((h) => h.session_id)) : null;
+
+    const matches = (s: (typeof sessionList)[number]): boolean => {
+      if (!q) return true;
+      if (deepIds?.has(s.id)) return true;
+      const attached = attachedBySession.get(s.id) ?? [];
+      const repoText = attached.map((a) => `${a.alias} ${a.branch}`).join(' ').toLowerCase();
+      return (
+        s.title.toLowerCase().includes(q) ||
+        s.agent_role.toLowerCase().includes(q) ||
+        (s.race_group ?? '').toLowerCase().includes(q) ||
+        (s.model_override ?? '').toLowerCase().includes(q) ||
+        repoText.includes(q)
+      );
+    };
+
+    const matchedIds = new Set(sessionList.filter(matches).map((s) => s.id));
+    // Include parents of matched subagents so the tree hierarchy stays intact.
+    for (const s of sessionList) {
+      if (matchedIds.has(s.id) && s.parent_session_id) {
+        matchedIds.add(s.parent_session_id);
+      }
+    }
+
+    return sessionList
+      .filter((s) => matchedIds.has(s.id))
+      .sort((a, b) => {
+        const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+        if (pinDiff !== 0) return pinDiff;
+        const statusScore = (st: string) => (st === 'awaiting_approval' ? 3 : st === 'running' ? 2 : 1);
+        const sDiff = statusScore(b.status) - statusScore(a.status);
+        if (sDiff !== 0) return sDiff;
+        return String(b.updated_at).localeCompare(String(a.updated_at));
+      });
+  }, [sessionList, sidebarQuery, deepSearchHits, attachedBySession]);
+
+  const sidebarTree = useMemo(() => {
+    const visibleIds = new Set(matchedSessions.map((s) => s.id));
+    const childrenByParent = new Map<number, typeof matchedSessions>();
+    const roots: typeof matchedSessions = [];
+
+    for (const s of matchedSessions) {
+      if (s.parent_session_id && visibleIds.has(s.parent_session_id)) {
+        const arr = childrenByParent.get(s.parent_session_id) ?? [];
+        arr.push(s);
+        childrenByParent.set(s.parent_session_id, arr);
+      } else {
+        roots.push(s);
+      }
+    }
+
+    const activeRoots = roots.filter((s) => !s.archived);
+    const archivedRoots = roots.filter((s) => Boolean(s.archived));
+    const pinnedRoots = activeRoots.filter((s) => Boolean(s.pinned));
+    const unpinnedRoots = activeRoots.filter((s) => !s.pinned);
+
+    // Group competing sessions sharing a race_group into collapsible Race tree nodes.
+    const raceBuckets = new Map<string, typeof matchedSessions>();
+    for (const s of unpinnedRoots) {
+      if (s.race_group) {
+        const arr = raceBuckets.get(s.race_group) ?? [];
+        arr.push(s);
+        raceBuckets.set(s.race_group, arr);
+      }
+    }
+    const groupedRaceNames = new Set(
+      Array.from(raceBuckets.entries())
+        .filter(([, arr]) => arr.length >= 2)
+        .map(([name]) => name),
+    );
+    const raceGroups = Array.from(groupedRaceNames).map((name) => ({
+      name,
+      sessions: raceBuckets.get(name) ?? [],
+    }));
+    const regularRoots = unpinnedRoots.filter((s) => !s.race_group || !groupedRaceNames.has(s.race_group));
+
+    return {
+      pinnedRoots,
+      regularRoots,
+      raceGroups,
+      archivedRoots,
+      childrenByParent,
+      totalCount: matchedSessions.length,
+    };
+  }, [matchedSessions]);
+
+  // Observed sessions (explicitly watched + auto-suggested running/needs_you sessions in Observe tab).
+  const observedSessions = useMemo(() => {
+    const explicit = watchedSessionIds
+      .map((id) => sessionList.find((s) => s.id === id))
+      .filter((s): s is (typeof sessionList)[number] => Boolean(s));
+    if (explicit.length > 0) return explicit.slice(0, 4);
+    // In Observe tab with no manual pins yet, show up to 4 active/recent sessions automatically!
+    const candidates = sessionList
+      .filter((s) => !s.archived)
+      .sort((a, b) => {
+        const score = (x: (typeof sessionList)[number]) =>
+          x.status === 'running' ? 3 : x.status === 'awaiting_approval' ? 2 : x.parent_session_id ? 1 : 0;
+        return score(b) - score(a);
+      });
+    return candidates.slice(0, 4);
+  }, [watchedSessionIds, sessionList]);
+
+  const backgroundWatchedSessions = useMemo(
+    () =>
+      watchedSessionIds
+        .filter((id) => id !== activeSession?.id)
+        .map((id) => sessionList.find((s) => s.id === id))
+        .filter((s): s is (typeof sessionList)[number] => Boolean(s)),
+    [watchedSessionIds, activeSession?.id, sessionList],
+  );
+
+  // Mistri 1.5.1 multiplexed SSE subscription across all visible Live Observer / Watch Strip cards
+  // (`GET /api/agent-stream?sessions=...`, single connection with rAF batching + bounded event ring buffers).
+  const observedStreamIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (mainTab === 'observe') {
+      for (const s of observedSessions) ids.add(String(s.id));
+    } else if (observerDrawerOpen) {
+      for (const s of backgroundWatchedSessions.slice(0, 2)) ids.add(String(s.id));
+    }
+    return Array.from(ids);
+  }, [mainTab, observedSessions, observerDrawerOpen, backgroundWatchedSessions]);
+
+  const observedStreams = page.useAgentStreams(observedStreamIds, {
+    enabled: observedStreamIds.length > 0,
+    maxEvents: 400,
+  });
+
+  function toggleWatchSession(sessionId: number) {
+    setWatchedSessionIds((prev) => {
+      if (prev.includes(sessionId)) {
+        return prev.filter((id) => id !== sessionId);
+      }
+      const next = [...prev, sessionId].slice(-4);
+      if (sessionId !== activeSession?.id) setObserverDrawerOpen(true);
+      return next;
+    });
+  }
+
+  function openRenameModal(target: { id: number; title: string; agent_role: string }) {
+    setRenameTargetId(target.id);
+    setRenameTitle(target.title);
+    setRenameRole(target.agent_role || 'lead');
+    setModal('rename');
+  }
+
+  function openForkModal(target = activeSession) {
+    if (!target) return;
+    setForkTitle(`${target.title} (fork)`.slice(0, 120));
+    setForkCreateWorktree(false);
+    setForkBranch('');
+    setForkRuntime(target.runtime_kind || 'native');
+    setForkMode(target.permission_mode || 'ask');
+    setForkProviderId(String(target.provider_account_id ?? providerList[0]?.id ?? ''));
+    setModal('fork');
+  }
+
+  function openMergeModal(ws = focusedWorkspace) {
+    if (!ws) return;
+    setMergeWorkspaceId(ws.id);
+    setMergeTargetBranch(ws.base_branch || focusedRepo?.default_branch || 'main');
+    setMergeCommitMsg(`feat: merge ${ws.branch}`);
+    setModal('merge');
+  }
+
+  function openPrModal(multiRepo: boolean) {
+    if (!focusedWorkspace) return;
+    setPrMultiRepo(multiRepo && isMultiRepoSession);
+    setPrTitle(activeSession?.title || focusedWorkspace.name);
+    const completedSteps = planStepList
+      .filter((s) => s.status === 'completed')
+      .map((s) => `- [x] ${s.title}`)
+      .join('\n');
+    const summaryLines = [
+      '## Summary',
+      multiRepo && isMultiRepoSession
+        ? `Coordinated multi-repo changes across ${activeAttached.map((a) => `\`${a.alias}\``).join(', ')}.`
+        : `Changes from isolated worktree \`${focusedWorkspace.branch}\` → \`${focusedWorkspace.base_branch}\` (${focusedWorkspace.files_changed ?? 0} file(s), +${focusedWorkspace.insertions ?? 0}/-${focusedWorkspace.deletions ?? 0}).`,
+      completedSteps ? `\n## Completed Steps\n${completedSteps}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    setPrBody(summaryLines);
+    setPrBaseBranch(focusedWorkspace.base_branch || focusedRepo?.default_branch || 'main');
+    setPrDraft(false);
+    setPrAutoCommit(true);
+    setModal('pr');
+  }
+
+  function openAttachRepoModal() {
+    const attachedRepoIds = new Set(activeAttached.map((a) => a.repositoryId));
+    const firstUnattached = repoList.find((r) => !attachedRepoIds.has(r.id)) ?? repoList[0];
+    setAttachRepoId(firstUnattached ? String(firstUnattached.id) : '');
+    setAttachWorkspaceId('');
+    setAttachBranch(focusedWorkspace ? `${focusedWorkspace.branch}` : '');
+    setAttachAlias('');
+    setModal('attach_repo');
+  }
+
+  async function handleSyncGithubPr(wsId = focusedWorkspace?.id) {
+    if (!wsId) return;
+    setSyncingPr(true);
+    try {
+      const outcome = await cmdSyncGithubPr.run({ id: wsId }, { import_comments: true });
+      if (outcome.status === 'applied' && outcome.output) {
+        const out = outcome.output;
+        setPrByWorkspace((prev) => ({
+          ...prev,
+          [wsId]: {
+            prNumber: out.pr_number,
+            prUrl: out.pr_url,
+            prState: out.pr_state,
+            reviewDecision: out.review_decision,
+            ciOverall: out.ci_overall,
+            ciPassed: out.ci_passed,
+            ciFailed: out.ci_failed,
+            ciPending: out.ci_pending,
+            ahead: out.ahead,
+            behind: out.behind,
+            checks: out.checks,
+            note: out.message,
+          },
+        }));
+        notify('info', out.message);
+      } else if (outcome.status === 'refused') {
+        notify('bad', outcome.message);
+      }
+    } catch (err) {
+      notify('bad', err instanceof Error ? err.message : String(err));
+    } finally {
+      setSyncingPr(false);
+    }
+  }
+
+  async function handleAskAgentToFixCi() {
+    if (!focusedWorkspace || !activeSession) return;
+    const prState = prByWorkspace[focusedWorkspace.id];
+    const failingNames = (prState?.checks ?? [])
+      .filter((c) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED'].includes(c.conclusion.toUpperCase()))
+      .map((c) => c.name);
+    setBusy(true);
+    try {
+      const logOutcome = await cmdFetchFailedCi.run({ id: focusedWorkspace.id }, {});
+      const excerpt =
+        logOutcome.status === 'applied' && logOutcome.output?.excerpt ? logOutcome.output.excerpt : '';
+      const prompt = [
+        `Fix the failing GitHub CI checks on branch \`${focusedWorkspace.branch}\` (${focusedRepo?.slug ?? focusedWorkspace.name}).`,
+        failingNames.length > 0 ? `Failing checks: ${failingNames.join(', ')}` : '',
+        excerpt ? `\nFailed CI log tail:\n\`\`\`\n${excerpt.slice(0, 2600)}\n\`\`\`` : '',
+        '\nInspect the failure, apply the minimal fix, and re-run tests to verify.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      setComposerText(prompt);
+      setMainTab('workspace');
+      setShowChatPane(true);
+      notify('info', 'Loaded failing CI logs into composer — review and press Send.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeepSessionSearch() {
+    if (!activeSession) return;
+    setDeepSearching(true);
+    try {
+      const outcome = await cmdSearchSessions.run(
+        { id: activeSession.id },
+        {
+          query: sidebarQuery.trim() || undefined,
+          status: 'all',
+          include_archived: true,
+        },
+      );
+      if (outcome.status === 'applied' && outcome.output) {
+        setDeepSearchHits(outcome.output.hits);
+        if (outcome.output.hits.some((h) => h.archived)) {
+          setCollapsedTreeNodes((prev) => ({ ...prev, 'section:archived': false }));
+        }
+        notify('info', `Searched all sessions & transcripts: ${outcome.output.total} match(es).`);
+      }
+    } finally {
+      setDeepSearching(false);
+    }
+  }
+
+  function handleAddToChat(snippet: CodeSelectionSnippet) {
+    const range = snippet.startLine === snippet.endLine ? `L${snippet.startLine}` : `L${snippet.startLine}-${snippet.endLine}`;
+    const label = `${snippet.path}:${range}`;
+    setAttachments((prev) => {
+      if (prev.some((a) => a.label === label)) return prev;
+      return [
+        ...prev,
+        {
+          id: `${label}-${Date.now()}`,
+          label,
+          path: snippet.path,
+          range,
+          text: snippet.text.slice(0, 220),
+        },
+      ];
+    });
+    setShowChatPane(true);
+    notify('info', `Attached ${label} to chat composer.`);
+  }
+
+  async function handleSearchCode(rawQuery: string) {
+    const q = rawQuery.trim();
+    if (!q || !activeSession) return;
+    setSearchLoading(true);
+    try {
+      if (isMultiRepoSession && scopedWorkspaceId === 'all') {
+        const outcome = await cmdSearchSessionWorkspaces.run({ id: activeSession.id }, { query: q, max_hits: 80 });
+        if (outcome.status === 'applied' && outcome.output) {
+          setSearchHits(
+            outcome.output.hits.map((h) => ({
+              workspaceId: h.workspace_id,
+              repoAlias: shortRepoLabel(h.repo_alias),
+              path: h.path,
+              line: h.line,
+              column: h.column,
+              preview: h.preview,
+            })),
+          );
+          setSearchMeta({
+            total: outcome.output.total_matches,
+            truncated: outcome.output.truncated,
+            label: `${outcome.output.repos_searched} attached repos`,
+          });
+        } else if (outcome.status === 'refused') {
+          notify('bad', outcome.message);
+        }
+      } else if (focusedWorkspace) {
+        const outcome = await cmdSearchWorktree.run({ id: focusedWorkspace.id }, { query: q, max_hits: 60 });
+        if (outcome.status === 'applied' && outcome.output) {
+          const alias = shortRepoLabel(focusedRepo?.slug ?? focusedWorkspace.name);
+          setSearchHits(
+            outcome.output.hits.map((h) => ({
+              workspaceId: focusedWorkspace.id,
+              repoAlias: alias,
+              path: h.path,
+              line: h.line,
+              column: h.column,
+              preview: h.preview,
+            })),
+          );
+          setSearchMeta({
+            total: outcome.output.total_matches,
+            truncated: outcome.output.truncated,
+            label: `${alias} (${outcome.output.root_mode})`,
+          });
+        } else if (outcome.status === 'refused') {
+          notify('bad', outcome.message);
+        }
+      }
+    } catch (err) {
+      notify('bad', err instanceof Error ? err.message : String(err));
+    } finally {
+      setSearchLoading(false);
+    }
+  }
+
+  async function handleRevertFile(workspaceId: number, filePath: string) {
+    await runAction(async () => {
+      const outcome = await cmdRevertFile.run({ id: workspaceId }, { file_path: filePath });
+      if (outcome.status === 'applied' && loadedFile?.workspaceId === workspaceId && loadedFile.path === filePath) {
+        void loadWorkspaceFile(workspaceId, filePath);
+      }
+      return outcome;
+    });
+  }
+
+  async function handleCopyPatch() {
+    const combined = multiRepoFilePatches.map((f) => f.patch).join('\n');
+    if (!combined.trim()) {
+      notify('info', 'No uncommitted diff lines to copy.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(combined);
+      notify('good', `Copied unified patch (${multiRepoFilePatches.length} file(s)) to clipboard.`);
+    } catch {
+      notify('info', `Patch ready (${combined.length} bytes).`);
+    }
+  }
+
+  async function handleComposerSubmit(raw: string) {
+    if (!activeSession) {
+      notify('bad', 'Select or start a session first.');
+      return;
+    }
+    const text = raw.trim();
+    if (!text) return;
+
+    if (text === '/plan' || text.startsWith('/plan ')) {
+      setComposerText('');
+      await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, { permission_mode: 'plan', full_access: false }));
+      return;
+    }
+    if (text === '/sandbox' || text.startsWith('/sandbox ') || text === '/auto' || text.startsWith('/auto ')) {
+      setComposerText('');
+      await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, { permission_mode: 'auto', full_access: false }));
+      return;
+    }
+    if (text === '/full-access' || text.startsWith('/full-access ')) {
+      setComposerText('');
+      await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, { permission_mode: 'auto', full_access: true }));
+      return;
+    }
+    if (text === '/ask' || text.startsWith('/ask ')) {
+      setComposerText('');
+      await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, { permission_mode: 'ask', full_access: false }));
+      return;
+    }
+    if (text.startsWith('/steer ')) {
+      const directive = text.slice('/steer '.length).trim();
+      if (directive.length >= 3) {
+        setComposerText('');
+        await runAction(() => cmdSteerSession.run({ id: activeSession.id }, { directive }));
+      }
+      return;
+    }
+    if (text === '/fork') {
+      setComposerText('');
+      openForkModal(activeSession);
+      return;
+    }
+    if (text === '/add-repo') {
+      setComposerText('');
+      openAttachRepoModal();
+      return;
+    }
+    if (text === '/pr') {
+      setComposerText('');
+      openPrModal(isMultiRepoSession);
+      return;
+    }
+    if (text.startsWith('/rename ')) {
+      const nextTitle = text.slice('/rename '.length).trim();
+      if (nextTitle) {
+        setComposerText('');
+        await runAction(() => cmdRenameSession.run({ id: activeSession.id }, { title: nextTitle }));
+      }
+      return;
+    }
+    if (text === '/commit') {
+      setComposerText('');
+      setModal('commit');
+      return;
+    }
+    if (text === '/merge') {
+      setComposerText('');
+      openMergeModal(focusedWorkspace);
+      return;
+    }
+    if (text === '/context' || text === '/skills') {
+      setComposerText('');
+      void handleOpenContextSkills(text === '/skills' ? 'skills' : 'context');
+      return;
+    }
+    if (text === '/capture') {
+      setComposerText('');
+      setMainTab('workspace');
+      setShowDiffPane(true);
+      setReviewPane('preview');
+      void handleCaptureViewports();
+      return;
+    }
+    if (text === '/verify') {
+      setComposerText('');
+      setBottomTab('verify');
+      setBottomCollapsed(false);
+      void handleRunVerification();
+      return;
+    }
+    if (text === '/routines') {
+      setComposerText('');
+      setMainTab('routines');
+      return;
+    }
+    if (text.startsWith('/spawn ') || text.startsWith('/review ')) {
+      const isReview = text.startsWith('/review ');
+      const brief = text.replace(/^\/(spawn|review)\s+/, '').trim();
+      setSubRole(isReview ? 'reviewer' : 'coder');
+      setSubTitle(isReview ? 'Diff review sub-agent' : 'Delegated coder sub-agent');
+      setSubPrompt(brief);
+      setComposerText('');
+      setModal('subagent');
+      return;
+    }
+
+    const attachmentContext =
+      attachments.length > 0
+        ? `\n\nAttached code snippets:\n${attachments
+            .map((a) => `- ${a.label}${a.text ? `\n\`\`\`\n${a.text}\n\`\`\`` : ''}`)
+            .join('\n')}`
+        : '';
+    const fullText = `${text}${attachmentContext}`.trim();
+
+    setComposerText('');
+    setAttachments([]);
+    // Smart auto-steer: if the agent is actively running, sending steers mid-flight!
+    if (activeSession.status === 'running' || isStreamingTurn) {
+      await runAction(() => cmdSteerSession.run({ id: activeSession.id }, { directive: fullText }));
+    } else {
+      await runAction(() => cmdSendPrompt.run({ id: activeSession.id }, { prompt: fullText }));
+    }
+  }
+
+  async function handleSubmitLineComment(sendImmediately: boolean) {
+    if (!pendingComment || !commentBody.trim()) return;
+    const target = pendingComment;
+    const body = commentBody.trim();
+    setPendingComment(null);
+    setCommentBody('');
+    await runAction(async () => {
+      const outcome = await cmdAddDiffComment.run(
+        { id: target.workspaceId },
+        {
+          file_path: target.file,
+          line_number: target.line,
+          body,
+          session_id: activeSession?.id,
+          dispatch_immediately: sendImmediately,
+        },
+      );
+      return outcome;
+    });
+  }
+
+  async function handleRunTerminal(commandText: string) {
+    if (!focusedWorkspace || !commandText.trim()) return;
+    setTermCommand('');
+    await runAction(() =>
+      cmdRunTerminal.run(
+        { id: focusedWorkspace.id },
+        { command: commandText.trim(), session_id: activeSession?.id },
+      ),
+    );
+  }
+
+  async function handleInspectPreview(
+    url: string,
+    opts?: { path?: string; captureScreenshot?: boolean; viewportWidth?: number },
+  ) {
+    if (!activeSession || !url.trim()) return;
+    setPreviewLoading(true);
+    try {
+      const res = await cmdInspectPreview.run(
+        { id: activeSession.id },
+        {
+          url: url.trim(),
+          path: opts?.path ?? previewPath,
+          capture_screenshot: Boolean(opts?.captureScreenshot),
+          viewport_width: opts?.viewportWidth,
+        },
+      );
+      if (res.status === 'applied' && res.output) {
+        const o = res.output;
+        setPreviewSnapshot({
+          url: o.url,
+          ok: o.ok,
+          statusCode: o.status_code,
+          title: o.title,
+          html: o.html,
+          elapsedMs: o.elapsed_ms,
+          consoleErrors: o.console_errors,
+          failedRequests: o.failed_requests,
+          screenshotDataUrl: o.screenshot_data_url || null,
+          error: o.error || undefined,
+        });
+      } else if (res.status === 'refused') {
+        notify('bad', res.message);
+      }
+    } catch (err) {
+      notify('bad', err instanceof Error ? err.message : String(err));
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  async function handleStartService(opts: {
+    name: string;
+    command: string;
+    port?: number;
+    processId?: number;
+    openPreview?: boolean;
+  }) {
+    if (!activeSession || !opts.name.trim() || !opts.command.trim()) return;
+    const outcome = await runAction(() =>
+      cmdStartService.run(
+        { id: activeSession.id },
+        {
+          workspace_id: focusedWorkspace?.id,
+          name: opts.name.trim(),
+          command: opts.command.trim(),
+          port: opts.port,
+          process_id: opts.processId,
+        },
+      ),
+    );
+    if (outcome?.status === 'applied' && outcome.output) {
+      setSelectedProcessId(outcome.output.process_id);
+      setSelectedLogProcId(outcome.output.process_id);
+      if (opts.openPreview && outcome.output.preview_url) {
+        setMainTab('workspace');
+        setShowDiffPane(true);
+        setReviewPane('preview');
+        void handleInspectPreview(outcome.output.preview_url, { path: previewPath });
+      }
+    }
+  }
+
+  async function handleStopService(processId: number) {
+    await runAction(() => cmdStopService.run({ id: processId }, {}));
+  }
+
+  async function handleSyncServices() {
+    if (!activeSession) return;
+    await runAction(() => cmdSyncServices.run({ id: activeSession.id }, {}));
+  }
+
+  async function handleCaptureViewports() {
+    if (!activeSession) return;
+    const match =
+      sessionProcessList.find((p) => p.id === selectedProcessId) ??
+      sessionProcessList.find((p) => (p.status === 'healthy' || p.status === 'running') && Boolean(p.preview_url || p.port)) ??
+      sessionProcessList.find((p) => Boolean(p.preview_url || p.port));
+    const resolvedUrl = match?.preview_url || (match?.port ? `http://127.0.0.1:${match.port}` : '');
+    await runAction(() =>
+      cmdCaptureViewports.run(
+        { id: activeSession.id },
+        {
+          ...(resolvedUrl ? { url: resolvedUrl } : {}),
+          path: previewPath || '/',
+          viewports: 'desktop,tablet,mobile',
+          color_scheme: look.mode === 'light' ? 'light' : 'dark',
+          ...(match?.id != null ? { process_id: match.id } : {}),
+        },
+      ),
+    );
+  }
+
+  async function handleRunVerification(seedPlan = false) {
+    if (!activeSession) return;
+    setBottomTab('verify');
+    setBottomCollapsed(false);
+    await runAction(() =>
+      cmdRunVerification.run(
+        { id: activeSession.id },
+        {
+          spec_path: 'SPEC.md',
+          seed_plan: seedPlan,
+          color_scheme: look.mode === 'light' ? 'light' : 'dark',
+        },
+      ),
+    );
+  }
+
+  async function handleSyncSkills() {
+    if (!activeSession) return;
+    const res = await cmdSyncSkills.run({ id: activeSession.id }, {});
+    if (res.status === 'applied' && res.output) {
+      try {
+        const parsedSkills = JSON.parse(res.output.skills_json) as DiscoveredSkillEntry[];
+        const parsedPlugins = JSON.parse(res.output.plugins_json) as DiscoveredPluginEntry[];
+        if (Array.isArray(parsedSkills) && parsedSkills.length > 0) setDiscoveredSkills(parsedSkills);
+        if (Array.isArray(parsedPlugins) && parsedPlugins.length > 0) setDiscoveredPlugins(parsedPlugins);
+        notify('good', res.output.message);
+      } catch {
+        // ignore JSON parse issues
+      }
+    }
+  }
+
+  async function handleOpenContextSkills(tab: 'context' | 'skills' | 'plugins' = 'context') {
+    setContextModalTab(tab);
+    setModal('context');
+    if (activeSession) {
+      const res = await cmdSyncSkills.run({ id: activeSession.id }, {});
+      if (res.status === 'applied' && res.output) {
+        try {
+          const parsedSkills = JSON.parse(res.output.skills_json) as DiscoveredSkillEntry[];
+          const parsedPlugins = JSON.parse(res.output.plugins_json) as DiscoveredPluginEntry[];
+          if (Array.isArray(parsedSkills) && parsedSkills.length > 0) setDiscoveredSkills(parsedSkills);
+          if (Array.isArray(parsedPlugins) && parsedPlugins.length > 0) setDiscoveredPlugins(parsedPlugins);
+        } catch {
+          // keep defaults
+        }
+      }
+    }
+  }
+
+  async function handleUpsertContext(input: {
+    kind: string;
+    ref: string;
+    title: string;
+    content?: string;
+    enabled?: boolean;
+    remove?: boolean;
+  }) {
+    if (!activeSession) return;
+    await runAction(() => cmdUpsertContext.run({ id: activeSession.id }, input));
+  }
+
+  async function handleCompactHistory() {
+    if (!activeSession) return;
+    await runAction(() => cmdCompactContext.run({ id: activeSession.id }, {}));
+  }
+
+  const toggleViewedFile = (fileKey: string) => {
+    setViewedFiles((prev) => {
+      const nextViewed = !prev[fileKey];
+      setCollapsedDiffFiles((cPrev) => ({ ...cPrev, [fileKey]: nextViewed }));
+      return { ...prev, [fileKey]: nextViewed };
+    });
+  };
+
+  const toggleCollapsedDiffFile = (fileKey: string) => {
+    setCollapsedDiffFiles((prev) => ({ ...prev, [fileKey]: !prev[fileKey] }));
+  };
+
+  const startInlineRename = (s: (typeof sessionList)[number]) => {
+    setInlineRenameId(s.id);
+    setInlineRenameText(s.title);
+  };
+
+  const commitInlineRename = async (s: (typeof sessionList)[number]) => {
+    const nextTitle = inlineRenameText.trim();
+    setInlineRenameId(null);
+    if (nextTitle.length < 2 || nextTitle === s.title) return;
+    await runAction(() =>
+      cmdRenameSession.run({ id: s.id }, { title: nextTitle, agent_role: s.agent_role }),
+    );
+  };
+
+  // Command palette (⌘K).
+  const paletteItems = useMemo<CommandPaletteItem[]>(
+    () => [
+      { id: 'preset-build', label: 'Preset: Build Mode (Tree + Diff + Chat)', shortcut: '⌘1', group: 'Layout' },
+      { id: 'preset-review', label: 'Preset: Review Mode (Thin Rail + Tree + Split Diff)', shortcut: '⌘2', group: 'Layout' },
+      { id: 'preset-chat', label: 'Preset: Focus Chat (Wide Tree + Centered Chat)', shortcut: '⌘3', group: 'Layout' },
+      { id: 'cycle-sidebar', label: `Sidebar: ${sidebarMode} → next (Wide / Thin / Hidden)`, shortcut: '⌘B', group: 'Layout' },
+      { id: 'toggle-file-tree', label: filesRailOpen ? 'Hide File Tree Browser' : 'Show File Tree Browser', shortcut: '⌘⇧E', group: 'Layout' },
+      { id: 'toggle-diff-pane', label: showDiffPane ? 'Hide Code & Diff Pane' : 'Show Code & Diff Pane', shortcut: '⌘E', group: 'Layout' },
+      { id: 'toggle-chat-pane', label: showChatPane ? 'Hide Chat Pane (Full Diff)' : 'Show Chat Pane', shortcut: '⌘L', group: 'Layout' },
+      {
+        id: 'swap-panes',
+        label: chatPosition === 'center' ? 'Swap Sides: Put Diff Left & Chat Right' : 'Swap Sides: Put Chat Center & Diff Right',
+        group: 'Layout',
+      },
+      {
+        id: 'toggle-bottom',
+        label: bottomCollapsed ? 'Show Needs You / Terminal Drawer' : 'Hide Bottom Drawer',
+        shortcut: '⌘J',
+        group: 'Layout',
+      },
+      { id: 'new-session', label: 'New Coding Session (Single or Multi-Repo)', group: 'Sessions' },
+      ...(activeSession
+        ? [
+            {
+              id: 'toggle-plan',
+              label: activeSession.permission_mode === 'plan' ? 'Exit Plan Mode → Sandbox' : 'Switch to Plan Mode (Read-Only)',
+              shortcut: '⇧Tab',
+              group: 'Permissions',
+            },
+            {
+              id: 'toggle-full-access',
+              label: activeSession.full_access ? 'Switch to Sandbox-First Permissions' : 'Arm Full Access (No Approval Pauses)',
+              group: 'Permissions',
+            },
+            { id: 'rename-session', label: `Rename "${activeSession.title}"`, group: 'Sessions' },
+            { id: 'attach-repo', label: 'Attach Another Repository to Active Session', group: 'Multi-Repo' },
+            { id: 'watch-fleet', label: 'Open Live Multi-Session Observer', shortcut: '⌘⇧O', group: 'Observe' },
+            { id: 'fork-session', label: 'Fork Active Session', group: 'Sessions' },
+            { id: 'spawn-subagent', label: 'Spawn Sub-Agent (Researcher / Reviewer / Coder)', group: 'Sessions' },
+          ]
+        : []),
+      ...(raceCandidates.length > 0
+        ? [{ id: 'open-race', label: `Compare Race Candidates (${raceCandidates.length})`, group: 'Sessions' }]
+        : []),
+      ...(focusedWorkspace
+        ? [
+            {
+              id: 'open-pr',
+              label: isMultiRepoSession ? `Open Linked Multi-Repo PRs (${activeAttached.length})` : 'Open GitHub Pull Request',
+              group: 'GitHub',
+            },
+            { id: 'sync-pr', label: 'Sync GitHub PR, CI Checks & Review Comments', group: 'GitHub' },
+            { id: 'commit-ws', label: `Commit Worktree (${focusedWorkspace.branch})`, group: 'Git' },
+            { id: 'merge-ws', label: `Merge "${focusedWorkspace.branch}" into ${focusedWorkspace.base_branch}`, group: 'Git' },
+            {
+              id: 'toggle-diff-style',
+              label: diffStyle === 'unified' ? 'Switch Diff to Side-by-Side Split' : 'Switch Diff to Unified',
+              group: 'Layout',
+            },
+          ]
+        : []),
+      { id: 'open-context', label: 'Open Context Budget, Efficiency, Skills & Plugins', group: 'Context' },
+      { id: 'capture-viewports', label: 'Capture 3 Viewports (Desktop / Tablet / Mobile)', group: 'Verify' },
+      { id: 'verify-spec', label: 'Run Spec & Code Verification (SPEC.md)', group: 'Verify' },
+      { id: 'open-routines', label: `Open Worktree Routines (${routineList.length})`, group: 'Routines' },
+      { id: 'new-worktree', label: 'New Isolated Git Worktree', group: 'Git' },
+      { id: 'launch-race', label: 'Launch Parallel Race (Compare 2 Models)', group: 'Sessions' },
+      {
+        id: 'search-code',
+        label: isMultiRepoSession ? 'Search Across All Attached Repos' : 'Search Worktree Code',
+        shortcut: '⌘⇧F',
+        group: 'Navigation',
+      },
+      { id: 'open-overview', label: 'Open Mistri Overview Dashboard', group: 'Navigation' },
+    ],
+    [activeSession, focusedWorkspace, isMultiRepoSession, activeAttached.length, diffStyle, bottomCollapsed, sidebarMode, filesRailOpen, showDiffPane, showChatPane, chatPosition, raceCandidates.length, routineList.length],
+  );
+
+  function handlePaletteSelect(item: CommandPaletteItem) {
+    setPaletteOpen(false);
+    switch (item.id) {
+      case 'open-context':
+        void handleOpenContextSkills('context');
+        break;
+      case 'capture-viewports':
+        setMainTab('workspace');
+        setShowDiffPane(true);
+        setReviewPane('preview');
+        void handleCaptureViewports();
+        break;
+      case 'verify-spec':
+        void handleRunVerification();
+        break;
+      case 'open-routines':
+        setMainTab('routines');
+        break;
+      case 'preset-build':
+        applyLayoutPreset('build');
+        break;
+      case 'preset-review':
+        applyLayoutPreset('review');
+        break;
+      case 'preset-chat':
+        applyLayoutPreset('chat');
+        break;
+      case 'cycle-sidebar':
+        cycleSidebarMode();
+        break;
+      case 'toggle-file-tree':
+        toggleFileTreeBrowser();
+        break;
+      case 'toggle-diff-pane':
+        toggleDiffPane();
+        break;
+      case 'toggle-chat-pane':
+        toggleChatPane();
+        break;
+      case 'swap-panes':
+        setChatPosition((p) => (p === 'center' ? 'right' : 'center'));
+        break;
+      case 'toggle-plan':
+        togglePlanMode();
+        break;
+      case 'toggle-full-access':
+        toggleFullAccess();
+        break;
+      case 'new-session':
+        setModal('session');
+        break;
+      case 'rename-session':
+        if (activeSession) openRenameModal(activeSession);
+        break;
+      case 'attach-repo':
+        openAttachRepoModal();
+        break;
+      case 'watch-fleet':
+        setMainTab('observe');
+        break;
+      case 'open-race':
+        setMainTab('race');
+        break;
+      case 'fork-session':
+        openForkModal(activeSession);
+        break;
+      case 'spawn-subagent':
+        setModal('subagent');
+        break;
+      case 'open-pr':
+        openPrModal(isMultiRepoSession);
+        break;
+      case 'sync-pr':
+        if (focusedWorkspace) void handleSyncGithubPr(focusedWorkspace.id);
+        break;
+      case 'commit-ws':
+        setModal('commit');
+        break;
+      case 'merge-ws':
+        openMergeModal(focusedWorkspace);
+        break;
+      case 'toggle-diff-style':
+        setDiffStyle((m) => (m === 'unified' ? 'split' : 'unified'));
+        break;
+      case 'new-worktree':
+        setModal('worktree');
+        break;
+      case 'launch-race':
+        setModal('race');
+        break;
+      case 'search-code':
+        setMainTab('search');
+        break;
+      case 'toggle-bottom':
+        setBottomCollapsed((v) => !v);
+        break;
+      case 'open-overview':
+        navigate.openView('overview');
+        break;
+      default:
+        break;
+    }
+  }
+
+  const focusedPrState = focusedWorkspace ? prByWorkspace[focusedWorkspace.id] : undefined;
+  const focusedPrUrl = focusedPrState?.prUrl || focusedWorkspace?.pr_url || '';
+  const focusedPrNumber = focusedPrState?.prNumber || extractPrNumber(focusedPrUrl);
+
+  const isStreamingTurn =
+    stream.status === 'streaming' &&
+    (Boolean(stream.text) || Boolean(stream.reasoning) || stream.toolCalls.length > 0);
+  const runningCount = sessionList.filter((s) => !s.archived && s.status === 'running').length;
+
+  // Unified Notification Inbox feed (replaces cluttered footer chip bar).
+  const inboxApprovals = useMemo<InboxApprovalEntry[]>(() => {
+    const titleById = new Map(sessionList.map((s) => [s.id, s.title]));
+    return pendingApprovalList.map((ap) => ({
+      id: ap.id,
+      sessionId: ap.session_id,
+      sessionTitle: titleById.get(ap.session_id) ?? `Session #${ap.session_id}`,
+      toolName: ap.tool_name,
+      commandPreview: ap.command_preview,
+      riskLevel: ap.risk_level,
+    }));
+  }, [pendingApprovalList, sessionList]);
+
+  const inboxSessionAlerts = useMemo<InboxSessionAlert[]>(() => {
+    const sessionsWithApproval = new Set(pendingApprovalList.map((a) => a.session_id));
+    return sessionList
+      .filter(
+        (s) =>
+          !s.archived &&
+          (s.status === 'failed' || (s.status === 'awaiting_approval' && !sessionsWithApproval.has(s.id))),
+      )
+      .map((s) => ({
+        sessionId: s.id,
+        sessionTitle: s.title,
+        status: s.status,
+        role: s.agent_role,
+      }));
+  }, [sessionList, pendingApprovalList]);
+
+  const inboxCiAlerts = useMemo<InboxCiAlert[]>(() => {
+    const out: InboxCiAlert[] = [];
+    for (const att of activeAttached) {
+      const pr = prByWorkspace[att.workspaceId];
+      if (pr && pr.ciFailed > 0) {
+        out.push({
+          workspaceId: att.workspaceId,
+          repoLabel: att.shortLabel,
+          prNumber: pr.prNumber ?? extractPrNumber(att.prUrl),
+          ciFailed: pr.ciFailed,
+          ciPassed: pr.ciPassed,
+        });
+      }
+    }
+    return out;
+  }, [activeAttached, prByWorkspace]);
+
+  const inboxOpenComments = useMemo<InboxCommentAlert[]>(
+    () =>
+      diffCommentList
+        .filter((c) => c.status === 'open')
+        .map((c) => ({
+          id: c.id,
+          workspaceId: c.workspace_id,
+          sessionId: c.session_id,
+          filePath: c.file_path,
+          lineNumber: c.line_number,
+          body: c.body,
+        })),
+    [diffCommentList],
+  );
+
+  const inboxCoolingProviders = useMemo<InboxProviderAlert[]>(
+    () =>
+      providerList
+        .filter((p) => p.status === 'rate_limited')
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          modelId: p.model_id,
+        })),
+    [providerList],
+  );
+
+  const viewedFileCount = multiRepoFilePatches.filter((f) => viewedFiles[f.key]).length;
+
+  // Single-row sleek 40px Review Bar: Repo scope + PR + Unified/Split + GitHub actions.
+  const renderMultiRepoAndGithubBar = () => (
+    <div style={{ display: 'flex', flexDirection: 'column', borderBottom: '1px solid var(--line)', background: 'var(--surface)', flexShrink: 0 }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 6,
+          padding: '0 12px',
+          minHeight: 40,
+          overflowX: 'auto',
+        }}
+      >
+        {/* Left: Compact Segmented Repo Scope + PR (+ quick Files reopen chip only when tree is hidden) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexShrink: 0 }}>
+          {!filesRailOpen && (
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              onClick={() => setFilesRailOpen(true)}
+              title="Show File Tree Browser (⌘⇧E)"
+            >
+              Files ({viewedFileCount > 0 ? `${viewedFileCount}/${multiRepoFilePatches.length}` : multiRepoFilePatches.length})
+            </button>
+          )}
+
+          {activeAttached.length > 0 && (
+            <div className="tk-seg-track">
+              {isMultiRepoSession && (
+                <button
+                  type="button"
+                  className="tk-seg"
+                  data-active={scopedWorkspaceId === 'all' ? 'true' : undefined}
+                  onClick={() => setScopedWorkspaceId('all')}
+                >
+                  All ({activeAttached.length})
+                </button>
+              )}
+              {activeAttached.map((att) => {
+                const isScoped = scopedWorkspaceId === att.workspaceId || (!isMultiRepoSession && att.role === 'primary');
+                return (
+                  <div key={att.workspaceId} style={{ display: 'inline-flex', alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      className="tk-seg"
+                      data-active={isScoped ? 'true' : undefined}
+                      onClick={() => setScopedWorkspaceId(att.workspaceId)}
+                      title={`${att.alias} · branch ${att.branch} (+${att.insertions}/-${att.deletions})`}
+                    >
+                      {att.shortLabel}
+                    </button>
+                    {att.role === 'secondary' && activeSession && (
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        style={{ padding: '2px 3px' }}
+                        title={`Detach ${att.alias} from session`}
+                        aria-label={`Detach ${att.alias}`}
+                        onClick={() => {
+                          void runAction(() =>
+                            cmdDetachWorkspace.run({ id: activeSession.id }, { workspace_id: att.workspaceId }),
+                          );
+                        }}
+                      >
+                        <UiIcon name="close" size={10} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {activeSession && (
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              style={{ padding: '3px 6px' }}
+              onClick={openAttachRepoModal}
+              title="Attach another repository to this session mid-flight"
+              aria-label="Add Repo"
+            >
+              <UiIcon name="plus" size={12} />
+            </button>
+          )}
+
+          {focusedWorkspace && (
+            <>
+              <span className="tk-sep" />
+              {focusedPrUrl && (
+                <a
+                  href={focusedPrUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{
+                    color: 'var(--accent)',
+                    fontWeight: 600,
+                    textDecoration: 'none',
+                    fontSize: 11.5,
+                    whiteSpace: 'nowrap',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 3,
+                  }}
+                  title={`${focusedWorkspace.branch} → ${focusedWorkspace.base_branch}`}
+                >
+                  <span className="tk-num">PR #{focusedPrNumber ?? 'open'}</span>
+                  <UiIcon name="external" size={11} />
+                </a>
+              )}
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                style={{ padding: '3px 5px' }}
+                disabled={syncingPr || busy}
+                onClick={() => void handleSyncGithubPr(focusedWorkspace.id)}
+                title="Sync GitHub PR status, CI checks, and review threads"
+                aria-label="Sync PR"
+              >
+                {syncingPr ? '…' : <UiIcon name="refresh" size={12} />}
+              </button>
+            </>
+          )}
+
+          {focusedPrState && focusedPrState.ciOverall !== 'none' && (
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm tk-num"
+              style={{ color: ciToneColor(focusedPrState.ciOverall), fontWeight: 600 }}
+              onClick={() => setChecksExpanded((v) => !v)}
+            >
+              <span>CI</span>
+              <UiIcon name="check" size={11} />
+              <span>{focusedPrState.ciPassed}</span>
+              <UiIcon name="close" size={10} />
+              <span>{focusedPrState.ciFailed}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Right: Built-In Preview + Split Toggle + Quiet GitHub Actions + Single Primary CTA */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
+          <button
+            type="button"
+            className="tk-ghost tk-ghost-sm"
+            data-active={reviewPane === 'preview' ? 'true' : undefined}
+            onClick={() => {
+              if (reviewPane === 'preview') {
+                setReviewPane('diff');
+              } else {
+                setReviewPane('preview');
+                const runningWeb =
+                  sessionProcessList.find((p) => p.id === selectedProcessId && (p.preview_url || p.port)) ??
+                  sessionProcessList.find(
+                    (p) => (p.status === 'healthy' || p.status === 'running') && (p.preview_url || p.port),
+                  );
+                if (runningWeb) {
+                  setSelectedProcessId(runningWeb.id);
+                  void handleInspectPreview(runningWeb.preview_url || `http://127.0.0.1:${runningWeb.port}`);
+                }
+              }
+            }}
+            title="Toggle Built-In Browser Preview for session test apps & Docker web services"
+          >
+            {activeProcessCount > 0 && (
+              <span
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: 'var(--radius)',
+                  background: 'var(--status-good)',
+                  display: 'inline-block',
+                }}
+              />
+            )}
+            <span>Preview</span>
+          </button>
+          <button
+            type="button"
+            className="tk-ghost tk-ghost-sm"
+            data-active={reviewPane === 'diff' && diffStyle === 'split' ? 'true' : undefined}
+            onClick={() => {
+              setReviewPane('diff');
+              setDiffStyle((m) => (m === 'unified' ? 'split' : 'unified'));
+            }}
+            title={diffStyle === 'split' ? 'Switch to Unified diff' : 'Switch to Side-by-Side Split diff'}
+          >
+            {diffStyle === 'split' ? 'Split' : 'Unified'}
+          </button>
+
+          {focusedWorkspace && (
+            <>
+              <span className="tk-sep" />
+              {focusedPrState && focusedPrState.ciFailed > 0 && (
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  style={{ color: 'var(--status-critical)', fontWeight: 600 }}
+                  disabled={busy}
+                  onClick={() => void handleAskAgentToFixCi()}
+                >
+                  Fix CI
+                </button>
+              )}
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                disabled={busy || (focusedWorkspace.files_changed ?? 0) === 0}
+                onClick={() => setModal('commit')}
+              >
+                Commit
+              </button>
+              {['ready', 'running', 'needs_review'].includes(focusedWorkspace.status) && (
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  disabled={busy}
+                  onClick={() => openMergeModal(focusedWorkspace)}
+                >
+                  Merge
+                </button>
+              )}
+              <button
+                type="button"
+                className="tk-primary-cta"
+                disabled={busy}
+                onClick={() => openPrModal(isMultiRepoSession)}
+                title={isMultiRepoSession ? `Open linked GitHub PRs for all ${activeAttached.length} attached repos` : undefined}
+              >
+                {isMultiRepoSession
+                  ? showChatPane && showDiffPane
+                    ? `PRs (${activeAttached.length})`
+                    : `Open PRs (${activeAttached.length})`
+                  : focusedPrUrl
+                    ? 'Update PR'
+                    : 'Open PR'}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Expandable CI Check Runs list */}
+      {checksExpanded && focusedPrState && focusedPrState.checks.length > 0 && (
+        <div
+          style={{
+            padding: '6px 14px',
+            borderTop: '1px solid var(--line)',
+            background: 'var(--raised)',
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 6,
+          }}
+        >
+          {focusedPrState.checks.map((chk, idx) => (
+            <span
+              key={`${chk.name}-${idx}`}
+              style={{
+                fontSize: 11,
+                padding: '2px 7px',
+                borderRadius: 'var(--radius)',
+                border: '1px solid var(--line)',
+                background: 'var(--surface)',
+              }}
+            >
+              {chk.name}: <strong>{chk.conclusion || chk.state}</strong>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  // Reusable Pierre Diff list + inline review comments panel.
+  const renderPierreDiffContent = () => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {pendingComment && (
+        <div
+          style={{
+            border: '1px solid var(--accent)',
+            borderRadius: 'var(--radius)',
+            padding: 12,
+            background: 'var(--raised)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12 }}>
+            <strong style={{ color: 'var(--accent)' }}>
+              Review comment on {pendingComment.file}:{pendingComment.line}
+            </strong>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              aria-label="Dismiss comment editor"
+              onClick={() => {
+                setPendingComment(null);
+                setCommentBody('');
+              }}
+            >
+              <UiIcon name="close" size={12} />
+            </button>
+          </div>
+          {pendingComment.code && (
+            <code
+              style={{
+                fontFamily: 'var(--mono)',
+                fontSize: 11,
+                padding: '4px 8px',
+                borderRadius: 'var(--radius)',
+                background: 'var(--surface)',
+                border: '1px solid var(--line)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {pendingComment.code}
+            </code>
+          )}
+          <TextArea
+            label="Review comment"
+            labelHidden
+            value={commentBody}
+            onValueChange={setCommentBody}
+            rows={2}
+            placeholder="Describe the change you want the agent to make on this line…"
+          />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              disabled={busy || commentBody.trim().length < 2}
+              onClick={() => void handleSubmitLineComment(false)}
+            >
+              Save Open
+            </button>
+            <button
+              type="button"
+              className="tk-primary-cta"
+              disabled={busy || commentBody.trim().length < 2}
+              onClick={() => void handleSubmitLineComment(true)}
+            >
+              Send to Agent
+            </button>
+          </div>
+        </div>
+      )}
+
+      {multiRepoFilePatches.length === 0 ? (
+        <div
+          style={{
+            padding: 32,
+            border: '1px dashed var(--line)',
+            borderRadius: 'var(--radius)',
+            textAlign: 'center',
+            color: 'var(--ink-muted)',
+            fontSize: 12.5,
+            background: 'var(--surface)',
+          }}
+        >
+          Working tree is clean — no uncommitted changes in {scopedWorkspaceId === 'all' ? 'attached repos' : focusedWorkspace?.branch ?? 'workspace'}.
+          <div style={{ marginTop: 12, display: 'flex', justifyContent: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className="tk-btn-secondary"
+              onClick={() => {
+                setMainTab('workspace');
+                setShowDiffPane(true);
+                setFilesRailOpen(true);
+                setReviewPane('code');
+                if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id);
+              }}
+            >
+              Browse & Edit Code
+            </button>
+            <button
+              type="button"
+              className="tk-ghost"
+              onClick={() => {
+                setMainTab('workspace');
+                setShowChatPane(true);
+              }}
+            >
+              Prompt Agent
+            </button>
+          </div>
+        </div>
+      ) : (
+        (diffShowAllStacked ? multiRepoFilePatches : activeDiffSelection ? [activeDiffSelection] : []).map((fileItem) => {
+          const isViewed = Boolean(viewedFiles[fileItem.key]);
+          const isCollapsed = Boolean(collapsedDiffFiles[fileItem.key]);
+          return (
+            <div
+              key={fileItem.key}
+              style={{
+                border: '1px solid var(--line)',
+                borderRadius: 'var(--radius)',
+                overflow: 'hidden',
+                background: 'var(--surface)',
+              }}
+            >
+              {/* Single sleek GitHub-style file header (Pierre inner [data-diffs-header] is hidden) */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  padding: '6px 12px',
+                  minHeight: 36,
+                  borderBottom: isCollapsed ? 'none' : '1px solid var(--line)',
+                  background: 'var(--raised)',
+                  fontSize: 12,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                  <button
+                    type="button"
+                    className="tk-tree-caret"
+                    onClick={() => toggleCollapsedDiffFile(fileItem.key)}
+                    title={isCollapsed ? 'Expand file diff' : 'Collapse file diff'}
+                    aria-label={isCollapsed ? `Expand ${fileItem.path}` : `Collapse ${fileItem.path}`}
+                  >
+                    <UiIcon name="chevron" size={11} open={!isCollapsed} />
+                  </button>
+                  <code
+                    style={{
+                      fontFamily: 'var(--mono)',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: isViewed ? 'var(--ink-muted)' : 'var(--ink)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {fileItem.path}
+                  </code>
+                  {isMultiRepoSession && (
+                    <span
+                      style={{
+                        fontSize: 10.5,
+                        color: 'var(--ink-muted)',
+                        fontWeight: 500,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {fileItem.shortRepo}
+                    </span>
+                  )}
+                  <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', flexShrink: 0 }}>
+                    <span style={{ color: 'var(--status-good)' }}>+{fileItem.additions}</span>{' '}
+                    <span style={{ color: 'var(--status-critical)' }}>-{fileItem.deletions}</span>
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    data-active={isViewed ? 'true' : undefined}
+                    onClick={() => toggleViewedFile(fileItem.key)}
+                    title={isViewed ? 'Mark file unviewed and expand' : 'Mark file viewed and collapse'}
+                  >
+                    <span style={{ color: isViewed ? 'var(--status-good)' : 'var(--ink-muted)', display: 'inline-flex' }}>
+                      <UiIcon name={isViewed ? 'check' : 'circle'} size={11} />
+                    </span>
+                    <span>Viewed</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    onClick={() => {
+                      setPendingComment({ workspaceId: fileItem.workspaceId, file: fileItem.path, line: 1, code: '' });
+                      setCommentBody('');
+                    }}
+                  >
+                    Comment
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    onClick={() => {
+                      setScopedWorkspaceId(fileItem.workspaceId);
+                      setMainTab('workspace');
+                      setShowDiffPane(true);
+                      setFilesRailOpen(true);
+                      setReviewPane('code');
+                      void loadWorkspaceFile(fileItem.workspaceId, fileItem.path);
+                    }}
+                  >
+                    Open
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    disabled={busy}
+                    onClick={() => void handleRevertFile(fileItem.workspaceId, fileItem.path)}
+                  >
+                    Revert
+                  </button>
+                </div>
+              </div>
+              {!isCollapsed && (
+                <DiffSurface
+                  patch={fileItem.patch}
+                  selectedFile={fileItem.path}
+                  diffStyle={diffStyle}
+                  maxLinesPerFile={400}
+                  annotations={annotationsForPatchFile(fileItem.workspaceId, fileItem.path)}
+                  onLineComment={(file, line, content) => {
+                    setPendingComment({ workspaceId: fileItem.workspaceId, file: file || fileItem.path, line, code: content });
+                    setCommentBody('');
+                  }}
+                  onAddToChat={handleAddToChat}
+                />
+              )}
+            </div>
+          );
+        })
+      )}
+
+      {/* Inline & Imported GitHub PR Review Comments */}
+      {scopedComments.length > 0 && (
+        <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 8 }}>
+            Review Comments & PR Threads ({scopedComments.length})
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {scopedComments.slice(0, 12).map((c) => {
+              const isGh = c.body.startsWith('[GH @');
+              return (
+                <div
+                  key={c.id}
+                  style={{
+                    fontSize: 12,
+                    padding: '8px 12px',
+                    border: '1px solid var(--line)',
+                    borderLeft: isGh ? '2px solid var(--status-info)' : '2px solid var(--accent)',
+                    borderRadius: 'var(--radius)',
+                    background: 'var(--surface)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span style={{ fontWeight: 600, fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                      {c.file_path}:{c.line_number} · {c.status}
+                    </span>
+                    {c.status === 'open' && (
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy}
+                        onClick={() => void runAction(() => cmdSendComment.run({ id: c.id }, {}))}
+                      >
+                        Send to agent
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>{c.body}</div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  const cycleReasoningEffort = () => {
+    const order: ReasoningEffort[] = ['off', 'low', 'medium', 'high'];
+    const next = order[(order.indexOf(reasoningEffort) + 1) % order.length]!;
+    setReasoningEffort(next);
+  };
+
+  const toggleReviewDir = (dirId: string) => {
+    setCollapsedReviewDirs((prev) => ({ ...prev, [dirId]: !prev[dirId] }));
+  };
+
+  const pendingCountBySession = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const a of pendingApprovalList) {
+      map.set(a.session_id, (map.get(a.session_id) ?? 0) + 1);
+    }
+    return map;
+  }, [pendingApprovalList]);
+
+  // Co-primary drag-resizable IDE layout shell.
+  const allNonArchivedSessions = sessionList.filter((s) => !s.archived);
+  const activeContextLabel =
+    activeAttached.length > 0
+      ? `${activeAttached.map((a) => a.shortLabel).join(' + ')}${focusedWorkspace?.branch ? ` · ${focusedWorkspace.branch}` : ''}`
+      : activeSession?.title ?? '';
+
+  return (
+    <AgentUiProvider surfaces={pierreSurfaces}>
+      <style>{TAKSAL_CSS}</style>
+      <div
+        className="tk-shell"
+        style={{
+          height: '100vh',
+          width: '100vw',
+          overflow: 'hidden',
+          background: 'var(--surface)',
+          color: 'var(--ink)',
+          display: 'flex',
+          flexDirection: 'column',
+          userSelect: draggingPane ? 'none' : undefined,
+        }}
+      >
+        {/* === TOP BAR (Minimal Studio Header: Context Breadcrumb + Quick Pane Switchers) === */}
+        <header
+          className="tk-chrome-rail"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            padding: '0 14px',
+            borderBottom: '1px solid var(--line)',
+            height: 42,
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <button
+              type="button"
+              className="tk-ghost"
+              style={{ padding: '2px 4px', fontWeight: 700, fontSize: 12.5, letterSpacing: '0.06em', color: 'var(--ink)' }}
+              onClick={() => setMainTab('workspace')}
+              title="Return to Workspace"
+            >
+              <strong>TAKSAL</strong>
+            </button>
+
+            {mainTab === 'workspace' ? (
+              activeContextLabel && (
+                <>
+                  <span className="tk-sep" />
+                  <span
+                    style={{
+                      fontFamily: 'var(--mono)',
+                      fontSize: 11.5,
+                      color: 'var(--ink-muted)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                    title={activeContextLabel}
+                  >
+                    {activeContextLabel}
+                  </span>
+                </>
+              )
+            ) : (
+              <>
+                <span className="tk-sep" />
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  onClick={() => setMainTab('workspace')}
+                >
+                  <UiIcon name="arrow-left" size={12} />
+                  <span>Workspace</span>
+                </button>
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink)' }}>
+                  {mainTab === 'observe'
+                    ? 'Live Observer'
+                    : mainTab === 'search'
+                      ? 'Code Search'
+                      : mainTab === 'routines'
+                        ? 'Worktree Routines'
+                        : 'Race Comparison'}
+                </span>
+              </>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm tk-num"
+              data-active={mainTab === 'routines' ? 'true' : undefined}
+              onClick={() => setMainTab((t) => (t === 'routines' ? 'workspace' : 'routines'))}
+              title="Open Scheduled & Event-Driven Worktree Routines (/routines)"
+            >
+              {flaggedRoutineCount > 0 && (
+                <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
+              )}
+              <span>Routines</span>
+            </button>
+
+            {backgroundWatchedSessions.length > 0 && mainTab !== 'observe' && (
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm tk-num"
+                data-active={observerDrawerOpen ? 'true' : undefined}
+                onClick={() => setObserverDrawerOpen((v) => !v)}
+              >
+                Watching ({backgroundWatchedSessions.length})
+              </button>
+            )}
+
+            {/* Quick Pane Switches: Sidebar · File Tree · Diff <-> Chat (+ Swap) · Drawer */}
+            <button
+              type="button"
+              className="tk-pane-btn"
+              data-active={sidebarMode !== 'hidden' ? 'true' : undefined}
+              onClick={cycleSidebarMode}
+              title={`Sidebar: ${sidebarMode} — click or press ⌘B to cycle Wide / Thin / Hidden`}
+            >
+              <PaneIcon kind="sidebar" />
+              {sidebarMode === 'thin' && <span style={{ fontSize: 10.5 }}>Thin</span>}
+            </button>
+            <button
+              type="button"
+              className="tk-pane-btn"
+              data-active={mainTab === 'workspace' && showDiffPane && filesRailOpen ? 'true' : undefined}
+              onClick={toggleFileTreeBrowser}
+              title="Toggle File Tree Browser (⌘⇧E)"
+              aria-label="Toggle File Tree Browser"
+            >
+              <PaneIcon kind="tree" />
+            </button>
+            {(chatPosition === 'center' ? (['chat', 'diff'] as const) : (['diff', 'chat'] as const)).map((pane, idx) => (
+              <span key={pane} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                {idx === 1 && mainTab === 'workspace' && showDiffPane && showChatPane && (
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    style={{ padding: '3px 5px' }}
+                    onClick={() => setChatPosition((p) => (p === 'center' ? 'right' : 'center'))}
+                    title={
+                      chatPosition === 'center'
+                        ? 'Swap sides: move Code & Diff left and Chat right'
+                        : 'Swap sides: move Chat to center and Code & Diff right'
+                    }
+                    aria-label="Swap Chat and Diff sides"
+                  >
+                    <UiIcon name="swap" size={12} />
+                  </button>
+                )}
+                {pane === 'diff' ? (
+                  <button
+                    type="button"
+                    className="tk-pane-btn"
+                    data-active={mainTab === 'workspace' && showDiffPane ? 'true' : undefined}
+                    onClick={toggleDiffPane}
+                    title="Toggle Code & Diff pane (⌘E)"
+                  >
+                    <PaneIcon kind="diff" />
+                    <span>Diff</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="tk-pane-btn"
+                    data-active={mainTab === 'workspace' && showChatPane ? 'true' : undefined}
+                    onClick={toggleChatPane}
+                    title="Toggle Chat pane (⌘L)"
+                  >
+                    <PaneIcon kind="chat" />
+                    <span>Chat</span>
+                  </button>
+                )}
+              </span>
+            ))}
+            <button
+              type="button"
+              className="tk-pane-btn"
+              data-active={!bottomCollapsed ? 'true' : undefined}
+              onClick={() => setBottomCollapsed((v) => !v)}
+              title="Toggle Needs You & Terminal drawer (⌘J)"
+            >
+              <PaneIcon kind="drawer" />
+            </button>
+
+            <span className="tk-sep" />
+
+            <button
+              type="button"
+              className="tk-pane-btn"
+              data-active={mainTab === 'search' ? 'true' : undefined}
+              onClick={() => setMainTab((t) => (t === 'search' ? 'workspace' : 'search'))}
+              title="Search across attached repositories (⌘⇧F)"
+              aria-label="Search code"
+            >
+              <PaneIcon kind="search" />
+            </button>
+            <NotificationInbox
+              open={inboxOpen}
+              onOpenChange={setInboxOpen}
+              approvals={inboxApprovals}
+              sessionAlerts={inboxSessionAlerts}
+              ciAlerts={inboxCiAlerts}
+              openComments={inboxOpenComments}
+              coolingProviders={inboxCoolingProviders}
+              runningCount={runningCount}
+              busy={busy}
+              onApprove={(id) =>
+                void runAction(() => cmdApprove.run({ id }, { decision_note: 'Approved from Unified Inbox' }))
+              }
+              onDeny={(id) =>
+                void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied from Unified Inbox' }))
+              }
+              onApproveAll={(ids) => {
+                void runAction(async () => {
+                  for (const id of ids) {
+                    await cmdApprove.run({ id }, { decision_note: 'Batch approved from Unified Inbox' });
+                  }
+                  return { message: `Approved all ${ids.length} pending request(s).` };
+                });
+              }}
+              onJumpToSession={(id) => {
+                setSessionParam(id);
+                setMainTab('workspace');
+                setShowChatPane(true);
+              }}
+              onFixCi={() => void handleAskAgentToFixCi()}
+              onSendComment={(id) => void runAction(() => cmdSendComment.run({ id }, {}))}
+              onOpenCommentFile={(wsId, filePath) => {
+                setScopedWorkspaceId(wsId);
+                setMainTab('workspace');
+                setShowDiffPane(true);
+                setFilesRailOpen(true);
+                setFileBrowserTab('all');
+                setReviewPane('code');
+                void loadWorkspaceFile(wsId, filePath);
+              }}
+              onOpenLiveObserver={() => setMainTab('observe')}
+            />
+            <button
+              type="button"
+              className="tk-ghost"
+              style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}
+              onClick={() => setPaletteOpen(true)}
+              title="Command Palette (⌘K)"
+            >
+              ⌘K
+            </button>
+          </div>
+        </header>
+
+        {/* === MIDDLE WORKSPACE BODY (Sidebar + Drag Resizer + Main Stage) === */}
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+          <SessionTreeSidebar
+            mode={sidebarMode}
+            width={sidebarWidth}
+            dragging={draggingPane === 'sidebar'}
+            activeSessionId={activeSession?.id}
+            hasActiveSession={Boolean(activeSession)}
+            allNonArchivedSessions={allNonArchivedSessions}
+            sidebarTree={sidebarTree}
+            attachedBySession={attachedBySession}
+            pendingCountBySession={pendingCountBySession}
+            watchedSessionIds={watchedSessionIds}
+            collapsedTreeNodes={collapsedTreeNodes}
+            sidebarQuery={sidebarQuery}
+            deepSearching={deepSearching}
+            inlineRenameId={inlineRenameId}
+            inlineRenameText={inlineRenameText}
+            onSidebarQueryChange={(v) => {
+              setSidebarQuery(v);
+              if (!v.trim()) setDeepSearchHits(null);
+            }}
+            onDeepSearchSubmit={() => void handleDeepSessionSearch()}
+            onSelectSession={(id) => setSessionParam(id)}
+            onToggleTreeNode={toggleTreeNode}
+            onNewSession={() => setModal('session')}
+            onNewSubagent={() => setModal('subagent')}
+            onOpenRaceCompare={() => setMainTab('race')}
+            onToggleWatch={toggleWatchSession}
+            onOpenRenameModal={openRenameModal}
+            onStartInlineRename={startInlineRename}
+            onInlineRenameTextChange={setInlineRenameText}
+            onCommitInlineRename={(s) => void commitInlineRename(s)}
+            onCancelInlineRename={() => setInlineRenameId(null)}
+            onTogglePin={(id) => void runAction(() => cmdTogglePin.run({ id }, {}))}
+            onToggleArchive={(id) => void runAction(() => cmdArchiveSession.run({ id }, {}))}
+            onStartResize={startResizeDrag('sidebar')}
+            onResetWidth={() => setSidebarWidth(236)}
+          />
+
+          {/* === MAIN STAGE === */}
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+            {toast && (
+              <div
+                className="tk-toast"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '6px 14px',
+                  fontSize: 12,
+                  borderBottom: '1px solid var(--line)',
+                  background:
+                    toast.tone === 'bad'
+                      ? 'color-mix(in srgb, var(--status-critical) 12%, var(--surface))'
+                      : toast.tone === 'info'
+                        ? 'color-mix(in srgb, var(--status-info) 10%, var(--surface))'
+                        : 'color-mix(in srgb, var(--status-good) 10%, var(--surface))',
+                  flexShrink: 0,
+                }}
+              >
+                <span>{toast.text}</span>
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  aria-label="Dismiss notification"
+                  onClick={() => setToast(null)}
+                >
+                  <UiIcon name="close" size={12} />
+                </button>
+              </div>
+            )}
+
+            {/* Background Split Watch Strip (observe another running session without leaving Workspace) */}
+            {observerDrawerOpen && backgroundWatchedSessions.length > 0 && mainTab !== 'observe' && (
+              <div
+                style={{
+                  borderBottom: '1px solid var(--line)',
+                  padding: 10,
+                  background: 'var(--raised)',
+                  display: 'grid',
+                  gridTemplateColumns:
+                    backgroundWatchedSessions.length === 1 ? 'minmax(0, 1fr)' : 'repeat(2, minmax(0, 1fr))',
+                  gap: 10,
+                  flexShrink: 0,
+                }}
+              >
+                {backgroundWatchedSessions.slice(0, 2).map((wsSess) => {
+                  const att = attachedBySession.get(wsSess.id) ?? [];
+                  const primary = att[0];
+                  return (
+                    <ObservedSessionCard
+                      key={wsSess.id}
+                      session={wsSess}
+                      stream={observedStreams.streams[String(wsSess.id)] ?? EMPTY_LIVE_STREAM_SNAPSHOT}
+                      attachedRepos={att.map((a) => a.shortLabel)}
+                      workspaceBranch={primary?.branch ?? 'main'}
+                      diffStats={{
+                        files: att.reduce((acc, a) => acc + a.filesChanged, 0),
+                        insertions: att.reduce((acc, a) => acc + a.insertions, 0),
+                        deletions: att.reduce((acc, a) => acc + a.deletions, 0),
+                      }}
+                      recentMessages={messagesBySession.get(wsSess.id) ?? []}
+                      latestTool={latestToolBySession.get(wsSess.id)}
+                      pendingApprovals={pendingApprovalList.filter((a) => a.session_id === wsSess.id)}
+                      busy={busy}
+                      onFocus={() => setSessionParam(wsSess.id)}
+                      onUnwatch={() => toggleWatchSession(wsSess.id)}
+                      onRename={() => openRenameModal(wsSess)}
+                      onStop={() => void runAction(() => cmdStopSession.run({ id: wsSess.id }, {}))}
+                      onApprove={(id) =>
+                        void runAction(() => cmdApprove.run({ id }, { decision_note: 'Approved from Live Observer' }))
+                      }
+                      onDeny={(id) =>
+                        void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied from Live Observer' }))
+                      }
+                      onSteer={async (directive) => {
+                        await runAction(() => cmdSteerSession.run({ id: wsSess.id }, { directive }));
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            )}
+
+            {/* === TAB 1: CO-PRIMARY WORKSPACE (CODE & DIFF + CHAT, SWAPPABLE) === */}
+            {mainTab === 'workspace' && (
+              <div ref={workspaceStageRef} style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+                {/* CO-PRIMARY PANE A: CODE & DIFF */}
+                {showDiffPane && (
+                  <section
+                    style={{
+                      flex: showChatPane ? 1 - chatRatio : 1,
+                      order: chatPosition === 'center' ? 3 : 1,
+                      minWidth: 0,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      minHeight: 0,
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {renderMultiRepoAndGithubBar()}
+
+                    <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+                      {filesRailOpen && (
+                        <ReviewFileTree
+                          width={filesRailWidth}
+                          dragging={draggingPane === 'files'}
+                          fileBrowserTab={fileBrowserTab}
+                          reviewPane={reviewPane}
+                          multiRepoFilePatches={multiRepoFilePatches}
+                          reviewFileTree={reviewFileTree}
+                          activeDiffKey={activeDiffSelection?.key}
+                          diffShowAllStacked={diffShowAllStacked}
+                          viewedFiles={viewedFiles}
+                          viewedFileCount={viewedFileCount}
+                          collapsedReviewDirs={collapsedReviewDirs}
+                          attachedWorkspaces={activeAttached}
+                          focusedWorkspaceId={focusedWorkspace?.id}
+                          fileTreeEntries={fileTreeEntries}
+                          fileTreeRoots={fileTreeRoots}
+                          loadedFilePath={loadedFile?.path}
+                          busy={busy}
+                          onChangeTab={(tab) => {
+                            setFileBrowserTab(tab);
+                            if (tab === 'changed') {
+                              setReviewPane('diff');
+                            } else {
+                              setReviewPane('code');
+                              if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id, loadedFile?.path);
+                            }
+                          }}
+                          onSelectAllChanged={() => {
+                            setReviewPane('diff');
+                            setDiffShowAllStacked(true);
+                          }}
+                          onSelectChangedFile={(f) => {
+                            setReviewPane('diff');
+                            setSelectedDiffFile(f.key);
+                            setDiffShowAllStacked(false);
+                          }}
+                          onOpenChangedFileInEditor={(f) => {
+                            setScopedWorkspaceId(f.workspaceId);
+                            setFileBrowserTab('all');
+                            setReviewPane('code');
+                            void loadWorkspaceFile(f.workspaceId, f.path);
+                          }}
+                          onToggleDir={toggleReviewDir}
+                          onCopyPatch={() => void handleCopyPatch()}
+                          onSelectRepoRoot={(wsId) => {
+                            setScopedWorkspaceId(wsId);
+                            setReviewPane('code');
+                            void loadWorkspaceFile(wsId);
+                          }}
+                          onSelectRepoFile={(path) => {
+                            setReviewPane('code');
+                            if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id, path);
+                          }}
+                          onSelectFileInRoot={(wsId, path) => {
+                            setScopedWorkspaceId(wsId);
+                            setReviewPane('code');
+                            void loadWorkspaceFile(wsId, path);
+                          }}
+                          onStartResize={startResizeDrag('files')}
+                          onResetWidth={() => setFilesRailWidth(196)}
+                        />
+                      )}
+
+                      {/* Pierre Diff / Built-In Preview / Code Editor Surface */}
+                      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+                        {reviewPane === 'diff' ? (
+                          <div className="tk-canvas" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
+                            {renderPierreDiffContent()}
+                          </div>
+                        ) : reviewPane === 'preview' ? (
+                          <AppPreviewPane
+                            processes={sessionProcessList}
+                            visualSnapshots={visualSnapshotList}
+                            selectedProcessId={selectedProcessId}
+                            previewPath={previewPath}
+                            snapshot={previewSnapshot}
+                            loading={previewLoading}
+                            busy={busy}
+                            onBackToDiffs={() => setReviewPane('diff')}
+                            onSelectProcess={(procId) => {
+                              setSelectedProcessId(procId);
+                              const match = sessionProcessList.find((p) => p.id === procId);
+                              if (match && (match.preview_url || match.port)) {
+                                void handleInspectPreview(match.preview_url || `http://127.0.0.1:${match.port}`);
+                              }
+                            }}
+                            onPreviewPathChange={setPreviewPath}
+                            onRefreshPreview={({ captureScreenshot, viewportWidth }) => {
+                              const match =
+                                sessionProcessList.find((p) => p.id === selectedProcessId) ??
+                                sessionProcessList.find((p) => Boolean(p.preview_url || p.port));
+                              if (match && (match.preview_url || match.port)) {
+                                void handleInspectPreview(match.preview_url || `http://127.0.0.1:${match.port}`, {
+                                  path: previewPath,
+                                  captureScreenshot,
+                                  viewportWidth,
+                                });
+                              }
+                            }}
+                            onCaptureAllViewports={() => void handleCaptureViewports()}
+                            onRunVerifySpec={() => void handleRunVerification()}
+                            onStartService={(proc) => {
+                              if (proc) {
+                                void handleStartService({
+                                  name: proc.name,
+                                  command: proc.command,
+                                  port: proc.port ?? undefined,
+                                  processId: proc.id,
+                                  openPreview: true,
+                                });
+                              } else {
+                                void handleStartService({
+                                  name: 'demo-app',
+                                  command: 'taksal:demo-http',
+                                  openPreview: true,
+                                });
+                              }
+                            }}
+                            onStopService={(procId) => void handleStopService(procId)}
+                            onSendErrorsToAgent={(summary) => {
+                              if (!activeSession) return;
+                              setShowChatPane(true);
+                              void runAction(() =>
+                                cmdSendPrompt.run({ id: activeSession.id }, { prompt: summary }),
+                              );
+                            }}
+                            onOpenProcessesDrawer={() => {
+                              setBottomTab('processes');
+                              setBottomCollapsed(false);
+                            }}
+                          />
+                        ) : (() => {
+                          const richKind = loadedFile ? detectRichPreviewKind(loadedFile.path, loadedFile.language) : null;
+                          const effectiveView: 'preview' | 'split' | 'source' = richKind ? codeViewMode : 'source';
+                          const activeCodeText = editingFile
+                            ? draftFileContent
+                            : loadedFile?.content ?? '// Select a file from the left tree…';
+                          const themeMode = look.mode === 'dark' ? 'dark' : 'light';
+                          return (
+                            <>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 8,
+                                  padding: '0 14px',
+                                  height: 38,
+                                  borderBottom: '1px solid var(--line)',
+                                  background: 'var(--surface)',
+                                  fontSize: 12,
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                                  <button
+                                    type="button"
+                                    className="tk-ghost tk-ghost-sm"
+                                    onClick={() => {
+                                      setReviewPane('diff');
+                                      setFileBrowserTab('changed');
+                                    }}
+                                  >
+                                    <UiIcon name="arrow-left" size={12} />
+                                    <span>Diffs</span>
+                                  </button>
+                                  <span style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {fileLoading
+                                      ? 'Loading file…'
+                                      : loadedFile
+                                        ? `${loadedFile.path} · ${loadedFile.repoAlias}`
+                                        : 'Select a file to view or edit'}
+                                  </span>
+                                </div>
+                                {loadedFile && (
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                                    {richKind && (
+                                      <div className="tk-seg-track">
+                                        {(
+                                          [
+                                            ['preview', 'Preview'],
+                                            ['split', 'Split'],
+                                            ['source', 'Source'],
+                                          ] as const
+                                        ).map(([modeId, label]) => (
+                                          <button
+                                            key={modeId}
+                                            type="button"
+                                            className="tk-seg"
+                                            data-active={effectiveView === modeId ? 'true' : undefined}
+                                            onClick={() => setCodeViewMode(modeId)}
+                                          >
+                                            {label}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="tk-ghost tk-ghost-sm"
+                                      data-active={editingFile ? 'true' : undefined}
+                                      onClick={() => {
+                                        const nextEditing = !editingFile;
+                                        setDraftFileContent(loadedFile.content);
+                                        setEditingFile(nextEditing);
+                                        if (nextEditing && richKind && codeViewMode === 'preview') {
+                                          setCodeViewMode('split');
+                                        }
+                                      }}
+                                    >
+                                      {editingFile ? 'Cancel' : 'Edit'}
+                                    </button>
+                                    {editingFile && (
+                                      <button
+                                        type="button"
+                                        className="tk-primary-cta"
+                                        disabled={busy}
+                                        onClick={() => {
+                                          void runAction(async () => {
+                                            const res = await cmdSaveFile.run(
+                                              { id: loadedFile.workspaceId },
+                                              { file_path: loadedFile.path, content: draftFileContent },
+                                            );
+                                            if (res.status === 'applied') {
+                                              setLoadedFile((prev) => (prev ? { ...prev, content: draftFileContent } : prev));
+                                              setEditingFile(false);
+                                            }
+                                            return res;
+                                          });
+                                        }}
+                                      >
+                                        Save
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                              {richKind && loadedFile && effectiveView === 'preview' ? (
+                                <div
+                                  style={{
+                                    flex: 1,
+                                    minHeight: 0,
+                                    overflow: richKind === 'markdown' ? 'auto' : 'hidden',
+                                    padding: richKind === 'markdown' ? '18px 24px' : '12px 14px',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                  }}
+                                >
+                                  <RichPreviewSurface
+                                    kind={richKind}
+                                    content={activeCodeText}
+                                    path={loadedFile.path}
+                                    themeMode={themeMode}
+                                    onAddToChat={handleAddToChat}
+                                  />
+                                </div>
+                              ) : richKind && loadedFile && effectiveView === 'split' ? (
+                                <div
+                                  style={{
+                                    flex: 1,
+                                    minHeight: 0,
+                                    display: 'grid',
+                                    gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+                                    overflow: 'hidden',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      minHeight: 0,
+                                      overflow: 'auto',
+                                      padding: '12px 14px',
+                                      borderRight: '1px solid var(--line)',
+                                    }}
+                                  >
+                                    <CodeSurface
+                                      path={loadedFile.path}
+                                      content={activeCodeText}
+                                      language={loadedFile.language}
+                                      editable={editingFile}
+                                      onChange={setDraftFileContent}
+                                      annotations={activeFileAnnotations}
+                                      onAddToChat={handleAddToChat}
+                                    />
+                                  </div>
+                                  <div
+                                    style={{
+                                      minHeight: 0,
+                                      overflow: richKind === 'markdown' ? 'auto' : 'hidden',
+                                      padding: richKind === 'markdown' ? '16px 20px' : '12px 14px',
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                    }}
+                                  >
+                                    <RichPreviewSurface
+                                      kind={richKind}
+                                      content={activeCodeText}
+                                      path={loadedFile.path}
+                                      themeMode={themeMode}
+                                      onAddToChat={handleAddToChat}
+                                    />
+                                  </div>
+                                </div>
+                              ) : (
+                                <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
+                                  <CodeSurface
+                                    path={loadedFile?.path ?? 'server/worktree.ts'}
+                                    content={activeCodeText}
+                                    language={loadedFile?.language}
+                                    editable={editingFile}
+                                    onChange={setDraftFileContent}
+                                    annotations={activeFileAnnotations}
+                                    onAddToChat={handleAddToChat}
+                                  />
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                {/* DRAG HANDLE: CODE & DIFF <-> CHAT */}
+                {showDiffPane && showChatPane && (
+                  <div
+                    className="tk-resizer-v"
+                    style={{ order: 2 }}
+                    data-dragging={draggingPane === 'split' ? 'true' : undefined}
+                    onPointerDown={startResizeDrag('split')}
+                    onDoubleClick={() => setChatRatio(0.42)}
+                    title="Drag to adjust Code/Diff & Chat width · Double-click to reset"
+                  />
+                )}
+
+                {/* CO-PRIMARY PANE B: CHAT / AGENT */}
+                {showChatPane && (
+                  <section
+                    style={{
+                      flex: showDiffPane ? chatRatio : 1,
+                      order: chatPosition === 'center' ? 1 : 3,
+                      minWidth: 0,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      minHeight: 0,
+                      background: 'var(--surface)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {/* Clean 40px Co-Primary Chat Header */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '0 14px',
+                        height: 40,
+                        borderBottom: '1px solid var(--line)',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <strong
+                          style={{
+                            fontSize: 12.5,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={activeSession?.title}
+                        >
+                          {activeSession?.title ?? 'Agent Chat'}
+                        </strong>
+                        <div className="tk-seg-track">
+                          {(
+                            [
+                              ['chat', 'Chat'],
+                              ['plan', planViewSteps.length > 0 ? `Plan ${planViewSteps.length}` : 'Plan'],
+                              ['tools', toolCallItems.length > 0 ? `Tools ${toolCallItems.length}` : 'Tools'],
+                            ] as const
+                          ).map(([id, label]) => (
+                            <button
+                              key={id}
+                              type="button"
+                              className="tk-seg tk-num"
+                              data-active={chatSubTab === id ? 'true' : undefined}
+                              onClick={() => setChatSubTab(id)}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                        {activeSession && (
+                          <>
+                            <button
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              onClick={() => setModal('subagent')}
+                              title="Spawn sub-agent under this session"
+                            >
+                              <UiIcon name="plus" size={11} />
+                              <span>Sub</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              onClick={() => openRenameModal(activeSession)}
+                              title="Rename session"
+                            >
+                              Rename
+                            </button>
+                            <button
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              onClick={() => openForkModal(activeSession)}
+                              title="Fork session"
+                            >
+                              Fork
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Chat / Plan / Tools Body (centered at 860px maxWidth when Chat-only focus!) */}
+                    {chatSubTab === 'chat' ? (
+                      <div
+                        style={{
+                          flex: 1,
+                          minHeight: 0,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          overflow: 'hidden',
+                          ...(!showDiffPane ? { maxWidth: 860, margin: '0 auto', width: '100%' } : {}),
+                        }}
+                      >
+                        <AgentThread
+                          className="tk-thread-scroll"
+                          messages={threadMessages}
+                          initialVisibleCount={60}
+                          loadMoreStep={60}
+                          maxToolOutputChars={4000}
+                          stickyScroll
+                          renderCodeBlock={(block) => (
+                            <AgentCodeBlockRenderer
+                              block={block}
+                              themeMode={look.mode === 'dark' ? 'dark' : 'light'}
+                              onAddToChat={handleAddToChat}
+                            />
+                          )}
+                          onApprove={(approvalId) => {
+                            const numId = Number(approvalId);
+                            if (Number.isFinite(numId)) {
+                              void runAction(() => cmdApprove.run({ id: numId }, { decision_note: 'Approved from Chat' }));
+                            }
+                          }}
+                          onDeny={(approvalId) => {
+                            const numId = Number(approvalId);
+                            if (Number.isFinite(numId)) {
+                              void runAction(() => cmdDeny.run({ id: numId }, { decision_note: 'Denied from Chat' }));
+                            }
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
+                        <div style={!showDiffPane ? { maxWidth: 860, margin: '0 auto', width: '100%' } : undefined}>
+                          {chatSubTab === 'plan' && (
+                            <PlanView
+                              title={activeSession ? `Plan — ${activeSession.title}` : 'Plan'}
+                              steps={planViewSteps}
+                            />
+                          )}
+                          {chatSubTab === 'tools' && (
+                            <ToolCallInspector
+                              calls={toolCallItems}
+                              title="Agent Tool Telemetry"
+                              initialVisibleCount={50}
+                              loadMoreStep={50}
+                              maxOutputChars={8000}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Sandbox-First Composer Dock (also centered cleanly when Chat-only focus!) */}
+                    <div style={!showDiffPane ? { maxWidth: 860, margin: '0 auto', width: '100%' } : undefined}>
+                      <ComposerDock
+                        activeSession={activeSession}
+                        activeAttached={activeAttached}
+                        activeSessionApprovals={activeSessionApprovals}
+                        modelOptions={modelOptions}
+                        reasoningEffort={reasoningEffort}
+                        isStreamingTurn={isStreamingTurn}
+                        composerText={composerText}
+                        attachments={attachments}
+                        busy={busy}
+                        onComposerTextChange={setComposerText}
+                        onSubmit={handleComposerSubmit}
+                        onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+                        onSwitchModel={(accountId) => {
+                          if (!activeSession) return;
+                          void runAction(() =>
+                            cmdSwitchModel.run({ id: activeSession.id }, { provider_account_id: accountId }),
+                          );
+                        }}
+                        onCycleReasoning={cycleReasoningEffort}
+                        onTogglePlan={togglePlanMode}
+                        onToggleFullAccess={toggleFullAccess}
+                        onStopSession={() => {
+                          if (!activeSession) return;
+                          void runAction(() => cmdStopSession.run({ id: activeSession.id }, {}));
+                        }}
+                        onApprove={(id) =>
+                          void runAction(() => cmdApprove.run({ id }, { decision_note: 'Approved from Chat composer' }))
+                        }
+                        onDeny={(id) =>
+                          void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied from Chat composer' }))
+                        }
+                        contextSummary={{
+                          utilizationPct: contextBudget.utilizationPct,
+                          pinnedCount: activePinnedCount,
+                          skillsCount: activeSkillsCount,
+                          status: contextBudget.status,
+                        }}
+                        onOpenContextSkills={(tab) => void handleOpenContextSkills(tab ?? 'context')}
+                      />
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
+
+            {/* === TAB 2: LIVE MULTI-SESSION OBSERVER FLEET === */}
+            {mainTab === 'observe' && (
+              <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 14 }}>Live Multi-Session Observer</strong>
+                    <span className="tk-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                      Multiplexed SSE ({observedStreamIds.length} streams · {observedStreams.status}) · approve, steer, or rename in place
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    {sessionList
+                      .filter((s) => !s.archived && !observedSessions.some((o) => o.id === s.id))
+                      .slice(0, 4)
+                      .map((s) => (
+                        <button key={s.id} type="button" className="tk-ghost tk-ghost-sm" onClick={() => toggleWatchSession(s.id)}>
+                          <UiIcon name="plus" size={11} />
+                          <span>Watch {s.title.slice(0, 22)}</span>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns:
+                      observedSessions.length <= 1 ? 'minmax(0, 1fr)' : 'repeat(2, minmax(0, 1fr))',
+                    gap: 14,
+                  }}
+                >
+                  {observedSessions.map((obs) => {
+                    const att = attachedBySession.get(obs.id) ?? [];
+                    const primary = att[0];
+                    return (
+                      <ObservedSessionCard
+                        key={obs.id}
+                        session={obs}
+                        stream={observedStreams.streams[String(obs.id)] ?? EMPTY_LIVE_STREAM_SNAPSHOT}
+                        attachedRepos={att.map((a) => a.shortLabel)}
+                        workspaceBranch={primary?.branch ?? 'main'}
+                        diffStats={{
+                          files: att.reduce((acc, a) => acc + a.filesChanged, 0),
+                          insertions: att.reduce((acc, a) => acc + a.insertions, 0),
+                          deletions: att.reduce((acc, a) => acc + a.deletions, 0),
+                        }}
+                        recentMessages={messagesBySession.get(obs.id) ?? []}
+                        latestTool={latestToolBySession.get(obs.id)}
+                        pendingApprovals={pendingApprovalList.filter((a) => a.session_id === obs.id)}
+                        busy={busy}
+                        onFocus={() => {
+                          setSessionParam(obs.id);
+                          setMainTab('workspace');
+                        }}
+                        onUnwatch={() => toggleWatchSession(obs.id)}
+                        onRename={() => openRenameModal(obs)}
+                        onStop={() => void runAction(() => cmdStopSession.run({ id: obs.id }, {}))}
+                        onApprove={(id) =>
+                          void runAction(() => cmdApprove.run({ id }, { decision_note: 'Approved in Live Fleet' }))
+                        }
+                        onDeny={(id) =>
+                          void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied in Live Fleet' }))
+                        }
+                        onSteer={async (directive) => {
+                          await runAction(() => cmdSteerSession.run({ id: obs.id }, { directive }));
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* === TAB 3: CROSS-REPO WORKTREE SEARCH (⌘⇧F) === */}
+            {mainTab === 'search' && (
+              <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, padding: '16px 20px', gap: 12 }}>
+                <form
+                  style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSearchCode(searchQuery);
+                  }}
+                >
+                  <div style={{ flex: 1 }}>
+                    <TextField
+                      label="Search across attached repositories"
+                      labelHidden
+                      value={searchQuery}
+                      onValueChange={setSearchQuery}
+                      placeholder={
+                        isMultiRepoSession && scopedWorkspaceId === 'all'
+                          ? `Search across all ${activeAttached.length} attached repos… (⌘⇧F)`
+                          : `Search across ${focusedWorkspace?.branch ?? 'worktree'}… (⌘⇧F)`
+                      }
+                    />
+                  </div>
+                  <button type="submit" className="tk-primary-cta" disabled={searchLoading || !searchQuery.trim() || !activeSession}>
+                    {searchLoading ? 'Searching…' : 'Search'}
+                  </button>
+                </form>
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, color: 'var(--ink-muted)' }}>
+                  <span>
+                    {searchMeta
+                      ? `${searchMeta.total} match(es) across ${searchMeta.label}${searchMeta.truncated ? ' (truncated)' : ''}`
+                      : 'Search code across all repositories attached to the active session.'}
+                  </span>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    {['createWorktreeSandbox', 'defineCommand', 'session_workspace'].map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        style={{ fontFamily: 'var(--mono)' }}
+                        onClick={() => {
+                          setSearchQuery(q);
+                          void handleSearchCode(q);
+                        }}
+                      >
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {searchHits.map((hit, idx) => (
+                    <div
+                      key={`${hit.workspaceId}:${hit.path}:${hit.line}:${idx}`}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '8px 12px',
+                        border: '1px solid var(--line)',
+                        borderRadius: 'var(--radius)',
+                        background: 'var(--surface)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          border: 'none',
+                          background: 'transparent',
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                          padding: 0,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 2,
+                        }}
+                        onClick={() => {
+                          setScopedWorkspaceId(hit.workspaceId);
+                          setMainTab('workspace');
+                          setShowDiffPane(true);
+                          setFilesRailOpen(true);
+                          setReviewPane('code');
+                          void loadWorkspaceFile(hit.workspaceId, hit.path);
+                        }}
+                      >
+                        <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 600, color: 'var(--accent)' }}>
+                          [{hit.repoAlias}] {hit.path}:{hit.line}
+                        </span>
+                        <code style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {hit.preview}
+                        </code>
+                      </button>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        onClick={() =>
+                          handleAddToChat({
+                            path: `${hit.repoAlias}/${hit.path}`,
+                            startLine: hit.line,
+                            endLine: hit.line,
+                            text: hit.preview,
+                          })
+                        }
+                      >
+                        + Chat
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* === TAB 4: PARALLEL RACE COMPARE === */}
+            {mainTab === 'race' && (
+              <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 8 }}>
+                  <div>
+                    <strong style={{ fontSize: 14 }}>Parallel Race Comparison</strong>
+                    {raceGroupName && <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--ink-muted)' }}>{raceGroupName}</span>}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {raceWinnerId && (
+                      <button
+                        type="button"
+                        className="tk-primary-cta"
+                        disabled={busy}
+                        onClick={() => {
+                          const winnerWs = workspaceList.find((w) => String(w.id) === raceWinnerId);
+                          openMergeModal(winnerWs ?? focusedWorkspace);
+                        }}
+                      >
+                        Merge Winner
+                      </button>
+                    )}
+                    <button type="button" className="tk-ghost" onClick={() => setModal('race')}>
+                      + Launch Race
+                    </button>
+                  </div>
+                </div>
+
+                {/* Verification Scorecards linked directly to each racer's code diff */}
+                {raceGroupName && (() => {
+                  const racers = sessionList.filter((s) => s.race_group === raceGroupName);
+                  if (racers.length === 0) return null;
+                  return (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10, marginBottom: 14 }}>
+                      {racers.map((racer) => {
+                        const vr = latestVerificationBySession.get(racer.id);
+                        const ws = workspaceById.get(racer.workspace_id);
+                        const toneColor =
+                          vr?.status === 'passed'
+                            ? 'var(--status-good)'
+                            : vr?.status === 'failed'
+                              ? 'var(--status-critical)'
+                              : 'var(--status-warning)';
+                        return (
+                          <div
+                            key={racer.id}
+                            style={{
+                              border: '1px solid var(--line)',
+                              borderLeft: `2px solid ${vr ? toneColor : 'var(--line)'}`,
+                              borderRadius: 'var(--radius)',
+                              background: 'var(--surface)',
+                              padding: '10px 12px',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 6,
+                              fontSize: 12,
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                              <strong style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {racer.title}
+                              </strong>
+                              <span
+                                className="tk-num"
+                                style={{
+                                  fontFamily: 'var(--mono)',
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  color: vr ? toneColor : 'var(--ink-muted)',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {vr ? `${vr.passed_checks ?? 0}/${vr.total_checks ?? 0} checks` : 'Not verified'}
+                              </span>
+                            </div>
+                            <div className="tk-num" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 11, color: 'var(--ink-muted)', fontFamily: 'var(--mono)' }}>
+                              <span>+{ws?.insertions ?? 0}/-{ws?.deletions ?? 0} ({ws?.files_changed ?? 0} files)</span>
+                              <span>{vr?.console_errors ?? 0} console err</span>
+                              <span>{vr?.viewports_captured ?? 0} viewports</span>
+                              <span>
+                                ${(racer.estimated_cost_usd ?? 0).toFixed(4)} ·{' '}
+                                {racer.input_tokens && racer.input_tokens > 0
+                                  ? `${Math.min(100, Math.round(((racer.cached_tokens ?? 0) / racer.input_tokens) * 100))}% cache`
+                                  : '0% cache'}
+                              </span>
+                            </div>
+                            {vr?.summary && (
+                              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{vr.summary}</div>
+                            )}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                              <button
+                                type="button"
+                                className="tk-ghost tk-ghost-sm"
+                                onClick={() => {
+                                  setSessionParam(racer.id);
+                                  setMainTab('workspace');
+                                  setShowDiffPane(true);
+                                  setReviewPane('diff');
+                                }}
+                              >
+                                Inspect Diff
+                              </button>
+                              <button
+                                type="button"
+                                className="tk-ghost tk-ghost-sm"
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction(() =>
+                                    cmdRunVerification.run(
+                                      { id: racer.id },
+                                      { spec_path: 'SPEC.md', color_scheme: look.mode === 'light' ? 'light' : 'dark' },
+                                    ),
+                                  )
+                                }
+                              >
+                                Re-verify
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+
+                <RaceCompare
+                  candidates={raceCandidates}
+                  winnerId={raceWinnerId}
+                  onPickWinner={(wsId) => void runAction(() => cmdPickRaceWinner.run({ id: Number(wsId) }, {}))}
+                  onInspect={(wsId) => {
+                    const match = sessionList.find((s) => String(s.workspace_id) === wsId);
+                    if (match) {
+                      setSessionParam(match.id);
+                      setMainTab('workspace');
+                    }
+                  }}
+                />
+              </div>
+            )}
+
+            {/* === TAB 5: WORKTREE ROUTINES === */}
+            {mainTab === 'routines' && (
+              <RoutinesView
+                routines={routineList}
+                runs={routineRunList}
+                repositories={repoList.map((r) => ({ id: r.id, name: r.name, slug: r.slug }))}
+                busy={busy}
+                onBackToWorkspace={() => setMainTab('workspace')}
+                onRunRoutineNow={(routineId) =>
+                  void runAction(() => cmdRunRoutineNow.run({ id: routineId }, { trigger_source: 'manual' }))
+                }
+                onToggleRoutine={(routineId) =>
+                  void runAction(() => cmdToggleRoutine.run({ id: routineId }, {}))
+                }
+                onCreateRoutine={(payload) =>
+                  void runAction(() =>
+                    cmdCreateRoutine.run(
+                      { id: payload.repositoryId },
+                      {
+                        name: payload.name,
+                        kind: payload.kind,
+                        trigger_kind: payload.triggerKind,
+                        cron_expr: payload.cronExpr,
+                        prompt: payload.prompt,
+                        permission_mode: payload.permissionMode,
+                        token_budget: payload.tokenBudget,
+                      },
+                    ),
+                  )
+                }
+                onInspectSessionDiff={(sessId) => {
+                  setSessionParam(sessId);
+                  setMainTab('workspace');
+                  setShowDiffPane(true);
+                  setReviewPane('diff');
+                }}
+              />
+            )}
+          </div>
+        </div>
+
+        {/* === DRAG-RESIZABLE BOTTOM DRAWER (NEEDS YOU / TERMINAL) === */}
+        {!bottomCollapsed && (
+          <>
+            <div
+              className="tk-resizer-h"
+              data-dragging={draggingPane === 'bottom' ? 'true' : undefined}
+              onPointerDown={startResizeDrag('bottom')}
+              onDoubleClick={() => setBottomHeight(240)}
+              title="Drag to resize drawer · Double-click to reset"
+            />
+            <div style={{ height: bottomHeight, flexShrink: 0, display: 'flex', flexDirection: 'column', background: 'var(--surface)' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '2px 10px',
+                  borderBottom: '1px solid var(--line)',
+                  background: 'var(--surface)',
+                }}
+              >
+                <TabStrip
+                  activeId={bottomTab}
+                  onSelect={(id) => setBottomTab(id as BottomTab)}
+                  tabs={[
+                    {
+                      id: 'approvals',
+                      label: 'Needs You',
+                      badge: String(approvalItems.length),
+                      tone: approvalItems.length > 0 ? 'warning' : 'good',
+                    },
+                    {
+                      id: 'processes',
+                      label: 'Processes',
+                      badge: activeProcessCount > 0 ? `${activeProcessCount}/${sessionProcessList.length}` : String(sessionProcessList.length),
+                      tone: activeProcessCount > 0 ? 'good' : undefined,
+                    },
+                    {
+                      id: 'verify',
+                      label: 'Verify',
+                      badge: latestVerification
+                        ? `${latestVerification.passed_checks ?? 0}/${latestVerification.total_checks ?? 0}`
+                        : '0',
+                      tone:
+                        latestVerification?.status === 'passed'
+                          ? 'good'
+                          : latestVerification?.status === 'failed'
+                            ? 'critical'
+                            : latestVerification?.status === 'warning'
+                              ? 'warning'
+                              : undefined,
+                    },
+                    { id: 'terminal', label: 'Terminal', badge: String(terminalLogList.length) },
+                  ]}
+                />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  {bottomTab === 'approvals' && approvalItems.length >= 2 && (
+                    <button
+                      type="button"
+                      className="tk-primary-cta"
+                      disabled={busy}
+                      onClick={() => {
+                        const ids = approvalItems.map((a) => Number(a.id)).filter(Number.isFinite);
+                        void runAction(async () => {
+                          for (const id of ids) {
+                            await cmdApprove.run({ id }, { decision_note: 'Batch approved in Needs You queue' });
+                          }
+                          return { message: `Approved all ${ids.length} pending request(s).` };
+                        });
+                      }}
+                    >
+                      Approve All ({approvalItems.length})
+                    </button>
+                  )}
+                  {bottomTab === 'processes' && activeSession && (
+                    <>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy}
+                        onClick={() => void handleSyncServices()}
+                        title="Reconcile running PIDs, listening ports, and session-labeled Docker containers"
+                      >
+                        <UiIcon name="refresh" size={11.5} />
+                        <span>Sync PIDs & Docker</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        onClick={() => {
+                          setMainTab('workspace');
+                          setShowDiffPane(true);
+                          setReviewPane('preview');
+                        }}
+                      >
+                        Open Preview
+                      </button>
+                    </>
+                  )}
+                  {bottomTab === 'verify' && activeSession && (
+                    <>
+                      <button
+                        type="button"
+                        className="tk-primary-cta"
+                        style={{ padding: '2px 9px', fontSize: 11 }}
+                        disabled={busy}
+                        onClick={() => void handleRunVerification(false)}
+                      >
+                        Run Verify (SPEC.md)
+                      </button>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy}
+                        onClick={() => void handleRunVerification(true)}
+                        title="Run verification and seed unchecked SPEC.md acceptance items into the session Plan"
+                      >
+                        Seed Plan
+                      </button>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy}
+                        onClick={() => {
+                          setMainTab('workspace');
+                          setShowDiffPane(true);
+                          setReviewPane('preview');
+                          void handleCaptureViewports();
+                        }}
+                      >
+                        Capture 3 Viewports
+                      </button>
+                    </>
+                  )}
+                  {bottomTab === 'terminal' && focusedWorkspace && (
+                    <div style={{ display: 'flex', gap: 2 }}>
+                      {TERMINAL_PRESETS.map((preset) => (
+                        <button key={preset} type="button" className="tk-ghost tk-ghost-sm" disabled={busy} onClick={() => void handleRunTerminal(preset)}>
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <button type="button" className="tk-ghost tk-ghost-sm" onClick={() => setBottomCollapsed(true)}>
+                    Hide
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {bottomTab === 'approvals' ? (
+                  <ApprovalQueue
+                    approvals={approvalItems}
+                    onApprove={(id) =>
+                      void runAction(() => cmdApprove.run({ id: Number(id) }, { decision_note: 'Approved in Needs You queue' }))
+                    }
+                    onDeny={(id) =>
+                      void runAction(() => cmdDeny.run({ id: Number(id) }, { decision_note: 'Denied in Needs You queue' }))
+                    }
+                    onAlwaysAllow={(approval) =>
+                      void runAction(() =>
+                        cmdApprove.run(
+                          { id: Number(approval.id) },
+                          { decision_note: `Always Allow enabled for ${approval.tool}`, always_allow: true },
+                        ),
+                      )
+                    }
+                    onApproveAllLowRisk={(ids) => {
+                      void runAction(async () => {
+                        for (const id of ids) {
+                          await cmdApprove.run({ id: Number(id) }, { decision_note: 'Batch approved (low risk)' });
+                        }
+                        return { message: `Approved ${ids.length} low-risk request(s).` };
+                      });
+                    }}
+                  />
+                ) : bottomTab === 'verify' ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0 }}>
+                    {!latestVerification ? (
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '6px 2px' }}>
+                        No verification run yet. Click <strong>Run Verify (SPEC.md)</strong> to verify modified code diffs, secret hygiene, shell checks, and multi-viewport screenshots.
+                      </div>
+                    ) : (() => {
+                      let parsedChecks: Array<{
+                        kind: string;
+                        name: string;
+                        status: string;
+                        detail: string;
+                        durationMs: number;
+                        files?: string[];
+                      }> = [];
+                      try {
+                        parsedChecks = JSON.parse(latestVerification.checks_json || '[]');
+                      } catch {
+                        parsedChecks = [];
+                      }
+                      return (
+                        <>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <span
+                                className="tk-dot"
+                                style={{
+                                  background:
+                                    latestVerification.status === 'passed'
+                                      ? 'var(--status-good)'
+                                      : latestVerification.status === 'failed'
+                                        ? 'var(--status-critical)'
+                                        : 'var(--status-warning)',
+                                }}
+                              />
+                              <strong>{latestVerification.spec_path}</strong>
+                              <span style={{ color: 'var(--ink-muted)' }}>{latestVerification.summary}</span>
+                            </div>
+                            <button
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              onClick={() => {
+                                if (focusedWorkspace) {
+                                  setMainTab('workspace');
+                                  setShowDiffPane(true);
+                                  setReviewPane('code');
+                                  void loadWorkspaceFile(focusedWorkspace.id, latestVerification.spec_path);
+                                }
+                              }}
+                            >
+                              Open {latestVerification.spec_path}
+                            </button>
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 8 }}>
+                            {parsedChecks.map((chk, idx) => (
+                              <div
+                                key={`${chk.name}-${idx}`}
+                                style={{
+                                  border: '1px solid var(--line)',
+                                  borderLeft: `2px solid ${
+                                    chk.status === 'passed'
+                                      ? 'var(--status-good)'
+                                      : chk.status === 'failed'
+                                        ? 'var(--status-critical)'
+                                        : 'var(--status-warning)'
+                                  }`,
+                                  borderRadius: 'var(--radius)',
+                                  background: 'var(--raised)',
+                                  padding: '7px 10px',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: 4,
+                                  fontSize: 11.5,
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    <span className="tk-badge">{chk.kind}</span>
+                                    <strong>{chk.name}</strong>
+                                  </div>
+                                  <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                                    {chk.durationMs}ms
+                                  </span>
+                                </div>
+                                <div style={{ color: 'var(--ink-muted)' }}>{chk.detail}</div>
+                                {chk.files && chk.files.length > 0 && focusedWorkspace && (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 2 }}>
+                                    {chk.files.slice(0, 6).map((fp) => (
+                                      <button
+                                        key={fp}
+                                        type="button"
+                                        className="tk-ghost tk-ghost-sm"
+                                        style={{ fontFamily: 'var(--mono)', fontSize: 10.5, padding: '1px 6px' }}
+                                        onClick={() => {
+                                          setMainTab('workspace');
+                                          setShowDiffPane(true);
+                                          setReviewPane('code');
+                                          void loadWorkspaceFile(focusedWorkspace.id, fp);
+                                        }}
+                                        title={`Inspect ${fp} in Code view`}
+                                      >
+                                        {fp}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
+                ) : bottomTab === 'processes' ? (
+                  <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <form
+                      style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!serviceCmdInput.trim()) return;
+                        void handleStartService({
+                          name: serviceNameInput.trim() || 'service',
+                          command: serviceCmdInput.trim(),
+                        });
+                        setServiceCmdInput('');
+                      }}
+                    >
+                      <div style={{ width: 130 }}>
+                        <TextField
+                          label="Service name"
+                          labelHidden
+                          value={serviceNameInput}
+                          onValueChange={setServiceNameInput}
+                          placeholder="web-app"
+                        />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 220 }}>
+                        <TextField
+                          label="Service command"
+                          labelHidden
+                          value={serviceCmdInput}
+                          onValueChange={setServiceCmdInput}
+                          placeholder="npm run dev  ·  docker compose up -d  ·  docker run -d -p 4212:5432 postgres:16"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="tk-primary-cta"
+                        disabled={busy || !activeSession || !serviceCmdInput.trim()}
+                      >
+                        Start
+                      </button>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy || !activeSession}
+                        onClick={() =>
+                          void handleStartService({
+                            name: 'test-http',
+                            command: 'taksal:demo-http',
+                            openPreview: true,
+                          })
+                        }
+                      >
+                        + Demo HTTP App
+                      </button>
+                    </form>
+
+                    {sessionProcessList.length === 0 ? (
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '8px 4px' }}>
+                        No tracked processes or Docker containers in this session yet. Start a dev server, test app, or Compose stack above (auto-injected with isolated <code>PORT</code> &amp; <code>COMPOSE_PROJECT_NAME</code>).
+                      </div>
+                    ) : (
+                      <div style={{ display: 'grid', gridTemplateColumns: selectedLogProcId ? 'minmax(0, 1.15fr) minmax(0, 1fr)' : 'minmax(0, 1fr)', gap: 8, flex: 1, minHeight: 0 }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflow: 'auto' }}>
+                          {sessionProcessList.map((proc) => {
+                            const active = proc.status === 'healthy' || proc.status === 'running' || proc.status === 'starting';
+                            const isLogOpen = selectedLogProcId === proc.id;
+                            return (
+                              <div
+                                key={proc.id}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 8,
+                                  padding: '6px 10px',
+                                  borderRadius: 'var(--radius)',
+                                  border: '1px solid var(--line)',
+                                  background: isLogOpen ? 'var(--raised)' : 'var(--surface)',
+                                  fontSize: 12,
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                                  <span
+                                    style={{
+                                      width: 7,
+                                      height: 7,
+                                      borderRadius: 'var(--radius)',
+                                      background:
+                                        proc.status === 'healthy'
+                                          ? 'var(--status-good)'
+                                          : proc.status === 'running' || proc.status === 'starting'
+                                            ? 'var(--status-info)'
+                                            : statusDotColor(proc.status),
+                                      flexShrink: 0,
+                                    }}
+                                  />
+                                  <strong style={{ fontSize: 12 }}>{proc.name}</strong>
+                                  <span
+                                    style={{
+                                      fontSize: 10,
+                                      fontFamily: 'var(--mono)',
+                                      padding: '1px 5px',
+                                      borderRadius: 'var(--radius)',
+                                      border: '1px solid var(--line)',
+                                      color: 'var(--ink-muted)',
+                                    }}
+                                  >
+                                    {proc.kind}
+                                  </span>
+                                  {proc.port ? (
+                                    <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--accent)' }}>
+                                      :{proc.port}
+                                    </span>
+                                  ) : null}
+                                  <span style={{ fontSize: 11, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {proc.status} · {proc.command}
+                                  </span>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
+                                  {(proc.preview_url || proc.port) && (
+                                    <button
+                                      type="button"
+                                      className="tk-ghost tk-ghost-sm"
+                                      onClick={() => {
+                                        setSelectedProcessId(proc.id);
+                                        setMainTab('workspace');
+                                        setShowDiffPane(true);
+                                        setReviewPane('preview');
+                                        if (active) {
+                                          void handleInspectPreview(proc.preview_url || `http://127.0.0.1:${proc.port}`);
+                                        }
+                                      }}
+                                    >
+                                      Preview
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="tk-ghost tk-ghost-sm"
+                                    data-active={isLogOpen ? 'true' : undefined}
+                                    onClick={() => setSelectedLogProcId(isLogOpen ? undefined : proc.id)}
+                                  >
+                                    Logs
+                                  </button>
+                                  {active ? (
+                                    <button
+                                      type="button"
+                                      className="tk-ghost tk-ghost-sm"
+                                      disabled={busy}
+                                      onClick={() => void handleStopService(proc.id)}
+                                    >
+                                      Stop
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="tk-ghost tk-ghost-sm"
+                                      style={{ color: 'var(--accent)', fontWeight: 600 }}
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void handleStartService({
+                                          name: proc.name,
+                                          command: proc.command,
+                                          port: proc.port ?? undefined,
+                                          processId: proc.id,
+                                        })
+                                      }
+                                    >
+                                      Start
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {selectedLogProcId && (() => {
+                          const targetProc = sessionProcessList.find((p) => p.id === selectedLogProcId);
+                          if (!targetProc) return null;
+                          return (
+                            <div style={{ minHeight: 0, overflow: 'auto' }}>
+                              <TerminalOutput
+                                title={`${targetProc.name} (${targetProc.kind}${targetProc.port ? ` :${targetProc.port}` : ''})`}
+                                text={targetProc.log_tail || 'No log output captured yet.'}
+                                searchable
+                                autoFollow
+                                virtualizeThreshold={200}
+                              />
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+                      <TerminalOutput
+                        title={focusedWorkspace ? `${shortRepoLabel(focusedRepo?.slug)} (${focusedWorkspace.branch})` : 'Worktree Terminal'}
+                        text={
+                          terminalLogList.length > 0
+                            ? terminalLogList.map((l) => `$ ${l.command}\n${l.output}\n[exit ${l.exit_code ?? 0}]`).join('\n\n')
+                            : 'Run a command inside the isolated Git worktree…'
+                        }
+                        searchable
+                        autoFollow
+                        virtualizeThreshold={200}
+                      />
+                    </div>
+                    <form
+                      style={{ display: 'flex', gap: 6 }}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleRunTerminal(termCommand);
+                      }}
+                    >
+                      <div style={{ flex: 1 }}>
+                        <TextField
+                          label="Worktree command"
+                          labelHidden
+                          value={termCommand}
+                          onValueChange={setTermCommand}
+                          placeholder={`Run inside ${focusedWorkspace?.branch ?? 'worktree'}…`}
+                        />
+                      </div>
+                      <button type="submit" className="tk-primary-cta" disabled={busy || !termCommand.trim() || !focusedWorkspace}>
+                        Run
+                      </button>
+                    </form>
+                  </>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+          items={paletteItems}
+          onSelect={handlePaletteSelect}
+        />
+
+        {/* === MODAL: CONTEXT BUDGET, SKILLS & PLUGINS === */}
+        {modal === 'context' && activeSession && (
+          <ContextSkillsModal
+            sessionTitle={activeSession.title}
+            modelLabel={activeSession.model_override || 'claude-sonnet-4-6'}
+            activeFilePath={loadedFile?.path ?? selectedDiffFile ?? 'SPEC.md'}
+            budget={contextBudget}
+            efficiency={{
+              inputTokens: activeSession.input_tokens ?? 0,
+              cachedTokens: activeSession.cached_tokens ?? 0,
+              outputTokens: activeSession.output_tokens ?? 0,
+              tokensSaved: activeSession.tokens_saved ?? 0,
+              estimatedCostUsd: activeSession.estimated_cost_usd ?? 0,
+              tokenBudget: activeSession.token_budget ?? 250000,
+              autoCompactPct: activeSession.auto_compact_pct ?? 70,
+            }}
+            contextItems={sessionContextList}
+            skills={discoveredSkills}
+            plugins={discoveredPlugins}
+            busy={busy}
+            initialTab={contextModalTab}
+            onClose={() => setModal(null)}
+            onSyncCatalog={() => void handleSyncSkills()}
+            onUpsertContext={(payload) => void handleUpsertContext(payload)}
+            onCompactHistory={() => void handleCompactHistory()}
+            onUpdateBudget={(tokenBudget, autoCompactPct) =>
+              void runAction(() =>
+                cmdUpdateBudget.run(
+                  { id: activeSession.id },
+                  { token_budget: tokenBudget, auto_compact_pct: autoCompactPct },
+                ),
+              )
+            }
+            onOpenFile={(fp) => {
+              if (!focusedWorkspace) return;
+              setMainTab('workspace');
+              setShowDiffPane(true);
+              setReviewPane('code');
+              void loadWorkspaceFile(focusedWorkspace.id, fp);
+            }}
+          />
+        )}
+
+        {/* === MODAL: RENAME SESSION / SUBAGENT === */}
+        {modal === 'rename' && renameTargetId != null && (
+          <ModalShell title="Rename Session / Sub-Agent" onClose={() => setModal(null)}>
+            <TextField
+              label="Display name"
+              value={renameTitle}
+              onValueChange={setRenameTitle}
+              placeholder="e.g. Auth middleware reviewer"
+            />
+            <Select
+              label="Agent role"
+              value={renameRole}
+              onValueChange={setRenameRole}
+              options={[
+                { value: 'lead', label: 'Lead' },
+                { value: 'coder', label: 'Coder' },
+                { value: 'reviewer', label: 'Reviewer' },
+                { value: 'researcher', label: 'Researcher' },
+                { value: 'cli_worker', label: 'CLI Worker' },
+              ]}
+            />
+            <ModalFooter
+              busy={busy}
+              confirmLabel="Save Name"
+              disabled={!renameTitle.trim()}
+              onCancel={() => setModal(null)}
+              onConfirm={() => {
+                void runAction(async () => {
+                  const res = await cmdRenameSession.run(
+                    { id: renameTargetId },
+                    {
+                      title: renameTitle.trim(),
+                      agent_role: renameRole as 'lead' | 'coder' | 'researcher' | 'reviewer' | 'cli_worker',
+                    },
+                  );
+                  if (res.status === 'applied') setModal(null);
+                  return res;
+                });
+              }}
+            />
+          </ModalShell>
+        )}
+
+        {/* === MODAL: ATTACH REPOSITORY MID-SESSION (MULTI-REPO) === */}
+        {modal === 'attach_repo' && activeSession && (
+          <ModalShell title={`Attach Repository to "${activeSession.title}"`} onClose={() => setModal(null)}>
+            <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+              Add another repository to this session mid-flight. You can spin up a coordinated worktree on a registered repo or attach an existing worktree.
+            </div>
+            <Select
+              label="Registered repository (provisions coordinated worktree)"
+              value={attachRepoId}
+              onValueChange={(val) => {
+                setAttachRepoId(val);
+                setAttachWorkspaceId('');
+              }}
+              options={repoList.map((r) => ({ value: String(r.id), label: `${r.name} (${r.slug})` }))}
+            />
+            <Select
+              label="Or attach an existing workspace directly"
+              value={attachWorkspaceId}
+              onValueChange={setAttachWorkspaceId}
+              options={[
+                { value: '', label: '— Create / reuse coordinated worktree from repo above —' },
+                ...workspaceList
+                  .filter((w) => w.status !== 'archived' && !activeAttached.some((a) => a.workspaceId === w.id))
+                  .map((w) => ({ value: String(w.id), label: `${w.name} [${w.branch}]` })),
+              ]}
+            />
+            {!attachWorkspaceId && (
+              <TextField
+                label="Coordinated branch name (optional)"
+                value={attachBranch}
+                onValueChange={setAttachBranch}
+                placeholder="feat/shared-auth"
+              />
+            )}
+            <TextField
+              label="Short alias (optional)"
+              value={attachAlias}
+              onValueChange={setAttachAlias}
+              placeholder="e.g. api, web, sdk"
+            />
+            <ModalFooter
+              busy={busy}
+              confirmLabel="Attach Repository"
+              disabled={!attachRepoId && !attachWorkspaceId}
+              onCancel={() => setModal(null)}
+              onConfirm={() => {
+                void runAction(async () => {
+                  const res = await cmdAttachWorkspace.run(
+                    { id: activeSession.id },
+                    {
+                      repository_id: attachWorkspaceId ? undefined : Number(attachRepoId),
+                      workspace_id: attachWorkspaceId ? Number(attachWorkspaceId) : undefined,
+                      branch: attachBranch.trim() || undefined,
+                      alias: attachAlias.trim() || undefined,
+                      added_by: 'user',
+                    },
+                  );
+                  if (res.status === 'applied') {
+                    setScopedWorkspaceId('all');
+                    setModal(null);
+                  }
+                  return res;
+                });
+              }}
+            />
+          </ModalShell>
+        )}
+
+        {/* === MODAL: OPEN GITHUB PR (SINGLE OR LINKED MULTI-REPO) === */}
+        {modal === 'pr' && focusedWorkspace && (
+          <ModalShell
+            title={prMultiRepo ? `Open Linked Multi-Repo PRs (${activeAttached.length} repos)` : `Open GitHub PR — ${focusedWorkspace.branch}`}
+            onClose={() => setModal(null)}
+          >
+            {isMultiRepoSession && (
+              <Checkbox
+                label={`Create cross-linked PRs across all ${activeAttached.length} attached repositories`}
+                checked={prMultiRepo}
+                onCheckedChange={setPrMultiRepo}
+              />
+            )}
+            <TextField label="Pull request title" value={prTitle} onValueChange={setPrTitle} />
+            {!prMultiRepo && (
+              <TextField label="Base branch" value={prBaseBranch} onValueChange={setPrBaseBranch} placeholder="main" />
+            )}
+            <TextArea label="Description (Markdown)" value={prBody} onValueChange={setPrBody} rows={5} />
+            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+              <Checkbox label="Open as Draft PR" checked={prDraft} onCheckedChange={setPrDraft} />
+              <Checkbox label="Auto-commit uncommitted changes before push" checked={prAutoCommit} onCheckedChange={setPrAutoCommit} />
+            </div>
+            <ModalFooter
+              busy={busy}
+              confirmLabel={prMultiRepo ? `Open ${activeAttached.length} Linked PRs` : 'Push & Open PR'}
+              disabled={prTitle.trim().length < 3}
+              onCancel={() => setModal(null)}
+              onConfirm={() => {
+                void runAction(async () => {
+                  if (prMultiRepo && activeSession) {
+                    const res = await cmdCreateMultiRepoPRs.run(
+                      { id: activeSession.id },
+                      {
+                        title: prTitle.trim(),
+                        body: prBody.trim() || undefined,
+                        draft: prDraft,
+                        auto_commit: prAutoCommit,
+                      },
+                    );
+                    if (res.status === 'applied') setModal(null);
+                    return res;
+                  }
+                  const res = await cmdCreatePr.run(
+                    { id: focusedWorkspace.id },
+                    {
+                      title: prTitle.trim(),
+                      body: prBody.trim() || undefined,
+                      base_branch: prBaseBranch.trim() || undefined,
+                      draft: prDraft,
+                      auto_commit: prAutoCommit,
+                    },
+                  );
+                  if (res.status === 'applied') setModal(null);
+                  return res;
+                });
+              }}
+            />
+          </ModalShell>
+        )}
+
+        {/* === MODAL: NEW SESSION (SINGLE OR MULTI-REPO UPFRONT) === */}
+        {modal === 'session' && (
+          <ModalShell title="Start New Coding Session" onClose={() => setModal(null)}>
+            <TextField
+              label="Session title"
+              value={sessTitle}
+              onValueChange={setSessTitle}
+              placeholder="Implement OAuth refresh across API + Web"
+            />
+            <Select
+              label="Primary workspace"
+              value={sessWsId}
+              onValueChange={setSessWsId}
+              options={workspaceList
+                .filter((w) => w.status !== 'archived')
+                .map((w) => ({ value: String(w.id), label: `${w.name} [${w.branch}]` }))}
+            />
+            {repoList.length > 1 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <span style={{ fontSize: 12, fontWeight: 600 }}>Attach additional repositories upfront (optional)</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                  {repoList.map((r) => {
+                    const checked = sessExtraRepoIds.includes(r.id);
+                    return (
+                      <Checkbox
+                        key={r.id}
+                        label={r.name}
+                        checked={checked}
+                        onCheckedChange={(next) => {
+                          setSessExtraRepoIds((prev) =>
+                            next ? [...prev, r.id] : prev.filter((id) => id !== r.id),
+                          );
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <Select
+                label="Agent role"
+                value={sessRole}
+                onValueChange={setSessRole}
+                options={[
+                  { value: 'lead', label: 'Lead' },
+                  { value: 'coder', label: 'Coder' },
+                  { value: 'researcher', label: 'Researcher' },
+                  { value: 'reviewer', label: 'Reviewer' },
+                ]}
+              />
+              <Select
+                label="Permissions"
+                value={sessMode}
+                onValueChange={setSessMode}
+                options={[
+                  { value: 'auto', label: 'Sandbox (worktree auto · pause external)' },
+                  { value: 'plan', label: 'Plan (read-only)' },
+                  { value: 'ask', label: 'Supervised (pause all writes)' },
+                ]}
+              />
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <Select
+                label="Runtime"
+                value={sessRuntime}
+                onValueChange={setSessRuntime}
+                options={[
+                  { value: 'native', label: 'Native Mistri' },
+                  { value: 'acp_claude', label: 'ACP Claude' },
+                  { value: 'acp_codex', label: 'ACP Codex' },
+                  { value: 'acp_gemini', label: 'ACP Gemini' },
+                ]}
+              />
+              <Select
+                label="Provider account"
+                value={sessProviderId}
+                onValueChange={setSessProviderId}
+                options={providerList.map((p) => ({ value: String(p.id), label: `${p.name} (${p.model_id})` }))}
+              />
+            </div>
+            <ModalFooter
+              busy={busy}
+              confirmLabel="Start Session"
+              disabled={!sessTitle.trim() || !sessWsId}
+              onCancel={() => setModal(null)}
+              onConfirm={() => {
+                void runAction(async () => {
+                  const res = await cmdStartSession.run(
+                    { id: Number(sessWsId) },
+                    {
+                      title: sessTitle.trim(),
+                      agent_role: sessRole as 'lead' | 'coder' | 'researcher' | 'reviewer',
+                      runtime_kind: sessRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
+                      permission_mode: sessMode as 'plan' | 'ask' | 'auto',
+                      provider_account_id: sessProviderId ? Number(sessProviderId) : undefined,
+                      extra_repository_ids: sessExtraRepoIds.length > 0 ? sessExtraRepoIds.join(',') : undefined,
+                    },
+                  );
+                  if (res.status === 'applied' && res.output?.session_id) {
+                    setSessionParam(res.output.session_id);
+                    setSessTitle('');
+                    setSessExtraRepoIds([]);
+                    setModal(null);
+                  }
+                  return res;
+                });
+              }}
+            />
+          </ModalShell>
+        )}
+
+        {/* === MODAL: NEW WORKTREE === */}
+        {modal === 'worktree' && (
+          <ModalShell title="Provision Isolated Git Worktree" onClose={() => setModal(null)}>
+            <Select
+              label="Repository"
+              value={wtRepoId}
+              onValueChange={setWtRepoId}
+              options={repoList.map((r) => ({ value: String(r.id), label: `${r.name} (${r.slug})` }))}
+            />
+            <TextField label="Workspace name" value={wtName} onValueChange={setWtName} placeholder="Add rate limiter" />
+            <TextField label="Git branch" value={wtBranch} onValueChange={setWtBranch} placeholder="feat/rate-limiter" />
+            <ModalFooter
+              busy={busy}
+              confirmLabel="Provision Worktree"
+              disabled={!wtRepoId || !wtName.trim() || !wtBranch.trim()}
+              onCancel={() => setModal(null)}
+              onConfirm={() => {
+                void runAction(async () => {
+                  const res = await cmdCreateWorkspace.run(
+                    { id: Number(wtRepoId) },
+                    { name: wtName.trim(), branch: wtBranch.trim() },
+                  );
+                  if (res.status === 'applied') {
+                    setWtName('');
+                    setWtBranch('');
+                    setModal(null);
+                  }
+                  return res;
+                });
+              }}
+            />
+          </ModalShell>
+        )}
+
+        {/* === MODAL: SPAWN SUBAGENT === */}
+        {modal === 'subagent' && activeSession && (
+          <ModalShell title={`Spawn Sub-Agent under "${activeSession.title}"`} onClose={() => setModal(null)}>
+            <TextField label="Sub-agent name / task" value={subTitle} onValueChange={setSubTitle} placeholder="Audit auth middleware diff" />
+            <Select
+              label="Role"
+              value={subRole}
+              onValueChange={setSubRole}
+              options={[
+                { value: 'reviewer', label: 'Reviewer (read-only)' },
+                { value: 'researcher', label: 'Researcher (read-only)' },
+                { value: 'coder', label: 'Coder' },
+                { value: 'cli_worker', label: 'CLI Worker' },
+              ]}
+            />
+            <TextArea label="Delegated prompt" value={subPrompt} onValueChange={setSubPrompt} rows={4} />
+            <ModalFooter
+              busy={busy}
+              confirmLabel="Spawn Sub-Agent"
+              disabled={!subTitle.trim() || subPrompt.trim().length < 4}
+              onCancel={() => setModal(null)}
+              onConfirm={() => {
+                void runAction(async () => {
+                  const res = await cmdSpawnSubagent.run(
+                    { id: activeSession.id },
+                    {
+                      title: subTitle.trim(),
+                      agent_role: subRole as 'researcher' | 'reviewer' | 'coder' | 'cli_worker',
+                      prompt: subPrompt.trim(),
+                    },
+                  );
+                  if (res.status === 'applied') {
+                    setSubTitle('');
+                    setSubPrompt('');
+                    setModal(null);
+                  }
+                  return res;
+                });
+              }}
+            />
+          </ModalShell>
+        )}
+
+        {/* === MODAL: FORK SESSION === */}
+        {modal === 'fork' && activeSession && (
+          <ModalShell title={`Fork Session — ${activeSession.title}`} onClose={() => setModal(null)}>
+            <TextField label="Fork title" value={forkTitle} onValueChange={setForkTitle} />
+            <Checkbox label="Create isolated sibling Git worktree branch" checked={forkCreateWorktree} onCheckedChange={setForkCreateWorktree} />
+            {forkCreateWorktree && (
+              <TextField label="Sibling branch name (optional)" value={forkBranch} onValueChange={setForkBranch} placeholder="fork/alt-approach" />
+            )}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <Select
+                label="Runtime"
+                value={forkRuntime}
+                onValueChange={setForkRuntime}
+                options={[
+                  { value: 'native', label: 'Native Mistri' },
+                  { value: 'acp_claude', label: 'ACP Claude' },
+                  { value: 'acp_codex', label: 'ACP Codex' },
+                  { value: 'acp_gemini', label: 'ACP Gemini' },
+                ]}
+              />
+              <Select
+                label="Permissions"
+                value={forkMode}
+                onValueChange={setForkMode}
+                options={[
+                  { value: 'auto', label: 'Sandbox (worktree auto)' },
+                  { value: 'plan', label: 'Plan (read-only)' },
+                  { value: 'ask', label: 'Supervised (pause writes)' },
+                ]}
+              />
+            </div>
+            <Select
+              label="Provider account"
+              value={forkProviderId}
+              onValueChange={setForkProviderId}
+              options={providerList.map((p) => ({ value: String(p.id), label: `${p.name} (${p.model_id})` }))}
+            />
+            <ModalFooter
+              busy={busy}
+              confirmLabel="Fork Session"
+              onCancel={() => setModal(null)}
+              onConfirm={() => {
+                void runAction(async () => {
+                  const res = await cmdForkSession.run(
+                    { id: activeSession.id },
+                    {
+                      title: forkTitle.trim() || undefined,
+                      create_worktree: forkCreateWorktree,
+                      branch_name: forkBranch.trim() || undefined,
+                      provider_account_id: forkProviderId ? Number(forkProviderId) : undefined,
+                      runtime_kind: forkRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
+                      permission_mode: forkMode as 'plan' | 'ask' | 'auto',
+                    },
+                  );
+                  if (res.status === 'applied' && res.output?.session_id) {
+                    setSessionParam(res.output.session_id);
+                    setModal(null);
+                  }
+                  return res;
+                });
+              }}
+            />
+          </ModalShell>
+        )}
+
+        {/* === MODAL: COMMIT === */}
+        {modal === 'commit' && focusedWorkspace && (
+          <ModalShell title={`Commit Worktree (${focusedWorkspace.branch})`} onClose={() => setModal(null)}>
+            <TextField
+              label="Commit message"
+              value={commitMsg}
+              onValueChange={setCommitMsg}
+              placeholder="feat: implement isolated worktree diff review"
+            />
+            <ModalFooter
+              busy={busy}
+              confirmLabel="Commit"
+              disabled={commitMsg.trim().length < 3}
+              onCancel={() => setModal(null)}
+              onConfirm={() => {
+                void runAction(async () => {
+                  const res = await cmdCommit.run({ id: focusedWorkspace.id }, { commit_message: commitMsg.trim() });
+                  if (res.status === 'applied') {
+                    setCommitMsg('');
+                    setModal(null);
+                  }
+                  return res;
+                });
+              }}
+            />
+          </ModalShell>
+        )}
+
+        {/* === MODAL: MERGE === */}
+        {modal === 'merge' && mergeWorkspaceId != null && (
+          <ModalShell title="Merge Worktree Branch" onClose={() => setModal(null)}>
+            <TextField label="Target base branch" value={mergeTargetBranch} onValueChange={setMergeTargetBranch} placeholder="main" />
+            <TextField label="Auto-commit message (if dirty)" value={mergeCommitMsg} onValueChange={setMergeCommitMsg} />
+            <ModalFooter
+              busy={busy}
+              confirmLabel="Merge Branch"
+              onCancel={() => setModal(null)}
+              onConfirm={() => {
+                void runAction(async () => {
+                  const res = await cmdMergeWorkspace.run(
+                    { id: mergeWorkspaceId },
+                    {
+                      target_branch: mergeTargetBranch.trim() || undefined,
+                      commit_message: mergeCommitMsg.trim() || undefined,
+                    },
+                  );
+                  if (res.status === 'applied') setModal(null);
+                  return res;
+                });
+              }}
+            />
+          </ModalShell>
+        )}
+
+        {/* === MODAL: LAUNCH RACE === */}
+        {modal === 'race' && focusedRepo && (
+          <ModalShell title={`Launch Parallel Race on ${focusedRepo.name}`} onClose={() => setModal(null)}>
+            <TextField label="Task title" value={raceTitle} onValueChange={setRaceTitle} placeholder="Refactor auth middleware" />
+            <TextArea label="Shared prompt" value={racePrompt} onValueChange={setRacePrompt} rows={4} />
+            <ModalFooter
+              busy={busy}
+              confirmLabel="Launch Race"
+              disabled={raceTitle.trim().length < 3 || racePrompt.trim().length < 5}
+              onCancel={() => setModal(null)}
+              onConfirm={() => {
+                void runAction(async () => {
+                  const res = await cmdLaunchRace.run(
+                    { id: focusedRepo.id },
+                    { title: raceTitle.trim(), prompt: racePrompt.trim(), permission_mode: 'auto' },
+                  );
+                  if (res.status === 'applied') {
+                    setRaceTitle('');
+                    setRacePrompt('');
+                    setMainTab('race');
+                    setModal(null);
+                  }
+                  return res;
+                });
+              }}
+            />
+          </ModalShell>
+        )}
+      </div>
+    </AgentUiProvider>
+  );
+}
+
+function ModalShell({
+  title,
+  onClose,
+  children,
+}: {
+  readonly title: string;
+  readonly onClose: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div
+      className="tk-modal-backdrop"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 60,
+        background: 'color-mix(in srgb, var(--ink) 45%, transparent)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 16,
+      }}
+      onClick={onClose}
+    >
+      <div
+        className="tk-modal-card"
+        style={{
+          width: 'min(520px, 100%)',
+          maxHeight: '88vh',
+          overflow: 'auto',
+          borderRadius: 'var(--radius)',
+          border: '1px solid var(--line)',
+          background: 'var(--surface)',
+          color: 'var(--ink)',
+          padding: 16,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <strong style={{ fontSize: 14 }}>{title}</strong>
+          <button
+            type="button"
+            className="tk-ghost tk-ghost-sm"
+            aria-label="Close modal"
+            onClick={onClose}
+          >
+            <UiIcon name="close" size={14} />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function ModalFooter({
+  busy,
+  disabled,
+  confirmLabel,
+  onCancel,
+  onConfirm,
+}: {
+  readonly busy: boolean;
+  readonly disabled?: boolean;
+  readonly confirmLabel: string;
+  readonly onCancel: () => void;
+  readonly onConfirm: () => void;
+}) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+      <button type="button" className="tk-btn-secondary" onClick={onCancel}>
+        Cancel
+      </button>
+      <button
+        type="button"
+        className="tk-primary-cta"
+        style={{ padding: '5px 12px', fontSize: 12 }}
+        disabled={busy || disabled}
+        onClick={onConfirm}
+      >
+        {busy ? 'Working…' : confirmLabel}
+      </button>
+    </div>
+  );
+}

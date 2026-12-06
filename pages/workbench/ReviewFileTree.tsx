@@ -1,0 +1,349 @@
+/**
+ * Drag-resizable Tree File Browser for code review & multi-repo exploration.
+ * Uses recessed neutral canvas depth, authored 1.5px SVG chevrons/checkmarks,
+ * readable leaf filenames with unobtrusive diff counts, and pointer-captured resizing.
+ */
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import { DefaultFileTree, type FileTreeEntry, type FileTreeRoot } from '@mistriwork/agent-ui';
+import type { ReviewTreeNode } from '../workbenchHelpers.ts';
+import {
+  gitStatusTone,
+  UiIcon,
+  type AttachedWorkspaceItem,
+  type FileBrowserTab,
+  type MultiRepoFilePatch,
+  type ReviewPane,
+} from './uiPrimitives.tsx';
+
+export interface ReviewFileTreeProps {
+  readonly width: number;
+  readonly dragging: boolean;
+  readonly fileBrowserTab: FileBrowserTab;
+  readonly reviewPane: ReviewPane;
+  readonly multiRepoFilePatches: readonly MultiRepoFilePatch[];
+  readonly reviewFileTree: readonly ReviewTreeNode<MultiRepoFilePatch>[];
+  readonly activeDiffKey?: string;
+  readonly diffShowAllStacked: boolean;
+  readonly viewedFiles: Readonly<Record<string, boolean>>;
+  readonly viewedFileCount: number;
+  readonly collapsedReviewDirs: Readonly<Record<string, boolean>>;
+  readonly attachedWorkspaces: readonly AttachedWorkspaceItem[];
+  readonly focusedWorkspaceId?: number;
+  readonly fileTreeEntries: readonly FileTreeEntry[];
+  readonly fileTreeRoots: readonly FileTreeRoot[];
+  readonly loadedFilePath?: string;
+  readonly busy: boolean;
+  readonly onChangeTab: (tab: FileBrowserTab) => void;
+  readonly onSelectAllChanged: () => void;
+  readonly onSelectChangedFile: (file: MultiRepoFilePatch) => void;
+  readonly onOpenChangedFileInEditor: (file: MultiRepoFilePatch) => void;
+  readonly onToggleDir: (dirId: string) => void;
+  readonly onCopyPatch: () => void;
+  readonly onSelectRepoRoot: (workspaceId: number) => void;
+  readonly onSelectRepoFile: (path: string) => void;
+  readonly onSelectFileInRoot: (workspaceId: number, path: string) => void;
+  readonly onStartResize: (ev: ReactPointerEvent<HTMLDivElement>) => void;
+  readonly onResetWidth: () => void;
+}
+
+export function ReviewFileTree({
+  width,
+  dragging,
+  fileBrowserTab,
+  reviewPane,
+  multiRepoFilePatches,
+  reviewFileTree,
+  activeDiffKey,
+  diffShowAllStacked,
+  viewedFiles,
+  viewedFileCount,
+  collapsedReviewDirs,
+  attachedWorkspaces,
+  focusedWorkspaceId,
+  fileTreeEntries,
+  fileTreeRoots,
+  loadedFilePath,
+  busy,
+  onChangeTab,
+  onSelectAllChanged,
+  onSelectChangedFile,
+  onOpenChangedFileInEditor,
+  onToggleDir,
+  onCopyPatch,
+  onSelectRepoRoot,
+  onSelectRepoFile,
+  onSelectFileInRoot,
+  onStartResize,
+  onResetWidth,
+}: ReviewFileTreeProps) {
+  const renderNode = (node: ReviewTreeNode<MultiRepoFilePatch>): ReactNode => {
+    if (node.kind === 'dir') {
+      const collapsed = Boolean(collapsedReviewDirs[node.id]);
+      return (
+        <div key={node.id} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+          <button
+            type="button"
+            className="tk-ghost tk-ghost-sm"
+            style={{
+              width: '100%',
+              justifyContent: 'space-between',
+              padding: '3px 6px',
+              fontSize: node.isRepoRoot ? 11 : 11.5,
+              fontWeight: node.isRepoRoot ? 600 : 500,
+              color: node.isRepoRoot ? 'var(--ink)' : 'var(--ink-muted)',
+              fontFamily: node.isRepoRoot ? undefined : 'var(--mono)',
+            }}
+            onClick={() => onToggleDir(node.id)}
+            title={node.name}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, overflow: 'hidden' }}>
+              <UiIcon name="chevron" size={10} open={!collapsed} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {node.name}
+              </span>
+            </span>
+            <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--ink-muted)', flexShrink: 0 }}>
+              {node.fileCount}
+            </span>
+          </button>
+          {!collapsed && (
+            <div className="tk-tree-branch" style={{ marginLeft: 10, paddingLeft: 6 }}>
+              {node.children.map((child) => renderNode(child))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const f = node.file;
+    const active = reviewPane === 'diff' && !diffShowAllStacked && activeDiffKey === f.key;
+    const isViewed = Boolean(viewedFiles[f.key]);
+    return (
+      <button
+        key={f.key}
+        type="button"
+        className="tk-file-row"
+        data-active={active ? 'true' : undefined}
+        style={{
+          color: isViewed ? 'var(--ink-muted)' : 'var(--ink)',
+          padding: '4px 6px',
+          textAlign: 'left',
+          cursor: 'pointer',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 5,
+          width: '100%',
+        }}
+        onClick={() => onSelectChangedFile(f)}
+        onDoubleClick={() => onOpenChangedFileInEditor(f)}
+        title={`${f.path} (+${f.additions} -${f.deletions}) · Click for diff · Double-click to edit`}
+      >
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, overflow: 'hidden', flex: 1 }}>
+          {isViewed ? (
+            <span style={{ color: 'var(--status-good)', display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
+              <UiIcon name="check" size={11} />
+            </span>
+          ) : (
+            <span
+              style={{
+                fontFamily: 'var(--mono)',
+                fontSize: 10,
+                fontWeight: 700,
+                color: gitStatusTone(f.status),
+                width: 11,
+                textAlign: 'center',
+                flexShrink: 0,
+              }}
+            >
+              {f.status}
+            </span>
+          )}
+          <span
+            style={{
+              fontFamily: 'var(--mono)',
+              fontSize: 11.5,
+              fontWeight: active ? 600 : 400,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {node.name}
+          </span>
+        </span>
+        {width >= 205 && (
+          <span className="tk-file-stats tk-num" style={{ fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', flexShrink: 0 }}>
+            <span style={{ color: 'var(--status-good)' }}>+{f.additions}</span>
+            {f.deletions > 0 && (
+              <>
+                {' '}
+                <span style={{ color: 'var(--status-critical)' }}>-{f.deletions}</span>
+              </>
+            )}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <>
+      <div
+        className="tk-canvas"
+        style={{
+          width,
+          flexShrink: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          minHeight: 0,
+        }}
+      >
+        <div
+          style={{
+            padding: '6px 8px',
+            borderBottom: '1px solid var(--line)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+          }}
+        >
+          <div className="tk-seg-track" style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
+            <button
+              type="button"
+              className="tk-seg tk-num"
+              data-active={fileBrowserTab === 'changed' ? 'true' : undefined}
+              onClick={() => onChangeTab('changed')}
+            >
+              Changed ({multiRepoFilePatches.length})
+            </button>
+            <button
+              type="button"
+              className="tk-seg"
+              data-active={fileBrowserTab === 'all' ? 'true' : undefined}
+              onClick={() => onChangeTab('all')}
+            >
+              Files
+            </button>
+          </div>
+        </div>
+
+        {fileBrowserTab === 'changed' ? (
+          <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '6px 6px', display: 'flex', flexDirection: 'column', gap: 3 }}>
+            {multiRepoFilePatches.length > 1 && (
+              <button
+                type="button"
+                className="tk-file-row"
+                data-active={reviewPane === 'diff' && diffShowAllStacked ? 'true' : undefined}
+                style={{
+                  padding: '4px 6px',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  fontSize: 11.5,
+                  fontWeight: reviewPane === 'diff' && diffShowAllStacked ? 600 : 500,
+                  color: reviewPane === 'diff' && diffShowAllStacked ? 'var(--ink)' : 'var(--ink-muted)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 6,
+                }}
+                onClick={onSelectAllChanged}
+              >
+                <span>All changed</span>
+                <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}>
+                  {viewedFileCount > 0 ? `${viewedFileCount}/${multiRepoFilePatches.length}` : multiRepoFilePatches.length}
+                </span>
+              </button>
+            )}
+
+            {reviewFileTree.length === 0 ? (
+              <div style={{ padding: '12px 6px', fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                No uncommitted changes. Switch to <strong>Files</strong> to browse the repo tree.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                {reviewFileTree.map((node) => renderNode(node))}
+              </div>
+            )}
+
+            {multiRepoFilePatches.length > 0 && (
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                style={{ marginTop: 'auto', paddingTop: 6, justifyContent: 'flex-start', fontSize: 11 }}
+                disabled={busy}
+                onClick={onCopyPatch}
+              >
+                <UiIcon name="copy" size={11.5} />
+                <span>Copy patch</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            {/* Quick repo focus pills (also lazily populates full file list for secondary repos) */}
+            {attachedWorkspaces.length > 1 && (
+              <div
+                style={{
+                  padding: '5px 8px',
+                  borderBottom: '1px solid var(--line)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 3,
+                  overflowX: 'auto',
+                  flexShrink: 0,
+                }}
+              >
+                {attachedWorkspaces.map((att) => (
+                  <button
+                    key={att.workspaceId}
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    style={{ fontSize: 10.5, padding: '2px 5px' }}
+                    data-active={focusedWorkspaceId === att.workspaceId ? 'true' : undefined}
+                    onClick={() => onSelectRepoRoot(att.workspaceId)}
+                    title={`${att.alias} · ${att.branch}`}
+                  >
+                    {att.shortLabel}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+              {fileTreeRoots.length > 1 ? (
+                <DefaultFileTree
+                  roots={fileTreeRoots}
+                  selectedRoot={focusedWorkspaceId !== undefined ? String(focusedWorkspaceId) : undefined}
+                  selectedPath={loadedFilePath}
+                  searchable
+                  onSelect={onSelectRepoFile}
+                  onSelectInRoot={(rootId, path) => {
+                    const wsId = Number(rootId);
+                    if (Number.isFinite(wsId)) onSelectFileInRoot(wsId, path);
+                    else onSelectRepoFile(path);
+                  }}
+                />
+              ) : (
+                <DefaultFileTree
+                  entries={fileTreeEntries}
+                  selectedPath={loadedFilePath}
+                  searchable
+                  onSelect={onSelectRepoFile}
+                />
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* GPU-composited Drag Handle: File Tree Browser <-> Diff/Code Surface */}
+      <div
+        className="tk-resizer-v"
+        data-dragging={dragging ? 'true' : undefined}
+        onPointerDown={onStartResize}
+        onDoubleClick={onResetWidth}
+        title="Drag to resize file tree browser · Double-click to reset"
+      />
+    </>
+  );
+}

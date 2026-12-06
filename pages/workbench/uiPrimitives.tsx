@@ -1,0 +1,1028 @@
+/**
+ * Shared UI types, authored 1.5px-stroke SVG icon set, formatting utilities,
+ * and Emil Kowalski + Impeccable Operate-mode CSS system (canonical tokens only).
+ */
+import type { ComposerSlashCommand } from '@mistriwork/agent-ui';
+import type { SlicedFilePatch } from '../workbenchHelpers.ts';
+
+export type MainTab = 'workspace' | 'observe' | 'search' | 'race' | 'routines';
+export type SidebarMode = 'wide' | 'thin' | 'hidden';
+export type ReviewPane = 'diff' | 'code' | 'preview';
+export type FileBrowserTab = 'changed' | 'all';
+export type ChatSubTab = 'chat' | 'plan' | 'tools';
+export type DiffStyleMode = 'unified' | 'split';
+export type BottomTab = 'approvals' | 'processes' | 'verify' | 'terminal';
+export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high';
+export type ModalKind =
+  | null
+  | 'worktree'
+  | 'session'
+  | 'race'
+  | 'subagent'
+  | 'commit'
+  | 'fork'
+  | 'merge'
+  | 'pr'
+  | 'rename'
+  | 'attach_repo'
+  | 'context';
+
+export interface PendingLineComment {
+  readonly workspaceId: number;
+  readonly file: string;
+  readonly line: number;
+  readonly code: string;
+}
+
+export interface LoadedFileState {
+  readonly workspaceId: number;
+  readonly repoAlias: string;
+  readonly path: string;
+  readonly content: string;
+  readonly language: string;
+  readonly files: readonly string[];
+  readonly rootMode: string;
+}
+
+export interface SearchHit {
+  readonly workspaceId: number;
+  readonly repoAlias: string;
+  readonly path: string;
+  readonly line: number;
+  readonly column: number;
+  readonly preview: string;
+}
+
+export interface GithubPrUiState {
+  readonly prNumber: number;
+  readonly prUrl: string;
+  readonly prState: string;
+  readonly reviewDecision: string;
+  readonly ciOverall: string;
+  readonly ciPassed: number;
+  readonly ciFailed: number;
+  readonly ciPending: number;
+  readonly ahead: number;
+  readonly behind: number;
+  readonly checks: readonly { readonly name: string; readonly state: string; readonly conclusion: string }[];
+  readonly note: string;
+}
+
+export interface DeepSessionSearchHit {
+  readonly session_id: number;
+  readonly parent_session_id: number;
+  readonly title: string;
+  readonly agent_role: string;
+  readonly status: string;
+  readonly pinned: boolean;
+  readonly archived: boolean;
+  readonly repos: string;
+  readonly branch: string;
+  readonly match_source: string;
+  readonly snippet: string;
+}
+
+export interface AttachedWorkspaceItem {
+  readonly workspaceId: number;
+  readonly repositoryId: number;
+  readonly alias: string;
+  readonly shortLabel: string;
+  readonly role: 'primary' | 'secondary';
+  readonly addedBy: string;
+  readonly name: string;
+  readonly branch: string;
+  readonly baseBranch: string;
+  readonly status: string;
+  readonly filesChanged: number;
+  readonly insertions: number;
+  readonly deletions: number;
+  readonly diffSummary: string | null;
+  readonly prUrl: string | null;
+}
+
+export interface MultiRepoFilePatch extends SlicedFilePatch {
+  readonly workspaceId: number;
+  readonly repoAlias: string;
+  readonly shortRepo: string;
+  readonly key: string;
+}
+
+/**
+ * Stream state subset compatible with both Mistri 1.4.2 `page.useAgentStream`
+ * and Mistri 1.4.3 multiplexed `page.useAgentStreams` per-session entries.
+ */
+export interface LiveStreamSnapshot {
+  readonly status: string;
+  readonly text: string;
+  readonly reasoning?: string;
+  readonly toolCalls: readonly unknown[];
+}
+
+export const SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
+  { name: 'plan', description: 'Toggle Plan mode (read-only spec & architecture)', insertText: '/plan ' },
+  { name: 'sandbox', description: 'Sandbox-first mode (auto worktree edits, pause external)', insertText: '/sandbox ' },
+  { name: 'full-access', description: 'Full Access mode (autonomous execution, no pauses)', insertText: '/full-access ' },
+  { name: 'steer', description: 'Queue a mid-flight steering directive', insertText: '/steer ' },
+  { name: 'fork', description: 'Fork this thread (clone history + optional sibling worktree)', insertText: '/fork' },
+  { name: 'spawn', description: 'Spawn a sub-agent (researcher/reviewer/coder)', insertText: '/spawn ' },
+  { name: 'review', description: 'Delegate diff audit to reviewer sub-agent', insertText: '/review ' },
+  { name: 'add-repo', description: 'Attach another repository to this session', insertText: '/add-repo' },
+  { name: 'pr', description: 'Open GitHub PR (or linked multi-repo PRs)', insertText: '/pr' },
+  { name: 'rename', description: 'Rename the active session or sub-agent', insertText: '/rename ' },
+  { name: 'commit', description: 'Commit active worktree changes', insertText: '/commit' },
+  { name: 'merge', description: 'Merge active worktree branch into default branch', insertText: '/merge' },
+  { name: 'context', description: 'Open Context Budget, Pinned Files & Compaction', insertText: '/context' },
+  { name: 'skills', description: 'Inspect & toggle repo skills and MCP plugins', insertText: '/skills' },
+  { name: 'capture', description: 'Capture Desktop (1280), Tablet (768), and Mobile (390) preview screenshots', insertText: '/capture' },
+  { name: 'verify', description: 'Run repo-native SPEC.md verification (diff hygiene + tests + viewports)', insertText: '/verify' },
+  { name: 'routines', description: 'Open Scheduled & Event-Driven Worktree Routines', insertText: '/routines' },
+];
+
+export const TERMINAL_PRESETS = ['git status --short', 'git log -n 5 --oneline', 'npm run check:design', 'npm test'] as const;
+
+export type UiIconName =
+  | 'chevron'
+  | 'close'
+  | 'plus'
+  | 'pencil'
+  | 'star'
+  | 'star-filled'
+  | 'eye'
+  | 'eye-active'
+  | 'archive'
+  | 'restore'
+  | 'refresh'
+  | 'swap'
+  | 'check'
+  | 'circle'
+  | 'arrow-left'
+  | 'external'
+  | 'copy'
+  | 'bell'
+  | 'alert';
+
+/**
+ * Authored 1.5px-stroke SVG icon set in one consistent optical weight and grid
+ * (replaces all Unicode glyph stand-ins across trees, toolbars, cards, and modals).
+ */
+export function UiIcon({
+  name,
+  size = 12,
+  open,
+}: {
+  readonly name: UiIconName;
+  readonly size?: number;
+  readonly open?: boolean;
+}) {
+  const common = {
+    width: size,
+    height: size,
+    viewBox: '0 0 16 16',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.5,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true as const,
+    style: { flexShrink: 0, display: 'block' },
+  };
+
+  switch (name) {
+    case 'chevron':
+      return (
+        <svg {...common} className="tk-chevron" data-open={open ? 'true' : undefined}>
+          <path d="M6 3.75L10.25 8 6 12.25" />
+        </svg>
+      );
+    case 'close':
+      return (
+        <svg {...common}>
+          <path d="M4.25 4.25l7.5 7.5M11.75 4.25l-7.5 7.5" />
+        </svg>
+      );
+    case 'plus':
+      return (
+        <svg {...common}>
+          <path d="M8 3.25v9.5M3.25 8h9.5" />
+        </svg>
+      );
+    case 'pencil':
+      return (
+        <svg {...common}>
+          <path d="M11.2 2.8a1.4 1.4 0 012 2L5.6 12.4l-2.85.85.85-2.85 7.6-7.6z" />
+        </svg>
+      );
+    case 'star':
+      return (
+        <svg {...common}>
+          <path d="M8 2.2l1.75 3.55 3.92.57-2.84 2.76.67 3.9L8 11.14 4.5 12.98l.67-3.9L2.33 6.32l3.92-.57L8 2.2z" />
+        </svg>
+      );
+    case 'star-filled':
+      return (
+        <svg {...common} fill="currentColor">
+          <path d="M8 2.2l1.75 3.55 3.92.57-2.84 2.76.67 3.9L8 11.14 4.5 12.98l.67-3.9L2.33 6.32l3.92-.57L8 2.2z" />
+        </svg>
+      );
+    case 'eye':
+      return (
+        <svg {...common}>
+          <path d="M1.75 8s2.25-4 6.25-4 6.25 4 6.25 4-2.25 4-6.25 4-6.25-4-6.25-4z" />
+          <circle cx="8" cy="8" r="1.75" />
+        </svg>
+      );
+    case 'eye-active':
+      return (
+        <svg {...common}>
+          <path d="M1.75 8s2.25-4 6.25-4 6.25 4 6.25 4-2.25 4-6.25 4-6.25-4-6.25-4z" />
+          <circle cx="8" cy="8" r="2" fill="currentColor" />
+        </svg>
+      );
+    case 'archive':
+      return (
+        <svg {...common}>
+          <rect x="2.25" y="2.75" width="11.5" height="3" rx="0.8" />
+          <path d="M3.25 5.75v6.5c0 .7.55 1.25 1.25 1.25h7c.7 0 1.25-.55 1.25-1.25v-6.5M6.5 8.75h3" />
+        </svg>
+      );
+    case 'restore':
+      return (
+        <svg {...common}>
+          <path d="M4.5 6.5H2.5v-2M2.7 6.3A5.5 5.5 0 1113.5 8a5.5 5.5 0 01-9.1 4.15" />
+        </svg>
+      );
+    case 'refresh':
+      return (
+        <svg {...common}>
+          <path d="M13.25 3.75v3h-3M2.75 12.25v-3h3" />
+          <path d="M13 6.75A5.25 5.25 0 004.1 4.6M3 9.25a5.25 5.25 0 008.9 2.15" />
+        </svg>
+      );
+    case 'swap':
+      return (
+        <svg {...common}>
+          <path d="M3 5.5h10M10.5 3L13 5.5 10.5 8M13 10.5H3M5.5 8L3 10.5 5.5 13" />
+        </svg>
+      );
+    case 'check':
+      return (
+        <svg {...common}>
+          <path d="M3.25 8.5l3 3 6.5-7" />
+        </svg>
+      );
+    case 'circle':
+      return (
+        <svg {...common}>
+          <circle cx="8" cy="8" r="4.75" />
+        </svg>
+      );
+    case 'arrow-left':
+      return (
+        <svg {...common}>
+          <path d="M12.5 8h-9M6.75 4.5L3.25 8l3.5 3.5" />
+        </svg>
+      );
+    case 'external':
+      return (
+        <svg {...common}>
+          <path d="M9.5 2.75h3.75V6.5M13.25 2.75L7.5 8.5M11.5 9.25v3c0 .6-.45 1-1 1h-6.75c-.55 0-1-.4-1-1V5.5c0-.55.45-1 1-1h3" />
+        </svg>
+      );
+    case 'copy':
+      return (
+        <svg {...common}>
+          <rect x="5.5" y="5.5" width="7.75" height="7.75" rx="1.2" />
+          <path d="M10.5 5.5V3.75c0-.6-.45-1-1-1H3.75c-.55 0-1 .4-1 1V9.5c0 .55.45 1 1 1H5.5" />
+        </svg>
+      );
+    case 'bell':
+      return (
+        <svg {...common}>
+          <path d="M4.25 6.75a3.75 3.75 0 017.5 0c0 3 1.25 4.25 1.5 4.5H2.75c.25-.25 1.5-1.5 1.5-4.5z" />
+          <path d="M6.5 13a1.6 1.6 0 003 0" />
+        </svg>
+      );
+    case 'alert':
+      return (
+        <svg {...common}>
+          <circle cx="8" cy="8" r="6" />
+          <path d="M8 5.2v3.3M8 10.95h.01" />
+        </svg>
+      );
+  }
+}
+
+export function PaneIcon({ kind }: { readonly kind: 'sidebar' | 'tree' | 'diff' | 'chat' | 'drawer' | 'search' }) {
+  if (kind === 'search') {
+    return (
+      <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.5" />
+        <line x1="10.4" y1="10.4" x2="14" y2="14" />
+      </svg>
+    );
+  }
+  if (kind === 'tree') {
+    return (
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M2.25 4.25c0-.8.65-1.5 1.5-1.5h2.7l1.3 1.5h4.5c.85 0 1.5.65 1.5 1.5v5.75c0 .85-.65 1.5-1.5 1.5H3.75c-.85 0-1.5-.65-1.5-1.5V4.25z" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="1.75" y="2.25" width="12.5" height="11.5" rx="1.8" />
+      {kind === 'sidebar' && <line x1="6" y1="2.25" x2="6" y2="13.75" />}
+      {kind === 'diff' && (
+        <>
+          <line x1="8" y1="2.25" x2="8" y2="13.75" />
+          <line x1="4.2" y1="6.2" x2="5.8" y2="6.2" />
+          <line x1="10.2" y1="9.8" x2="11.8" y2="9.8" />
+        </>
+      )}
+      {kind === 'chat' && (
+        <>
+          <line x1="10" y1="2.25" x2="10" y2="13.75" />
+          <line x1="11.8" y1="6.5" x2="12.5" y2="6.5" />
+          <line x1="11.8" y1="9.5" x2="12.5" y2="9.5" />
+        </>
+      )}
+      {kind === 'drawer' && <line x1="1.75" y1="10" x2="14.25" y2="10" />}
+    </svg>
+  );
+}
+
+export function sessionMonogram(title: string): string {
+  const words = title
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length >= 2) return `${words[0]![0]}${words[1]![0]}`.toUpperCase();
+  return (words[0] ?? 'TK').slice(0, 2).toUpperCase();
+}
+
+export function statusDotColor(status: string): string {
+  switch (status) {
+    case 'running':
+      return 'var(--status-info)';
+    case 'awaiting_approval':
+      return 'var(--status-warning)';
+    case 'completed':
+      return 'var(--status-good)';
+    case 'failed':
+      return 'var(--status-critical)';
+    default:
+      return 'var(--ink-muted)';
+  }
+}
+
+export function ciToneColor(ciOverall: string): string {
+  if (ciOverall === 'passing') return 'var(--status-good)';
+  if (ciOverall === 'failing') return 'var(--status-critical)';
+  if (ciOverall === 'pending') return 'var(--status-warning)';
+  return 'var(--ink-muted)';
+}
+
+export function gitStatusTone(status: string): string {
+  if (status === 'A') return 'var(--status-good)';
+  if (status === 'D') return 'var(--status-critical)';
+  return 'var(--status-info)';
+}
+
+export function estimateSessionCost(tokens: number | null | undefined, modelId: string | null | undefined): string {
+  const t = Math.max(0, Number(tokens ?? 0));
+  const m = (modelId ?? '').toLowerCase();
+  const ratePerMillion = m.includes('opus')
+    ? 25
+    : m.includes('sonnet')
+      ? 6
+      : m.includes('gemini')
+        ? 3.5
+        : m.includes('gpt')
+          ? 5
+          : 4;
+  const usd = (t / 1_000_000) * ratePerMillion;
+  return usd < 0.01 && t > 0 ? '<$0.01' : `$${usd.toFixed(2)}`;
+}
+
+// Token-only studio CSS following Emil Kowalski's emil-design-eng & Impeccable Operate-mode rules:
+// - Custom strong easing curves (never generic built-in ease-in)
+// - GPU-only compositor properties (transform + opacity, zero layout-animating resizers)
+// - Tactile scale(0.97) press feedback + consistent :focus-visible ring
+// - Touch-safe @media (hover: hover) and (pointer: fine) gating
+// - Subtle second neutral chrome layer for architectural depth
+// - @starting-style modal/toast/approval entrances + prefers-reduced-motion support
+export const TAKSAL_CSS = `
+  .tk-shell {
+    --tk-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --tk-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+    --tk-chrome-bg: color-mix(in srgb, var(--raised) 52%, var(--surface));
+    --tk-canvas-bg: color-mix(in srgb, var(--raised) 28%, var(--surface));
+  }
+  .tk-num {
+    font-variant-numeric: tabular-nums;
+  }
+  .tk-chrome-rail {
+    background: var(--tk-chrome-bg);
+  }
+  .tk-canvas {
+    background: var(--tk-canvas-bg);
+  }
+  .tk-chevron {
+    transition: transform 150ms var(--tk-ease-out);
+  }
+  .tk-chevron[data-open="true"] {
+    transform: rotate(90deg);
+  }
+  .tk-ghost {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink-muted);
+    border-radius: var(--radius);
+    padding: 4px 8px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background 140ms var(--tk-ease-out), color 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
+  }
+  .tk-ghost[data-active="true"] {
+    background: var(--raised);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .tk-ghost:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .tk-ghost:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .tk-ghost-sm {
+    padding: 3px 6px;
+    font-size: 11.5px;
+  }
+  .tk-btn-secondary {
+    padding: 5px 11px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background 140ms var(--tk-ease-out), border-color 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
+  }
+  .tk-btn-secondary:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .tk-btn-secondary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .tk-seg-track {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    gap: 1px;
+    background: var(--raised);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+  .tk-seg {
+    border: none;
+    background: transparent;
+    color: var(--ink-muted);
+    border-radius: var(--radius);
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    white-space: nowrap;
+    transition: background 140ms var(--tk-ease-out), color 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
+  }
+  .tk-seg[data-active="true"] {
+    background: var(--surface);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .tk-seg:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .tk-sep {
+    width: 1px;
+    height: 14px;
+    background: var(--line);
+    flex-shrink: 0;
+    margin: 0 3px;
+  }
+  .tk-primary-cta {
+    background: var(--accent);
+    color: var(--surface);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius);
+    padding: 4px 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: filter 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
+  }
+  .tk-primary-cta:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .tk-primary-cta:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .tk-session-row {
+    border-radius: var(--radius);
+    border-left: 2px solid transparent;
+    transition: background 140ms var(--tk-ease-out), border-color 140ms var(--tk-ease-out);
+  }
+  .tk-session-row[data-selected="true"] {
+    background: var(--surface);
+    border-left-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .tk-row-actions {
+    opacity: 0;
+    transition: opacity 140ms var(--tk-ease-out);
+  }
+  .tk-session-row[data-selected="true"] .tk-row-actions,
+  .tk-session-row:focus-within .tk-row-actions {
+    opacity: 1;
+  }
+  .tk-file-row {
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    background: transparent;
+    transition: background 140ms var(--tk-ease-out), border-color 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
+  }
+  .tk-file-row[data-active="true"] {
+    background: var(--surface);
+    border-color: var(--line);
+  }
+  .tk-file-row:active {
+    transform: scale(0.985);
+  }
+  .tk-file-stats {
+    opacity: 0.72;
+    transition: opacity 140ms var(--tk-ease-out);
+  }
+  .tk-file-row[data-active="true"] .tk-file-stats {
+    opacity: 1;
+  }
+  .tk-tree-group-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    width: 100%;
+    padding: 5px 6px;
+    border: none;
+    background: transparent;
+    color: var(--ink-muted);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    cursor: pointer;
+    border-radius: var(--radius);
+    transition: color 140ms var(--tk-ease-out), background 140ms var(--tk-ease-out);
+  }
+  .tk-tree-branch {
+    margin-left: 12px;
+    padding-left: 8px;
+    border-left: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .tk-tree-caret {
+    border: none;
+    background: transparent;
+    color: var(--ink-muted);
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    border-radius: var(--radius);
+    transition: color 140ms var(--tk-ease-out), background 140ms var(--tk-ease-out);
+  }
+  .tk-composer-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+  .tk-composer-meta select,
+  .tk-composer-meta button {
+    font-size: 11px;
+  }
+  .tk-resizer-v {
+    width: 5px;
+    flex-shrink: 0;
+    cursor: col-resize;
+    position: relative;
+    background: transparent;
+    user-select: none;
+    touch-action: none;
+  }
+  .tk-resizer-v::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 2px;
+    width: 1px;
+    background: var(--line);
+    transform: scaleX(1);
+    transform-origin: center;
+    transition: background 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
+  }
+  .tk-resizer-v[data-dragging="true"]::after {
+    background: var(--accent);
+    transform: scaleX(2);
+  }
+  .tk-resizer-h {
+    height: 5px;
+    flex-shrink: 0;
+    cursor: row-resize;
+    position: relative;
+    background: transparent;
+    user-select: none;
+    touch-action: none;
+  }
+  .tk-resizer-h::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 2px;
+    height: 1px;
+    background: var(--line);
+    transform: scaleY(1);
+    transform-origin: center;
+    transition: background 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
+  }
+  .tk-resizer-h[data-dragging="true"]::after {
+    background: var(--accent);
+    transform: scaleY(2);
+  }
+  .tk-pane-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink-muted);
+    border-radius: var(--radius);
+    padding: 4px 7px;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background 140ms var(--tk-ease-out), color 140ms var(--tk-ease-out), border-color 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
+  }
+  .tk-pane-btn[data-active="true"] {
+    background: var(--surface);
+    color: var(--ink);
+    border-color: var(--line);
+  }
+  .tk-pane-btn:active {
+    transform: scale(0.97);
+  }
+  .tk-rail-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink-muted);
+    font-size: 10.5px;
+    font-weight: 600;
+    font-family: var(--mono);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    transition: background 140ms var(--tk-ease-out), color 140ms var(--tk-ease-out), border-color 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
+  }
+  .tk-rail-btn[data-selected="true"] {
+    background: var(--surface);
+    color: var(--ink);
+    border-color: var(--accent);
+  }
+  .tk-rail-btn:active {
+    transform: scale(0.95);
+  }
+  .tk-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius);
+    flex-shrink: 0;
+  }
+  .tk-toast {
+    opacity: 1;
+    transform: translateY(0);
+    transition: opacity 180ms var(--tk-ease-out), transform 180ms var(--tk-ease-out);
+  }
+  .tk-approval-banner {
+    opacity: 1;
+    transform: translateY(0);
+    transition: opacity 180ms var(--tk-ease-out), transform 180ms var(--tk-ease-out);
+  }
+  .tk-modal-backdrop {
+    opacity: 1;
+    transition: opacity 180ms var(--tk-ease-out);
+  }
+  .tk-modal-card {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    transition: opacity 200ms var(--tk-ease-out), transform 200ms var(--tk-ease-out);
+  }
+  @starting-style {
+    .tk-toast {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+    .tk-approval-banner {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    .tk-modal-backdrop {
+      opacity: 0;
+    }
+    .tk-modal-card {
+      opacity: 0;
+      transform: scale(0.96) translateY(6px);
+    }
+  }
+  .tk-shell button:focus-visible,
+  .tk-shell a:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .tk-ghost:hover:not(:disabled) {
+      background: var(--raised);
+      color: var(--ink);
+    }
+    .tk-btn-secondary:hover:not(:disabled) {
+      background: var(--raised);
+    }
+    .tk-seg:hover:not([data-active="true"]) {
+      color: var(--ink);
+    }
+    .tk-primary-cta:hover:not(:disabled) {
+      filter: brightness(1.08);
+    }
+    .tk-session-row:hover {
+      background: color-mix(in srgb, var(--surface) 75%, transparent);
+    }
+    .tk-session-row:hover .tk-row-actions {
+      opacity: 1;
+    }
+    .tk-file-row:hover {
+      background: color-mix(in srgb, var(--surface) 75%, transparent);
+    }
+    .tk-file-row:hover .tk-file-stats {
+      opacity: 1;
+    }
+    .tk-tree-group-btn:hover {
+      color: var(--ink);
+      background: color-mix(in srgb, var(--surface) 55%, transparent);
+    }
+    .tk-tree-caret:hover {
+      color: var(--ink);
+      background: var(--raised);
+    }
+    .tk-resizer-v:hover::after {
+      background: var(--accent);
+      transform: scaleX(2);
+    }
+    .tk-resizer-h:hover::after {
+      background: var(--accent);
+      transform: scaleY(2);
+    }
+    .tk-pane-btn:hover {
+      background: var(--surface);
+      color: var(--ink);
+    }
+    .tk-rail-btn:hover {
+      background: var(--surface);
+      color: var(--ink);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tk-chevron,
+    .tk-ghost,
+    .tk-btn-secondary,
+    .tk-seg,
+    .tk-primary-cta,
+    .tk-file-row,
+    .tk-pane-btn,
+    .tk-rail-btn,
+    .tk-toast,
+    .tk-approval-banner,
+    .tk-modal-card {
+      transition: opacity 140ms ease, background 140ms ease, color 140ms ease;
+    }
+    .tk-ghost:active:not(:disabled),
+    .tk-btn-secondary:active:not(:disabled),
+    .tk-seg:active:not(:disabled),
+    .tk-primary-cta:active:not(:disabled),
+    .tk-file-row:active,
+    .tk-pane-btn:active,
+    .tk-rail-btn:active {
+      transform: none;
+    }
+  }
+  .tk-thread-scroll {
+    flex: 1;
+    min-height: 0;
+    padding: 14px 16px;
+  }
+  .tk-md {
+    max-width: 820px;
+    margin: 0 auto;
+    color: var(--ink);
+    font-size: 13.5px;
+    line-height: 1.65;
+    word-wrap: break-word;
+  }
+  .tk-md > *:first-child {
+    margin-top: 0;
+  }
+  .tk-md h1,
+  .tk-md h2,
+  .tk-md h3,
+  .tk-md h4,
+  .tk-md h5,
+  .tk-md h6 {
+    color: var(--ink);
+    font-weight: 650;
+    line-height: 1.3;
+    letter-spacing: -0.015em;
+    margin: 1.4em 0 0.55em;
+  }
+  .tk-md h1 {
+    font-size: 21px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .tk-md h2 {
+    font-size: 17px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--line);
+  }
+  .tk-md h3 { font-size: 14.5px; }
+  .tk-md h4 { font-size: 13.5px; }
+  .tk-md p { margin: 0 0 0.85em; }
+  .tk-md ul,
+  .tk-md ol {
+    margin: 0 0 0.9em;
+    padding-left: 22px;
+  }
+  .tk-md li { margin: 0.25em 0; }
+  .tk-md li.tk-md-task {
+    list-style: none;
+    margin-left: -18px;
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+  }
+  .tk-md a {
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .tk-md a:hover {
+    text-decoration: underline;
+  }
+  .tk-md code {
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 1px 5px;
+    border-radius: var(--radius);
+    background: var(--raised);
+    border: 1px solid var(--line);
+  }
+  .tk-md blockquote {
+    margin: 0 0 1em;
+    padding: 6px 14px;
+    border-left: 3px solid var(--line);
+    color: var(--ink-muted);
+    background: var(--raised);
+    border-radius: 0 var(--radius) var(--radius) 0;
+  }
+  .tk-md blockquote > p:last-child {
+    margin-bottom: 0;
+  }
+  .tk-md hr {
+    border: none;
+    border-top: 1px solid var(--line);
+    margin: 1.4em 0;
+  }
+  .tk-md table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0 0 1em;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .tk-md th,
+  .tk-md td {
+    padding: 7px 10px;
+    border: 1px solid var(--line);
+    text-align: left;
+    vertical-align: top;
+  }
+  .tk-md th {
+    background: var(--raised);
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .tk-md img {
+    max-width: 100%;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+  }
+  .tk-session-row[data-attention="warning"] {
+    box-shadow: inset 2px 0 0 var(--status-warning);
+    background: color-mix(in srgb, var(--status-warning) 6%, transparent);
+  }
+  .tk-session-row[data-attention="warning"][data-selected="true"] {
+    background: color-mix(in srgb, var(--status-warning) 10%, var(--surface));
+  }
+  .tk-session-row[data-attention="critical"] {
+    box-shadow: inset 2px 0 0 var(--status-critical);
+    background: color-mix(in srgb, var(--status-critical) 6%, transparent);
+  }
+  .tk-needs-help-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 6px;
+    border-radius: var(--radius);
+    border: 1px solid color-mix(in srgb, var(--status-warning) 45%, var(--line));
+    background: color-mix(in srgb, var(--status-warning) 13%, var(--surface));
+    color: var(--status-warning);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.35;
+    white-space: nowrap;
+  }
+  .tk-needs-help-pill[data-tone="critical"] {
+    border-color: color-mix(in srgb, var(--status-critical) 45%, var(--line));
+    background: color-mix(in srgb, var(--status-critical) 13%, var(--surface));
+    color: var(--status-critical);
+  }
+  .tk-inbox-popover {
+    transform-origin: top right;
+    box-shadow: 0 12px 32px color-mix(in srgb, var(--ink) 16%, transparent);
+    transition: opacity 150ms var(--tk-ease-out), transform 170ms var(--tk-ease-out);
+  }
+  @starting-style {
+    .tk-inbox-popover {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.97);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tk-inbox-popover {
+      transition: opacity 120ms ease;
+    }
+  }
+`;
+
+export const EMPTY_LIVE_STREAM_SNAPSHOT: LiveStreamSnapshot = {
+  status: 'idle',
+  text: '',
+  reasoning: '',
+  toolCalls: [],
+};

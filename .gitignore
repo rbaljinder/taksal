@@ -1,0 +1,10 @@
+node_modules/
+.taksal/worktrees/
+.mistri/
+taksal.db
+taksal.db-wal
+taksal.db-shm
+.env
+.env.local
+dist/
+*.png
