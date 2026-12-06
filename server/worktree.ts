@@ -40,6 +40,11 @@ export interface WorktreeDiffReport {
 
 const IGNORED_DIRS = new Set(['.git', 'node_modules', '.mistri', '.taksal', 'dist', '.next']);
 
+/** Safely quote any argument for POSIX /bin/sh using single quotes (prevents backtick/$() expansion). */
+export function shellQuote(value: string): string {
+  return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
 export function defaultWorktreePath(repoSlug: string, branch: string): string {
   const safeSlug = repoSlug.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'repo';
   const safeBranch = branch.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'branch';
@@ -77,7 +82,7 @@ export async function provisionWorktree(options: {
   if (repoProbe.exitCode === 0) {
     try {
       const baseRefProbe = await createWorkspaceSandbox({ rootDir: repoDir }).exec(
-        `git rev-parse --verify ${JSON.stringify(baseBranch)}`,
+        `git rev-parse --verify ${shellQuote(baseBranch)}`,
       );
       sandbox = await createWorktreeSandbox({
         repoDir,
@@ -90,13 +95,13 @@ export async function provisionWorktree(options: {
       mode = 'isolated-sandbox';
       await mkdir(worktreeDir, { recursive: true });
       sandbox = createWorkspaceSandbox({ rootDir: worktreeDir });
-      await sandbox.exec(`git init -b ${JSON.stringify(options.branch)}`);
+      await sandbox.exec(`git init -b ${shellQuote(options.branch)}`);
     }
   } else {
     mode = 'isolated-sandbox';
     await mkdir(worktreeDir, { recursive: true });
     sandbox = createWorkspaceSandbox({ rootDir: worktreeDir });
-    await sandbox.exec(`git init -b ${JSON.stringify(options.branch)}`);
+    await sandbox.exec(`git init -b ${shellQuote(options.branch)}`);
   }
 
   let setupOutput: string | undefined;
@@ -247,9 +252,8 @@ export async function commitWorktree(
 ): Promise<{ readonly sha: string; readonly summary: string }> {
   const sandbox = createWorkspaceSandbox({ rootDir: resolve(worktreePath) });
   await sandbox.exec('git add -A');
-  const msg = commitMessage.trim().replace(/"/g, '\\"');
   const res = await sandbox.exec(
-    `git -c user.name="Taksal" -c user.email="taksal@local" commit -m "${msg}"`,
+    `git -c user.name="Taksal" -c user.email="taksal@local" commit -m ${shellQuote(commitMessage.trim())}`,
   );
   if (res.exitCode !== 0) {
     throw new Error(`git commit failed: ${(res.stderr || res.stdout).trim()}`);
@@ -267,7 +271,7 @@ export async function removeWorktree(repoPath: string, worktreePath: string): Pr
   const wtDir = resolve(worktreePath);
   if (existsSync(repoDir)) {
     const repoSandbox = createWorkspaceSandbox({ rootDir: repoDir });
-    const res = await repoSandbox.exec(`git worktree remove --force ${JSON.stringify(wtDir)}`);
+    const res = await repoSandbox.exec(`git worktree remove --force ${shellQuote(wtDir)}`);
     if (res.exitCode === 0) return;
   }
   if (existsSync(wtDir)) {
@@ -425,11 +429,11 @@ export async function revertWorktreeFile(
     throw new Error(`Refused to revert unsafe path "${target}".`);
   }
 
-  const trackedProbe = await sandbox.exec(`git ls-files --error-unmatch -- ${JSON.stringify(normalized)}`);
+  const trackedProbe = await sandbox.exec(`git ls-files --error-unmatch -- ${shellQuote(normalized)}`);
   if (trackedProbe.exitCode === 0) {
     // Handle both modified tracked files and newly staged files.
-    await sandbox.exec(`git reset HEAD -- ${JSON.stringify(normalized)}`);
-    const checkoutRes = await sandbox.exec(`git checkout -- ${JSON.stringify(normalized)}`);
+    await sandbox.exec(`git reset HEAD -- ${shellQuote(normalized)}`);
+    const checkoutRes = await sandbox.exec(`git checkout -- ${shellQuote(normalized)}`);
     if (checkoutRes.exitCode !== 0 && existsSync(absTarget)) {
       await rm(absTarget, { recursive: true, force: true });
     }
@@ -470,7 +474,7 @@ export async function mergeWorktreeBranch(
     throw new Error('Repository has no commits yet — commit on the repository before merging worktrees.');
   }
 
-  const branchCheck = await repoSandbox.exec(`git rev-parse --verify ${JSON.stringify(branch)}`);
+  const branchCheck = await repoSandbox.exec(`git rev-parse --verify ${shellQuote(branch)}`);
   if (branchCheck.exitCode !== 0) {
     throw new Error(`Branch "${branch}" was not found in ${repoDir}. Commit changes in the worktree first.`);
   }
@@ -486,9 +490,9 @@ export async function mergeWorktreeBranch(
   let targetBranch = currentBranch;
 
   if (desiredBase !== currentBranch) {
-    const baseExists = await repoSandbox.exec(`git rev-parse --verify ${JSON.stringify(desiredBase)}`);
+    const baseExists = await repoSandbox.exec(`git rev-parse --verify ${shellQuote(desiredBase)}`);
     if (baseExists.exitCode === 0) {
-      const co = await repoSandbox.exec(`git checkout ${JSON.stringify(desiredBase)}`);
+      const co = await repoSandbox.exec(`git checkout ${shellQuote(desiredBase)}`);
       if (co.exitCode !== 0) {
         throw new Error(`Unable to check out target branch "${desiredBase}": ${(co.stderr || co.stdout).trim()}`);
       }
@@ -497,7 +501,7 @@ export async function mergeWorktreeBranch(
   }
 
   const mergeRes = await repoSandbox.exec(
-    `git -c user.name="Taksal" -c user.email="taksal@local" merge --no-edit ${JSON.stringify(branch)}`,
+    `git -c user.name="Taksal" -c user.email="taksal@local" merge --no-edit ${shellQuote(branch)}`,
   );
 
   if (mergeRes.exitCode !== 0) {

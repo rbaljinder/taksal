@@ -123,6 +123,32 @@ function parseChecks(raw: string | null): ParsedCheck[] {
   }
 }
 
+interface ParsedThread {
+  readonly file: string;
+  readonly line: number;
+  readonly author: string;
+  readonly body: string;
+}
+
+function parseThreads(raw: string | null): ParsedThread[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+      .map((t) => ({
+        file: String(t.file ?? t.path ?? 'diff'),
+        line: Number(t.line ?? 0) || 1,
+        author: String(t.author ?? 'reviewer'),
+        body: String(t.body ?? ''),
+      }))
+      .filter((t) => Boolean(t.body));
+  } catch {
+    return [];
+  }
+}
+
 function reviewTone(decision: string): string {
   if (decision === 'approved') return 'var(--status-good)';
   if (decision === 'changes_requested') return 'var(--status-critical)';
@@ -160,6 +186,7 @@ export function GithubCockpitView({
   const [subTab, setSubTab] = useState<GithubSubTab>('outbound');
   const [repoFilter, setRepoFilter] = useState<string>('all');
   const [reviewingPrId, setReviewingPrId] = useState<number | null>(null);
+  const [threadsPrId, setThreadsPrId] = useState<number | null>(null);
   const [reviewEvent, setReviewEvent] = useState<'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT'>('APPROVE');
   const [reviewBody, setReviewBody] = useState('');
   const [mergeMethodByPr, setMergeMethodByPr] = useState<Record<number, 'squash' | 'merge' | 'rebase'>>({});
@@ -170,17 +197,18 @@ export function GithubCockpitView({
   const [manualBranch, setManualBranch] = useState('main');
 
   const watchedRepos = useMemo(() => repositories.filter((r) => Boolean(r.watched)), [repositories]);
-  const watchedSlugs = useMemo(() => new Set(watchedRepos.map((r) => r.slug.toLowerCase())), [watchedRepos]);
+  const repoById = useMemo(() => new Map(repositories.map((r) => [String(r.id), r])), [repositories]);
 
   const filteredPrs = useMemo(() => {
+    if (repoFilter === 'all') return prs;
+    const selectedRepo = repoById.get(repoFilter);
     return prs.filter((p) => {
-      if (repoFilter !== 'all' && p.repo_slug !== repoFilter) return false;
-      if (repoFilter === 'all' && watchedSlugs.size > 0 && !watchedSlugs.has(p.repo_slug.toLowerCase())) {
-        return true; // Still display explicitly synced PRs, sorted cleanly
-      }
-      return true;
+      if (selectedRepo && p.repository_id === selectedRepo.id) return true;
+      if (selectedRepo && p.repo_slug.toLowerCase() === selectedRepo.slug.toLowerCase()) return true;
+      if (selectedRepo?.remote_url && selectedRepo.remote_url.toLowerCase().includes(p.repo_slug.toLowerCase())) return true;
+      return p.repo_slug === repoFilter;
     });
-  }, [prs, repoFilter, watchedSlugs]);
+  }, [prs, repoFilter, repoById]);
 
   const outboundPrs = useMemo(() => filteredPrs.filter((p) => p.direction === 'outbound'), [filteredPrs]);
   const inboundPrs = useMemo(() => filteredPrs.filter((p) => p.direction === 'inbound'), [filteredPrs]);
@@ -199,22 +227,23 @@ export function GithubCockpitView({
   return (
     <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
         <div>
           <strong style={{ fontSize: 14 }}>GitHub PR &amp; Review Cockpit</strong>
           <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--ink-muted)' }}>
             Watched repositories, outbound PRs, inbound review queue, inline reviews, CI re-runs &amp; merges without leaving Taksal
           </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
-          <div style={{ width: 190 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ width: 200 }}>
             <Select
-              label="Repository"
+              label="Repository filter"
+              labelHidden
               value={repoFilter}
               onValueChange={(v) => setRepoFilter(String(v))}
               options={[
-                { value: 'all', label: `All watched (${watchedRepos.length})` },
-                ...repositories.map((r) => ({ value: r.slug, label: r.slug })),
+                { value: 'all', label: `All watched repos (${watchedRepos.length})` },
+                ...repositories.map((r) => ({ value: String(r.id), label: r.name })),
               ]}
             />
           </div>
@@ -313,10 +342,12 @@ export function GithubCockpitView({
           ) : (
             activePrList.map((pr) => {
               const checks = parseChecks(pr.checks_json);
+              const threads = parseThreads(pr.threads_json);
               const isReviewOpen = reviewingPrId === pr.id;
+              const isThreadsOpen = threadsPrId === pr.id;
               const mergeMethod = mergeMethodByPr[pr.id] ?? 'squash';
               const isMerged = pr.state === 'merged';
-              const unresolved = pr.unresolved_comments ?? 0;
+              const unresolved = pr.unresolved_comments ?? threads.length;
 
               return (
                 <div
@@ -391,11 +422,52 @@ export function GithubCockpitView({
                           <span style={{ color: 'var(--status-critical)' }}>-{pr.deletions ?? 0}</span> · {pr.changed_files ?? 0} files
                         </span>
                         {unresolved > 0 && (
-                          <span style={{ color: 'var(--status-warning)', fontWeight: 600 }}>
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-sm tk-num"
+                            style={{ padding: '1px 6px', color: 'var(--status-warning)', fontWeight: 600, fontSize: 11.5 }}
+                            onClick={() => setThreadsPrId(isThreadsOpen ? null : pr.id)}
+                            title={threads.length > 0 ? 'Click to expand inline PR review comments' : undefined}
+                          >
                             {unresolved} unresolved comment{unresolved === 1 ? '' : 's'}
-                          </span>
+                            {threads.length > 0 ? (isThreadsOpen ? ' ▾' : ' ▸') : ''}
+                          </button>
                         )}
                       </div>
+
+                      {isThreadsOpen && threads.length > 0 && (
+                        <div
+                          style={{
+                            marginTop: 8,
+                            border: '1px solid var(--line)',
+                            borderRadius: 'var(--radius)',
+                            background: 'var(--raised)',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          {threads.map((th, idx) => (
+                            <div
+                              key={`${pr.id}-th-${idx}`}
+                              style={{
+                                padding: '7px 10px',
+                                borderBottom: idx < threads.length - 1 ? '1px solid var(--line)' : undefined,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 3,
+                                fontSize: 11.5,
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: 'var(--mono)', fontSize: 11 }}>
+                                <span style={{ color: 'var(--accent)' }}>
+                                  {th.file}:{th.line}
+                                </span>
+                                <span style={{ color: 'var(--ink-muted)' }}>@{th.author}</span>
+                              </div>
+                              <div style={{ color: 'var(--ink)' }}>{th.body}</div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
 
                       {checks.length > 0 && (
                         <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>

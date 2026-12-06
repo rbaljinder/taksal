@@ -136,6 +136,8 @@ const WRITE_COMMANDS = new Set([
   'detach-repo',
   'pr',
   'sync-pr',
+  'sync-github',
+  'run-routine',
   'approve',
   'deny',
   'fork',
@@ -146,10 +148,10 @@ const WRITE_COMMANDS = new Set([
 ]);
 
 if (cmd === 'help' || rawArgs.includes('--help') || rawArgs.includes('-h')) {
-  console.log(`Taksal CLI — Multi-agent coding IDE, GitHub PR & Multi-Repo control plane
+  console.log(`Taksal 0.0.1 CLI — Multi-agent coding IDE, GitHub PR Cockpit, Connectors & Routines
 
 Read commands (SQLite):
-  taksal status | approvals | workspaces | providers | plan | logs | comments [--json]
+  taksal status | approvals | workspaces | providers | plan | logs | comments | prs | connectors | routines [--json]
   taksal sessions [--search "<q>"] [--status running|awaiting_approval|idle] [--include-archived] [--json]
   taksal watch <sessionId> [sessionId2 ...] [--once] [--json]
 
@@ -161,6 +163,8 @@ Control commands (HTTP against --url / TAKSAL_URL, default http://127.0.0.1:4111
   taksal detach-repo <sessionId> <workspaceId> [--json]
   taksal pr <workspaceId> --title "..." [--base main] [--draft] [--auto-commit] [--json]
   taksal sync-pr <workspaceId> [--no-import] [--json]
+  taksal sync-github [repositoryId] [--json]
+  taksal run-routine <routineId> [--json]
   taksal approve <approvalId> [--always] [--note "..."] [--json]
   taksal deny <approvalId> [--note "..."] [--json]
   taksal fork <sessionId> [--title "..."] [--worktree] [--branch "..."] [--mode plan|ask|auto] [--runtime ...] [--json]
@@ -231,6 +235,14 @@ if (WRITE_COMMANDS.has(cmd)) {
           console.log(`  [${c.conclusion || c.state}] ${c.name}`);
         }
       });
+    } else if (cmd === 'sync-github') {
+      const repoId = positionals[1] ? requireInt(positionals[1], 'repositoryId') : 1;
+      const res = await runCommand('syncGithubCockpit', { id: repoId }, {});
+      print(res, (r) => console.log(r.result?.message ?? 'Synced GitHub PRs & notifications.'));
+    } else if (cmd === 'run-routine') {
+      const id = requireInt(positionals[1], 'routineId');
+      const res = await runCommand('runRoutineNow', { id }, { trigger_source: 'manual' });
+      print(res, (r) => console.log(r.result?.message ?? `Executed routine #${id}.`));
     } else if (cmd === 'approve') {
       const id = requireInt(positionals[1], 'approvalId');
       const always = rawArgs.includes('--always');
@@ -284,7 +296,7 @@ if (WRITE_COMMANDS.has(cmd)) {
       const res = await runCommand(
         'mergeWorkspace',
         { id },
-        { ...(target ? { base_branch: target } : {}), ...(msg ? { commit_message: msg } : {}) },
+        { ...(target ? { target_branch: target } : {}), ...(msg ? { commit_message: msg } : {}) },
       );
       print(res, (r) => console.log(r.result?.message ?? `Merged workspace #${id}.`));
     } else if (cmd === 'run') {
@@ -513,6 +525,49 @@ try {
       if (!list.length) return console.log('No diff comments.');
       for (const r of list) {
         console.log(`#${r.id} [${r.status}] ${r.branch} ${r.file_path}:${r.line_number} — ${r.body}`);
+      }
+    });
+  } else if (cmd === 'prs') {
+    const rows = db
+      .prepare(
+        `SELECT id, repo_slug, pr_number, direction, state, review_decision, ci_status, unresolved_comments, title, head_branch, base_branch
+         FROM github_pr
+         ORDER BY updated_at DESC
+         LIMIT 50`,
+      )
+      .all();
+    print(rows, (list) => {
+      if (!list.length) return console.log('No tracked GitHub PRs.');
+      for (const r of list) {
+        console.log(`#${r.id} [${r.direction}/${r.state} · CI:${r.ci_status} · ${r.review_decision}] ${r.repo_slug}#${r.pr_number} — ${r.title}`);
+      }
+    });
+  } else if (cmd === 'connectors') {
+    const rows = db
+      .prepare(
+        `SELECT id, provider, name, status, credential_env, channel_or_project, notify_approvals, notify_routines, notify_prs, enabled
+         FROM connector
+         ORDER BY provider ASC`,
+      )
+      .all();
+    print(rows, (list) => {
+      if (!list.length) return console.log('No connectors configured.');
+      for (const r of list) {
+        console.log(`#${r.id} [${r.provider}/${r.status}] ${r.name} (env: ${r.credential_env}${r.channel_or_project ? ` · ${r.channel_or_project}` : ''})`);
+      }
+    });
+  } else if (cmd === 'routines') {
+    const rows = db
+      .prepare(
+        `SELECT id, name, kind, trigger_kind, cron_expr, permission_mode, token_budget, enabled, last_status
+         FROM routine
+         ORDER BY name ASC`,
+      )
+      .all();
+    print(rows, (list) => {
+      if (!list.length) return console.log('No routines configured.');
+      for (const r of list) {
+        console.log(`#${r.id} [${r.enabled ? r.last_status : 'paused'}] ${r.name} (${r.kind}/${r.trigger_kind} · budget=${r.token_budget})`);
       }
     });
   } else {

@@ -48,6 +48,7 @@ import {
   fetchGithubPrSnapshot,
   listGithubRepos,
   mergeGithubPr,
+  parseGithubSlug,
   pushAndCreatePullRequest,
   rerunFailedGithubActions,
   submitGithubPrReview,
@@ -4462,7 +4463,7 @@ export const runRoutineNow = defineCommand({
   source: home,
   target: 'routine',
   read: ['repository', 'workspace', 'session'],
-  sources: { taksal: ['repository', 'workspace', 'session', 'session_process'] } as const,
+  sources: { taksal: ['repository', 'workspace', 'session', 'session_process', 'connector'] } as const,
   write: ['routine', 'routine_run'],
   input: {
     trigger_source: field.text({ optional: true, max: 24 }),
@@ -4501,6 +4502,31 @@ export const runRoutineNow = defineCommand({
       tokenBudget: record.token_budget ?? 100_000,
       activeProcesses: procs,
     });
+
+    if (exec.status === 'failed' || exec.status === 'warning') {
+      const connectors = await sources.taksal.connector.where({ enabled: true });
+      for (const conn of connectors) {
+        if ((conn.provider === 'slack' || conn.provider === 'teams') && Boolean(conn.notify_routines)) {
+          await sendConnectorAlert(
+            {
+              id: conn.id,
+              provider: conn.provider as ConnectorProvider,
+              name: conn.name,
+              base_url: conn.base_url,
+              credential_env: conn.credential_env,
+              channel_or_project: conn.channel_or_project,
+              enabled: conn.enabled,
+            },
+            {
+              eventKind: 'routine',
+              title: `Routine ${exec.status.toUpperCase()}: ${record.name}`,
+              body: `${exec.summary} (${exec.findingsCount} finding(s), ${exec.tokensUsed} tok)`,
+            },
+          ).catch(() => undefined);
+        }
+      }
+    }
+
     return {
       exec,
       sessionId: targetSession?.id ?? null,
@@ -4642,7 +4668,13 @@ export const syncGithubCockpit = defineCommand({
   }),
   async prepare({ sources }) {
     const repos = await sources.taksal.repository.where({ watched: true });
-    const slugs = repos.map((r) => r.slug);
+    const slugs = Array.from(
+      new Set(
+        repos
+          .map((r) => parseGithubSlug(r.remote_url) ?? (r.slug.includes('/') ? r.slug : null))
+          .filter((s): s is string => Boolean(s)),
+      ),
+    );
     const synced = await syncWatchedGithubPrs({ repoSlugs: slugs });
     const existingPrs = await sources.taksal.github_pr.where();
     const connectors = await sources.taksal.connector.where({ provider: 'github' });
@@ -4657,7 +4689,12 @@ export const syncGithubCockpit = defineCommand({
   },
   async handle({ db, prepared, now }) {
     const stamp = isoNow(now);
-    const repoBySlug = new Map(prepared.repos.map((r) => [r.slug.toLowerCase(), r]));
+    const repoBySlug = new Map<string, (typeof prepared.repos)[number]>();
+    for (const r of prepared.repos) {
+      repoBySlug.set(r.slug.toLowerCase(), r);
+      const ghSlug = parseGithubSlug(r.remote_url);
+      if (ghSlug) repoBySlug.set(ghSlug.toLowerCase(), r);
+    }
     const prByKey = new Map(prepared.existingPrs.map((p) => [`${p.repo_slug}#${p.pr_number}`, p]));
 
     for (const pr of prepared.synced.prs) {
@@ -4782,20 +4819,43 @@ export const openPrInWorkbench = defineCommand({
     const repo =
       (record.repository_id != null ? repos.find((r) => r.id === record.repository_id) : undefined) ??
       repos.find((r) => r.slug.toLowerCase() === record.repo_slug.toLowerCase()) ??
+      repos.find((r) => parseGithubSlug(r.remote_url)?.toLowerCase() === record.repo_slug.toLowerCase()) ??
       repos[0];
     if (!repo) refuse('No repository registered in Taksal.');
 
     const existingWorkspaces = await sources.taksal.workspace.where({ repository_id: repo.id });
-    const existingWs = existingWorkspaces.find((w) => w.branch === record.head_branch);
+    const existingWs = existingWorkspaces.find(
+      (w) => w.branch === record.head_branch || w.branch === `${record.head_branch}-pr${record.pr_number}`,
+    );
     const existingSessions = existingWs
       ? await sources.taksal.session.where({ workspace_id: existingWs.id }).orderBy('updated_at', 'desc')
       : [];
     const accounts = await sources.taksal.provider_account.where({ status: 'ready' }).orderBy('priority', 'asc');
+
+    const uniqueBranch = `${record.head_branch}-pr${record.pr_number}`;
+    let provisionedPath = defaultWorktreePath(repo.slug, uniqueBranch);
+    if (!existingWs) {
+      try {
+        const wt = await provisionWorktree({
+          repoPath: repo.local_path,
+          repoSlug: repo.slug,
+          branch: uniqueBranch,
+          baseBranch: record.base_branch,
+          worktreePath: provisionedPath,
+        });
+        provisionedPath = wt.worktreePath;
+      } catch {
+        // Keep deterministic path if repo is not cloned locally yet.
+      }
+    }
+
     return {
       repo,
       existingWs: existingWs ?? null,
       existingSession: existingSessions[0] ?? null,
       defaultAccount: accounts[0] ?? null,
+      uniqueBranch,
+      provisionedPath,
     };
   },
   async handle({ db, record, prepared, now }) {
@@ -4806,13 +4866,12 @@ export const openPrInWorkbench = defineCommand({
     if (prepared.existingWs) {
       wsId = prepared.existingWs.id;
     } else {
-      const uniqueBranch = `${record.head_branch}-pr${record.pr_number}`;
       const ws = await db.workspace.insert({
         repository_id: prepared.repo.id,
         name: `PR #${record.pr_number}: ${record.title}`.slice(0, 80),
-        branch: uniqueBranch,
+        branch: prepared.uniqueBranch,
         base_branch: record.base_branch,
-        worktree_path: defaultWorktreePath(prepared.repo.slug, uniqueBranch),
+        worktree_path: prepared.provisionedPath,
         status: isInbound ? 'needs_review' : 'ready',
         files_changed: record.changed_files ?? 0,
         insertions: record.additions ?? 0,
@@ -4922,19 +4981,43 @@ export const openPrInWorkbench = defineCommand({
 export const submitPrReview = defineCommand({
   source: home,
   target: 'github_pr',
+  sources: { taksal: ['connector'] } as const,
   write: ['github_pr'],
   input: {
     event: field.choice(['APPROVE', 'REQUEST_CHANGES', 'COMMENT'] as const, { label: 'Decision' }),
     body: field.textarea({ label: 'Review comment', optional: true, max: 2000 }),
   },
   output: shape({ message: text({ max: 240 }) }),
-  async prepare({ record }, input) {
-    return submitGithubPrReview({
+  async prepare({ record, sources }, input) {
+    const res = await submitGithubPrReview({
       repoSlug: record.repo_slug,
       prNumber: record.pr_number,
       event: input.event,
       body: input.body ?? '',
     });
+    const connectors = await sources.taksal.connector.where({ enabled: true });
+    for (const conn of connectors) {
+      if ((conn.provider === 'slack' || conn.provider === 'teams') && Boolean(conn.notify_prs)) {
+        await sendConnectorAlert(
+          {
+            id: conn.id,
+            provider: conn.provider as ConnectorProvider,
+            name: conn.name,
+            base_url: conn.base_url,
+            credential_env: conn.credential_env,
+            channel_or_project: conn.channel_or_project,
+            enabled: conn.enabled,
+          },
+          {
+            eventKind: 'pr',
+            title: `PR #${record.pr_number} ${input.event}: ${record.title}`,
+            body: res.summary,
+            url: record.pr_url,
+          },
+        ).catch(() => undefined);
+      }
+    }
+    return res;
   },
   async handle({ db, record, prepared, now }, input) {
     const nextDecision =
@@ -4955,17 +5038,41 @@ export const submitPrReview = defineCommand({
 export const mergeGithubPullRequest = defineCommand({
   source: home,
   target: 'github_pr',
+  sources: { taksal: ['connector'] } as const,
   write: ['github_pr'],
   input: {
     method: field.choice(['squash', 'merge', 'rebase'] as const, { optional: true }),
   },
   output: shape({ message: text({ max: 240 }) }),
-  async prepare({ record }, input) {
-    return mergeGithubPr({
+  async prepare({ record, sources }, input) {
+    const res = await mergeGithubPr({
       repoSlug: record.repo_slug,
       prNumber: record.pr_number,
       method: input.method ?? 'squash',
     });
+    const connectors = await sources.taksal.connector.where({ enabled: true });
+    for (const conn of connectors) {
+      if ((conn.provider === 'slack' || conn.provider === 'teams') && Boolean(conn.notify_prs)) {
+        await sendConnectorAlert(
+          {
+            id: conn.id,
+            provider: conn.provider as ConnectorProvider,
+            name: conn.name,
+            base_url: conn.base_url,
+            credential_env: conn.credential_env,
+            channel_or_project: conn.channel_or_project,
+            enabled: conn.enabled,
+          },
+          {
+            eventKind: 'pr',
+            title: `PR #${record.pr_number} merged (${input.method ?? 'squash'}): ${record.title}`,
+            body: res.summary,
+            url: record.pr_url,
+          },
+        ).catch(() => undefined);
+      }
+    }
+    return res;
   },
   async handle({ db, record, prepared, now }) {
     await db.github_pr.update(record, {
@@ -5183,20 +5290,36 @@ export const startSessionFromExternalItem = defineCommand({
     const repo =
       (input.repository_id != null ? repos.find((r) => r.id === input.repository_id) : undefined) ??
       (record.repo_slug ? repos.find((r) => r.slug.toLowerCase() === record.repo_slug!.toLowerCase()) : undefined) ??
+      (record.repo_slug
+        ? repos.find((r) => parseGithubSlug(r.remote_url)?.toLowerCase() === record.repo_slug!.toLowerCase())
+        : undefined) ??
       repos[0];
     if (!repo) refuse('No active repository registered in Taksal.');
     const accounts = await sources.taksal.provider_account.where({ status: 'ready' }).orderBy('priority', 'asc');
-    return { repo, defaultAccount: accounts[0] ?? null };
+    const branch = `${slugifyTicketBranch(record.external_key, record.title)}-${Date.now().toString(36).slice(-4)}`;
+    let worktreePath = defaultWorktreePath(repo.slug, branch);
+    try {
+      const wt = await provisionWorktree({
+        repoPath: repo.local_path,
+        repoSlug: repo.slug,
+        branch,
+        baseBranch: repo.default_branch,
+        worktreePath,
+      });
+      worktreePath = wt.worktreePath;
+    } catch {
+      // Keep deterministic path if repo is not cloned locally yet.
+    }
+    return { repo, defaultAccount: accounts[0] ?? null, branch, worktreePath };
   },
   async handle({ db, record, prepared, now }) {
     const stamp = isoNow(now);
-    const branch = `${slugifyTicketBranch(record.external_key, record.title)}-${Date.now().toString(36).slice(-4)}`;
     const ws = await db.workspace.insert({
       repository_id: prepared.repo.id,
       name: `${record.external_key}: ${record.title}`.slice(0, 80),
-      branch,
+      branch: prepared.branch,
       base_branch: prepared.repo.default_branch,
-      worktree_path: defaultWorktreePath(prepared.repo.slug, branch),
+      worktree_path: prepared.worktreePath,
       status: 'ready',
       files_changed: 0,
       insertions: 0,
@@ -5305,7 +5428,7 @@ export const startSessionFromExternalItem = defineCommand({
     return {
       session_id: sessId,
       workspace_id: wsId,
-      message: `Started session from ${record.external_key} on branch ${branch}.`,
+      message: `Started session from ${record.external_key} on branch ${prepared.branch}.`,
     };
   },
 });

@@ -275,7 +275,7 @@ export function ConnectorsView({
       )}
 
       {/* Connectors Card Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(205px, 1fr))', gap: 9 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(215px, 1fr))', gap: 9 }}>
         {connectors.map((conn) => {
           const isAlertProvider = conn.provider === 'slack' || conn.provider === 'teams';
           return (
@@ -285,32 +285,27 @@ export function ConnectorsView({
                 border: '1px solid var(--line)',
                 borderRadius: 'var(--radius)',
                 background: 'var(--surface)',
-                padding: '11px 13px',
+                padding: '10px 12px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 8,
+                gap: 6,
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                  <span
-                    style={{
-                      fontSize: 10,
-                      fontWeight: 700,
-                      fontFamily: 'var(--mono)',
-                      textTransform: 'uppercase',
-                      padding: '1px 6px',
-                      borderRadius: 4,
-                      background: 'var(--raised)',
-                      color: 'var(--accent)',
-                    }}
-                  >
-                    {providerLabel(conn.provider)}
-                  </span>
-                  <strong style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {conn.name}
-                  </strong>
-                </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <span
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 700,
+                    fontFamily: 'var(--mono)',
+                    textTransform: 'uppercase',
+                    padding: '1px 6px',
+                    borderRadius: 4,
+                    background: 'var(--raised)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  {providerLabel(conn.provider)}
+                </span>
                 <span
                   style={{
                     fontSize: 10.5,
@@ -323,7 +318,11 @@ export function ConnectorsView({
                 </span>
               </div>
 
-              <div style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <strong style={{ fontSize: 12.5, lineHeight: 1.3 }}>
+                {conn.name}
+              </strong>
+
+              <div style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', display: 'flex', flexDirection: 'column', gap: 2 }}>
                 <span>env: {conn.credential_env}</span>
                 {conn.channel_or_project && <span>target: {conn.channel_or_project}</span>}
               </div>
@@ -397,13 +396,17 @@ export function ConnectorsView({
           ))}
         </div>
 
-        <div style={{ width: 210 }}>
-          <Select
-            label="Target repo for new sessions"
-            value={targetRepoId}
-            onValueChange={(v) => setTargetRepoId(String(v))}
-            options={repositories.map((r) => ({ value: String(r.id), label: r.slug }))}
-          />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Target repo:</span>
+          <div style={{ width: 180 }}>
+            <Select
+              label="Target repo for new sessions"
+              labelHidden
+              value={targetRepoId}
+              onValueChange={(v) => setTargetRepoId(String(v))}
+              options={repositories.map((r) => ({ value: String(r.id), label: r.name }))}
+            />
+          </div>
         </div>
       </div>
 

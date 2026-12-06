@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createWorkspaceSandbox } from '@mistriwork/acp';
 import { redactSecrets } from './agent.ts';
+import { shellQuote } from './worktree.ts';
 
 export interface PrCheckItem {
   readonly name: string;
@@ -82,7 +83,7 @@ export async function inspectBranchTracking(
   let ahead = 0;
   let behind = 0;
   const revRes = await sandbox.exec(
-    `git rev-list --left-right --count ${JSON.stringify(baseBranch)}...${JSON.stringify(branch)}`,
+    `git rev-list --left-right --count ${shellQuote(baseBranch)}...${shellQuote(branch)}`,
   );
   if (revRes.exitCode === 0) {
     const parts = revRes.stdout.trim().split(/\s+/);
@@ -167,7 +168,7 @@ export async function pushAndCreatePullRequest(options: {
     };
   }
 
-  const pushRes = await sandbox.exec(`git push -u origin ${JSON.stringify(options.branch)}`);
+  const pushRes = await sandbox.exec(`git push -u origin ${shellQuote(options.branch)}`);
   if (pushRes.exitCode !== 0) {
     return {
       ok: false,
@@ -181,7 +182,7 @@ export async function pushAndCreatePullRequest(options: {
 
   // Check whether an open PR already exists for this branch.
   const existing = await sandbox.exec(
-    `gh pr view ${JSON.stringify(options.branch)} --json number,url,state,isDraft`,
+    `gh pr view ${shellQuote(options.branch)} --json number,url,state,isDraft`,
   );
   if (existing.exitCode === 0 && existing.stdout.trim()) {
     try {
@@ -204,10 +205,10 @@ export async function pushAndCreatePullRequest(options: {
   const draftFlag = options.draft ? ' --draft' : '';
   const createCmd = [
     'gh pr create',
-    `--base ${JSON.stringify(options.baseBranch)}`,
-    `--head ${JSON.stringify(options.branch)}`,
-    `--title ${JSON.stringify(options.title.trim())}`,
-    `--body ${JSON.stringify(options.body.trim())}`,
+    `--base ${shellQuote(options.baseBranch)}`,
+    `--head ${shellQuote(options.branch)}`,
+    `--title ${shellQuote(options.title.trim())}`,
+    `--body ${shellQuote(options.body.trim())}`,
     draftFlag,
   ].join(' ');
 
@@ -281,7 +282,7 @@ export async function fetchGithubPrSnapshot(options: {
   const sandbox = createWorkspaceSandbox({ rootDir: resolve(options.repoPath), defaultTimeoutMs: 25_000 });
   const target = options.prUrl?.trim() || options.branch;
   const viewRes = await sandbox.exec(
-    `gh pr view ${JSON.stringify(target)} --json number,url,state,isDraft,title,mergeable,reviewDecision,statusCheckRollup`,
+    `gh pr view ${shellQuote(target)} --json number,url,state,isDraft,title,mergeable,reviewDecision,statusCheckRollup`,
   );
 
   if (viewRes.exitCode !== 0 || !viewRes.stdout.trim()) {
@@ -414,7 +415,7 @@ export async function fetchFailedCiLogs(
   }
   const sandbox = createWorkspaceSandbox({ rootDir: dir, defaultTimeoutMs: 25_000 });
   const listRes = await sandbox.exec(
-    `gh run list --branch ${JSON.stringify(branch)} --limit 5 --json databaseId,conclusion,name`,
+    `gh run list --branch ${shellQuote(branch)} --limit 5 --json databaseId,conclusion,name`,
   );
   if (listRes.exitCode !== 0 || !listRes.stdout.trim()) {
     return { ok: false, runId: null, excerpt: 'No GitHub Actions runs available for this branch.' };
@@ -509,7 +510,7 @@ export async function listGithubRepos(opts?: {
   readonly limit?: number;
 }): Promise<{ readonly ok: boolean; readonly repos: readonly GithubRepoCatalogEntry[]; readonly note: string }> {
   const limit = Math.min(40, Math.max(1, opts?.limit ?? 20));
-  const ownerArg = opts?.owner?.trim() ? ` ${JSON.stringify(opts.owner.trim())}` : '';
+  const ownerArg = opts?.owner?.trim() ? ` ${shellQuote(opts.owner.trim())}` : '';
   const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 18_000 });
   const res = await sandbox.exec(
     `gh repo list${ownerArg} --limit ${limit} --json name,nameWithOwner,defaultBranchRef,url,isPrivate,description`,
@@ -565,7 +566,7 @@ export async function syncWatchedGithubPrs(opts: {
   for (const slug of opts.repoSlugs.slice(0, 8)) {
     if (!slug.includes('/')) continue;
     const listRes = await sandbox.exec(
-      `gh pr list --repo ${JSON.stringify(slug)} --state open --limit 15 --json number,title,author,headRefName,baseRefName,isDraft,reviewDecision,statusCheckRollup,additions,deletions,changedFiles,url,updatedAt,reviewRequests,comments`,
+      `gh pr list --repo ${shellQuote(slug)} --state open --limit 15 --json number,title,author,headRefName,baseRefName,isDraft,reviewDecision,statusCheckRollup,additions,deletions,changedFiles,url,updatedAt,reviewRequests,comments`,
     );
     if (listRes.exitCode !== 0 || !listRes.stdout.trim()) continue;
     try {
@@ -676,7 +677,7 @@ export async function submitGithubPrReview(opts: {
 
   const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 18_000 });
   const res = await sandbox.exec(
-    `gh pr review ${opts.prNumber} --repo ${JSON.stringify(opts.repoSlug)} ${flag} --body ${JSON.stringify(bodyText)}`,
+    `gh pr review ${opts.prNumber} --repo ${shellQuote(opts.repoSlug)} ${flag} --body ${shellQuote(bodyText)}`,
   );
   if (res.exitCode === 0) {
     return { ok: true, summary: `Submitted ${opts.event} review on ${opts.repoSlug}#${opts.prNumber}.` };
@@ -699,7 +700,7 @@ export async function mergeGithubPr(opts: {
   }
   const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 20_000 });
   const res = await sandbox.exec(
-    `gh pr merge ${opts.prNumber} --repo ${JSON.stringify(opts.repoSlug)} --${method} --delete-branch=false`,
+    `gh pr merge ${opts.prNumber} --repo ${shellQuote(opts.repoSlug)} --${method} --delete-branch=false`,
   );
   if (res.exitCode === 0) {
     return { ok: true, summary: `Merged ${opts.repoSlug}#${opts.prNumber} via ${method}.` };
@@ -720,7 +721,7 @@ export async function rerunFailedGithubActions(opts: {
   }
   const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 18_000 });
   const listRes = await sandbox.exec(
-    `gh run list --repo ${JSON.stringify(opts.repoSlug)} --branch ${JSON.stringify(opts.branch)} --limit 3 --json databaseId,conclusion`,
+    `gh run list --repo ${shellQuote(opts.repoSlug)} --branch ${shellQuote(opts.branch)} --limit 3 --json databaseId,conclusion`,
   );
   if (listRes.exitCode === 0 && listRes.stdout.trim()) {
     try {
@@ -728,7 +729,7 @@ export async function rerunFailedGithubActions(opts: {
       const failed = runs.find((r) => String(r.conclusion ?? '').toLowerCase() === 'failure');
       if (failed?.databaseId) {
         const rerun = await sandbox.exec(
-          `gh run rerun ${failed.databaseId} --repo ${JSON.stringify(opts.repoSlug)} --failed`,
+          `gh run rerun ${failed.databaseId} --repo ${shellQuote(opts.repoSlug)} --failed`,
         );
         if (rerun.exitCode === 0) {
           return { ok: true, summary: `Re-running failed GitHub Actions run #${failed.databaseId} on ${opts.branch}.` };

@@ -48,6 +48,7 @@ import {
   revertWorktreeFile,
   searchMultiWorktreeFiles,
   searchWorktreeFiles,
+  shellQuote,
 } from '../server/worktree.ts';
 import {
   allocateWorkspacePort,
@@ -804,6 +805,10 @@ test('Unified Connectors normalize tickets to branches, convert Confluence HTML 
 
   const syncedGithub = await syncWatchedGithubPrs({ repoSlugs: [] });
   assert.equal(syncedGithub.prs.length, 0);
+
+  // POSIX shellQuote must neutralize backticks, $() substitution, and embedded single quotes.
+  const quoted = shellQuote("Fix `server/github.ts` $(whoami) & user's PR");
+  assert.equal(quoted, `'Fix \`server/github.ts\` $(whoami) & user'\\''s PR'`);
 });
 
 

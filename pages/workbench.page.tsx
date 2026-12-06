@@ -1598,7 +1598,7 @@ function TaksalIDE() {
       const outcome = await cmdSearchSessions.run(
         { id: activeSession.id },
         {
-          query: sidebarQuery.trim() || undefined,
+          ...(sidebarQuery.trim() ? { query: sidebarQuery.trim() } : {}),
           status: 'all',
           include_archived: true,
         },
@@ -5154,10 +5154,11 @@ function TaksalIDE() {
                   const res = await cmdAttachWorkspace.run(
                     { id: activeSession.id },
                     {
-                      repository_id: attachWorkspaceId ? undefined : Number(attachRepoId),
-                      workspace_id: attachWorkspaceId ? Number(attachWorkspaceId) : undefined,
-                      branch: attachBranch.trim() || undefined,
-                      alias: attachAlias.trim() || undefined,
+                      ...(attachWorkspaceId
+                        ? { workspace_id: Number(attachWorkspaceId) }
+                        : { repository_id: Number(attachRepoId) }),
+                      ...(attachBranch.trim() ? { branch: attachBranch.trim() } : {}),
+                      ...(attachAlias.trim() ? { alias: attachAlias.trim() } : {}),
                       added_by: 'user',
                     },
                   );
@@ -5206,7 +5207,7 @@ function TaksalIDE() {
                       { id: activeSession.id },
                       {
                         title: prTitle.trim(),
-                        body: prBody.trim() || undefined,
+                        ...(prBody.trim() ? { body: prBody.trim() } : {}),
                         draft: prDraft,
                         auto_commit: prAutoCommit,
                       },
@@ -5218,8 +5219,8 @@ function TaksalIDE() {
                     { id: focusedWorkspace.id },
                     {
                       title: prTitle.trim(),
-                      body: prBody.trim() || undefined,
-                      base_branch: prBaseBranch.trim() || undefined,
+                      ...(prBody.trim() ? { body: prBody.trim() } : {}),
+                      ...(prBaseBranch.trim() ? { base_branch: prBaseBranch.trim() } : {}),
                       draft: prDraft,
                       auto_commit: prAutoCommit,
                     },
@@ -5327,8 +5328,8 @@ function TaksalIDE() {
                       agent_role: sessRole as 'lead' | 'coder' | 'researcher' | 'reviewer',
                       runtime_kind: sessRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
                       permission_mode: sessMode as 'plan' | 'ask' | 'auto',
-                      provider_account_id: sessProviderId ? Number(sessProviderId) : undefined,
-                      extra_repository_ids: sessExtraRepoIds.length > 0 ? sessExtraRepoIds.join(',') : undefined,
+                      ...(sessProviderId ? { provider_account_id: Number(sessProviderId) } : {}),
+                      ...(sessExtraRepoIds.length > 0 ? { extra_repository_ids: sessExtraRepoIds.join(',') } : {}),
                     },
                   );
                   if (res.status === 'applied' && res.output?.session_id) {
@@ -5467,10 +5468,10 @@ function TaksalIDE() {
                   const res = await cmdForkSession.run(
                     { id: activeSession.id },
                     {
-                      title: forkTitle.trim() || undefined,
+                      ...(forkTitle.trim() ? { title: forkTitle.trim() } : {}),
                       create_worktree: forkCreateWorktree,
-                      branch_name: forkBranch.trim() || undefined,
-                      provider_account_id: forkProviderId ? Number(forkProviderId) : undefined,
+                      ...(forkBranch.trim() ? { branch_name: forkBranch.trim() } : {}),
+                      ...(forkProviderId ? { provider_account_id: Number(forkProviderId) } : {}),
                       runtime_kind: forkRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
                       permission_mode: forkMode as 'plan' | 'ask' | 'auto',
                     },
@@ -5528,8 +5529,8 @@ function TaksalIDE() {
                   const res = await cmdMergeWorkspace.run(
                     { id: mergeWorkspaceId },
                     {
-                      target_branch: mergeTargetBranch.trim() || undefined,
-                      commit_message: mergeCommitMsg.trim() || undefined,
+                      ...(mergeTargetBranch.trim() ? { target_branch: mergeTargetBranch.trim() } : {}),
+                      ...(mergeCommitMsg.trim() ? { commit_message: mergeCommitMsg.trim() } : {}),
                     },
                   );
                   if (res.status === 'applied') setModal(null);
