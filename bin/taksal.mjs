@@ -21,10 +21,14 @@
  *   taksal merge <workspaceId> [--target main] [--message "..."] [--json]
  *   taksal run <workspaceId> "<command>" [--json]
  */
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+const taksalRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const rawArgs = process.argv.slice(2);
 const asJson = rawArgs.includes('--json');
 
@@ -38,6 +42,7 @@ function getFlagValue(name) {
 
 const VALUE_FLAGS = new Set([
   '--url',
+  '--port',
   '--note',
   '--title',
   '--branch',
@@ -53,6 +58,7 @@ const VALUE_FLAGS = new Set([
 ]);
 const BOOL_FLAGS = new Set([
   '--json',
+  '--demo',
   '--always',
   '--worktree',
   '--draft',
@@ -73,9 +79,219 @@ for (let i = 0; i < rawArgs.length; i += 1) {
   positionals.push(arg);
 }
 
-const cmd = positionals[0] ?? 'status';
-const dbPath = resolve(process.cwd(), process.env.TAKSAL_DB ?? 'taksal.db');
-const baseUrl = (getFlagValue('--url') ?? process.env.TAKSAL_URL ?? 'http://127.0.0.1:4111').replace(/\/+$/, '');
+const KNOWN_SUBCOMMANDS = new Set([
+  'start',
+  'dev',
+  'up',
+  'bootstrap',
+  'help',
+  'status',
+  'watch',
+  'approvals',
+  'sessions',
+  'workspaces',
+  'providers',
+  'plan',
+  'logs',
+  'comments',
+  'prs',
+  'connectors',
+  'routines',
+  'prompt',
+  'steer',
+  'rename',
+  'attach-repo',
+  'detach-repo',
+  'pr',
+  'sync-pr',
+  'sync-github',
+  'run-routine',
+  'approve',
+  'deny',
+  'fork',
+  'search',
+  'revert',
+  'merge',
+  'run',
+]);
+
+// Default when invoked with no subcommand (or a repo path like `npx taksal /path/to/repo`): start Taksal!
+let cmd = positionals[0] ?? 'start';
+let launchDirArg = positionals[1];
+if (positionals[0] && !KNOWN_SUBCOMMANDS.has(positionals[0]) && existsSync(resolve(process.cwd(), positionals[0]))) {
+  cmd = 'start';
+  launchDirArg = positionals[0];
+}
+
+const dbPath = process.env.TAKSAL_DB
+  ? resolve(process.cwd(), process.env.TAKSAL_DB)
+  : resolve(taksalRoot, 'taksal.db');
+const port = getFlagValue('--port') ?? process.env.PORT ?? '4111';
+const baseUrl = (getFlagValue('--url') ?? process.env.TAKSAL_URL ?? `http://127.0.0.1:${port}`).replace(/\/+$/, '');
+
+function resolveMistriBin() {
+  const localBin = resolve(taksalRoot, 'node_modules/.bin/mistri');
+  return existsSync(localBin) ? localBin : 'mistri';
+}
+
+function dbHasSchema(filePath) {
+  if (!existsSync(filePath)) return false;
+  try {
+    const checkDb = new DatabaseSync(filePath, { readOnly: true });
+    try {
+      const row = checkDb.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='repository'").get();
+      return Boolean(row);
+    } finally {
+      checkDb.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+function tryGit(dir, args) {
+  try {
+    return execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return '';
+  }
+}
+
+function parseGithubRemoteSlug(remoteUrl) {
+  if (!remoteUrl) return null;
+  const match = remoteUrl.trim().match(/github\.com[:/]([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i);
+  return match?.[1] ?? null;
+}
+
+function bootstrapFirstRun({ targetDir, demo }) {
+  const resolvedTarget = resolve(process.cwd(), targetDir || '.');
+  const effectiveTarget =
+    existsSync(resolvedTarget) && statSync(resolvedTarget).isDirectory() ? resolvedTarget : process.cwd();
+
+  // 1. Auto-migrate if SQLite DB doesn't exist or hasn't been migrated yet.
+  if (!dbHasSchema(dbPath)) {
+    const mistriBin = resolveMistriBin();
+    if (!asJson) console.log('Taksal: initializing SQLite database (single migration V1__create.sql)...');
+    execFileSync(mistriBin, ['migrate', 'up', '--app', '.'], {
+      cwd: taksalRoot,
+      env: { ...process.env, TAKSAL_DB: dbPath },
+      stdio: asJson ? 'ignore' : 'inherit',
+    });
+    // If TAKSAL_DB points to a custom path outside taksalRoot, ensure schema is applied directly.
+    if (!dbHasSchema(dbPath)) {
+      const schemaSql = readFileSync(resolve(taksalRoot, 'db/migrations/V1__create.sql'), 'utf8');
+      const initDb = new DatabaseSync(dbPath);
+      try {
+        initDb.exec(schemaSql);
+      } finally {
+        initDb.close();
+      }
+    }
+  }
+
+  // 2. If --demo is passed, load the full showcase dataset cleanly.
+  if (demo) {
+    if (!asJson) console.log('Taksal: seeding sample multi-repo showcase (--demo)...');
+    execFileSync(process.execPath, [resolve(taksalRoot, 'scripts/seed-domain.mjs')], {
+      cwd: taksalRoot,
+      env: { ...process.env, TAKSAL_DB: dbPath },
+      stdio: asJson ? 'ignore' : 'inherit',
+    });
+    return { mode: 'demo', dbPath, repoPath: effectiveTarget };
+  }
+
+  // 3. Otherwise, ensure provider pool + GitHub connector + current working directory's Git repo are ready.
+  const bootDb = new DatabaseSync(dbPath);
+  try {
+    const nowIso = new Date().toISOString();
+
+    const providerCount = Number(bootDb.prepare('SELECT COUNT(*) AS n FROM provider_account').get()?.n ?? 0);
+    let primaryProviderId = null;
+    if (providerCount === 0) {
+      const insProv = bootDb.prepare(`
+        INSERT INTO provider_account (name, provider, model_id, base_url, api_key_env, priority, tier, status, cooldown_until, requests_used, tokens_used)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0)
+      `);
+      primaryProviderId = Number(
+        insProv.run('Claude Sonnet 4.6', 'anthropic', 'claude-sonnet-4-6', null, 'ANTHROPIC_API_KEY', 1, 'flagship', 'ready').lastInsertRowid,
+      );
+      insProv.run('Gemini 2.5 Pro', 'google', 'gemini-2.5-pro', null, 'GEMINI_API_KEY', 2, 'balanced', 'ready');
+      insProv.run('Gemini 2.5 Flash', 'google', 'gemini-2.5-flash', null, 'GEMINI_API_KEY', 3, 'fast', 'ready');
+      insProv.run('GPT-5 Codex', 'openai', 'gpt-5', 'https://api.openai.com/v1', 'OPENAI_API_KEY', 4, 'flagship', 'ready');
+      insProv.run('Claude Code (ACP v1)', 'acp_claude', 'claude-code-acp', null, 'ANTHROPIC_API_KEY', 5, 'flagship', 'ready');
+      insProv.run('OpenAI Codex (ACP v1)', 'acp_codex', 'codex-acp', null, 'OPENAI_API_KEY', 6, 'flagship', 'ready');
+      insProv.run('Gemini CLI (ACP v1)', 'acp_gemini', 'gemini-acp', null, 'GEMINI_API_KEY', 7, 'balanced', 'ready');
+    } else {
+      primaryProviderId = Number(bootDb.prepare('SELECT id FROM provider_account ORDER BY priority ASC LIMIT 1').get()?.id ?? 1);
+    }
+
+    const gitTop = tryGit(effectiveTarget, ['rev-parse', '--show-toplevel']) || effectiveTarget;
+    const remoteUrl = tryGit(gitTop, ['remote', 'get-url', 'origin']) || null;
+    const headBranch = tryGit(gitTop, ['symbolic-ref', '--short', 'HEAD']) || 'main';
+    const ghSlug = parseGithubRemoteSlug(remoteUrl);
+    const folderName = basename(gitTop) || 'workspace';
+    const repoSlug = ghSlug || folderName.toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
+
+    let repoRow = bootDb
+      .prepare('SELECT id, name, slug, default_branch FROM repository WHERE local_path = ? OR slug = ? LIMIT 1')
+      .get(gitTop, repoSlug);
+
+    if (!repoRow) {
+      const insRepo = bootDb.prepare(`
+        INSERT INTO repository (name, slug, local_path, default_branch, setup_script, remote_url, active, watched)
+        VALUES (?, ?, ?, ?, NULL, ?, 1, 1)
+      `);
+      const repoId = Number(insRepo.run(folderName, repoSlug, gitTop, headBranch, remoteUrl).lastInsertRowid);
+      repoRow = { id: repoId, name: folderName, slug: repoSlug, default_branch: headBranch };
+    }
+
+    const connCount = Number(bootDb.prepare('SELECT COUNT(*) AS n FROM connector').get()?.n ?? 0);
+    if (connCount === 0) {
+      bootDb
+        .prepare(`
+          INSERT INTO connector (provider, name, base_url, credential_env, channel_or_project, status, notify_approvals, notify_routines, notify_prs, enabled, last_sync_at, created_at)
+          VALUES ('github', 'GitHub Cockpit (gh CLI)', 'https://api.github.com', 'GITHUB_TOKEN', ?, 'configured', 0, 0, 1, 1, NULL, ?)
+        `)
+        .run(ghSlug || repoRow.slug, nowIso);
+    }
+
+    const wsCount = Number(bootDb.prepare('SELECT COUNT(*) AS n FROM workspace WHERE repository_id = ?').get(repoRow.id)?.n ?? 0);
+    if (wsCount === 0) {
+      const wsBranch = `${headBranch}`;
+      const uniqueBranch = bootDb.prepare('SELECT id FROM workspace WHERE branch = ?').get(wsBranch)
+        ? `${wsBranch}-${repoRow.id}`
+        : wsBranch;
+      const wsId = Number(
+        bootDb
+          .prepare(`
+            INSERT INTO workspace (repository_id, name, branch, base_branch, worktree_path, status, files_changed, insertions, deletions, diff_summary, pr_url, is_race_winner, created_at)
+            VALUES (?, ?, ?, ?, ?, 'ready', 0, 0, 0, ?, NULL, 0, ?)
+          `)
+          .run(repoRow.id, `${repoRow.name} (${headBranch})`, uniqueBranch, headBranch, gitTop, `Ready on ${repoRow.slug} (${headBranch})`, nowIso)
+          .lastInsertRowid,
+      );
+      const sessId = Number(
+        bootDb
+          .prepare(`
+            INSERT INTO session (workspace_id, parent_session_id, title, agent_role, runtime_kind, permission_mode, provider_account_id, model_override, status, token_budget, auto_compact_pct, pinned, archived, full_access, created_at, updated_at)
+            VALUES (?, NULL, ?, 'lead', 'native', 'ask', ?, 'claude-sonnet-4-6', 'idle', 250000, 70, 0, 0, 0, ?, ?)
+          `)
+          .run(wsId, `Work on ${repoRow.name}`, primaryProviderId, nowIso, nowIso)
+          .lastInsertRowid,
+      );
+      bootDb
+        .prepare(`
+          INSERT INTO session_workspace (session_id, workspace_id, role, alias, added_by, created_at)
+          VALUES (?, ?, 'primary', ?, 'auto', ?)
+        `)
+        .run(sessId, wsId, repoRow.name, nowIso);
+    }
+
+    return { mode: 'workspace', dbPath, repoPath: gitTop, repoSlug: repoRow.slug, branch: headBranch };
+  } finally {
+    bootDb.close();
+  }
+}
 
 function print(data, formatter) {
   if (asJson) {
@@ -148,7 +364,12 @@ const WRITE_COMMANDS = new Set([
 ]);
 
 if (cmd === 'help' || rawArgs.includes('--help') || rawArgs.includes('-h')) {
-  console.log(`Taksal 0.0.1 CLI — Multi-agent coding IDE, GitHub PR Cockpit, Connectors & Routines
+  console.log(`Taksal 0.0.1 CLI — Zero-config Multi-Agent Coding IDE, GitHub PR Cockpit, Connectors & Routines
+
+Launch commands (auto-migrates & registers your current repo automatically):
+  taksal [dir] [--port 4111] [--demo]       Auto-bootstrap & launch Taksal IDE
+  taksal dev [dir] [--port 4111] [--demo]   Auto-bootstrap & launch in Mistri dev watch mode
+  taksal bootstrap [dir] [--demo] [--json]  Auto-migrate & register repo without starting server
 
 Read commands (SQLite):
   taksal status | approvals | workspaces | providers | plan | logs | comments | prs | connectors | routines [--json]
@@ -173,6 +394,40 @@ Control commands (HTTP against --url / TAKSAL_URL, default http://127.0.0.1:4111
   taksal merge <workspaceId> [--target main] [--message "..."] [--json]
   taksal run <workspaceId> "<command>" [--json]`);
   process.exit(0);
+}
+
+if (cmd === 'bootstrap') {
+  const result = bootstrapFirstRun({ targetDir: launchDirArg, demo: rawArgs.includes('--demo') });
+  print(result, (r) =>
+    console.log(`Taksal ready (${r.mode}) · repo: ${r.repoSlug ?? r.repoPath} · db: ${r.dbPath}`),
+  );
+  process.exit(0);
+}
+
+if (cmd === 'start' || cmd === 'dev' || cmd === 'up') {
+  const demo = rawArgs.includes('--demo');
+  const boot = bootstrapFirstRun({ targetDir: launchDirArg, demo });
+  const mistriBin = resolveMistriBin();
+  const mistriArgs = cmd === 'dev' ? ['dev', '--app', '.', '--port', String(port)] : ['--app', '.', '--port', String(port)];
+  console.log(
+    `Starting Taksal 0.0.1 on http://127.0.0.1:${port} (${boot.mode === 'demo' ? 'demo showcase' : `repo: ${boot.repoSlug}`})...`,
+  );
+  const child = spawn(mistriBin, mistriArgs, {
+    cwd: taksalRoot,
+    env: { ...process.env, TAKSAL_DB: dbPath },
+    stdio: 'inherit',
+  });
+  const forward = (sig) => {
+    try {
+      child.kill(sig);
+    } catch {
+      // ignore
+    }
+  };
+  process.on('SIGINT', () => forward('SIGINT'));
+  process.on('SIGTERM', () => forward('SIGTERM'));
+  child.on('exit', (code) => process.exit(code ?? 0));
+  await new Promise(() => {});
 }
 
 if (WRITE_COMMANDS.has(cmd)) {

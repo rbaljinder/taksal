@@ -811,6 +811,36 @@ test('Unified Connectors normalize tickets to branches, convert Confluence HTML 
   assert.equal(quoted, `'Fix \`server/github.ts\` $(whoami) & user'\\''s PR'`);
 });
 
+test('Zero-config CLI bootstrap auto-migrates a fresh DB, registers a Git repo, and is idempotent', async () => {
+  const execFileAsync = promisify(execFile);
+  const root = await mkdtemp(join(tmpdir(), 'taksal-boot-'));
+  const repoDir = join(root, 'my-cool-app');
+  const freshDb = join(root, 'fresh-taksal.db');
+  try {
+    await execFileAsync('git', ['init', '-b', 'main', repoDir]);
+    await execFileAsync('git', ['-C', repoDir, 'remote', 'add', 'origin', 'https://github.com/acme/my-cool-app.git']);
+    await writeFile(join(repoDir, 'README.md'), '# My Cool App\n');
+
+    const env = { ...process.env, TAKSAL_DB: freshDb };
+    const first = await execFileAsync(process.execPath, [join(process.cwd(), 'bin/taksal.mjs'), 'bootstrap', repoDir, '--json'], { env });
+    const parsed = JSON.parse(first.stdout) as { mode: string; repoSlug: string; branch: string };
+    assert.equal(parsed.mode, 'workspace');
+    assert.equal(parsed.repoSlug, 'acme/my-cool-app');
+    assert.equal(parsed.branch, 'main');
+
+    // Second run must be completely idempotent (no duplicate repos/workspaces/sessions).
+    await execFileAsync(process.execPath, [join(process.cwd(), 'bin/taksal.mjs'), 'bootstrap', repoDir, '--json'], { env });
+
+    const statusOut = await execFileAsync(process.execPath, [join(process.cwd(), 'bin/taksal.mjs'), 'status', '--json'], { env });
+    const status = JSON.parse(statusOut.stdout) as { activeWorkspaces: number; openSessions: number; readyProviders: number };
+    assert.equal(status.activeWorkspaces, 1);
+    assert.equal(status.openSessions, 1);
+    assert.ok(status.readyProviders >= 4);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 
 
 

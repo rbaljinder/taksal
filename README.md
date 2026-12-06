@@ -26,15 +26,19 @@ A local-first, code/diff-focused, multi-repo multi-agent coding IDE & orchestrat
 ## Quick Start (Node >= 24)
 
 ```bash
+git clone https://github.com/rbaljinder/taksal.git
+cd taksal
 npm install
-npm run migrate
-npm run seed:domain
-npm run check:design
-npm test
-npm run dev
+npx taksal          # auto-migrates, registers your repo, and launches Taksal!
 ```
 
-Taksal starts in local zero-sign-in mode (`auth: { mode: 'local', defaultRole: 'owner' }`) and opens directly into the Code & Diff Workbench.
+Want a guided tour with sample multi-repo diffs, PRs, connectors, and routines?
+
+```bash
+npx taksal --demo
+```
+
+Taksal starts in local zero-sign-in mode (`auth: { mode: 'local', defaultRole: 'owner' }`) on `http://127.0.0.1:4111` (override with `--port`), auto-migrates SQLite on first run, and registers your current Git repository automatically. You can also launch against any repo on disk with `npx taksal /path/to/your-repo`.
 
 ### Live LLM, GitHub & Connector Credentials (Optional)
 
