@@ -26,7 +26,17 @@ import {
   inspectBranchTracking,
   parseGithubSlug,
   summarizeStatusChecks,
+  syncWatchedGithubPrs,
 } from '../server/github.ts';
+import {
+  buildSlackAlertPayload,
+  buildTeamsAlertPayload,
+  htmlToCompactMarkdown,
+  resolveConnectorCredentialStatus,
+  sendConnectorAlert,
+  slugifyTicketBranch,
+  syncExternalConnector,
+} from '../server/connectors.ts';
 import { createLocalCodingModel, resolveProviderChain, type ProviderAccountRecord } from '../server/providers.ts';
 import {
   commitWorktree,
@@ -731,6 +741,71 @@ test('Worktree routines execute cleanup and security_audit checks within token b
   assert.ok(audit.tokensUsed > 0 && audit.tokensUsed <= 60_000);
   assert.ok(audit.estimatedCostUsd >= 0);
 });
+
+test('Unified Connectors normalize tickets to branches, convert Confluence HTML to Markdown, build Slack/Teams payloads, and stay zero-secret', async () => {
+  assert.equal(slugifyTicketBranch('TAKS-412', 'Add GitHub Review Queue'), 'feat/taks-412-add-github-review-queue');
+  assert.ok(slugifyTicketBranch('TAKS-412', 'Add GitHub Review Queue + Inline Merge Strategy Picker').length <= 56);
+
+  const md = htmlToCompactMarkdown('<h2>RFC 19</h2><p>Use <strong>env vars</strong> only.</p><ul><li>No raw tokens</li><li>Worktree safe</li></ul>');
+  assert.match(md, /## RFC 19/);
+  assert.match(md, /env vars/);
+  assert.match(md, /- No raw tokens/);
+
+  assert.equal(resolveConnectorCredentialStatus('TAKSAL_DEFINITELY_UNSET_SECRET_999'), 'configured');
+  assert.equal(resolveConnectorCredentialStatus('PATH'), 'connected');
+
+  const slackPayload = buildSlackAlertPayload({
+    eventKind: 'approval',
+    title: 'Approval needed',
+    body: 'git push origin feat/taks-412',
+    channel: '#taksal-agents',
+  });
+  assert.ok(Array.isArray(slackPayload.blocks) && slackPayload.blocks.length >= 1);
+
+  const teamsPayload = buildTeamsAlertPayload({
+    eventKind: 'pr',
+    title: 'CI failed on PR #214',
+    body: 'typecheck failed in server/github.ts',
+  });
+  assert.equal(teamsPayload['@type'], 'MessageCard');
+
+  // Dry-run alert delivery when env var is unset never throws and reports delivered=false.
+  const dryAlert = await sendConnectorAlert(
+    {
+      id: 1,
+      provider: 'slack',
+      name: 'Slack Alerts',
+      base_url: null,
+      credential_env: 'TAKSAL_DEFINITELY_UNSET_SLACK_WEBHOOK',
+      channel_or_project: '#taksal-agents',
+      enabled: true,
+    },
+    {
+      eventKind: 'approval',
+      title: 'Unit Test Alert',
+      body: 'Dry run verification',
+    },
+  );
+  assert.equal(dryAlert.ok, true);
+  assert.equal(dryAlert.delivered, false);
+
+  // Offline connector sync falls back cleanly to configured status without throwing.
+  const syncedJira = await syncExternalConnector({
+    id: 1,
+    provider: 'jira',
+    name: 'Jira Sandbox',
+    base_url: 'https://taksal.atlassian.net',
+    credential_env: 'TAKSAL_DEFINITELY_UNSET_JIRA_TOKEN',
+    channel_or_project: 'TAKS',
+    enabled: true,
+  });
+  assert.equal(syncedJira.status, 'configured');
+  assert.match(syncedJira.summary, /JIRA_TOKEN/);
+
+  const syncedGithub = await syncWatchedGithubPrs({ repoSlugs: [] });
+  assert.equal(syncedGithub.prs.length, 0);
+});
+
 
 
 

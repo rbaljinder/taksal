@@ -316,6 +316,105 @@ export const resources = {
     },
   },
 
+  github_pr: {
+    access: 'write',
+    recordLabel: '{repo_slug}#{pr_number} {title}',
+    display: {
+      direction: {
+        tone: {
+          outbound: 'info',
+          inbound: 'warn',
+          '*': 'neutral',
+        },
+      },
+      state: {
+        tone: {
+          open: 'info',
+          draft: 'neutral',
+          merged: 'good',
+          closed: 'bad',
+          '*': 'neutral',
+        },
+      },
+      review_decision: {
+        tone: {
+          approved: 'good',
+          changes_requested: 'bad',
+          review_required: 'warn',
+          commented: 'info',
+          '*': 'neutral',
+        },
+      },
+      ci_status: {
+        tone: {
+          passing: 'good',
+          failing: 'bad',
+          pending: 'warn',
+          none: 'neutral',
+          '*': 'neutral',
+        },
+      },
+    },
+    actions: {
+      openPrInWorkbench: action('Open PR in worktree', { command: 'openPrInWorkbench' }),
+      submitPrReview: action('Submit GitHub review', { command: 'submitPrReview' }),
+      mergeGithubPullRequest: action('Merge PR', { command: 'mergeGithubPullRequest' }),
+      rerunGithubChecks: action('Re-run failed CI', { command: 'rerunGithubChecks' }),
+    },
+  },
+
+  connector: {
+    access: 'write',
+    recordLabel: '{name} ({provider})',
+    display: {
+      status: {
+        tone: {
+          connected: 'good',
+          configured: 'info',
+          disconnected: 'neutral',
+          error: 'bad',
+          '*': 'neutral',
+        },
+      },
+      enabled: {
+        tone: { true: 'good', false: 'neutral', '*': 'neutral' },
+      },
+    },
+    actions: {
+      syncConnector: action('Sync connector', { command: 'syncConnector' }),
+      sendConnectorTestAlert: action('Send alert', { command: 'sendConnectorTestAlert' }),
+    },
+  },
+
+  external_item: {
+    access: 'write',
+    recordLabel: '{external_key} {title}',
+    display: {
+      status: {
+        tone: {
+          unread: 'warn',
+          open: 'info',
+          in_progress: 'info',
+          pinned: 'good',
+          resolved: 'neutral',
+          '*': 'neutral',
+        },
+      },
+      priority: {
+        tone: {
+          high: 'bad',
+          medium: 'warn',
+          low: 'neutral',
+          '*': 'neutral',
+        },
+      },
+    },
+    actions: {
+      startSessionFromExternalItem: action('Start worktree session', { command: 'startSessionFromExternalItem' }),
+      pinExternalItemToSession: action('Pin to session context', { command: 'pinExternalItemToSession' }),
+    },
+  },
+
   provider_account: {
     access: 'write',
     recordLabel: '{name} ({model_id})',
@@ -378,15 +477,23 @@ export const resources = {
       active: {
         tone: { true: 'good', false: 'neutral', '*': 'neutral' },
       },
+      watched: {
+        tone: { true: 'info', false: 'neutral', '*': 'neutral' },
+      },
     },
     form: {
-      show: ['name', 'slug', 'local_path', 'default_branch', 'setup_script', 'remote_url', 'active'],
+      show: ['name', 'slug', 'local_path', 'default_branch', 'setup_script', 'remote_url', 'active', 'watched'],
     },
     rollups: { workspaces: rollup.count('workspace') },
     actions: {
       createWorkspace: action('New workspace', { command: 'createWorkspace' }),
       launchRace: action('Launch race', { command: 'launchRace' }),
       createRoutine: action('New routine', { command: 'createRoutine' }),
+      discoverGithubRepos: action('Browse GitHub repos', { command: 'discoverGithubRepos' }),
+      toggleWatchRepository: action('Watch / unwatch repo', { command: 'toggleWatchRepository' }),
+      registerGithubRepo: action('Add GitHub repo', { command: 'registerGithubRepo' }),
+      syncGithubCockpit: action('Sync GitHub PRs & inbox', { command: 'syncGithubCockpit' }),
+      upsertConnector: action('Configure connector', { command: 'upsertConnector' }),
     },
   },
 

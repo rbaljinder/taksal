@@ -73,10 +73,21 @@ import {
   type SessionContextItemRow,
 } from './workbench/ContextSkillsModal.tsx';
 import {
+  ConnectorsView,
+  type ConnectorRow,
+  type ExternalItemRow,
+} from './workbench/ConnectorsView.tsx';
+import {
+  GithubCockpitView,
+  type DiscoveredGithubRepoEntry,
+  type GithubPrRow,
+} from './workbench/GithubCockpitView.tsx';
+import {
   NotificationInbox,
   type InboxApprovalEntry,
   type InboxCiAlert,
   type InboxCommentAlert,
+  type InboxExternalAlert,
   type InboxProviderAlert,
   type InboxSessionAlert,
 } from './workbench/NotificationInbox.tsx';
@@ -114,7 +125,7 @@ import {
 const page = definePage({
   label: 'Taksal',
   description:
-    'Focused code/diff viewer, built-in browser preview & multi-viewport visual gallery, repo-native verification & Race scorecards, token efficiency & metrics, scheduled/event routines, skills/plugins & context management, session processes & Docker tracker, GitHub PR/CI workflow, and multi-repo coding IDE on Mistri 1.5.1 + @pierre/diffs@1.7.2.',
+    'Focused code/diff viewer, GitHub PR & review cockpit, Jira/Confluence/Slack/Teams connectors, built-in browser preview & multi-viewport visual gallery, repo-native verification & Race scorecards, token efficiency & metrics, scheduled/event routines, skills/plugins & context management, session processes & Docker tracker, and multi-repo coding IDE on Mistri 1.5.1 + @pierre/diffs@1.7.2.',
   icon: 'terminal',
   layout: 'bare',
   nav: { position: 1 },
@@ -129,6 +140,9 @@ const page = definePage({
     'verification_run',
     'routine',
     'routine_run',
+    'github_pr',
+    'connector',
+    'external_item',
     'workspace',
     'message',
     'approval',
@@ -185,6 +199,19 @@ const page = definePage({
     'createRoutine',
     'toggleRoutine',
     'runRoutineNow',
+    'discoverGithubRepos',
+    'toggleWatchRepository',
+    'registerGithubRepo',
+    'syncGithubCockpit',
+    'openPrInWorkbench',
+    'submitPrReview',
+    'mergeGithubPullRequest',
+    'rerunGithubChecks',
+    'upsertConnector',
+    'syncConnector',
+    'sendConnectorTestAlert',
+    'startSessionFromExternalItem',
+    'pinExternalItemToSession',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -497,6 +524,9 @@ function TaksalIDE() {
   const fleetVerifications = page.useRows('verification_run', { sort: 'created_at desc', limit: 60 });
   const routinesQuery = page.useRows('routine', { sort: 'name asc', limit: 40 });
   const routineRunsQuery = page.useRows('routine_run', { sort: 'created_at desc', limit: 60 });
+  const githubPrsQuery = page.useRows('github_pr', { sort: 'updated_at desc', limit: 80 });
+  const connectorsQuery = page.useRows('connector', { sort: 'provider asc', limit: 30 });
+  const externalItemsQuery = page.useRows('external_item', { sort: 'updated_at desc', limit: 80 });
   const fleetMessages = page.useRows('message', { sort: 'created_at desc', limit: 200 });
   const fleetTools = page.useRows('tool_call', { sort: 'created_at desc', limit: 80 });
 
@@ -509,6 +539,19 @@ function TaksalIDE() {
   const visualSnapshotList: readonly VisualSnapshotRow[] = visualSnapshots.data ?? [];
   const routineList: readonly RoutineRow[] = routinesQuery.data ?? [];
   const routineRunList: readonly RoutineRunRow[] = routineRunsQuery.data ?? [];
+  const githubPrList: readonly GithubPrRow[] = githubPrsQuery.data ?? [];
+  const connectorList: readonly ConnectorRow[] = connectorsQuery.data ?? [];
+  const externalItemList: readonly ExternalItemRow[] = externalItemsQuery.data ?? [];
+  const githubNotifications = useMemo(
+    () => externalItemList.filter((i) => i.provider === 'github'),
+    [externalItemList],
+  );
+  const inboundOpenReviewCount = useMemo(
+    () => githubPrList.filter((p) => p.direction === 'inbound' && p.state === 'open').length,
+    [githubPrList],
+  );
+  const [discoveredGithubRepos, setDiscoveredGithubRepos] = useState<readonly DiscoveredGithubRepoEntry[]>([]);
+  const [syncingCockpit, setSyncingCockpit] = useState(false);
   const flaggedRoutineCount = routineList.filter((r) => r.last_status === 'failed' || r.last_status === 'warning').length;
   const allVerificationList = fleetVerifications.data ?? [];
   const sessionVerificationList = useMemo(
@@ -675,6 +718,19 @@ function TaksalIDE() {
   const cmdCreateRoutine = page.useCommand('createRoutine');
   const cmdToggleRoutine = page.useCommand('toggleRoutine');
   const cmdRunRoutineNow = page.useCommand('runRoutineNow');
+  const cmdDiscoverGithubRepos = page.useCommand('discoverGithubRepos');
+  const cmdToggleWatchRepo = page.useCommand('toggleWatchRepository');
+  const cmdRegisterGithubRepo = page.useCommand('registerGithubRepo');
+  const cmdSyncGithubCockpit = page.useCommand('syncGithubCockpit');
+  const cmdOpenPrInWorkbench = page.useCommand('openPrInWorkbench');
+  const cmdSubmitPrReview = page.useCommand('submitPrReview');
+  const cmdMergeGithubPr = page.useCommand('mergeGithubPullRequest');
+  const cmdRerunGithubChecks = page.useCommand('rerunGithubChecks');
+  const cmdUpsertConnector = page.useCommand('upsertConnector');
+  const cmdSyncConnector = page.useCommand('syncConnector');
+  const cmdSendConnectorTestAlert = page.useCommand('sendConnectorTestAlert');
+  const cmdStartSessionFromExternalItem = page.useCommand('startSessionFromExternalItem');
+  const cmdPinExternalItemToSession = page.useCommand('pinExternalItemToSession');
 
   const notify = (tone: 'good' | 'bad' | 'info', text: string) => setToast({ tone, text });
 
@@ -1753,6 +1809,16 @@ function TaksalIDE() {
       setMainTab('routines');
       return;
     }
+    if (text === '/github') {
+      setComposerText('');
+      setMainTab('github');
+      return;
+    }
+    if (text === '/connectors') {
+      setComposerText('');
+      setMainTab('connectors');
+      return;
+    }
     if (text.startsWith('/spawn ') || text.startsWith('/review ')) {
       const isReview = text.startsWith('/review ');
       const brief = text.replace(/^\/(spawn|review)\s+/, '').trim();
@@ -2075,6 +2141,8 @@ function TaksalIDE() {
       { id: 'capture-viewports', label: 'Capture 3 Viewports (Desktop / Tablet / Mobile)', group: 'Verify' },
       { id: 'verify-spec', label: 'Run Spec & Code Verification (SPEC.md)', group: 'Verify' },
       { id: 'open-routines', label: `Open Worktree Routines (${routineList.length})`, group: 'Routines' },
+      { id: 'open-github', label: `Open GitHub PR & Review Cockpit (${githubPrList.length} PRs)`, group: 'GitHub' },
+      { id: 'open-connectors', label: `Open Jira / Confluence / Slack / Teams Connectors (${connectorList.length})`, group: 'Connectors' },
       { id: 'new-worktree', label: 'New Isolated Git Worktree', group: 'Git' },
       { id: 'launch-race', label: 'Launch Parallel Race (Compare 2 Models)', group: 'Sessions' },
       {
@@ -2085,7 +2153,7 @@ function TaksalIDE() {
       },
       { id: 'open-overview', label: 'Open Mistri Overview Dashboard', group: 'Navigation' },
     ],
-    [activeSession, focusedWorkspace, isMultiRepoSession, activeAttached.length, diffStyle, bottomCollapsed, sidebarMode, filesRailOpen, showDiffPane, showChatPane, chatPosition, raceCandidates.length, routineList.length],
+    [activeSession, focusedWorkspace, isMultiRepoSession, activeAttached.length, diffStyle, bottomCollapsed, sidebarMode, filesRailOpen, showDiffPane, showChatPane, chatPosition, raceCandidates.length, routineList.length, githubPrList.length, connectorList.length],
   );
 
   function handlePaletteSelect(item: CommandPaletteItem) {
@@ -2105,6 +2173,12 @@ function TaksalIDE() {
         break;
       case 'open-routines':
         setMainTab('routines');
+        break;
+      case 'open-github':
+        setMainTab('github');
+        break;
+      case 'open-connectors':
+        setMainTab('connectors');
         break;
       case 'preset-build':
         applyLayoutPreset('build');
@@ -2272,6 +2346,26 @@ function TaksalIDE() {
           modelId: p.model_id,
         })),
     [providerList],
+  );
+
+  const inboxExternalAlerts = useMemo<InboxExternalAlert[]>(
+    () =>
+      externalItemList
+        .filter(
+          (item) =>
+            item.status === 'unread' ||
+            (item.status === 'open' && (item.priority === 'urgent' || item.priority === 'high')),
+        )
+        .slice(0, 8)
+        .map((item) => ({
+          id: item.id,
+          provider: item.provider,
+          externalKey: item.external_key,
+          title: item.title,
+          subtitle: item.subtitle ?? '',
+          priority: item.priority,
+        })),
+    [externalItemList],
   );
 
   const viewedFileCount = multiRepoFilePatches.filter((f) => viewedFiles[f.key]).length;
@@ -2949,13 +3043,40 @@ function TaksalIDE() {
                       ? 'Code Search'
                       : mainTab === 'routines'
                         ? 'Worktree Routines'
-                        : 'Race Comparison'}
+                        : mainTab === 'github'
+                          ? 'GitHub Cockpit'
+                          : mainTab === 'connectors'
+                            ? 'Connectors Hub'
+                            : 'Race Comparison'}
                 </span>
               </>
             )}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm tk-num"
+              data-active={mainTab === 'github' ? 'true' : undefined}
+              onClick={() => setMainTab((t) => (t === 'github' ? 'workspace' : 'github'))}
+              title="Open GitHub PR & Review Cockpit (/github)"
+            >
+              {inboundOpenReviewCount > 0 && (
+                <span className="tk-dot" style={{ background: 'var(--accent)' }} />
+              )}
+              <span>GitHub{inboundOpenReviewCount > 0 ? ` (${inboundOpenReviewCount})` : ''}</span>
+            </button>
+
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm tk-num"
+              data-active={mainTab === 'connectors' ? 'true' : undefined}
+              onClick={() => setMainTab((t) => (t === 'connectors' ? 'workspace' : 'connectors'))}
+              title="Open Jira, Confluence, Slack & Teams Connectors (/connectors)"
+            >
+              <span>Connectors</span>
+            </button>
+
             <button
               type="button"
               className="tk-ghost tk-ghost-sm tk-num"
@@ -3074,6 +3195,7 @@ function TaksalIDE() {
               ciAlerts={inboxCiAlerts}
               openComments={inboxOpenComments}
               coolingProviders={inboxCoolingProviders}
+              externalAlerts={inboxExternalAlerts}
               runningCount={runningCount}
               busy={busy}
               onApprove={(id) =>
@@ -3107,6 +3229,8 @@ function TaksalIDE() {
                 void loadWorkspaceFile(wsId, filePath);
               }}
               onOpenLiveObserver={() => setMainTab('observe')}
+              onOpenGithub={() => setMainTab('github')}
+              onOpenConnectors={() => setMainTab('connectors')}
             />
             <button
               type="button"
@@ -4168,6 +4292,195 @@ function TaksalIDE() {
                   setMainTab('workspace');
                   setShowDiffPane(true);
                   setReviewPane('diff');
+                }}
+              />
+            )}
+
+            {/* === TAB 6: GITHUB PR & REVIEW COCKPIT === */}
+            {mainTab === 'github' && (
+              <GithubCockpitView
+                prs={githubPrList}
+                repositories={repoList.map((r) => ({
+                  id: r.id,
+                  name: r.name,
+                  slug: r.slug,
+                  default_branch: r.default_branch,
+                  remote_url: r.remote_url,
+                  watched: r.watched,
+                  active: r.active,
+                }))}
+                notifications={githubNotifications}
+                discoveredRepos={discoveredGithubRepos}
+                activeSessionId={activeSession?.id ?? null}
+                busy={busy}
+                syncing={syncingCockpit}
+                onSyncCockpit={() => {
+                  const targetRepoId = repoList[0]?.id;
+                  if (!targetRepoId) return;
+                  setSyncingCockpit(true);
+                  void runAction(() => cmdSyncGithubCockpit.run({ id: targetRepoId }, {})).finally(() =>
+                    setSyncingCockpit(false),
+                  );
+                }}
+                onToggleWatchRepo={(repoId) =>
+                  void runAction(() => cmdToggleWatchRepo.run({ id: repoId }, {}))
+                }
+                onDiscoverRepos={(owner) => {
+                  const targetRepoId = repoList[0]?.id;
+                  if (!targetRepoId) return;
+                  void runAction(async () => {
+                    const out = await cmdDiscoverGithubRepos.run(
+                      { id: targetRepoId },
+                      owner ? { owner } : {},
+                    );
+                    if (out.status === 'applied' && out.output?.repos_json) {
+                      try {
+                        const parsed = JSON.parse(out.output.repos_json) as DiscoveredGithubRepoEntry[];
+                        if (Array.isArray(parsed)) setDiscoveredGithubRepos(parsed);
+                      } catch {
+                        // Ignore malformed JSON
+                      }
+                    }
+                    return out;
+                  });
+                }}
+                onRegisterRepo={(payload) => {
+                  const targetRepoId = repoList[0]?.id;
+                  if (!targetRepoId) return;
+                  const input: {
+                    slug: string;
+                    name?: string;
+                    default_branch?: string;
+                    remote_url?: string;
+                  } = { slug: payload.slug };
+                  if (payload.name) input.name = payload.name;
+                  if (payload.defaultBranch) input.default_branch = payload.defaultBranch;
+                  if (payload.remoteUrl) input.remote_url = payload.remoteUrl;
+                  void runAction(() => cmdRegisterGithubRepo.run({ id: targetRepoId }, input));
+                }}
+                onOpenPrInWorkbench={(prId) => {
+                  void runAction(async () => {
+                    const out = await cmdOpenPrInWorkbench.run({ id: prId }, {});
+                    if (out.status === 'applied' && out.output?.session_id) {
+                      setSessionParam(out.output.session_id);
+                      setMainTab('workspace');
+                      setShowDiffPane(true);
+                      setReviewPane('diff');
+                    }
+                    return out;
+                  });
+                }}
+                onSubmitPrReview={(prId, event, body) =>
+                  void runAction(() =>
+                    cmdSubmitPrReview.run({ id: prId }, body ? { event, body } : { event }),
+                  )
+                }
+                onMergePr={(prId, method) =>
+                  void runAction(() => cmdMergeGithubPr.run({ id: prId }, { method }))
+                }
+                onRerunChecks={(prId) =>
+                  void runAction(() => cmdRerunGithubChecks.run({ id: prId }, {}))
+                }
+                onStartSessionFromNotif={(itemId, repositoryId) => {
+                  void runAction(async () => {
+                    const out = await cmdStartSessionFromExternalItem.run(
+                      { id: itemId },
+                      { repository_id: repositoryId },
+                    );
+                    if (out.status === 'applied' && out.output?.session_id) {
+                      setSessionParam(out.output.session_id);
+                      setMainTab('workspace');
+                      setShowChatPane(true);
+                    }
+                    return out;
+                  });
+                }}
+                onPinNotifToSession={(itemId, sessionId) =>
+                  void runAction(() =>
+                    cmdPinExternalItemToSession.run({ id: itemId }, { session_id: sessionId }),
+                  )
+                }
+                onJumpToSession={(sessId) => {
+                  setSessionParam(sessId);
+                  setMainTab('workspace');
+                  setShowChatPane(true);
+                }}
+              />
+            )}
+
+            {/* === TAB 7: UNIFIED CONNECTORS HUB (JIRA / CONFLUENCE / SLACK / TEAMS) === */}
+            {mainTab === 'connectors' && (
+              <ConnectorsView
+                connectors={connectorList}
+                externalItems={externalItemList}
+                repositories={repoList.map((r) => ({ id: r.id, name: r.name, slug: r.slug }))}
+                activeSessionId={activeSession?.id ?? null}
+                themeMode={look.mode === 'dark' ? 'dark' : 'light'}
+                busy={busy}
+                onSyncConnector={(connectorId) =>
+                  void runAction(() => cmdSyncConnector.run({ id: connectorId }, {}))
+                }
+                onSendTestAlert={(connectorId, providerName) =>
+                  void runAction(() =>
+                    cmdSendConnectorTestAlert.run(
+                      { id: connectorId },
+                      {
+                        event_kind: 'approval',
+                        title: `Taksal ${providerName.toUpperCase()} Connector Test Alert`,
+                        body: 'End-to-end alert routing verified from Taksal Connectors Hub (approval + PR + routine alerts enabled).',
+                      },
+                    ),
+                  )
+                }
+                onUpsertConnector={(payload) => {
+                  const targetRepoId = repoList[0]?.id;
+                  if (!targetRepoId) return;
+                  const input: {
+                    provider: 'github' | 'jira' | 'confluence' | 'slack' | 'teams';
+                    name: string;
+                    credential_env: string;
+                    base_url?: string;
+                    channel_or_project?: string;
+                    notify_approvals: boolean;
+                    notify_routines: boolean;
+                    notify_prs: boolean;
+                    enabled: boolean;
+                  } = {
+                    provider: payload.provider,
+                    name: payload.name,
+                    credential_env: payload.credentialEnv,
+                    notify_approvals: payload.notifyApprovals,
+                    notify_routines: payload.notifyRoutines,
+                    notify_prs: payload.notifyPrs,
+                    enabled: true,
+                  };
+                  if (payload.baseUrl) input.base_url = payload.baseUrl;
+                  if (payload.channelOrProject) input.channel_or_project = payload.channelOrProject;
+                  void runAction(() => cmdUpsertConnector.run({ id: targetRepoId }, input));
+                }}
+                onStartSessionFromItem={(itemId, repositoryId) => {
+                  void runAction(async () => {
+                    const out = await cmdStartSessionFromExternalItem.run(
+                      { id: itemId },
+                      { repository_id: repositoryId },
+                    );
+                    if (out.status === 'applied' && out.output?.session_id) {
+                      setSessionParam(out.output.session_id);
+                      setMainTab('workspace');
+                      setShowChatPane(true);
+                    }
+                    return out;
+                  });
+                }}
+                onPinItemToSession={(itemId, sessionId) =>
+                  void runAction(() =>
+                    cmdPinExternalItemToSession.run({ id: itemId }, { session_id: sessionId }),
+                  )
+                }
+                onJumpToSession={(sessId) => {
+                  setSessionParam(sessId);
+                  setMainTab('workspace');
+                  setShowChatPane(true);
                 }}
               />
             )}

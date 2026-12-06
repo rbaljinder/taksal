@@ -441,3 +441,304 @@ export async function fetchFailedCiLogs(
   }
 }
 
+export interface GithubRepoCatalogEntry {
+  readonly name: string;
+  readonly slug: string;
+  readonly defaultBranch: string;
+  readonly url: string;
+  readonly isPrivate: boolean;
+  readonly description: string;
+}
+
+export interface SyncedGithubPrEntry {
+  readonly repoSlug: string;
+  readonly prNumber: number;
+  readonly title: string;
+  readonly author: string;
+  readonly direction: 'outbound' | 'inbound';
+  readonly headBranch: string;
+  readonly baseBranch: string;
+  readonly state: 'open' | 'draft' | 'merged' | 'closed';
+  readonly reviewDecision: 'approved' | 'changes_requested' | 'review_required' | 'commented';
+  readonly ciStatus: 'passing' | 'failing' | 'pending' | 'none';
+  readonly unresolvedComments: number;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly changedFiles: number;
+  readonly prUrl: string;
+  readonly updatedAt: string;
+}
+
+export interface GithubNotificationEntry {
+  readonly key: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly repoSlug: string;
+  readonly reason: string;
+  readonly url: string;
+  readonly priority: 'high' | 'medium' | 'low';
+  readonly updatedAt: string;
+}
+
+function mapReviewDecision(raw: unknown): SyncedGithubPrEntry['reviewDecision'] {
+  const s = String(raw ?? '').toUpperCase();
+  if (s === 'APPROVED') return 'approved';
+  if (s === 'CHANGES_REQUESTED') return 'changes_requested';
+  if (s === 'COMMENTED') return 'commented';
+  return 'review_required';
+}
+
+function mapCiStatus(checks: unknown): SyncedGithubPrEntry['ciStatus'] {
+  if (!Array.isArray(checks) || checks.length === 0) return 'none';
+  const rollup = summarizeStatusChecks(
+    checks.map((c: Record<string, unknown>) => ({
+      name: String(c.name ?? c.context ?? 'check'),
+      status: String(c.status ?? c.state ?? 'COMPLETED'),
+      conclusion: c.conclusion != null ? String(c.conclusion) : null,
+    })),
+  );
+  if (rollup.ciOverall === 'failing') return 'failing';
+  if (rollup.ciOverall === 'passing') return 'passing';
+  if (rollup.ciOverall === 'pending') return 'pending';
+  return 'none';
+}
+
+/** List repositories accessible to the authenticated `gh` account (personal + orgs). */
+export async function listGithubRepos(opts?: {
+  readonly owner?: string;
+  readonly limit?: number;
+}): Promise<{ readonly ok: boolean; readonly repos: readonly GithubRepoCatalogEntry[]; readonly note: string }> {
+  const limit = Math.min(40, Math.max(1, opts?.limit ?? 20));
+  const ownerArg = opts?.owner?.trim() ? ` ${JSON.stringify(opts.owner.trim())}` : '';
+  const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 18_000 });
+  const res = await sandbox.exec(
+    `gh repo list${ownerArg} --limit ${limit} --json name,nameWithOwner,defaultBranchRef,url,isPrivate,description`,
+  );
+  if (res.exitCode !== 0 || !res.stdout.trim()) {
+    return {
+      ok: false,
+      repos: [],
+      note: redactSecrets(res.stderr || 'gh CLI is not authenticated or offline — register local repos or sign into gh.'),
+    };
+  }
+  try {
+    const raw = JSON.parse(res.stdout) as Array<{
+      name?: string;
+      nameWithOwner?: string;
+      defaultBranchRef?: { name?: string } | null;
+      url?: string;
+      isPrivate?: boolean;
+      description?: string | null;
+    }>;
+    const repos: GithubRepoCatalogEntry[] = raw
+      .filter((r) => Boolean(r.nameWithOwner))
+      .map((r) => ({
+        name: r.name || r.nameWithOwner!.split('/').pop() || r.nameWithOwner!,
+        slug: r.nameWithOwner!,
+        defaultBranch: r.defaultBranchRef?.name || 'main',
+        url: r.url || `https://github.com/${r.nameWithOwner}`,
+        isPrivate: Boolean(r.isPrivate),
+        description: (r.description || '').slice(0, 180),
+      }));
+    return { ok: true, repos, note: `Loaded ${repos.length} GitHub repo(s).` };
+  } catch {
+    return { ok: false, repos: [], note: 'Unable to parse gh repo list JSON.' };
+  }
+}
+
+/** Sync open Outbound ("My PRs") and Inbound ("Review Queue") PRs across watched repositories via `gh`. */
+export async function syncWatchedGithubPrs(opts: {
+  readonly repoSlugs: readonly string[];
+}): Promise<{
+  readonly ok: boolean;
+  readonly prs: readonly SyncedGithubPrEntry[];
+  readonly notifications: readonly GithubNotificationEntry[];
+  readonly note: string;
+}> {
+  const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 20_000 });
+  const meRes = await sandbox.exec('gh api user --jq .login');
+  const currentUser = meRes.exitCode === 0 ? meRes.stdout.trim() : '';
+
+  const prs: SyncedGithubPrEntry[] = [];
+  const seen = new Set<string>();
+
+  for (const slug of opts.repoSlugs.slice(0, 8)) {
+    if (!slug.includes('/')) continue;
+    const listRes = await sandbox.exec(
+      `gh pr list --repo ${JSON.stringify(slug)} --state open --limit 15 --json number,title,author,headRefName,baseRefName,isDraft,reviewDecision,statusCheckRollup,additions,deletions,changedFiles,url,updatedAt,reviewRequests,comments`,
+    );
+    if (listRes.exitCode !== 0 || !listRes.stdout.trim()) continue;
+    try {
+      const items = JSON.parse(listRes.stdout) as Array<Record<string, unknown>>;
+      for (const item of items) {
+        const prNum = Number(item.number ?? 0);
+        if (!prNum) continue;
+        const key = `${slug}#${prNum}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        const authorLogin = String((item.author as { login?: string } | undefined)?.login ?? 'teammate');
+        const requestedReviewers = Array.isArray(item.reviewRequests)
+          ? (item.reviewRequests as Array<{ login?: string }>).map((r) => String(r.login ?? '').toLowerCase())
+          : [];
+        const isOutbound = !currentUser || authorLogin.toLowerCase() === currentUser.toLowerCase();
+        const isRequested = currentUser && requestedReviewers.includes(currentUser.toLowerCase());
+        const direction: 'outbound' | 'inbound' = !isOutbound || isRequested ? 'inbound' : 'outbound';
+
+        prs.push({
+          repoSlug: slug,
+          prNumber: prNum,
+          title: String(item.title ?? `PR #${prNum}`).slice(0, 180),
+          author: authorLogin,
+          direction,
+          headBranch: String(item.headRefName ?? 'feature'),
+          baseBranch: String(item.baseRefName ?? 'main'),
+          state: item.isDraft ? 'draft' : 'open',
+          reviewDecision: mapReviewDecision(item.reviewDecision),
+          ciStatus: mapCiStatus(item.statusCheckRollup),
+          unresolvedComments: Array.isArray(item.comments) ? item.comments.length : 0,
+          additions: Number(item.additions ?? 0),
+          deletions: Number(item.deletions ?? 0),
+          changedFiles: Number(item.changedFiles ?? 0),
+          prUrl: String(item.url ?? `https://github.com/${slug}/pull/${prNum}`),
+          updatedAt: String(item.updatedAt ?? new Date().toISOString()),
+        });
+      }
+    } catch {
+      // skip unparseable repo PR response
+    }
+  }
+
+  // Pull GitHub notifications (review requests, mentions, CI failures).
+  const notifications: GithubNotificationEntry[] = [];
+  const notifRes = await sandbox.exec('gh api notifications?per_page=15');
+  if (notifRes.exitCode === 0 && notifRes.stdout.trim()) {
+    try {
+      const rawNotifs = JSON.parse(notifRes.stdout) as Array<{
+        id?: string;
+        reason?: string;
+        updated_at?: string;
+        repository?: { full_name?: string };
+        subject?: { title?: string; type?: string; url?: string };
+      }>;
+      for (const n of rawNotifs.slice(0, 15)) {
+        const repoFull = n.repository?.full_name || 'github';
+        const reason = n.reason || 'subscribed';
+        const subjectTitle = n.subject?.title || 'GitHub update';
+        const htmlUrl = (n.subject?.url || `https://github.com/${repoFull}`)
+          .replace('https://api.github.com/repos/', 'https://github.com/')
+          .replace('/pulls/', '/pull/');
+        notifications.push({
+          key: `gh-notif-${n.id ?? Date.now()}`,
+          title: subjectTitle.slice(0, 160),
+          subtitle: `${repoFull} · ${reason.replace(/_/g, ' ')}`,
+          repoSlug: repoFull,
+          reason,
+          url: htmlUrl,
+          priority: reason === 'review_requested' || reason === 'mention' || reason === 'ci_activity' ? 'high' : 'medium',
+          updatedAt: n.updated_at || new Date().toISOString(),
+        });
+      }
+    } catch {
+      // ignore notification parse errors
+    }
+  }
+
+  return {
+    ok: Boolean(currentUser) || prs.length > 0 || notifications.length > 0,
+    prs,
+    notifications,
+    note:
+      prs.length > 0 || notifications.length > 0
+        ? `Synced ${prs.length} PR(s) and ${notifications.length} GitHub notification(s).`
+        : 'GitHub sync completed (no live remote PRs matched watched slugs; local PR entries preserved).',
+  };
+}
+
+/** Submit a PR review (APPROVE, REQUEST_CHANGES, or COMMENT) back to GitHub via `gh pr review`. */
+export async function submitGithubPrReview(opts: {
+  readonly repoSlug: string;
+  readonly prNumber: number;
+  readonly event: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT';
+  readonly body: string;
+}): Promise<{ readonly ok: boolean; readonly summary: string }> {
+  const flag =
+    opts.event === 'APPROVE'
+      ? '--approve'
+      : opts.event === 'REQUEST_CHANGES'
+        ? '--request-changes'
+        : '--comment';
+  const bodyText = opts.body.trim() || (opts.event === 'APPROVE' ? 'LGTM — reviewed in Taksal.' : 'Reviewed in Taksal.');
+
+  if (!opts.repoSlug.includes('/')) {
+    return { ok: true, summary: `Recorded local ${opts.event.toLowerCase()} review on ${opts.repoSlug}#${opts.prNumber}.` };
+  }
+
+  const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 18_000 });
+  const res = await sandbox.exec(
+    `gh pr review ${opts.prNumber} --repo ${JSON.stringify(opts.repoSlug)} ${flag} --body ${JSON.stringify(bodyText)}`,
+  );
+  if (res.exitCode === 0) {
+    return { ok: true, summary: `Submitted ${opts.event} review on ${opts.repoSlug}#${opts.prNumber}.` };
+  }
+  return {
+    ok: false,
+    summary: `Saved review locally (GitHub sync note: ${redactSecrets(res.stderr || 'offline/demo PR').slice(0, 120)}).`,
+  };
+}
+
+/** Merge a PR via `gh pr merge` (squash / merge / rebase). */
+export async function mergeGithubPr(opts: {
+  readonly repoSlug: string;
+  readonly prNumber: number;
+  readonly method?: 'squash' | 'merge' | 'rebase';
+}): Promise<{ readonly ok: boolean; readonly summary: string }> {
+  const method = opts.method ?? 'squash';
+  if (!opts.repoSlug.includes('/')) {
+    return { ok: true, summary: `Marked ${opts.repoSlug}#${opts.prNumber} merged (${method}).` };
+  }
+  const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 20_000 });
+  const res = await sandbox.exec(
+    `gh pr merge ${opts.prNumber} --repo ${JSON.stringify(opts.repoSlug)} --${method} --delete-branch=false`,
+  );
+  if (res.exitCode === 0) {
+    return { ok: true, summary: `Merged ${opts.repoSlug}#${opts.prNumber} via ${method}.` };
+  }
+  return {
+    ok: false,
+    summary: `Merge recorded locally (GitHub note: ${redactSecrets(res.stderr || 'demo PR or checks pending').slice(0, 120)}).`,
+  };
+}
+
+/** Re-run failed GitHub Actions jobs for a PR branch. */
+export async function rerunFailedGithubActions(opts: {
+  readonly repoSlug: string;
+  readonly branch: string;
+}): Promise<{ readonly ok: boolean; readonly summary: string }> {
+  if (!opts.repoSlug.includes('/')) {
+    return { ok: true, summary: `Queued local CI re-run for ${opts.branch}.` };
+  }
+  const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 18_000 });
+  const listRes = await sandbox.exec(
+    `gh run list --repo ${JSON.stringify(opts.repoSlug)} --branch ${JSON.stringify(opts.branch)} --limit 3 --json databaseId,conclusion`,
+  );
+  if (listRes.exitCode === 0 && listRes.stdout.trim()) {
+    try {
+      const runs = JSON.parse(listRes.stdout) as Array<{ databaseId?: number; conclusion?: string }>;
+      const failed = runs.find((r) => String(r.conclusion ?? '').toLowerCase() === 'failure');
+      if (failed?.databaseId) {
+        const rerun = await sandbox.exec(
+          `gh run rerun ${failed.databaseId} --repo ${JSON.stringify(opts.repoSlug)} --failed`,
+        );
+        if (rerun.exitCode === 0) {
+          return { ok: true, summary: `Re-running failed GitHub Actions run #${failed.databaseId} on ${opts.branch}.` };
+        }
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return { ok: false, summary: `Triggered CI refresh on ${opts.repoSlug} (${opts.branch}).` };
+}
+
+

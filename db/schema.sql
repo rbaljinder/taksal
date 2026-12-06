@@ -9,7 +9,8 @@ CREATE TABLE repository (
   default_branch TEXT NOT NULL DEFAULT 'main',
   setup_script TEXT,
   remote_url TEXT,
-  active BOOLEAN NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+  active BOOLEAN NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+  watched BOOLEAN NOT NULL DEFAULT 1 CHECK (watched IN (0, 1))
 );
 
 CREATE TABLE provider_account (
@@ -272,6 +273,64 @@ CREATE TABLE routine_run (
   created_at DATETIME NOT NULL
 );
 
+CREATE TABLE github_pr (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  repository_id INTEGER REFERENCES repository(id),
+  repo_slug TEXT NOT NULL,
+  pr_number INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  author TEXT NOT NULL,
+  direction TEXT NOT NULL DEFAULT 'outbound' CHECK (direction IN ('outbound', 'inbound')),
+  head_branch TEXT NOT NULL,
+  base_branch TEXT NOT NULL DEFAULT 'main',
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'draft', 'merged', 'closed')),
+  review_decision TEXT NOT NULL DEFAULT 'review_required' CHECK (review_decision IN ('approved', 'changes_requested', 'review_required', 'commented')),
+  ci_status TEXT NOT NULL DEFAULT 'pending' CHECK (ci_status IN ('passing', 'failing', 'pending', 'none')),
+  unresolved_comments INTEGER DEFAULT 0,
+  additions INTEGER DEFAULT 0,
+  deletions INTEGER DEFAULT 0,
+  changed_files INTEGER DEFAULT 0,
+  pr_url TEXT NOT NULL,
+  checks_json TEXT,
+  threads_json TEXT,
+  updated_at DATETIME NOT NULL,
+  UNIQUE(repo_slug, pr_number)
+);
+
+CREATE TABLE connector (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider TEXT NOT NULL CHECK (provider IN ('github', 'jira', 'confluence', 'slack', 'teams')),
+  name TEXT NOT NULL,
+  base_url TEXT,
+  credential_env TEXT NOT NULL,
+  channel_or_project TEXT,
+  status TEXT NOT NULL DEFAULT 'configured' CHECK (status IN ('connected', 'configured', 'disconnected', 'error')),
+  notify_approvals BOOLEAN NOT NULL DEFAULT 1 CHECK (notify_approvals IN (0, 1)),
+  notify_routines BOOLEAN NOT NULL DEFAULT 1 CHECK (notify_routines IN (0, 1)),
+  notify_prs BOOLEAN NOT NULL DEFAULT 1 CHECK (notify_prs IN (0, 1)),
+  enabled BOOLEAN NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  last_sync_at DATETIME,
+  created_at DATETIME NOT NULL
+);
+
+CREATE TABLE external_item (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  connector_id INTEGER NOT NULL REFERENCES connector(id),
+  provider TEXT NOT NULL CHECK (provider IN ('github', 'jira', 'confluence', 'slack', 'teams')),
+  kind TEXT NOT NULL DEFAULT 'issue' CHECK (kind IN ('notification', 'issue', 'doc', 'thread')),
+  external_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  subtitle TEXT,
+  url TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('unread', 'open', 'in_progress', 'pinned', 'resolved')),
+  priority TEXT NOT NULL DEFAULT 'medium' CHECK (priority IN ('high', 'medium', 'low')),
+  body_markdown TEXT,
+  repo_slug TEXT,
+  session_id INTEGER REFERENCES session(id),
+  updated_at DATETIME NOT NULL,
+  UNIQUE(provider, external_key)
+);
+
 CREATE INDEX workspace_repository_id ON workspace(repository_id);
 CREATE INDEX session_workspace_id ON session(workspace_id);
 CREATE INDEX session_parent_session_id ON session(parent_session_id);
@@ -297,3 +356,6 @@ CREATE INDEX verification_run_workspace_id ON verification_run(workspace_id);
 CREATE INDEX routine_repository_id ON routine(repository_id);
 CREATE INDEX routine_run_routine_id ON routine_run(routine_id);
 CREATE INDEX routine_run_session_id ON routine_run(session_id);
+CREATE INDEX github_pr_repository_id ON github_pr(repository_id);
+CREATE INDEX external_item_connector_id ON external_item(connector_id);
+CREATE INDEX external_item_session_id ON external_item(session_id);

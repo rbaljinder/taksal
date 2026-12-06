@@ -48,6 +48,15 @@ export interface InboxProviderAlert {
   readonly modelId: string;
 }
 
+export interface InboxExternalAlert {
+  readonly id: number;
+  readonly provider: string;
+  readonly externalKey: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly priority: string;
+}
+
 export interface NotificationInboxProps {
   readonly open: boolean;
   readonly onOpenChange: (next: boolean) => void;
@@ -56,6 +65,7 @@ export interface NotificationInboxProps {
   readonly ciAlerts: readonly InboxCiAlert[];
   readonly openComments: readonly InboxCommentAlert[];
   readonly coolingProviders: readonly InboxProviderAlert[];
+  readonly externalAlerts?: readonly InboxExternalAlert[];
   readonly runningCount: number;
   readonly busy: boolean;
   readonly onApprove: (id: number) => void;
@@ -66,6 +76,8 @@ export interface NotificationInboxProps {
   readonly onSendComment: (commentId: number) => void;
   readonly onOpenCommentFile: (workspaceId: number, filePath: string) => void;
   readonly onOpenLiveObserver: () => void;
+  readonly onOpenGithub?: () => void;
+  readonly onOpenConnectors?: () => void;
 }
 
 export function NotificationInbox({
@@ -76,6 +88,7 @@ export function NotificationInbox({
   ciAlerts,
   openComments,
   coolingProviders,
+  externalAlerts = [],
   runningCount,
   busy,
   onApprove,
@@ -86,13 +99,21 @@ export function NotificationInbox({
   onSendComment,
   onOpenCommentFile,
   onOpenLiveObserver,
+  onOpenGithub,
+  onOpenConnectors,
 }: NotificationInboxProps) {
   const [filter, setFilter] = useState<InboxFilter>('all');
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   const urgentCount = approvals.length + sessionAlerts.length + ciAlerts.length;
-  const reviewCount = ciAlerts.length + openComments.length + coolingProviders.length;
-  const totalCount = approvals.length + sessionAlerts.length + ciAlerts.length + openComments.length + coolingProviders.length;
+  const reviewCount = ciAlerts.length + openComments.length + coolingProviders.length + externalAlerts.length;
+  const totalCount =
+    approvals.length +
+    sessionAlerts.length +
+    ciAlerts.length +
+    openComments.length +
+    coolingProviders.length +
+    externalAlerts.length;
 
   useEffect(() => {
     if (!open) return;
@@ -116,7 +137,7 @@ export function NotificationInbox({
   const showReviews = filter === 'all' || filter === 'reviews';
   const visibleCount =
     (showApprovals ? approvals.length + sessionAlerts.length : 0) +
-    (showReviews ? ciAlerts.length + openComments.length + coolingProviders.length : 0);
+    (showReviews ? ciAlerts.length + openComments.length + coolingProviders.length + externalAlerts.length : 0);
 
   return (
     <div ref={rootRef} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
@@ -449,6 +470,53 @@ export function NotificationInbox({
                       <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {c.body}
                       </div>
+                    </div>
+                  ))}
+
+                {showReviews &&
+                  externalAlerts.slice(0, 6).map((ext) => (
+                    <div
+                      key={`ext-${ext.id}`}
+                      style={{
+                        padding: '9px 12px',
+                        borderBottom: '1px solid var(--line)',
+                        borderLeft: `2px solid ${ext.priority === 'urgent' ? 'var(--status-critical)' : 'var(--accent)'}`,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--accent)', textTransform: 'uppercase' }}>
+                            {ext.provider} · {ext.externalKey}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 12, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {ext.title}
+                        </div>
+                        {ext.subtitle && (
+                          <div style={{ fontSize: 11, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {ext.subtitle}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        style={{ flexShrink: 0 }}
+                        onClick={() => {
+                          if (ext.provider === 'github' && onOpenGithub) {
+                            onOpenGithub();
+                          } else if (onOpenConnectors) {
+                            onOpenConnectors();
+                          }
+                          onOpenChange(false);
+                        }}
+                      >
+                        Open
+                      </button>
                     </div>
                   ))}
 

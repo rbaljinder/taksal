@@ -46,9 +46,21 @@ import {
   buildLinkedPrBody,
   fetchFailedCiLogs,
   fetchGithubPrSnapshot,
+  listGithubRepos,
+  mergeGithubPr,
   pushAndCreatePullRequest,
+  rerunFailedGithubActions,
+  submitGithubPrReview,
+  syncWatchedGithubPrs,
   type LinkedPrReference,
 } from './server/github.ts';
+import {
+  resolveConnectorCredentialStatus,
+  sendConnectorAlert,
+  slugifyTicketBranch,
+  syncExternalConnector,
+  type ConnectorProvider,
+} from './server/connectors.ts';
 import { resolveProviderChain, type ProviderAccountRecord } from './server/providers.ts';
 import {
   composeProjectName,
@@ -4529,6 +4541,812 @@ export const runRoutineNow = defineCommand({
   },
 });
 
+/** 49. Browse GitHub repositories accessible to the signed-in `gh` account/orgs. */
+export const discoverGithubRepos = defineCommand({
+  source: home,
+  target: 'repository',
+  input: {
+    owner: field.text({ optional: true, max: 80, placeholder: 'Optional org or username' }),
+  },
+  output: shape({
+    repos_json: text({ max: 60_000 }),
+    count: int(),
+    message: text({ max: 240 }),
+  }),
+  async prepare(_ctx, input) {
+    return listGithubRepos({ owner: input.owner, limit: 25 });
+  },
+  async handle({ prepared }) {
+    return {
+      repos_json: JSON.stringify(prepared.repos),
+      count: prepared.repos.length,
+      message: prepared.note.slice(0, 240),
+    };
+  },
+});
+
+/** 50. Toggle whether a registered repository is watched in the GitHub PR Cockpit. */
+export const toggleWatchRepository = defineCommand({
+  source: home,
+  target: 'repository',
+  write: ['repository'],
+  output: shape({ watched: bool(), message: text({ max: 240 }) }),
+  async handle({ db, record }) {
+    const nextWatched = !record.watched;
+    await db.repository.update(record, { watched: nextWatched });
+    return {
+      watched: nextWatched,
+      message: `${nextWatched ? 'Watching' : 'Unwatched'} "${record.slug}" in GitHub Cockpit.`,
+    };
+  },
+});
+
+/** 51. Register (and optionally clone) a GitHub repository of interest into Taksal. */
+export const registerGithubRepo = defineCommand({
+  source: home,
+  target: 'repository',
+  sources: { taksal: ['repository'] } as const,
+  write: ['repository'],
+  input: {
+    slug: field.text({ min: 3, max: 120, placeholder: 'owner/repo' }),
+    name: field.text({ optional: true, max: 100 }),
+    default_branch: field.text({ optional: true, max: 60 }),
+    remote_url: field.text({ optional: true, max: 240 }),
+  },
+  output: shape({ repository_id: int(), message: text({ max: 240 }) }),
+  async prepare({ sources }, input) {
+    const slug = input.slug.trim();
+    const existing = (await sources.taksal.repository.where()).find(
+      (r) => r.slug.toLowerCase() === slug.toLowerCase(),
+    );
+    return { slug, existing: existing ?? null };
+  },
+  async handle({ db, prepared }, input) {
+    if (prepared.existing) {
+      await db.repository.update(prepared.existing, { active: true, watched: true });
+      return {
+        repository_id: prepared.existing.id,
+        message: `Enabled watching on "${prepared.existing.slug}".`,
+      };
+    }
+    const shortName = input.name?.trim() || prepared.slug.split('/').pop() || prepared.slug;
+    const localPath = join(process.cwd(), '.taksal', 'repos', prepared.slug.replace(/[^a-zA-Z0-9._-]+/g, '-'));
+    const inserted = await db.repository.insert({
+      name: shortName,
+      slug: prepared.slug,
+      local_path: localPath,
+      default_branch: input.default_branch?.trim() || 'main',
+      setup_script: null,
+      remote_url: input.remote_url?.trim() || `https://github.com/${prepared.slug}.git`,
+      active: true,
+      watched: true,
+    });
+    return {
+      repository_id: Number(inserted.id),
+      message: `Added & watching GitHub repo "${prepared.slug}".`,
+    };
+  },
+});
+
+/** 52. Sync Outbound PRs ("My PRs"), Inbound PRs ("Review Queue"), CI status, and GitHub Notifications across watched repos. */
+export const syncGithubCockpit = defineCommand({
+  source: home,
+  target: 'repository',
+  read: ['connector', 'session'],
+  sources: { taksal: ['repository', 'github_pr', 'connector', 'external_item'] } as const,
+  write: ['github_pr', 'connector', 'external_item'],
+  output: shape({
+    pr_count: int(),
+    notif_count: int(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ sources }) {
+    const repos = await sources.taksal.repository.where({ watched: true });
+    const slugs = repos.map((r) => r.slug);
+    const synced = await syncWatchedGithubPrs({ repoSlugs: slugs });
+    const existingPrs = await sources.taksal.github_pr.where();
+    const connectors = await sources.taksal.connector.where({ provider: 'github' });
+    const existingItems = await sources.taksal.external_item.where({ provider: 'github' });
+    return {
+      repos,
+      synced,
+      existingPrs,
+      githubConnector: connectors[0] ?? null,
+      existingItems,
+    };
+  },
+  async handle({ db, prepared, now }) {
+    const stamp = isoNow(now);
+    const repoBySlug = new Map(prepared.repos.map((r) => [r.slug.toLowerCase(), r]));
+    const prByKey = new Map(prepared.existingPrs.map((p) => [`${p.repo_slug}#${p.pr_number}`, p]));
+
+    for (const pr of prepared.synced.prs) {
+      const repo = repoBySlug.get(pr.repoSlug.toLowerCase());
+      const key = `${pr.repoSlug}#${pr.prNumber}`;
+      const match = prByKey.get(key);
+      if (match) {
+        await db.github_pr.update(match, {
+          title: pr.title,
+          direction: pr.direction,
+          state: pr.state,
+          review_decision: pr.reviewDecision,
+          ci_status: pr.ciStatus,
+          unresolved_comments: pr.unresolvedComments,
+          additions: pr.additions,
+          deletions: pr.deletions,
+          changed_files: pr.changedFiles,
+          updated_at: stamp,
+        });
+      } else {
+        await db.github_pr.insert({
+          repository_id: repo?.id ?? null,
+          repo_slug: pr.repoSlug,
+          pr_number: pr.prNumber,
+          title: pr.title,
+          author: pr.author,
+          direction: pr.direction,
+          head_branch: pr.headBranch,
+          base_branch: pr.baseBranch,
+          state: pr.state,
+          review_decision: pr.reviewDecision,
+          ci_status: pr.ciStatus,
+          unresolved_comments: pr.unresolvedComments,
+          additions: pr.additions,
+          deletions: pr.deletions,
+          changed_files: pr.changedFiles,
+          pr_url: pr.prUrl,
+          checks_json: null,
+          threads_json: null,
+          updated_at: stamp,
+        });
+      }
+    }
+
+    let ghConnectorId = prepared.githubConnector?.id ?? null;
+    if (prepared.githubConnector) {
+      await db.connector.update(prepared.githubConnector, {
+        status: prepared.synced.ok ? 'connected' : 'configured',
+        last_sync_at: stamp,
+      });
+    } else if (prepared.synced.notifications.length > 0) {
+      const created = await db.connector.insert({
+        provider: 'github',
+        name: 'GitHub Notifications',
+        base_url: 'https://github.com',
+        credential_env: 'GITHUB_TOKEN',
+        channel_or_project: 'watched-repos',
+        status: 'connected',
+        notify_approvals: false,
+        notify_routines: false,
+        notify_prs: true,
+        enabled: true,
+        last_sync_at: stamp,
+        created_at: stamp,
+      });
+      ghConnectorId = Number(created.id);
+    }
+
+    if (ghConnectorId != null) {
+      const itemByKey = new Map(prepared.existingItems.map((i) => [i.external_key, i]));
+      for (const n of prepared.synced.notifications) {
+        const match = itemByKey.get(n.key);
+        if (match) {
+          await db.external_item.update(match, {
+            title: n.title,
+            subtitle: n.subtitle,
+            priority: n.priority,
+            updated_at: stamp,
+          });
+        } else {
+          await db.external_item.insert({
+            connector_id: ghConnectorId,
+            provider: 'github',
+            kind: 'notification',
+            external_key: n.key,
+            title: n.title,
+            subtitle: n.subtitle,
+            url: n.url,
+            status: 'unread',
+            priority: n.priority,
+            body_markdown: `# ${n.title}\n\nRepository: \`${n.repoSlug}\`\nReason: ${n.reason}\nURL: ${n.url}`,
+            repo_slug: n.repoSlug,
+            session_id: null,
+            updated_at: stamp,
+          });
+        }
+      }
+    }
+
+    return {
+      pr_count: prepared.synced.prs.length,
+      notif_count: prepared.synced.notifications.length,
+      message: prepared.synced.note.slice(0, 240),
+    };
+  },
+});
+
+/** 53. Open an Outbound or Inbound GitHub PR inside a dedicated Taksal worktree session (with review threads pinned to context). */
+export const openPrInWorkbench = defineCommand({
+  source: home,
+  target: 'github_pr',
+  read: ['repository', 'workspace', 'session', 'provider_account'],
+  sources: { taksal: ['repository', 'workspace', 'session', 'provider_account'] } as const,
+  write: ['workspace', 'session', 'session_workspace', 'session_context_item', 'message'],
+  output: shape({
+    session_id: int(),
+    workspace_id: int(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }) {
+    const repos = await sources.taksal.repository.where();
+    const repo =
+      (record.repository_id != null ? repos.find((r) => r.id === record.repository_id) : undefined) ??
+      repos.find((r) => r.slug.toLowerCase() === record.repo_slug.toLowerCase()) ??
+      repos[0];
+    if (!repo) refuse('No repository registered in Taksal.');
+
+    const existingWorkspaces = await sources.taksal.workspace.where({ repository_id: repo.id });
+    const existingWs = existingWorkspaces.find((w) => w.branch === record.head_branch);
+    const existingSessions = existingWs
+      ? await sources.taksal.session.where({ workspace_id: existingWs.id }).orderBy('updated_at', 'desc')
+      : [];
+    const accounts = await sources.taksal.provider_account.where({ status: 'ready' }).orderBy('priority', 'asc');
+    return {
+      repo,
+      existingWs: existingWs ?? null,
+      existingSession: existingSessions[0] ?? null,
+      defaultAccount: accounts[0] ?? null,
+    };
+  },
+  async handle({ db, record, prepared, now }) {
+    const stamp = isoNow(now);
+    const isInbound = record.direction === 'inbound';
+
+    let wsId: number;
+    if (prepared.existingWs) {
+      wsId = prepared.existingWs.id;
+    } else {
+      const uniqueBranch = `${record.head_branch}-pr${record.pr_number}`;
+      const ws = await db.workspace.insert({
+        repository_id: prepared.repo.id,
+        name: `PR #${record.pr_number}: ${record.title}`.slice(0, 80),
+        branch: uniqueBranch,
+        base_branch: record.base_branch,
+        worktree_path: defaultWorktreePath(prepared.repo.slug, uniqueBranch),
+        status: isInbound ? 'needs_review' : 'ready',
+        files_changed: record.changed_files ?? 0,
+        insertions: record.additions ?? 0,
+        deletions: record.deletions ?? 0,
+        diff_summary: `PR #${record.pr_number} (${record.repo_slug}) · ${record.head_branch} -> ${record.base_branch}\n${record.pr_url}`,
+        pr_url: record.pr_url,
+        is_race_winner: false,
+        created_at: stamp,
+      });
+      wsId = Number(ws.id);
+    }
+
+    if (prepared.existingSession) {
+      return {
+        session_id: prepared.existingSession.id,
+        workspace_id: wsId,
+        message: `Opened existing session for PR #${record.pr_number}.`,
+      };
+    }
+
+    const sess = await db.session.insert({
+      workspace_id: wsId,
+      parent_session_id: null,
+      title: `${isInbound ? 'Review' : 'PR'} #${record.pr_number}: ${record.title}`.slice(0, 110),
+      agent_role: isInbound ? 'reviewer' : 'lead',
+      runtime_kind: 'native',
+      permission_mode: isInbound ? 'plan' : 'ask',
+      provider_account_id: prepared.defaultAccount?.id ?? null,
+      model_override: prepared.defaultAccount?.model_id ?? 'claude-sonnet-4-6',
+      race_group: null,
+      acp_session_id: null,
+      checkpoint_json: null,
+      status: 'idle',
+      turns_count: 0,
+      tokens_used: 0,
+      input_tokens: 0,
+      cached_tokens: 0,
+      output_tokens: 0,
+      tokens_saved: 0,
+      estimated_cost_usd: 0,
+      token_budget: 200_000,
+      auto_compact_pct: 70,
+      last_error: null,
+      pinned: false,
+      archived: false,
+      full_access: false,
+      created_at: stamp,
+      updated_at: stamp,
+    });
+    const sessId = Number(sess.id);
+
+    await db.session_workspace.insert({
+      session_id: sessId,
+      workspace_id: wsId,
+      role: 'primary',
+      alias: prepared.repo.slug.split('/').pop() || prepared.repo.slug,
+      added_by: 'auto',
+      created_at: stamp,
+    });
+
+    const prBrief = [
+      `# GitHub PR #${record.pr_number}: ${record.title}`,
+      `- Repository: \`${record.repo_slug}\` (\`${record.head_branch}\` -> \`${record.base_branch}\`)`,
+      `- Author: @${record.author} · Direction: ${record.direction} · CI: ${record.ci_status} · Review: ${record.review_decision}`,
+      `- Diff: +${record.additions ?? 0}/-${record.deletions ?? 0} across ${record.changed_files ?? 0} file(s)`,
+      `- Unresolved threads: ${record.unresolved_comments ?? 0}`,
+      `- URL: ${record.pr_url}`,
+    ].join('\n');
+
+    await db.session_context_item.insert({
+      session_id: sessId,
+      kind: 'spec',
+      ref: `${record.repo_slug}#${record.pr_number}`,
+      title: `PR #${record.pr_number} (${record.repo_slug})`,
+      content: prBrief,
+      tokens_est: estimateTokens(prBrief),
+      pinned: true,
+      enabled: true,
+      created_at: stamp,
+    });
+
+    await db.message.insert({
+      session_id: sessId,
+      role: 'system',
+      content: isInbound
+        ? `Opened Inbound Review Queue session for PR #${record.pr_number} by @${record.author}. Inspect the diff or run a reviewer audit, then submit Approve / Request Changes from GitHub Hub.`
+        : `Opened Outbound PR #${record.pr_number} in worktree (${record.unresolved_comments ?? 0} unresolved comment(s), CI: ${record.ci_status}).`,
+      reasoning: null,
+      tool_name: 'github_pr',
+      model_used: null,
+      tokens: 0,
+      input_tokens: 0,
+      cached_tokens: 0,
+      output_tokens: 0,
+      created_at: stamp,
+    });
+
+    return {
+      session_id: sessId,
+      workspace_id: wsId,
+      message: `Opened PR #${record.pr_number} in Taksal (${isInbound ? 'Review mode' : 'Fix worktree'}).`,
+    };
+  },
+});
+
+/** 54. Submit an APPROVE, REQUEST_CHANGES, or COMMENT review back to GitHub from Taksal. */
+export const submitPrReview = defineCommand({
+  source: home,
+  target: 'github_pr',
+  write: ['github_pr'],
+  input: {
+    event: field.choice(['APPROVE', 'REQUEST_CHANGES', 'COMMENT'] as const, { label: 'Decision' }),
+    body: field.textarea({ label: 'Review comment', optional: true, max: 2000 }),
+  },
+  output: shape({ message: text({ max: 240 }) }),
+  async prepare({ record }, input) {
+    return submitGithubPrReview({
+      repoSlug: record.repo_slug,
+      prNumber: record.pr_number,
+      event: input.event,
+      body: input.body ?? '',
+    });
+  },
+  async handle({ db, record, prepared, now }, input) {
+    const nextDecision =
+      input.event === 'APPROVE'
+        ? 'approved'
+        : input.event === 'REQUEST_CHANGES'
+          ? 'changes_requested'
+          : 'commented';
+    await db.github_pr.update(record, {
+      review_decision: nextDecision,
+      updated_at: isoNow(now),
+    });
+    return { message: prepared.summary.slice(0, 240) };
+  },
+});
+
+/** 55. Merge an approved PR directly from Taksal via squash, merge, or rebase. */
+export const mergeGithubPullRequest = defineCommand({
+  source: home,
+  target: 'github_pr',
+  write: ['github_pr'],
+  input: {
+    method: field.choice(['squash', 'merge', 'rebase'] as const, { optional: true }),
+  },
+  output: shape({ message: text({ max: 240 }) }),
+  async prepare({ record }, input) {
+    return mergeGithubPr({
+      repoSlug: record.repo_slug,
+      prNumber: record.pr_number,
+      method: input.method ?? 'squash',
+    });
+  },
+  async handle({ db, record, prepared, now }) {
+    await db.github_pr.update(record, {
+      state: 'merged',
+      updated_at: isoNow(now),
+    });
+    return { message: prepared.summary.slice(0, 240) };
+  },
+});
+
+/** 56. Re-run failed GitHub Actions workflows on a PR branch. */
+export const rerunGithubChecks = defineCommand({
+  source: home,
+  target: 'github_pr',
+  write: ['github_pr'],
+  output: shape({ message: text({ max: 240 }) }),
+  async prepare({ record }) {
+    return rerunFailedGithubActions({
+      repoSlug: record.repo_slug,
+      branch: record.head_branch,
+    });
+  },
+  async handle({ db, record, prepared, now }) {
+    await db.github_pr.update(record, {
+      ci_status: 'pending',
+      updated_at: isoNow(now),
+    });
+    return { message: prepared.summary.slice(0, 240) };
+  },
+});
+
+/** 57. Configure or update an external connector (Jira, Confluence, Slack, Teams, GitHub) using env-var secret references only. */
+export const upsertConnector = defineCommand({
+  source: home,
+  target: 'repository',
+  sources: { taksal: ['connector'] } as const,
+  write: ['connector'],
+  input: {
+    provider: field.choice(['github', 'jira', 'confluence', 'slack', 'teams'] as const),
+    name: field.text({ min: 2, max: 100, placeholder: 'Engineering Jira' }),
+    base_url: field.text({ optional: true, max: 240, placeholder: 'https://acme.atlassian.net' }),
+    credential_env: field.text({ min: 2, max: 80, placeholder: 'JIRA_API_TOKEN' }),
+    channel_or_project: field.text({ optional: true, max: 100, placeholder: 'PROJ or #eng-alerts' }),
+    notify_approvals: field.bool({ optional: true }),
+    notify_routines: field.bool({ optional: true }),
+    notify_prs: field.bool({ optional: true }),
+    enabled: field.bool({ optional: true }),
+  },
+  output: shape({ connector_id: int(), message: text({ max: 240 }) }),
+  async prepare({ sources }, input) {
+    const all = await sources.taksal.connector.where({ provider: input.provider });
+    const match = all.find((c) => c.name.toLowerCase() === input.name.trim().toLowerCase()) ?? all[0] ?? null;
+    const status = resolveConnectorCredentialStatus(input.credential_env);
+    return { existing: match, status };
+  },
+  async handle({ db, prepared, now }, input) {
+    const stamp = isoNow(now);
+    if (prepared.existing) {
+      await db.connector.update(prepared.existing, {
+        name: input.name.trim(),
+        base_url: input.base_url?.trim() || prepared.existing.base_url,
+        credential_env: input.credential_env.trim(),
+        channel_or_project: input.channel_or_project?.trim() || prepared.existing.channel_or_project,
+        status: prepared.status,
+        notify_approvals: input.notify_approvals ?? Boolean(prepared.existing.notify_approvals),
+        notify_routines: input.notify_routines ?? Boolean(prepared.existing.notify_routines),
+        notify_prs: input.notify_prs ?? Boolean(prepared.existing.notify_prs),
+        enabled: input.enabled ?? true,
+      });
+      return {
+        connector_id: prepared.existing.id,
+        message: `Updated ${input.provider} connector "${input.name.trim()}" (${prepared.status}).`,
+      };
+    }
+    const inserted = await db.connector.insert({
+      provider: input.provider as ConnectorProvider,
+      name: input.name.trim(),
+      base_url: input.base_url?.trim() || null,
+      credential_env: input.credential_env.trim(),
+      channel_or_project: input.channel_or_project?.trim() || null,
+      status: prepared.status,
+      notify_approvals: input.notify_approvals ?? true,
+      notify_routines: input.notify_routines ?? true,
+      notify_prs: input.notify_prs ?? true,
+      enabled: input.enabled ?? true,
+      last_sync_at: null,
+      created_at: stamp,
+    });
+    return {
+      connector_id: Number(inserted.id),
+      message: `Added ${input.provider} connector "${input.name.trim()}" (reads ${input.credential_env.trim()}).`,
+    };
+  },
+});
+
+/** 58. Sync tickets, RFC docs, or incident threads from a configured Jira, Confluence, Slack, or Teams connector. */
+export const syncConnector = defineCommand({
+  source: home,
+  target: 'connector',
+  read: ['session'],
+  sources: { taksal: ['external_item'] } as const,
+  write: ['connector', 'external_item'],
+  output: shape({ synced_count: int(), message: text({ max: 240 }) }),
+  async prepare({ record, sources }) {
+    const synced = await syncExternalConnector({
+      id: record.id,
+      provider: record.provider as ConnectorProvider,
+      name: record.name,
+      base_url: record.base_url,
+      credential_env: record.credential_env,
+      channel_or_project: record.channel_or_project,
+      enabled: record.enabled,
+    });
+    const existing = await sources.taksal.external_item.where({ provider: record.provider });
+    return { synced, existing };
+  },
+  async handle({ db, record, prepared, now }) {
+    const stamp = isoNow(now);
+    const byKey = new Map(prepared.existing.map((i) => [i.external_key, i]));
+    for (const item of prepared.synced.items) {
+      const match = byKey.get(item.externalKey);
+      if (match) {
+        await db.external_item.update(match, {
+          title: item.title,
+          subtitle: item.subtitle,
+          url: item.url,
+          priority: item.priority,
+          body_markdown: item.bodyMarkdown,
+          updated_at: stamp,
+        });
+      } else {
+        await db.external_item.insert({
+          connector_id: record.id,
+          provider: item.provider,
+          kind: item.kind,
+          external_key: item.externalKey,
+          title: item.title,
+          subtitle: item.subtitle,
+          url: item.url,
+          status: item.status,
+          priority: item.priority,
+          body_markdown: item.bodyMarkdown,
+          repo_slug: item.repoSlug,
+          session_id: null,
+          updated_at: stamp,
+        });
+      }
+    }
+    await db.connector.update(record, {
+      status: prepared.synced.status,
+      last_sync_at: stamp,
+    });
+    return {
+      synced_count: prepared.synced.items.length,
+      message: prepared.synced.summary.slice(0, 240),
+    };
+  },
+});
+
+/** 59. Send an alert to a Slack or Microsoft Teams connector webhook (or verify dry-run payload). */
+export const sendConnectorTestAlert = defineCommand({
+  source: home,
+  target: 'connector',
+  input: {
+    event_kind: field.choice(['approval', 'routine', 'pr', 'test'] as const, { optional: true }),
+    title: field.text({ optional: true, max: 140 }),
+    body: field.text({ optional: true, max: 500 }),
+  },
+  output: shape({ delivered: bool(), message: text({ max: 240 }) }),
+  async prepare({ record }, input) {
+    return sendConnectorAlert(
+      {
+        id: record.id,
+        provider: record.provider as ConnectorProvider,
+        name: record.name,
+        base_url: record.base_url,
+        credential_env: record.credential_env,
+        channel_or_project: record.channel_or_project,
+        enabled: record.enabled,
+      },
+      {
+        eventKind: input.event_kind ?? 'test',
+        title: input.title?.trim() || 'Taksal Workbench Connected',
+        body:
+          input.body?.trim() ||
+          `Notifications active for Needs You approvals, Routine findings, and GitHub PR events (${record.channel_or_project || record.name}).`,
+      },
+    );
+  },
+  async handle({ prepared }) {
+    return {
+      delivered: prepared.delivered,
+      message: prepared.summary.slice(0, 240),
+    };
+  },
+});
+
+/** 60. Start a new isolated worktree coding session directly from a Jira ticket, Slack/Teams thread, or GitHub notification. */
+export const startSessionFromExternalItem = defineCommand({
+  source: home,
+  target: 'external_item',
+  read: ['repository', 'provider_account'],
+  sources: { taksal: ['repository', 'provider_account'] } as const,
+  write: ['workspace', 'session', 'session_workspace', 'session_context_item', 'plan_step', 'message', 'external_item'],
+  input: {
+    repository_id: field.int({ optional: true }),
+  },
+  output: shape({
+    session_id: int(),
+    workspace_id: int(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const repos = await sources.taksal.repository.where({ active: true });
+    const repo =
+      (input.repository_id != null ? repos.find((r) => r.id === input.repository_id) : undefined) ??
+      (record.repo_slug ? repos.find((r) => r.slug.toLowerCase() === record.repo_slug!.toLowerCase()) : undefined) ??
+      repos[0];
+    if (!repo) refuse('No active repository registered in Taksal.');
+    const accounts = await sources.taksal.provider_account.where({ status: 'ready' }).orderBy('priority', 'asc');
+    return { repo, defaultAccount: accounts[0] ?? null };
+  },
+  async handle({ db, record, prepared, now }) {
+    const stamp = isoNow(now);
+    const branch = `${slugifyTicketBranch(record.external_key, record.title)}-${Date.now().toString(36).slice(-4)}`;
+    const ws = await db.workspace.insert({
+      repository_id: prepared.repo.id,
+      name: `${record.external_key}: ${record.title}`.slice(0, 80),
+      branch,
+      base_branch: prepared.repo.default_branch,
+      worktree_path: defaultWorktreePath(prepared.repo.slug, branch),
+      status: 'ready',
+      files_changed: 0,
+      insertions: 0,
+      deletions: 0,
+      diff_summary: `Provisioned from ${record.provider.toUpperCase()} ${record.external_key}`,
+      pr_url: null,
+      is_race_winner: false,
+      created_at: stamp,
+    });
+    const wsId = Number(ws.id);
+
+    const sess = await db.session.insert({
+      workspace_id: wsId,
+      parent_session_id: null,
+      title: `${record.external_key}: ${record.title}`.slice(0, 110),
+      agent_role: 'lead',
+      runtime_kind: 'native',
+      permission_mode: 'ask',
+      provider_account_id: prepared.defaultAccount?.id ?? null,
+      model_override: prepared.defaultAccount?.model_id ?? 'claude-sonnet-4-6',
+      race_group: null,
+      acp_session_id: null,
+      checkpoint_json: null,
+      status: 'idle',
+      turns_count: 0,
+      tokens_used: 0,
+      input_tokens: 0,
+      cached_tokens: 0,
+      output_tokens: 0,
+      tokens_saved: 0,
+      estimated_cost_usd: 0,
+      token_budget: 250_000,
+      auto_compact_pct: 70,
+      last_error: null,
+      pinned: false,
+      archived: false,
+      full_access: false,
+      created_at: stamp,
+      updated_at: stamp,
+    });
+    const sessId = Number(sess.id);
+
+    await db.session_workspace.insert({
+      session_id: sessId,
+      workspace_id: wsId,
+      role: 'primary',
+      alias: prepared.repo.slug.split('/').pop() || prepared.repo.slug,
+      added_by: 'auto',
+      created_at: stamp,
+    });
+
+    const content = record.body_markdown || `# ${record.external_key}: ${record.title}\n\n${record.subtitle || ''}`;
+    await db.session_context_item.insert({
+      session_id: sessId,
+      kind: 'spec',
+      ref: `${record.provider}:${record.external_key}`,
+      title: `${record.external_key} (${record.provider})`,
+      content,
+      tokens_est: estimateTokens(content),
+      pinned: true,
+      enabled: true,
+      created_at: stamp,
+    });
+
+    const parsed = parseSpecContract(content, record.external_key);
+    const steps =
+      parsed.checklist.length > 0
+        ? parsed.checklist.slice(0, 5)
+        : [
+            `Inspect code relevant to ${record.external_key} (${record.title})`,
+            'Implement minimal fix in isolated worktree with tests',
+            'Run SPEC verification and open linked GitHub PR',
+          ];
+    let pos = 1;
+    for (const title of steps) {
+      await db.plan_step.insert({
+        session_id: sessId,
+        position: pos++,
+        title: title.slice(0, 180),
+        status: 'pending',
+        detail: `Seeded from ${record.provider}:${record.external_key}`,
+        updated_at: stamp,
+      });
+    }
+
+    await db.message.insert({
+      session_id: sessId,
+      role: 'system',
+      content: `Started worktree session from ${record.provider.toUpperCase()} ${record.external_key} ("${record.title}"). Pinned source context and seeded ${steps.length} plan step(s).`,
+      reasoning: null,
+      tool_name: `connector:${record.provider}`,
+      model_used: null,
+      tokens: 0,
+      input_tokens: 0,
+      cached_tokens: 0,
+      output_tokens: 0,
+      created_at: stamp,
+    });
+
+    await db.external_item.update(record, {
+      status: 'in_progress',
+      session_id: sessId,
+      updated_at: stamp,
+    });
+
+    return {
+      session_id: sessId,
+      workspace_id: wsId,
+      message: `Started session from ${record.external_key} on branch ${branch}.`,
+    };
+  },
+});
+
+/** 61. Pin a Confluence RFC, Jira ticket, or Slack/Teams thread directly into an active Taksal session's context window. */
+export const pinExternalItemToSession = defineCommand({
+  source: home,
+  target: 'external_item',
+  read: ['session'],
+  write: ['session_context_item', 'external_item'],
+  input: {
+    session_id: field.int({ label: 'Target session' }),
+  },
+  output: shape({ message: text({ max: 240 }) }),
+  async handle({ db, record, now }, input) {
+    const stamp = isoNow(now);
+    const sess = await db.session.get(Number(input.session_id));
+    if (!sess) refuse(`Session #${input.session_id} not found.`);
+    const content = record.body_markdown || `# ${record.external_key}: ${record.title}\n\n${record.subtitle || ''}`;
+    await db.session_context_item.insert({
+      session_id: sess.id,
+      kind: record.kind === 'doc' ? 'spec' : 'note',
+      ref: `${record.provider}:${record.external_key}`,
+      title: `${record.external_key} · ${record.title}`.slice(0, 120),
+      content,
+      tokens_est: estimateTokens(content),
+      pinned: true,
+      enabled: true,
+      created_at: stamp,
+    });
+    await db.external_item.update(record, {
+      status: 'pinned',
+      session_id: sess.id,
+      updated_at: stamp,
+    });
+    return {
+      message: `Pinned ${record.provider.toUpperCase()} "${record.external_key}" into "${sess.title}".`,
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -4578,4 +5396,17 @@ export default defineCommands({
   createRoutine,
   toggleRoutine,
   runRoutineNow,
+  discoverGithubRepos,
+  toggleWatchRepository,
+  registerGithubRepo,
+  syncGithubCockpit,
+  openPrInWorkbench,
+  submitPrReview,
+  mergeGithubPullRequest,
+  rerunGithubChecks,
+  upsertConnector,
+  syncConnector,
+  sendConnectorTestAlert,
+  startSessionFromExternalItem,
+  pinExternalItemToSession,
 });

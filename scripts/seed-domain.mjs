@@ -20,10 +20,10 @@ const ago = (mins) => new Date(now.getTime() - mins * 60_000).toISOString();
 
 db.exec('PRAGMA foreign_keys = OFF;');
 db.exec(
-  'DELETE FROM routine_run; DELETE FROM routine; DELETE FROM verification_run; DELETE FROM visual_snapshot; DELETE FROM session_context_item; DELETE FROM session_process; DELETE FROM terminal_log; DELETE FROM tool_call; DELETE FROM plan_step; DELETE FROM diff_comment; DELETE FROM approval; DELETE FROM message; DELETE FROM session_workspace; DELETE FROM session; DELETE FROM workspace; DELETE FROM provider_account; DELETE FROM repository;',
+  'DELETE FROM external_item; DELETE FROM connector; DELETE FROM github_pr; DELETE FROM routine_run; DELETE FROM routine; DELETE FROM verification_run; DELETE FROM visual_snapshot; DELETE FROM session_context_item; DELETE FROM session_process; DELETE FROM terminal_log; DELETE FROM tool_call; DELETE FROM plan_step; DELETE FROM diff_comment; DELETE FROM approval; DELETE FROM message; DELETE FROM session_workspace; DELETE FROM session; DELETE FROM workspace; DELETE FROM provider_account; DELETE FROM repository;',
 );
 db.exec(
-  "DELETE FROM sqlite_sequence WHERE name IN ('routine_run','routine','verification_run','visual_snapshot','session_context_item','session_process','terminal_log','tool_call','plan_step','diff_comment','approval','message','session_workspace','session','workspace','provider_account','repository');",
+  "DELETE FROM sqlite_sequence WHERE name IN ('external_item','connector','github_pr','routine_run','routine','verification_run','visual_snapshot','session_context_item','session_process','terminal_log','tool_call','plan_step','diff_comment','approval','message','session_workspace','session','workspace','provider_account','repository');",
 );
 db.exec('PRAGMA foreign_keys = ON;');
 
@@ -771,6 +771,294 @@ insertRoutineRun.run(
   0,
   'Reconciled 2 session process(es); flagged 0 stale process/container entry(s).',
   ago(12),
+);
+
+// Seed GitHub Cockpit Outbound ("My PRs") + Inbound ("Review Queue") pull requests.
+const insertGithubPr = db.prepare(`
+  INSERT INTO github_pr (
+    repository_id, repo_slug, pr_number, title, author, direction, head_branch, base_branch,
+    state, review_decision, ci_status, unresolved_comments, additions, deletions, changed_files,
+    pr_url, checks_json, threads_json, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`);
+insertGithubPr.run(
+  r1,
+  'rbaljinder/taksal',
+  12,
+  'Build inline diff review + Pierre 1.7.2 adapter',
+  'rbaljinder',
+  'outbound',
+  'feat/diff-review-feedback',
+  'main',
+  'open',
+  'changes_requested',
+  'passing',
+  2,
+  342,
+  48,
+  7,
+  'https://github.com/rbaljinder/taksal/pull/12',
+  JSON.stringify([{ name: 'check:design', status: 'passed' }, { name: 'node --test', status: 'passed' }]),
+  JSON.stringify([
+    { file: 'server/worktree.ts', line: 148, author: 'maya-eng', body: 'Cap untracked diff lines at 80 to keep context clean.' },
+    { file: 'commands.ts', line: 418, author: 'alex-core', body: 'Move LLM execution into prepare() outside SQLite lock.' },
+  ]),
+  ago(14),
+);
+insertGithubPr.run(
+  r1,
+  'rbaljinder/taksal',
+  15,
+  'Add deterministic port allocator & Docker process tracker',
+  'rbaljinder',
+  'outbound',
+  'feat/session-processes-preview',
+  'main',
+  'open',
+  'approved',
+  'passing',
+  0,
+  218,
+  14,
+  5,
+  'https://github.com/rbaljinder/taksal/pull/15',
+  JSON.stringify([{ name: 'check:design', status: 'passed' }, { name: 'playwright-qa', status: 'passed' }]),
+  JSON.stringify([]),
+  ago(32),
+);
+insertGithubPr.run(
+  r1,
+  'rbaljinder/taksal',
+  18,
+  'Stream ACP tool deltas with bounded ring buffer backpressure',
+  'maya-eng',
+  'inbound',
+  'feat/acp-stream-backpressure',
+  'main',
+  'open',
+  'review_required',
+  'failing',
+  1,
+  164,
+  31,
+  4,
+  'https://github.com/rbaljinder/taksal/pull/18',
+  JSON.stringify([{ name: 'check:design', status: 'passed' }, { name: 'node --test', status: 'failed' }]),
+  JSON.stringify([
+    { file: 'server/agent.ts', line: 742, author: 'maya-eng', body: 'Ready for review — seeing 1 flaky stream test in CI.' },
+  ]),
+  ago(9),
+);
+insertGithubPr.run(
+  r2,
+  'rbaljinder/mistri-platform',
+  84,
+  'Persist multi-root file tree collapse state across session switches',
+  'alex-core',
+  'inbound',
+  'fix/multi-root-tree-state',
+  'main',
+  'open',
+  'review_required',
+  'passing',
+  0,
+  92,
+  19,
+  3,
+  'https://github.com/rbaljinder/mistri-platform/pull/84',
+  JSON.stringify([{ name: 'build', status: 'passed' }, { name: 'vitest', status: 'passed' }]),
+  JSON.stringify([]),
+  ago(25),
+);
+
+// Seed Unified Connectors (GitHub, Jira, Confluence, Slack, Microsoft Teams — env-var refs only, zero raw secrets).
+const insertConnector = db.prepare(`
+  INSERT INTO connector (
+    provider, name, base_url, credential_env, channel_or_project, status,
+    notify_approvals, notify_routines, notify_prs, enabled, last_sync_at, created_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`);
+const cGithub = insertConnector.run(
+  'github',
+  'GitHub Cockpit (gh CLI)',
+  'https://github.com',
+  'GITHUB_TOKEN',
+  'rbaljinder/taksal',
+  'connected',
+  0,
+  0,
+  1,
+  1,
+  ago(5),
+  ago(1440),
+).lastInsertRowid;
+const cJira = insertConnector.run(
+  'jira',
+  'Engineering Jira',
+  'https://acme.atlassian.net',
+  'JIRA_API_TOKEN',
+  'TAKS',
+  'configured',
+  0,
+  0,
+  1,
+  1,
+  ago(22),
+  ago(1400),
+).lastInsertRowid;
+const cConf = insertConnector.run(
+  'confluence',
+  'Architecture Confluence',
+  'https://acme.atlassian.net',
+  'CONFLUENCE_API_TOKEN',
+  'ENG',
+  'configured',
+  0,
+  0,
+  0,
+  1,
+  ago(40),
+  ago(1380),
+).lastInsertRowid;
+const cSlack = insertConnector.run(
+  'slack',
+  'Slack #taksal-alerts',
+  'https://hooks.slack.com',
+  'SLACK_WEBHOOK_URL',
+  '#taksal-alerts',
+  'configured',
+  1,
+  1,
+  1,
+  1,
+  ago(15),
+  ago(1350),
+).lastInsertRowid;
+const cTeams = insertConnector.run(
+  'teams',
+  'Microsoft Teams Platform-Eng',
+  'https://outlook.office.com/webhook',
+  'TEAMS_WEBHOOK_URL',
+  'Platform-Eng',
+  'configured',
+  1,
+  1,
+  0,
+  1,
+  ago(18),
+  ago(1300),
+).lastInsertRowid;
+
+// Seed External Items (GitHub notifications, Jira tickets, Confluence RFCs, Slack & Teams threads).
+const insertExternalItem = db.prepare(`
+  INSERT INTO external_item (
+    connector_id, provider, kind, external_key, title, subtitle, url, status, priority, body_markdown, repo_slug, session_id, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`);
+insertExternalItem.run(
+  cGithub,
+  'github',
+  'notification',
+  'gh-notif-18-review',
+  'Review requested on PR #18: Stream ACP tool deltas with bounded ring buffer',
+  'rbaljinder/taksal · review requested by @maya-eng',
+  'https://github.com/rbaljinder/taksal/pull/18',
+  'unread',
+  'high',
+  '# PR #18 Review Request\n\n@maya-eng requested your review on `feat/acp-stream-backpressure` (+164/-31 across 4 files). Note: 1 CI check is failing.',
+  'rbaljinder/taksal',
+  null,
+  ago(9),
+);
+insertExternalItem.run(
+  cGithub,
+  'github',
+  'notification',
+  'gh-notif-12-changes',
+  'Changes requested on PR #12: Cap untracked diff lines at 80',
+  'rbaljinder/taksal · 2 unresolved review comments',
+  'https://github.com/rbaljinder/taksal/pull/12',
+  'unread',
+  'high',
+  '# PR #12 Review Feedback\n\n- `server/worktree.ts:148`: Cap untracked diff preview at 80 lines.\n- `commands.ts:418`: Keep LLM turn inside two-phase `prepare()`.',
+  'rbaljinder/taksal',
+  s1,
+  ago(14),
+);
+insertExternalItem.run(
+  cJira,
+  'jira',
+  'issue',
+  'TAKS-412',
+  'Add OAuth PKCE token refresh guard with UTC skew tolerance',
+  'TAKS · In Sprint · Priority: High',
+  'https://acme.atlassian.net/browse/TAKS-412',
+  'open',
+  'high',
+  '# TAKS-412: OAuth PKCE Token Refresh Guard\n\n## Acceptance Criteria\n- [ ] Compare token expiry timestamps in UTC with 60s skew margin in `server/providers.ts`\n- [ ] Add unit test for concurrent refresh deduplication\n- [ ] Verify zero leaked tokens via `redactSecrets`',
+  'rbaljinder/taksal',
+  null,
+  ago(20),
+);
+insertExternalItem.run(
+  cJira,
+  'jira',
+  'issue',
+  'TAKS-419',
+  'Support multi-service Docker Compose port mapping in Processes drawer',
+  'TAKS · Ready for Dev · Priority: Medium',
+  'https://acme.atlassian.net/browse/TAKS-419',
+  'open',
+  'medium',
+  '# TAKS-419: Docker Compose Multi-Service Port Mapping\n\n## Acceptance Criteria\n- [ ] Discover all published ports under `COMPOSE_PROJECT_NAME=taksal-s<id>-w<id>`\n- [ ] Surface web service ports in Built-In Browser Preview switcher',
+  'rbaljinder/taksal',
+  null,
+  ago(35),
+);
+insertExternalItem.run(
+  cConf,
+  'confluence',
+  'doc',
+  'RFC-19',
+  'Worktree Sandbox Containment & Zero-Secret Storage Policy',
+  'ENG · Architecture RFC · Updated 2d ago',
+  'https://acme.atlassian.net/wiki/spaces/ENG/pages/19',
+  'open',
+  'medium',
+  '# RFC-19: Worktree Sandbox & Zero-Secret Storage\n\n1. All agent file writes must stay contained inside the active Git worktree root via `@mistriwork/acp`.\n2. Connectors and provider accounts store **only** environment variable names (`credential_env`), never raw API keys or webhook URLs in SQLite.\n3. Preview fetches must strictly validate loopback hosts (`127.0.0.1` / `localhost`) to block SSRF.',
+  'rbaljinder/taksal',
+  null,
+  ago(55),
+);
+insertExternalItem.run(
+  cSlack,
+  'slack',
+  'thread',
+  'SLACK-884',
+  '#eng-incidents: Intermittent 503 when canonical JSON receives undefined keys',
+  'Slack · 6 replies · @oncall-sre',
+  'https://slack.com/archives/C01ENG/p1733500884',
+  'unread',
+  'high',
+  '# Slack Incident Thread #eng-incidents (SLACK-884)\n\n- **@oncall-sre**: Seeing 503 `CommandInputError` when optional command fields pass `undefined` instead of `null`.\n- **Action**: Ensure all two-phase `prepare()` return values serialize nullable fields as `null`, never `undefined`.',
+  'rbaljinder/taksal',
+  null,
+  ago(17),
+);
+insertExternalItem.run(
+  cTeams,
+  'teams',
+  'thread',
+  'TEAMS-204',
+  'Platform-Eng: Mobile 390px visual QA baseline for preview toolbar',
+  'Microsoft Teams · 4 replies · @design-ops',
+  'https://teams.microsoft.com/l/message/19:platform-eng/204',
+  'open',
+  'medium',
+  '# Microsoft Teams Thread (TEAMS-204)\n\n- **@design-ops**: Please include `390x844` mobile screenshots in the PR verification gallery before shipping toolbar updates.',
+  'rbaljinder/taksal',
+  null,
+  ago(28),
 );
 
 db.close();

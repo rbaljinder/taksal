@@ -5,7 +5,7 @@
 import type { ComposerSlashCommand } from '@mistriwork/agent-ui';
 import type { SlicedFilePatch } from '../workbenchHelpers.ts';
 
-export type MainTab = 'workspace' | 'observe' | 'search' | 'race' | 'routines';
+export type MainTab = 'workspace' | 'observe' | 'search' | 'race' | 'routines' | 'github' | 'connectors';
 export type SidebarMode = 'wide' | 'thin' | 'hidden';
 export type ReviewPane = 'diff' | 'code' | 'preview';
 export type FileBrowserTab = 'changed' | 'all';
@@ -136,6 +136,8 @@ export const SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
   { name: 'capture', description: 'Capture Desktop (1280), Tablet (768), and Mobile (390) preview screenshots', insertText: '/capture' },
   { name: 'verify', description: 'Run repo-native SPEC.md verification (diff hygiene + tests + viewports)', insertText: '/verify' },
   { name: 'routines', description: 'Open Scheduled & Event-Driven Worktree Routines', insertText: '/routines' },
+  { name: 'github', description: 'Open GitHub PR Cockpit (My PRs, Review Queue, Watched Repos & Notifications)', insertText: '/github' },
+  { name: 'connectors', description: 'Open Jira, Confluence, Slack & Microsoft Teams Connectors Hub', insertText: '/connectors' },
 ];
 
 export const TERMINAL_PRESETS = ['git status --short', 'git log -n 5 --oneline', 'npm run check:design', 'npm test'] as const;

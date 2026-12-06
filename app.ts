@@ -63,6 +63,19 @@ const operatorCommands = [
   'createRoutine',
   'toggleRoutine',
   'runRoutineNow',
+  'discoverGithubRepos',
+  'toggleWatchRepository',
+  'registerGithubRepo',
+  'syncGithubCockpit',
+  'openPrInWorkbench',
+  'submitPrReview',
+  'mergeGithubPullRequest',
+  'rerunGithubChecks',
+  'upsertConnector',
+  'syncConnector',
+  'sendConnectorTestAlert',
+  'startSessionFromExternalItem',
+  'pinExternalItemToSession',
 ] as const;
 
 const operatorFields = {
@@ -118,12 +131,31 @@ const operatorFields = {
       'estimated_cost_usd', 'duration_ms', 'findings_count', 'summary', 'created_at',
     ],
   },
+  github_pr: {
+    write: [
+      'repository_id', 'repo_slug', 'pr_number', 'title', 'author', 'direction', 'head_branch', 'base_branch',
+      'state', 'review_decision', 'ci_status', 'unresolved_comments', 'additions', 'deletions', 'changed_files',
+      'pr_url', 'checks_json', 'threads_json', 'updated_at',
+    ],
+  },
+  connector: {
+    write: [
+      'provider', 'name', 'base_url', 'credential_env', 'channel_or_project', 'status',
+      'notify_approvals', 'notify_routines', 'notify_prs', 'enabled', 'last_sync_at', 'created_at',
+    ],
+  },
+  external_item: {
+    write: [
+      'connector_id', 'provider', 'kind', 'external_key', 'title', 'subtitle', 'url', 'status',
+      'priority', 'body_markdown', 'repo_slug', 'session_id', 'updated_at',
+    ],
+  },
 } as const;
 
 const ownerFields = {
   ...operatorFields,
   repository: {
-    write: ['name', 'slug', 'local_path', 'default_branch', 'setup_script', 'remote_url', 'active'],
+    write: ['name', 'slug', 'local_path', 'default_branch', 'setup_script', 'remote_url', 'active', 'watched'],
   },
   provider_account: {
     write: [
@@ -159,6 +191,9 @@ export default defineApp({
           'verification_run',
           'routine',
           'routine_run',
+          'github_pr',
+          'connector',
+          'external_item',
           'diff_comment',
         ],
         fields: operatorFields,
@@ -180,6 +215,9 @@ export default defineApp({
           'verification_run',
           'routine',
           'routine_run',
+          'github_pr',
+          'connector',
+          'external_item',
           'workspace',
         ],
         fields: ownerFields,
@@ -198,9 +236,9 @@ export default defineApp({
     requestsPerMinute: 120,
     explorer: true,
     description:
-      'Taksal HTTP and MCP control plane API for isolated Git worktrees, multi-repo coding sessions, token efficiency & metrics, scheduled/event-driven worktree routines, session processes & Docker containers, multi-viewport visual verification, skills & context management, GitHub PR/CI workflows, sub-agents, races, and Needs You approvals.',
+      'Taksal HTTP and MCP control plane API for isolated Git worktrees, multi-repo coding sessions, GitHub Cockpit (PR outbox/review queue/reviews/merges), external connectors (Jira, Confluence, Slack, Teams), token efficiency & metrics, scheduled/event routines, session processes & Docker containers, multi-viewport visual verification, skills & context management, sub-agents, races, and Needs You approvals.',
     resources: {
-      repository: expose(['id', 'name', 'slug', 'local_path', 'default_branch', 'active']),
+      repository: expose(['id', 'name', 'slug', 'local_path', 'default_branch', 'active', 'watched']),
       workspace: expose([
         'id', 'repository_id', 'name', 'branch', 'base_branch', 'worktree_path',
         'status', 'files_changed', 'insertions', 'deletions', 'pr_url', 'is_race_winner',
@@ -236,6 +274,19 @@ export default defineApp({
       routine_run: expose([
         'id', 'routine_id', 'session_id', 'workspace_id', 'status', 'trigger_source',
         'tokens_used', 'estimated_cost_usd', 'duration_ms', 'findings_count', 'summary',
+      ]),
+      github_pr: expose([
+        'id', 'repository_id', 'repo_slug', 'pr_number', 'title', 'author', 'direction',
+        'head_branch', 'base_branch', 'state', 'review_decision', 'ci_status',
+        'unresolved_comments', 'additions', 'deletions', 'changed_files', 'pr_url',
+      ]),
+      connector: expose([
+        'id', 'provider', 'name', 'base_url', 'credential_env', 'channel_or_project',
+        'status', 'notify_approvals', 'notify_routines', 'notify_prs', 'enabled',
+      ]),
+      external_item: expose([
+        'id', 'connector_id', 'provider', 'kind', 'external_key', 'title', 'subtitle',
+        'url', 'status', 'priority', 'repo_slug', 'session_id',
       ]),
       approval: expose([
         'id', 'session_id', 'workspace_id', 'call_id', 'tool_name',
@@ -298,6 +349,19 @@ export default defineApp({
       'createRoutine',
       'toggleRoutine',
       'runRoutineNow',
+      'discoverGithubRepos',
+      'toggleWatchRepository',
+      'registerGithubRepo',
+      'syncGithubCockpit',
+      'openPrInWorkbench',
+      'submitPrReview',
+      'mergeGithubPullRequest',
+      'rerunGithubChecks',
+      'upsertConnector',
+      'syncConnector',
+      'sendConnectorTestAlert',
+      'startSessionFromExternalItem',
+      'pinExternalItemToSession',
     ],
   },
   resources,
