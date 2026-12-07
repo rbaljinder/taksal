@@ -7,7 +7,7 @@
  * port-isolated, tagged, observable, and torn down cleanly without orphan leaks.
  */
 import { execFile, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -963,5 +963,193 @@ export async function interactLocalPreviewUrl(opts: {
       failedRequests,
       note: `Interactive preview failed: ${msg.slice(0, 160)}`,
     };
+  }
+}
+
+export interface DiscoveredDbHook {
+  readonly name: string;
+  readonly kind: 'seed' | 'reset' | 'migrate';
+  readonly command: string;
+  readonly source: 'taksal' | 'package.json' | 'scripts';
+}
+
+/**
+ * Discover ephemeral worktree DB seed / reset / migrate hooks from:
+ * 1. `.taksal/services.json` (`seed_cmd`, `reset_cmd`, `migrate_cmd`)
+ * 2. `package.json` (`db:reset`, `db:seed`, `seed`, `migrate`)
+ * 3. `scripts/seed*.{mjs,js,ts,sh}`
+ */
+export function discoverWorktreeDbHooks(worktreePath: string): DiscoveredDbHook[] {
+  if (!worktreePath || !existsSync(worktreePath)) return [];
+  const hooks: DiscoveredDbHook[] = [];
+  const seen = new Set<string>();
+  const add = (h: DiscoveredDbHook) => {
+    const key = h.command.trim();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    hooks.push(h);
+  };
+
+  const taksalCfg = join(worktreePath, '.taksal', 'services.json');
+  if (existsSync(taksalCfg)) {
+    try {
+      const parsed = JSON.parse(readFileSync(taksalCfg, 'utf8')) as {
+        seed_cmd?: string;
+        reset_cmd?: string;
+        migrate_cmd?: string;
+      };
+      if (parsed.reset_cmd) add({ name: 'Reset DB', kind: 'reset', command: parsed.reset_cmd, source: 'taksal' });
+      if (parsed.seed_cmd) add({ name: 'Seed DB', kind: 'seed', command: parsed.seed_cmd, source: 'taksal' });
+      if (parsed.migrate_cmd) add({ name: 'Migrate DB', kind: 'migrate', command: parsed.migrate_cmd, source: 'taksal' });
+    } catch {
+      // ignore malformed json
+    }
+  }
+
+  const pkgPath = join(worktreePath, 'package.json');
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { scripts?: Record<string, string> };
+      const scripts = pkg.scripts ?? {};
+      const candidates: Array<{ key: string; name: string; kind: 'seed' | 'reset' | 'migrate' }> = [
+        { key: 'db:reset', name: 'DB Reset', kind: 'reset' },
+        { key: 'db:seed', name: 'DB Seed', kind: 'seed' },
+        { key: 'seed', name: 'Seed Data', kind: 'seed' },
+        { key: 'db:migrate', name: 'DB Migrate', kind: 'migrate' },
+        { key: 'migrate', name: 'Migrate', kind: 'migrate' },
+      ];
+      for (const c of candidates) {
+        if (scripts[c.key]) {
+          add({ name: c.name, kind: c.kind, command: `npm run ${c.key}`, source: 'package.json' });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const scriptsDir = join(worktreePath, 'scripts');
+  if (existsSync(scriptsDir)) {
+    try {
+      const files = readdirSync(scriptsDir).filter((f) => /^seed.*\.(mjs|js|sh)$/i.test(f)).sort();
+      for (const f of files.slice(0, 2)) {
+        const cmd = f.endsWith('.sh') ? `bash scripts/${f}` : `node scripts/${f}`;
+        add({ name: `Seed (${f})`, kind: 'seed', command: cmd, source: 'scripts' });
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return hooks.slice(0, 6);
+}
+
+/** Run an ephemeral DB seed/reset hook inside a worktree with sibling service env injected. */
+export async function runWorktreeDbHookCommand(opts: {
+  readonly worktreePath: string;
+  readonly command: string;
+  readonly siblingServices?: readonly SiblingServiceInfo[];
+  readonly timeoutMs?: number;
+}): Promise<{ readonly ok: boolean; readonly exitCode: number; readonly output: string; readonly elapsedMs: number }> {
+  const started = Date.now();
+  const siblingEnv = buildSiblingServiceEnv(opts.siblingServices ?? []);
+  const env = buildSafeChildEnv({
+    extraEnv: {
+      ...siblingEnv,
+      TAKSAL_WORKTREE: opts.worktreePath,
+    },
+  });
+  try {
+    const { stdout, stderr } = await execFileAsync('bash', ['-lc', opts.command], {
+      cwd: opts.worktreePath,
+      env,
+      timeout: opts.timeoutMs ?? 25_000,
+      maxBuffer: 512 * 1024,
+    });
+    const out = `${stdout ?? ''}${stderr ? `\n${stderr}` : ''}`.trim().slice(-2400);
+    return { ok: true, exitCode: 0, output: out || '(completed with no output)', elapsedMs: Date.now() - started };
+  } catch (err) {
+    const e = err as { code?: number; stdout?: string; stderr?: string; message?: string };
+    const out = `${e.stdout ?? ''}\n${e.stderr ?? ''}\n${e.message ?? ''}`.trim().slice(-2400);
+    return {
+      ok: false,
+      exitCode: typeof e.code === 'number' ? e.code : 1,
+      output: out || 'DB hook failed',
+      elapsedMs: Date.now() - started,
+    };
+  }
+}
+
+export interface ProcessTelemetrySample {
+  readonly pid: number;
+  readonly cpuPct: number;
+  readonly memMb: number;
+}
+
+/** Sample live CPU% and RSS memory (MB) for active managed process PIDs via `ps`. */
+export async function sampleLocalProcessTelemetry(
+  pids: readonly number[],
+): Promise<Record<number, ProcessTelemetrySample>> {
+  const valid = Array.from(new Set(pids.filter((p) => Number.isInteger(p) && p > 1)));
+  if (valid.length === 0) return {};
+  try {
+    const { stdout } = await execFileAsync('ps', ['-o', 'pid=,pcpu=,rss=', '-p', valid.join(',')], {
+      timeout: 2500,
+      maxBuffer: 128 * 1024,
+    });
+    const map: Record<number, ProcessTelemetrySample> = {};
+    for (const line of stdout.split('\n')) {
+      const parts = line.trim().split(/\s+/);
+      if (parts.length < 3) continue;
+      const pid = Number(parts[0]);
+      const cpuPct = Math.round((Number(parts[1]) || 0) * 10) / 10;
+      const rssKb = Number(parts[2]) || 0;
+      if (Number.isInteger(pid) && pid > 0) {
+        map[pid] = { pid, cpuPct, memMb: Math.round((rssKb / 1024) * 10) / 10 };
+      }
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+export interface DiscoveredListeningPort {
+  readonly port: number;
+  readonly pid: number | null;
+  readonly processName: string;
+  readonly previewUrl: string;
+}
+
+/**
+ * Best-effort scan of loopback TCP listening ports (>= 1024) so rogue/agent-spawned servers
+ * can be adopted into Taksal (`kind: 'discovered'`) with 1 click.
+ */
+export async function discoverLoopbackListeningPorts(
+  excludePorts: readonly number[] = [],
+): Promise<DiscoveredListeningPort[]> {
+  const excluded = new Set(excludePorts);
+  try {
+    const { stdout } = await execFileAsync('ss', ['-tlnp'], { timeout: 2500, maxBuffer: 256 * 1024 });
+    const found = new Map<number, DiscoveredListeningPort>();
+    for (const line of stdout.split('\n')) {
+      if (!line.includes('LISTEN')) continue;
+      const addrMatch = /(?:127\.0\.0\.1|0\.0\.0\.0|\[::1\]|\[::\]|\*):(\d+)/.exec(line);
+      if (!addrMatch) continue;
+      const port = Number(addrMatch[1]);
+      if (!Number.isInteger(port) || port < 1024 || port > 65535 || excluded.has(port)) continue;
+      const procMatch = /users:\(\("([^"]+)",pid=(\d+)/.exec(line);
+      found.set(port, {
+        port,
+        pid: procMatch ? Number(procMatch[2]) : null,
+        processName: procMatch ? procMatch[1]! : 'local-server',
+        previewUrl: `http://127.0.0.1:${port}`,
+      });
+    }
+    return Array.from(found.values())
+      .sort((a, b) => a.port - b.port)
+      .slice(0, 12);
+  } catch {
+    return [];
   }
 }

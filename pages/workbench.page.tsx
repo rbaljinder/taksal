@@ -238,6 +238,12 @@ const page = definePage({
     'fixAllPrThreads',
     'inspectSessionPrompt',
     'searchUnifiedHistory',
+    'dispatchGithubWorkflowCmd',
+    'mergePrTrain',
+    'saveSessionContextPack',
+    'applySessionContextPack',
+    'runWorktreeDbHook',
+    'adoptDiscoveredPort',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -263,7 +269,7 @@ function TaksalIDE() {
   // Load saved ergonomic layout prefs safely from localStorage.
   const savedLayout = useMemo(() => {
     try {
-      const raw = typeof window !== 'undefined' ? window.localStorage.getItem('taksal.layout.v3') : null;
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem('taksal.layout.v4') : null;
       if (!raw) return null;
       return JSON.parse(raw) as Partial<{
         sidebarMode: SidebarMode;
@@ -287,14 +293,15 @@ function TaksalIDE() {
     savedLayout?.sidebarMode ??
     (typeof window !== 'undefined' && window.innerWidth < 1360 ? 'thin' : 'wide');
 
-  // Navigation & co-primary drag-resizable pane state (Session Tree -> File Tree + Code/Diff <-> Chat, swappable).
+  // Navigation & Assistant-First drag-resizable pane state (Session Tree -> Assistant Front & Center <-> Code/Diff right).
   const [mainTab, setMainTab] = useState<MainTab>('workspace');
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>(defaultSidebarMode);
-  const [sidebarWidth, setSidebarWidth] = useState(savedLayout?.sidebarWidth ?? 236);
+  const [sidebarWidth, setSidebarWidth] = useState(savedLayout?.sidebarWidth ?? 232);
   const [showChatPane, setShowChatPane] = useState(savedLayout?.showChatPane ?? true);
-  const [showDiffPane, setShowDiffPane] = useState(savedLayout?.showDiffPane ?? true);
-  const [chatRatio, setChatRatio] = useState(savedLayout?.chatRatio ?? 0.38);
-  const [chatPosition, setChatPosition] = useState<'center' | 'right'>(savedLayout?.chatPosition ?? 'right');
+  const [showDiffPane, setShowDiffPane] = useState(savedLayout?.showDiffPane ?? false);
+  const autoDiffInitializedRef = useRef(savedLayout?.showDiffPane !== undefined);
+  const [chatRatio, setChatRatio] = useState(savedLayout?.chatRatio ?? 0.48);
+  const [chatPosition, setChatPosition] = useState<'center' | 'right'>(savedLayout?.chatPosition ?? 'center');
   const [filesRailOpen, setFilesRailOpen] = useState(savedLayout?.filesRailOpen ?? true);
   const [filesRailWidth, setFilesRailWidth] = useState(savedLayout?.filesRailWidth ?? 196);
   const [fileBrowserTab, setFileBrowserTab] = useState<FileBrowserTab>('changed');
@@ -834,6 +841,65 @@ function TaksalIDE() {
   const cmdFixAllPrThreads = page.useCommand('fixAllPrThreads');
   const cmdInspectSessionPrompt = page.useCommand('inspectSessionPrompt');
   const cmdSearchUnifiedHistory = page.useCommand('searchUnifiedHistory');
+  const cmdDispatchGithubWorkflow = page.useCommand('dispatchGithubWorkflowCmd');
+  const cmdMergePrTrain = page.useCommand('mergePrTrain');
+  const cmdSaveSessionContextPack = page.useCommand('saveSessionContextPack');
+  const cmdApplySessionContextPack = page.useCommand('applySessionContextPack');
+  const cmdRunWorktreeDbHook = page.useCommand('runWorktreeDbHook');
+  const cmdAdoptDiscoveredPort = page.useCommand('adoptDiscoveredPort');
+
+  const [workflowDispatches, setWorkflowDispatches] = useState<
+    readonly {
+      readonly file: string;
+      readonly name: string;
+      readonly source: string;
+      readonly inputs: readonly {
+        readonly name: string;
+        readonly description: string;
+        readonly defaultValue: string;
+        readonly type: string;
+      }[];
+    }[]
+  >([]);
+  const [activeActionArtifacts, setActiveActionArtifacts] = useState<
+    readonly {
+      readonly id: number;
+      readonly name: string;
+      readonly sizeBytes: number;
+      readonly expired: boolean;
+      readonly downloadUrl: string;
+    }[]
+  >([]);
+  const [discoveredContextPacks, setDiscoveredContextPacks] = useState<
+    readonly {
+      readonly slug: string;
+      readonly name: string;
+      readonly description: string;
+      readonly files: readonly string[];
+      readonly filePath: string;
+    }[]
+  >([]);
+  const [discoveredDbHooks, setDiscoveredDbHooks] = useState<
+    readonly {
+      readonly workspaceId: number;
+      readonly repoAlias: string;
+      readonly name: string;
+      readonly kind: string;
+      readonly command: string;
+      readonly source: string;
+    }[]
+  >([]);
+  const [discoveredPorts, setDiscoveredPorts] = useState<
+    readonly {
+      readonly port: number;
+      readonly pid: number | null;
+      readonly processName: string;
+      readonly previewUrl: string;
+    }[]
+  >([]);
+  const [procTelemetry, setProcTelemetry] = useState<
+    Record<number, { readonly pid: number; readonly cpuPct: number; readonly memMb: number }>
+  >({});
 
   // Inject installable Web App Manifest + SVG icon and detect standalone app window / PWA install prompt.
   useEffect(() => {
@@ -1051,11 +1117,22 @@ function TaksalIDE() {
       window.addEventListener('pointercancel', onEnd);
     };
 
+  // Smart first-load default: keep clean repos serene (Assistant front & center); open Diff on right if active workspace already has diffs.
+  useEffect(() => {
+    if (autoDiffInitializedRef.current) return;
+    if (activeAttached.length === 0) return;
+    autoDiffInitializedRef.current = true;
+    const totalChanged = activeAttached.reduce((sum, a) => sum + (a.filesChanged ?? 0), 0);
+    if (totalChanged > 0) {
+      setShowDiffPane(true);
+    }
+  }, [activeAttached]);
+
   // Persist ergonomic layout preferences locally across reloads.
   useEffect(() => {
     try {
       window.localStorage.setItem(
-        'taksal.layout.v3',
+        'taksal.layout.v4',
         JSON.stringify({
           sidebarMode,
           sidebarWidth,
@@ -1939,6 +2016,9 @@ function TaksalIDE() {
         try {
           const runs = JSON.parse(out.output.runs_json) as WorkflowRunViewItem[];
           setActionsRuns(runs);
+          if (out.output.workflows_json) {
+            setWorkflowDispatches(JSON.parse(out.output.workflows_json) as typeof workflowDispatches);
+          }
           if (runs[0] && repoSlug) {
             void handleInspectActionJob(repoId, repoSlug, runs[0].runId);
           }
@@ -1962,6 +2042,9 @@ function TaksalIDE() {
         try {
           const detail = JSON.parse(out.output.detail_json) as ActionRunDetailViewData;
           setActiveActionDetail(detail);
+          if (out.output.artifacts_json) {
+            setActiveActionArtifacts(JSON.parse(out.output.artifacts_json) as typeof activeActionArtifacts);
+          }
         } catch {
           // ignore
         }
@@ -1977,6 +2060,15 @@ function TaksalIDE() {
       if (out.status === 'applied' && out.output?.presets_json) {
         try {
           setServicePresets(JSON.parse(out.output.presets_json) as typeof servicePresets);
+          if (out.output.db_hooks_json) {
+            setDiscoveredDbHooks(JSON.parse(out.output.db_hooks_json) as typeof discoveredDbHooks);
+          }
+          if (out.output.discovered_ports_json) {
+            setDiscoveredPorts(JSON.parse(out.output.discovered_ports_json) as typeof discoveredPorts);
+          }
+          if (out.output.telemetry_json) {
+            setProcTelemetry(JSON.parse(out.output.telemetry_json) as typeof procTelemetry);
+          }
         } catch {
           // ignore
         }
@@ -2374,6 +2466,9 @@ function TaksalIDE() {
         const parsedPlugins = JSON.parse(res.output.plugins_json) as DiscoveredPluginEntry[];
         if (Array.isArray(parsedSkills) && parsedSkills.length > 0) setDiscoveredSkills(parsedSkills);
         if (Array.isArray(parsedPlugins) && parsedPlugins.length > 0) setDiscoveredPlugins(parsedPlugins);
+        if (res.output.packs_json) {
+          setDiscoveredContextPacks(JSON.parse(res.output.packs_json) as typeof discoveredContextPacks);
+        }
         notify('good', res.output.message);
       } catch {
         // ignore JSON parse issues
@@ -2392,6 +2487,9 @@ function TaksalIDE() {
           const parsedPlugins = JSON.parse(res.output.plugins_json) as DiscoveredPluginEntry[];
           if (Array.isArray(parsedSkills) && parsedSkills.length > 0) setDiscoveredSkills(parsedSkills);
           if (Array.isArray(parsedPlugins) && parsedPlugins.length > 0) setDiscoveredPlugins(parsedPlugins);
+          if (res.output.packs_json) {
+            setDiscoveredContextPacks(JSON.parse(res.output.packs_json) as typeof discoveredContextPacks);
+          }
         } catch {
           // keep defaults
         }
@@ -2872,6 +2970,7 @@ function TaksalIDE() {
           padding: '0 12px',
           minHeight: 40,
           overflowX: 'auto',
+          scrollbarWidth: 'none',
         }}
       >
         {/* Left: Compact Segmented Repo Scope + PR (+ quick Files reopen chip only when tree is hidden) */}
@@ -3585,9 +3684,10 @@ function TaksalIDE() {
         className="tk-shell"
         style={{
           position: 'fixed',
-          inset: 0,
-          height: '100dvh',
-          width: '100%',
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
           overflow: 'hidden',
           background: 'var(--surface)',
           color: 'var(--ink)',
@@ -3596,138 +3696,123 @@ function TaksalIDE() {
           userSelect: draggingPane ? 'none' : undefined,
         }}
       >
-        {/* === TOP BAR (Minimal Studio Header: Context Breadcrumb + Quick Pane Switchers) === */}
+        {/* === TOP BAR (Calm 3-Zone Studio Header: Context · Views · Panel & Palette Controls) === */}
         <header
           className="tk-chrome-rail"
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 8,
-            padding: '0 10px',
+            gap: 12,
+            padding: '0 12px',
             borderBottom: '1px solid var(--line)',
-            height: 42,
+            height: 44,
             minWidth: 0,
             overflow: 'hidden',
             flexShrink: 0,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+          {/* Left Zone: Brand + Active Repo/Branch Context */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 0' }}>
             <button
               type="button"
               className="tk-ghost"
-              style={{ padding: '2px 4px', fontWeight: 700, fontSize: 12.5, letterSpacing: '0.06em', color: 'var(--ink)' }}
+              style={{ padding: '2px 4px', fontWeight: 700, fontSize: 12.5, letterSpacing: '0.07em', color: 'var(--ink)' }}
               onClick={() => setMainTab('workspace')}
               title="Return to Workspace"
             >
               <strong>TAKSAL</strong>
             </button>
 
-            {mainTab === 'workspace' ? (
-              activeContextLabel && (
-                <>
-                  <span className="tk-sep" />
-                  <span
-                    style={{
-                      fontFamily: 'var(--mono)',
-                      fontSize: 11.5,
-                      color: 'var(--ink-muted)',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                    title={activeContextLabel}
-                  >
-                    {activeContextLabel}
-                  </span>
-                </>
-              )
-            ) : (
+            {activeContextLabel && (
               <>
                 <span className="tk-sep" />
-                <button
-                  type="button"
-                  className="tk-ghost tk-ghost-sm"
-                  onClick={() => setMainTab('workspace')}
+                <span
+                  style={{
+                    fontFamily: 'var(--mono)',
+                    fontSize: 11.5,
+                    color: 'var(--ink-muted)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title={activeContextLabel}
                 >
-                  <UiIcon name="arrow-left" size={12} />
-                  <span>Workspace</span>
-                </button>
-                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink)' }}>
-                  {mainTab === 'observe'
-                    ? 'Cluster Studio'
-                    : mainTab === 'search'
-                      ? 'Code Search'
-                      : mainTab === 'routines'
-                        ? 'Worktree Routines'
-                        : mainTab === 'github'
-                          ? 'GitHub Cockpit'
-                          : mainTab === 'connectors'
-                            ? 'Connectors Hub'
-                            : 'Race Comparison'}
+                  {activeContextLabel}
                 </span>
               </>
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
+          {/* Center Zone: Calm Segmented Workspace Navigation */}
+          <nav
+            aria-label="Primary views"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 2,
+              padding: 2,
+              borderRadius: 9,
+              background: 'color-mix(in srgb, var(--raised) 80%, transparent)',
+              border: '1px solid color-mix(in srgb, var(--line) 75%, transparent)',
+              flexShrink: 0,
+            }}
+          >
             <button
               type="button"
-              className="tk-ghost tk-ghost-sm tk-num"
+              className="tk-nav-tab"
+              data-active={mainTab === 'workspace' ? 'true' : undefined}
+              onClick={() => setMainTab('workspace')}
+              title="Assistant & Code Workbench"
+            >
+              <span>Workspace</span>
+            </button>
+            <button
+              type="button"
+              className="tk-nav-tab tk-num"
               data-active={mainTab === 'observe' ? 'true' : undefined}
               onClick={() => setMainTab((t) => (t === 'observe' ? 'workspace' : 'observe'))}
               title="Open Live Cluster Studio: Isometric Taksal Forge + Multi-Track Execution Stream (⌘⇧O / /cluster)"
             >
-              <span
-                className="tk-dot"
-                style={{
-                  background:
-                    pendingApprovalList.length > 0
-                      ? 'var(--status-warning)'
-                      : runningCount > 0
-                        ? 'var(--status-good)'
-                        : 'var(--ink-muted)',
-                }}
-              />
               <span>Cluster</span>
+              {runningCount > 0 && (
+                <span className="tk-dot" style={{ background: 'var(--status-good)' }} />
+              )}
             </button>
-
             <button
               type="button"
-              className="tk-ghost tk-ghost-sm tk-num"
+              className="tk-nav-tab tk-num"
               data-active={mainTab === 'github' ? 'true' : undefined}
               onClick={() => setMainTab((t) => (t === 'github' ? 'workspace' : 'github'))}
               title="Open GitHub PR & Review Cockpit (/github)"
             >
-              {inboundOpenReviewCount > 0 && (
-                <span className="tk-dot" style={{ background: 'var(--accent)' }} />
-              )}
               <span>GitHub{inboundOpenReviewCount > 0 ? ` (${inboundOpenReviewCount})` : ''}</span>
             </button>
-
             <button
               type="button"
-              className="tk-ghost tk-ghost-sm tk-num"
+              className="tk-nav-tab"
               data-active={mainTab === 'connectors' ? 'true' : undefined}
               onClick={() => setMainTab((t) => (t === 'connectors' ? 'workspace' : 'connectors'))}
               title="Open Jira, Confluence, Slack & Teams Connectors (/connectors)"
             >
               <span>Connectors</span>
             </button>
-
             <button
               type="button"
-              className="tk-ghost tk-ghost-sm tk-num"
+              className="tk-nav-tab tk-num"
               data-active={mainTab === 'routines' ? 'true' : undefined}
               onClick={() => setMainTab((t) => (t === 'routines' ? 'workspace' : 'routines'))}
               title="Open Scheduled & Event-Driven Worktree Routines (/routines)"
             >
+              <span>Routines</span>
               {flaggedRoutineCount > 0 && (
                 <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
               )}
-              <span>Routines</span>
             </button>
+          </nav>
 
+          {/* Right Zone: Clean Panel Toggles, Inbox & Palette */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 3, flex: '1 1 0', flexShrink: 0 }}>
             {backgroundWatchedSessions.length > 0 && mainTab !== 'observe' && (
               <button
                 type="button"
@@ -3739,16 +3824,14 @@ function TaksalIDE() {
               </button>
             )}
 
-            {/* Quick Pane Switches: Sidebar · File Tree · Diff <-> Chat (+ Swap) · Drawer */}
             <button
               type="button"
               className="tk-pane-btn"
               data-active={sidebarMode !== 'hidden' ? 'true' : undefined}
               onClick={cycleSidebarMode}
-              title={`Sidebar: ${sidebarMode} — click or press ⌘B to cycle Wide / Thin / Hidden`}
+              title={`Sidebar: ${sidebarMode} — click or press ⌘B`}
             >
               <PaneIcon kind="sidebar" />
-              {sidebarMode === 'thin' && <span style={{ fontSize: 10.5 }}>Thin</span>}
             </button>
             <button
               type="button"
@@ -3760,55 +3843,33 @@ function TaksalIDE() {
             >
               <PaneIcon kind="tree" />
             </button>
-            {(chatPosition === 'center' ? (['chat', 'diff'] as const) : (['diff', 'chat'] as const)).map((pane, idx) => (
-              <span key={pane} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-                {idx === 1 && mainTab === 'workspace' && showDiffPane && showChatPane && (
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    style={{ padding: '3px 5px' }}
-                    onClick={() => setChatPosition((p) => (p === 'center' ? 'right' : 'center'))}
-                    title={
-                      chatPosition === 'center'
-                        ? 'Swap sides: move Code & Diff left and Chat right'
-                        : 'Swap sides: move Chat to center and Code & Diff right'
-                    }
-                    aria-label="Swap Chat and Diff sides"
-                  >
-                    <UiIcon name="swap" size={12} />
-                  </button>
-                )}
-                {pane === 'diff' ? (
-                  <button
-                    type="button"
-                    className="tk-pane-btn"
-                    data-active={mainTab === 'workspace' && showDiffPane ? 'true' : undefined}
-                    onClick={toggleDiffPane}
-                    title="Toggle Code & Diff pane (⌘E)"
-                  >
-                    <PaneIcon kind="diff" />
-                    <span>Diff</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="tk-pane-btn"
-                    data-active={mainTab === 'workspace' && showChatPane ? 'true' : undefined}
-                    onClick={toggleChatPane}
-                    title="Toggle Chat pane (⌘L)"
-                  >
-                    <PaneIcon kind="chat" />
-                    <span>Chat</span>
-                  </button>
-                )}
-              </span>
-            ))}
+            <button
+              type="button"
+              className="tk-pane-btn"
+              data-active={mainTab === 'workspace' && showDiffPane ? 'true' : undefined}
+              onClick={toggleDiffPane}
+              title="Toggle Code & Diff Inspector (⌘E)"
+            >
+              <PaneIcon kind="diff" />
+              <span>Diff</span>
+            </button>
+            {mainTab === 'workspace' && !showChatPane && (
+              <button
+                type="button"
+                className="tk-pane-btn"
+                onClick={toggleChatPane}
+                title="Show Assistant Chat (⌘L)"
+              >
+                <PaneIcon kind="chat" />
+                <span>Chat</span>
+              </button>
+            )}
             <button
               type="button"
               className="tk-pane-btn"
               data-active={!bottomCollapsed ? 'true' : undefined}
               onClick={() => setBottomCollapsed((v) => !v)}
-              title="Toggle Needs You & Terminal drawer (⌘J)"
+              title="Toggle Needs You, Processes, Verify & Terminal drawer (⌘J)"
             >
               <PaneIcon kind="drawer" />
             </button>
@@ -3820,7 +3881,7 @@ function TaksalIDE() {
               className="tk-pane-btn"
               data-active={mainTab === 'search' ? 'true' : undefined}
               onClick={() => setMainTab((t) => (t === 'search' ? 'workspace' : 'search'))}
-              title="Search across attached repositories (⌘⇧F)"
+              title="Search across attached repositories & history (⌘⇧F)"
               aria-label="Search code"
             >
               <PaneIcon kind="search" />
@@ -3953,7 +4014,7 @@ function TaksalIDE() {
           />
 
           {/* === MAIN STAGE === */}
-          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
             {toast && (
               <div
                 className="tk-toast"
@@ -4454,6 +4515,22 @@ function TaksalIDE() {
                       </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                        {showDiffPane && (
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-sm"
+                            style={{ padding: '3px 5px' }}
+                            onClick={() => setChatPosition((p) => (p === 'center' ? 'right' : 'center'))}
+                            title={
+                              chatPosition === 'center'
+                                ? 'Swap sides: move Code & Diff left and Assistant right'
+                                : 'Swap sides: move Assistant center and Code & Diff right'
+                            }
+                            aria-label="Swap Chat and Diff sides"
+                          >
+                            <UiIcon name="swap" size={12} />
+                          </button>
+                        )}
                         {activeSession && (
                           <>
                             <button
@@ -4486,49 +4563,148 @@ function TaksalIDE() {
                       </div>
                     </div>
 
-                    {/* Chat / Plan / Tools Body (centered at 860px maxWidth when Chat-only focus!) */}
+                    {/* Chat / Plan / Tools Body (Front & Center, 820px editorial reading width when focused) */}
                     {chatSubTab === 'chat' ? (
                       <div
                         style={{
-                          flex: 1,
+                          flex: '1 1 0%',
                           minHeight: 0,
                           display: 'flex',
                           flexDirection: 'column',
                           overflow: 'hidden',
-                          ...(!showDiffPane ? { maxWidth: 860, margin: '0 auto', width: '100%' } : {}),
+                          ...(!showDiffPane ? { maxWidth: 820, margin: '0 auto', width: '100%' } : {}),
                         }}
                       >
-                        <AgentThread
-                          className="tk-thread-scroll"
-                          messages={threadMessages}
-                          initialVisibleCount={60}
-                          loadMoreStep={60}
-                          maxToolOutputChars={4000}
-                          stickyScroll
-                          renderCodeBlock={(block) => (
-                            <AgentCodeBlockRenderer
-                              block={block}
-                              themeMode={look.mode === 'dark' ? 'dark' : 'light'}
-                              onAddToChat={handleAddToChat}
-                            />
-                          )}
-                          onApprove={(approvalId) => {
-                            const numId = Number(approvalId);
-                            if (Number.isFinite(numId)) {
-                              void runAction(() => cmdApprove.run({ id: numId }, { decision_note: 'Approved from Chat' }));
-                            }
-                          }}
-                          onDeny={(approvalId) => {
-                            const numId = Number(approvalId);
-                            if (Number.isFinite(numId)) {
-                              void runAction(() => cmdDeny.run({ id: numId }, { decision_note: 'Denied from Chat' }));
-                            }
-                          }}
-                        />
+                        {!threadMessages.some((m) => m.role === 'user' || m.role === 'assistant') ? (
+                          <div
+                            style={{
+                              flex: 1,
+                              minHeight: 0,
+                              overflow: 'auto',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              justifyContent: 'center',
+                              padding: '24px 20px 12px',
+                              gap: 18,
+                            }}
+                          >
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                <span
+                                  style={{
+                                    fontFamily: 'var(--mono)',
+                                    fontSize: 11,
+                                    padding: '2px 8px',
+                                    borderRadius: 99,
+                                    background: 'var(--raised)',
+                                    border: '1px solid var(--line)',
+                                    color: 'var(--ink-muted)',
+                                  }}
+                                >
+                                  {focusedRepo?.name ?? 'workspace'} · {focusedWorkspace?.branch ?? 'main'}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="tk-ghost tk-ghost-sm"
+                                  style={{ fontSize: 11 }}
+                                  onClick={() => {
+                                    setShowDiffPane(true);
+                                    setFileBrowserTab('all');
+                                    setReviewPane('code');
+                                    if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id);
+                                  }}
+                                >
+                                  Browse Code &amp; Diff →
+                                </button>
+                              </div>
+                              <h2 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--ink)' }}>
+                                What are we building in {focusedRepo?.name ?? 'this workspace'}?
+                              </h2>
+                              <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                                Isolated Git worktree ready. Ask the assistant to implement a feature, audit code, verify against <code>SPEC.md</code>, or triage GitHub PRs.
+                              </p>
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                              {[
+                                {
+                                  title: 'Map codebase architecture',
+                                  desc: 'Summarize entrypoints, data model, and hot files',
+                                  prompt: 'Map this repository architecture: summarize key entrypoints, schema, commands, and test coverage.',
+                                },
+                                {
+                                  title: 'Generate & verify SPEC.md',
+                                  desc: 'Draft verification checks and run the test suite',
+                                  prompt: 'Inspect the repo structure and draft a verification-ready SPEC.md with build, lint, and test checks.',
+                                },
+                                {
+                                  title: 'Review uncommitted changes',
+                                  desc: 'Inspect current worktree diff for bugs and regressions',
+                                  prompt: 'Inspect git diff across the current worktree and review all changes for edge cases, security issues, or missing tests.',
+                                },
+                                {
+                                  title: 'Triage GitHub PRs & CI',
+                                  desc: 'Sync open PRs, review threads, and failing workflows',
+                                  action: () => setMainTab('github'),
+                                },
+                              ].map((card) => (
+                                <button
+                                  key={card.title}
+                                  type="button"
+                                  className="tk-welcome-chip"
+                                  onClick={() => {
+                                    if (card.action) {
+                                      card.action();
+                                    } else if (card.prompt) {
+                                      setComposerText(card.prompt);
+                                    }
+                                  }}
+                                >
+                                  <strong style={{ fontSize: 12.5, fontWeight: 600 }}>{card.title}</strong>
+                                  <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{card.desc}</span>
+                                </button>
+                              ))}
+                            </div>
+
+                            {threadMessages.length > 0 && (
+                              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontFamily: 'var(--mono)' }}>
+                                {threadMessages[threadMessages.length - 1]?.content}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <AgentThread
+                            className="tk-thread-scroll"
+                            messages={threadMessages}
+                            initialVisibleCount={60}
+                            loadMoreStep={60}
+                            maxToolOutputChars={4000}
+                            stickyScroll
+                            renderCodeBlock={(block) => (
+                              <AgentCodeBlockRenderer
+                                block={block}
+                                themeMode={look.mode === 'dark' ? 'dark' : 'light'}
+                                onAddToChat={handleAddToChat}
+                              />
+                            )}
+                            onApprove={(approvalId) => {
+                              const numId = Number(approvalId);
+                              if (Number.isFinite(numId)) {
+                                void runAction(() => cmdApprove.run({ id: numId }, { decision_note: 'Approved from Chat' }));
+                              }
+                            }}
+                            onDeny={(approvalId) => {
+                              const numId = Number(approvalId);
+                              if (Number.isFinite(numId)) {
+                                void runAction(() => cmdDeny.run({ id: numId }, { decision_note: 'Denied from Chat' }));
+                              }
+                            }}
+                          />
+                        )}
                       </div>
                     ) : (
-                      <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
-                        <div style={!showDiffPane ? { maxWidth: 860, margin: '0 auto', width: '100%' } : undefined}>
+                      <div style={{ flex: '1 1 0%', minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
+                        <div style={!showDiffPane ? { maxWidth: 820, margin: '0 auto', width: '100%' } : undefined}>
                           {chatSubTab === 'plan' && (
                             <PlanView
                               title={activeSession ? `Plan — ${activeSession.title}` : 'Plan'}
@@ -4548,8 +4724,13 @@ function TaksalIDE() {
                       </div>
                     )}
 
-                    {/* Sandbox-First Composer Dock (also centered cleanly when Chat-only focus!) */}
-                    <div style={!showDiffPane ? { maxWidth: 860, margin: '0 auto', width: '100%' } : undefined}>
+                    {/* Unified Clip-Proof Composer Dock (flexShrink: 0 guarantees it NEVER clips off-screen) */}
+                    <div
+                      style={{
+                        flexShrink: 0,
+                        ...(!showDiffPane ? { maxWidth: 820, margin: '0 auto', width: '100%' } : {}),
+                      }}
+                    >
                       <ComposerDock
                         activeSession={activeSession}
                         activeAttached={activeAttached}
@@ -5261,7 +5442,32 @@ function TaksalIDE() {
                 prDetailById={prDetailById}
                 actionsRuns={actionsRuns}
                 activeActionDetail={activeActionDetail}
+                workflowDispatches={workflowDispatches}
+                activeActionArtifacts={activeActionArtifacts}
                 activeSessionId={activeSession?.id ?? null}
+                onDispatchWorkflow={(repoId, slug, workflowFile, ref, inputs) =>
+                  void runAction(async () => {
+                    const out = await cmdDispatchGithubWorkflow.run(
+                      { id: repoId },
+                      {
+                        repo_slug: slug,
+                        workflow_file: workflowFile,
+                        ref,
+                        inputs_json: JSON.stringify(inputs),
+                      },
+                    );
+                    if (out.status === 'applied') void handleListActionsRuns(repoId, slug);
+                    return out;
+                  })
+                }
+                onMergePrTrain={(repoId, prIds) =>
+                  void runAction(() =>
+                    cmdMergePrTrain.run(
+                      { id: repoId },
+                      { strategy: 'squash', pr_ids_csv: prIds.join(',') },
+                    ),
+                  )
+                }
                 busy={busy}
                 syncing={syncingCockpit}
                 onSyncCockpit={() => {
@@ -5952,6 +6158,65 @@ function TaksalIDE() {
                       </div>
                     )}
 
+                    {(discoveredDbHooks.length > 0 || discoveredPorts.length > 0) && activeSession && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5 }}>
+                        {discoveredDbHooks.length > 0 && (
+                          <>
+                            <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>DB Hooks:</span>
+                            {discoveredDbHooks.map((hk) => (
+                              <button
+                                key={`${hk.source}:${hk.command}`}
+                                type="button"
+                                className="tk-ghost tk-ghost-sm"
+                                style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction(() =>
+                                    cmdRunWorktreeDbHook.run(
+                                      { id: activeSession.id },
+                                      { name: hk.name, command: hk.command },
+                                    ),
+                                  )
+                                }
+                                title={`Run ${hk.command} inside isolated worktree`}
+                              >
+                                ↻ {hk.name}
+                              </button>
+                            ))}
+                          </>
+                        )}
+                        {discoveredPorts.length > 0 && (
+                          <>
+                            <span style={{ color: 'var(--ink-muted)', fontWeight: 600, marginLeft: 4 }}>Adopt Local Port:</span>
+                            {discoveredPorts.slice(0, 4).map((dp) => (
+                              <button
+                                key={dp.port}
+                                type="button"
+                                className="tk-ghost tk-ghost-sm"
+                                style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--accent)' }}
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction(() =>
+                                    cmdAdoptDiscoveredPort.run(
+                                      { id: activeSession.id },
+                                      {
+                                        port: dp.port,
+                                        name: dp.processName,
+                                        ...(dp.pid ? { pid: dp.pid } : {}),
+                                      },
+                                    ),
+                                  )
+                                }
+                                title={`Adopt ${dp.processName} listening on ${dp.previewUrl}`}
+                              >
+                                + Adopt :{dp.port} ({dp.processName})
+                              </button>
+                            ))}
+                          </>
+                        )}
+                      </div>
+                    )}
+
                     {(() => {
                       const allFleetProcs = (fleetProcesses.data ?? []) as typeof sessionProcessList;
                       const visibleProcesses = processScope === 'fleet' ? allFleetProcs : sessionProcessList;
@@ -5993,6 +6258,7 @@ function TaksalIDE() {
                           {visibleProcesses.map((proc) => {
                             const active = proc.status === 'healthy' || proc.status === 'running' || proc.status === 'starting';
                             const isLogOpen = selectedLogProcId === proc.id;
+                            const telem = proc.pid ? procTelemetry[proc.pid] : undefined;
                             return (
                               <div
                                 key={proc.id}
@@ -6041,6 +6307,11 @@ function TaksalIDE() {
                                       :{proc.port}
                                     </span>
                                   ) : null}
+                                  {telem && (
+                                    <span className="tk-num" style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                                      {telem.cpuPct}% · {telem.memMb}MB
+                                    </span>
+                                  )}
                                   <span style={{ fontSize: 11, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                     {proc.status} · {proc.command}
                                   </span>
@@ -6402,6 +6673,7 @@ function TaksalIDE() {
             contextItems={sessionContextList}
             skills={discoveredSkills}
             plugins={discoveredPlugins}
+            contextPacks={discoveredContextPacks}
             promptInspector={promptInspector}
             busy={busy}
             initialTab={contextModalTab}
@@ -6410,6 +6682,16 @@ function TaksalIDE() {
             onInspectPrompt={() => void handleInspectPrompt()}
             onUpsertContext={(payload) => void handleUpsertContext(payload)}
             onCompactHistory={() => void handleCompactHistory()}
+            onSaveContextPack={(name) =>
+              void runAction(async () => {
+                const out = await cmdSaveSessionContextPack.run({ id: activeSession.id }, { name });
+                if (out.status === 'applied') await handleSyncSkills();
+                return out;
+              })
+            }
+            onApplyContextPack={(slug) =>
+              void runAction(() => cmdApplySessionContextPack.run({ id: activeSession.id }, { slug }))
+            }
             onUpdateBudget={(tokenBudget, autoCompactPct) =>
               void runAction(() =>
                 cmdUpdateBudget.run(

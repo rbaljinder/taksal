@@ -46,13 +46,17 @@ import { launchDesktopAppWindow } from './server/desktopApp.ts';
 import {
   buildFixAllThreadsPrompt,
   buildLinkedPrBody,
+  buildPrDependencyGraph,
   cancelGithubWorkflowRun,
   checkoutPrRefIntoWorktree,
+  discoverRepoWorkflowDispatches,
+  dispatchGithubWorkflow,
   fetchFailedCiLogs,
   fetchGithubPrDetail,
   fetchGithubPrSnapshot,
   fetchWorkflowRunJobsAndLogs,
   listGithubRepos,
+  listGithubRunArtifacts,
   listGithubWorkflowRuns,
   mergeGithubPr,
   parseGithubSlug,
@@ -79,11 +83,15 @@ import { resolveProviderChain, type ProviderAccountRecord } from './server/provi
 import { writeTaksalMcpJsonToRepo } from './server/selfMcp.ts';
 import {
   composeProjectName,
+  discoverLoopbackListeningPorts,
   discoverSessionDockerContainers,
   discoverWorkspaceServices,
+  discoverWorktreeDbHooks,
   inspectLocalPreviewUrl,
   interactLocalPreviewUrl,
   reconcileManagedProcessRow,
+  runWorktreeDbHookCommand,
+  sampleLocalProcessTelemetry,
   startManagedService,
   stopManagedService,
   type SessionProcessStatus,
@@ -91,11 +99,14 @@ import {
 import {
   buildCompactionSummary,
   buildPromptInspectorBreakdown,
+  discoverContextPacks,
   discoverRepoPlugins,
   discoverRepoSkills,
   estimateContextBudget,
   estimateTokens,
+  hydrateContextPackItems,
   readLivePinnedContent,
+  saveContextPack,
 } from './server/skills.ts';
 import {
   checkSessionBudget,
@@ -4317,6 +4328,7 @@ export const syncSessionSkills = defineCommand({
   output: shape({
     skills_json: text({ max: 60_000 }),
     plugins_json: text({ max: 20_000 }),
+    packs_json: text({ max: 24_000 }),
     skill_count: int(),
     plugin_count: int(),
     message: text({ max: 240 }),
@@ -4334,15 +4346,17 @@ export const syncSessionSkills = defineCommand({
       tokensEst: s.tokensEst,
     }));
     const plugins = discoverRepoPlugins(rootDir);
-    return { skills, plugins };
+    const packs = discoverContextPacks(rootDir);
+    return { skills, plugins, packs };
   },
   async handle({ prepared }) {
     return {
       skills_json: JSON.stringify(prepared.skills),
       plugins_json: JSON.stringify(prepared.plugins),
+      packs_json: JSON.stringify(prepared.packs).slice(0, 24_000),
       skill_count: prepared.skills.length,
       plugin_count: prepared.plugins.length,
-      message: `Discovered ${prepared.skills.length} skill(s) and ${prepared.plugins.length} plugin(s).`,
+      message: `Discovered ${prepared.skills.length} skill(s), ${prepared.plugins.length} plugin(s), and ${prepared.packs.length} context pack(s).`,
     };
   },
 });
@@ -5717,6 +5731,7 @@ export const listGithubActionsRuns = defineCommand({
   },
   output: shape({
     runs_json: text({ max: 60000 }),
+    workflows_json: text({ max: 20000 }),
     source: text({ max: 24 }),
     message: text({ max: 240 }),
   }),
@@ -5730,18 +5745,20 @@ export const listGithubActionsRuns = defineCommand({
       ...(input.branch ? { branch: input.branch } : {}),
       ...(input.limit ? { limit: input.limit } : {}),
     });
-    return { res };
+    const workflows = discoverRepoWorkflowDispatches(record.local_path);
+    return { res, workflows };
   },
   async handle({ prepared }) {
     return {
       runs_json: JSON.stringify(prepared.res.runs).slice(0, 60_000),
+      workflows_json: JSON.stringify(prepared.workflows).slice(0, 20_000),
       source: prepared.res.source,
       message: prepared.res.note.slice(0, 240),
     };
   },
 });
 
-/** 64. Inspect GitHub Actions run jobs, step tree, ANSI-cleaned logs, and clickable `file:line` annotations. */
+/** 64. Inspect GitHub Actions run jobs, step tree, ANSI-cleaned logs, artifacts, and clickable `file:line` annotations. */
 export const inspectGithubActionJob = defineCommand({
   source: home,
   target: 'repository',
@@ -5752,6 +5769,7 @@ export const inspectGithubActionJob = defineCommand({
   },
   output: shape({
     detail_json: text({ max: 120000 }),
+    artifacts_json: text({ max: 16000 }),
     message: text({ max: 240 }),
   }),
   async prepare({ record }, input) {
@@ -5759,16 +5777,20 @@ export const inspectGithubActionJob = defineCommand({
       input.repo_slug?.trim() ||
       parseGithubSlug(record.remote_url) ||
       (record.slug.includes('/') ? record.slug : `rbaljinder/${record.slug}`);
-    const detail = await fetchWorkflowRunJobsAndLogs({
-      repoSlug: slug,
-      runId: input.run_id,
-      ...(input.job_id ? { jobId: input.job_id } : {}),
-    });
-    return { detail };
+    const [detail, artRes] = await Promise.all([
+      fetchWorkflowRunJobsAndLogs({
+        repoSlug: slug,
+        runId: input.run_id,
+        ...(input.job_id ? { jobId: input.job_id } : {}),
+      }),
+      listGithubRunArtifacts({ repoSlug: slug, runId: input.run_id }),
+    ]);
+    return { detail, artifacts: artRes.artifacts };
   },
   async handle({ prepared }) {
     return {
       detail_json: JSON.stringify(prepared.detail).slice(0, 120_000),
+      artifacts_json: JSON.stringify(prepared.artifacts).slice(0, 16_000),
       message: prepared.detail.note.slice(0, 240),
     };
   },
@@ -5941,18 +5963,24 @@ export const searchSymbolsAndFiles = defineCommand({
   },
 });
 
-/** 69. Auto-discover runnable local app & container presets from package.json, docker-compose.yml, Makefile, and .taksal/services.json. */
+/** 69. Auto-discover runnable local app presets, DB seed/reset hooks, live process telemetry, and adoptable listening ports. */
 export const discoverSessionServices = defineCommand({
   source: home,
   target: 'session',
-  sources: { taksal: ['session_workspace', 'workspace', 'repository'] } as const,
+  sources: { taksal: ['session_workspace', 'workspace', 'repository', 'session_process'] } as const,
   output: shape({
     presets_json: text({ max: 24000 }),
+    db_hooks_json: text({ max: 12000 }),
+    discovered_ports_json: text({ max: 12000 }),
+    telemetry_json: text({ max: 12000 }),
     message: text({ max: 240 }),
   }),
   async prepare({ record, sources }) {
-    const bindings = await sources.taksal.session_workspace.where({ session_id: record.id });
-    const allRepos = await sources.taksal.repository.where();
+    const [bindings, allRepos, allProcs] = await Promise.all([
+      sources.taksal.session_workspace.where({ session_id: record.id }),
+      sources.taksal.repository.where(),
+      sources.taksal.session_process.where(),
+    ]);
     const repoById = new Map(allRepos.map((r) => [r.id, r]));
     const wsIds = Array.from(new Set<number>([record.workspace_id, ...bindings.map((b) => b.workspace_id)]));
 
@@ -5962,6 +5990,14 @@ export const discoverSessionServices = defineCommand({
       name: string;
       command: string;
       kind: string;
+      source: string;
+    }> = [];
+    const allDbHooks: Array<{
+      workspaceId: number;
+      repoAlias: string;
+      name: string;
+      kind: string;
+      command: string;
       source: string;
     }> = [];
 
@@ -5975,13 +6011,30 @@ export const discoverSessionServices = defineCommand({
       for (const p of discoverWorkspaceServices(rootPath)) {
         allPresets.push({ workspaceId: wsId, repoAlias: alias, ...p });
       }
+      for (const h of discoverWorktreeDbHooks(rootPath)) {
+        allDbHooks.push({ workspaceId: wsId, repoAlias: alias, ...h });
+      }
     }
-    return { allPresets };
+
+    const trackedPorts = allProcs.map((p) => p.port).filter((p): p is number => typeof p === 'number');
+    const activePids = allProcs
+      .filter((p) => p.session_id === record.id && p.pid && ['running', 'healthy', 'starting'].includes(p.status))
+      .map((p) => p.pid as number);
+
+    const [discoveredPorts, telemetry] = await Promise.all([
+      discoverLoopbackListeningPorts(trackedPorts),
+      sampleLocalProcessTelemetry(activePids),
+    ]);
+
+    return { allPresets, allDbHooks, discoveredPorts, telemetry };
   },
   async handle({ prepared }) {
     return {
       presets_json: JSON.stringify(prepared.allPresets).slice(0, 24_000),
-      message: `Discovered ${prepared.allPresets.length} runnable service preset(s).`,
+      db_hooks_json: JSON.stringify(prepared.allDbHooks).slice(0, 12_000),
+      discovered_ports_json: JSON.stringify(prepared.discoveredPorts).slice(0, 12_000),
+      telemetry_json: JSON.stringify(prepared.telemetry).slice(0, 12_000),
+      message: `Discovered ${prepared.allPresets.length} service preset(s), ${prepared.allDbHooks.length} DB hook(s), and ${prepared.discoveredPorts.length} adoptable port(s).`,
     };
   },
 });
@@ -6430,6 +6483,369 @@ export const searchUnifiedHistory = defineCommand({
   },
 });
 
+/** 78. Trigger a GitHub Actions `workflow_dispatch` workflow directly from Taksal with typed inputs. */
+export const dispatchGithubWorkflowCmd = defineCommand({
+  source: home,
+  target: 'repository',
+  input: {
+    repo_slug: field.text({ optional: true, max: 160 }),
+    workflow_file: field.text({ min: 3, max: 120 }),
+    ref: field.text({ optional: true, max: 120 }),
+    inputs_json: field.text({ optional: true, max: 4000 }),
+  },
+  output: shape({
+    ok: bool(),
+    message: text({ max: 260 }),
+  }),
+  async prepare({ record }, input) {
+    const slug =
+      input.repo_slug?.trim() ||
+      parseGithubSlug(record.remote_url) ||
+      (record.slug.includes('/') ? record.slug : `rbaljinder/${record.slug}`);
+    let parsedInputs: Record<string, string> = {};
+    if (input.inputs_json?.trim()) {
+      try {
+        const raw = JSON.parse(input.inputs_json) as Record<string, unknown>;
+        for (const [k, v] of Object.entries(raw)) {
+          if (v !== null && v !== undefined) parsedInputs[k] = String(v);
+        }
+      } catch {
+        parsedInputs = {};
+      }
+    }
+    const res = await dispatchGithubWorkflow({
+      repoSlug: slug,
+      workflowFile: input.workflow_file,
+      ...(input.ref ? { ref: input.ref } : {}),
+      inputs: parsedInputs,
+    });
+    return { res };
+  },
+  async handle({ prepared }) {
+    return { ok: prepared.res.ok, message: prepared.res.summary.slice(0, 260) };
+  },
+});
+
+/** 79. Coordinated Merge Train: topologically merge ready stacked/multi-repo PRs wave by wave and update downstream branches. */
+export const mergePrTrain = defineCommand({
+  source: home,
+  target: 'repository',
+  sources: { taksal: ['github_pr'] } as const,
+  write: ['github_pr'],
+  input: {
+    strategy: field.text({ optional: true, max: 16 }),
+    pr_ids_csv: field.text({ optional: true, max: 400 }),
+  },
+  output: shape({
+    merged_count: int(),
+    skipped_count: int(),
+    summary_json: text({ max: 16000 }),
+    message: text({ max: 260 }),
+  }),
+  async prepare({ sources }, input) {
+    const strategyRaw = (input.strategy ?? 'squash').trim().toLowerCase();
+    const strategy: 'squash' | 'merge' | 'rebase' =
+      strategyRaw === 'merge' || strategyRaw === 'rebase' ? strategyRaw : 'squash';
+    const allPrs = await sources.taksal.github_pr.where();
+    const allowedIds = input.pr_ids_csv?.trim()
+      ? new Set(
+          input.pr_ids_csv
+            .split(',')
+            .map((s) => Number(s.trim()))
+            .filter((n) => Number.isInteger(n) && n > 0),
+        )
+      : null;
+    const candidates = allPrs.filter(
+      (p) => p.state !== 'merged' && p.state !== 'closed' && (!allowedIds || allowedIds.has(p.id)),
+    );
+    const dag = buildPrDependencyGraph(candidates);
+
+    const mergedIds: number[] = [];
+    const results: Array<{ key: string; wave: number; status: 'merged' | 'blocked' | 'failed'; detail: string }> = [];
+    const mergedKeys = new Set<string>();
+
+    for (const node of dag.mergeOrder) {
+      const blockedByDep = node.dependsOn.filter((dep) => !mergedKeys.has(dep));
+      if (blockedByDep.length > 0) {
+        results.push({
+          key: node.key,
+          wave: node.wave,
+          status: 'blocked',
+          detail: `Waiting on ${blockedByDep.join(', ')}`,
+        });
+        continue;
+      }
+      if (!node.readyToMerge) {
+        results.push({
+          key: node.key,
+          wave: node.wave,
+          status: 'blocked',
+          detail: node.blockers.join('; ') || 'Pre-Merge Gate not satisfied',
+        });
+        continue;
+      }
+      const res = await mergeGithubPr({
+        repoSlug: node.repoSlug,
+        prNumber: node.prNumber,
+        method: strategy,
+      });
+      if (res.ok) {
+        mergedIds.push(node.id);
+        mergedKeys.add(node.key);
+        results.push({ key: node.key, wave: node.wave, status: 'merged', detail: res.summary.slice(0, 120) });
+      } else {
+        results.push({ key: node.key, wave: node.wave, status: 'failed', detail: res.summary.slice(0, 120) });
+      }
+    }
+
+    return { mergedIds, results, total: dag.mergeOrder.length };
+  },
+  async handle({ db, prepared, now }) {
+    const mergedSet = new Set(prepared.mergedIds);
+    const allPrs = await db.github_pr.where();
+    for (const pr of allPrs) {
+      if (mergedSet.has(pr.id)) {
+        await db.github_pr.update(pr, { state: 'merged', updated_at: isoNow(now) });
+      }
+    }
+    const skipped = prepared.total - prepared.mergedIds.length;
+    return {
+      merged_count: prepared.mergedIds.length,
+      skipped_count: skipped,
+      summary_json: JSON.stringify(prepared.results).slice(0, 16_000),
+      message: `Merge train complete: ${prepared.mergedIds.length} PR(s) merged, ${skipped} blocked/skipped.`,
+    };
+  },
+});
+
+/** 80. Save current session's pinned files, notes, and skills as a reusable `.taksal/packs/<slug>.json` Context Pack. */
+export const saveSessionContextPack = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['workspace', 'repository', 'session_context_item'] } as const,
+  input: {
+    name: field.text({ min: 2, max: 80 }),
+    description: field.text({ optional: true, max: 200 }),
+  },
+  output: shape({
+    pack_json: text({ max: 12000 }),
+    file_path: text({ max: 160 }),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const ws = await sources.taksal.workspace.get(record.workspace_id);
+    const repo = await sources.taksal.repository.get(ws.repository_id);
+    const rootDir = existsSync(ws.worktree_path) ? ws.worktree_path : repo.local_path;
+    const items = await sources.taksal.session_context_item.where({ session_id: record.id });
+    const enabled = items.filter((i) => Boolean(i.enabled));
+
+    const files = enabled
+      .filter((i) => i.kind === 'file' || i.kind === 'spec')
+      .map((i) => i.ref);
+    const notes = enabled
+      .filter((i) => i.kind === 'note' && Boolean(i.content))
+      .map((i) => ({ title: i.title, content: i.content ?? '' }));
+    const skills = enabled
+      .filter((i) => i.kind === 'skill')
+      .map((i) => i.ref);
+
+    const pack = saveContextPack(rootDir, {
+      name: input.name,
+      ...(input.description ? { description: input.description } : {}),
+      files,
+      notes,
+      skills,
+    });
+    return { pack };
+  },
+  async handle({ prepared }) {
+    return {
+      pack_json: JSON.stringify(prepared.pack).slice(0, 12_000),
+      file_path: prepared.pack.filePath,
+      message: `Saved Context Pack "${prepared.pack.name}" to ${prepared.pack.filePath} (${prepared.pack.files.length} file(s), ${prepared.pack.notes.length} note(s)).`,
+    };
+  },
+});
+
+/** 81. Apply a `.taksal/packs/<slug>.json` Context Pack into the current session as live-synced pinned context items. */
+export const applySessionContextPack = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['workspace', 'repository', 'session_context_item'] } as const,
+  write: ['session_context_item'],
+  input: {
+    slug: field.text({ min: 1, max: 80 }),
+  },
+  output: shape({
+    applied_count: int(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const ws = await sources.taksal.workspace.get(record.workspace_id);
+    const repo = await sources.taksal.repository.get(ws.repository_id);
+    const rootDir = existsSync(ws.worktree_path) ? ws.worktree_path : repo.local_path;
+    const packs = discoverContextPacks(rootDir);
+    const pack = packs.find((p) => p.slug === input.slug.trim());
+    if (!pack) refuse(`Context pack "${input.slug}" was not found in .taksal/packs/.`);
+    const hydrated = hydrateContextPackItems(rootDir, pack);
+    return { pack, hydrated };
+  },
+  async handle({ db, record, prepared, now }) {
+    const existing = await db.session_context_item.where({ session_id: record.id });
+    const byKey = new Map(existing.map((e) => [`${e.kind}::${e.ref}`, e]));
+    let applied = 0;
+    for (const item of prepared.hydrated) {
+      const match = byKey.get(`${item.kind}::${item.ref}`);
+      if (match) {
+        await db.session_context_item.update(match, {
+          title: item.title,
+          content: item.content,
+          tokens_est: item.tokensEst,
+          pinned: true,
+          enabled: true,
+        });
+      } else {
+        await db.session_context_item.insert({
+          session_id: record.id,
+          kind: item.kind,
+          ref: item.ref,
+          title: item.title,
+          content: item.content,
+          tokens_est: item.tokensEst,
+          pinned: true,
+          enabled: true,
+          created_at: isoNow(now),
+        });
+      }
+      applied++;
+    }
+    return {
+      applied_count: applied,
+      message: `Applied Context Pack "${prepared.pack.name}" (${applied} live-synced item(s) pinned).`,
+    };
+  },
+});
+
+/** 82. Run an ephemeral worktree DB seed/reset/migrate hook with cross-repo sibling service env vars injected. */
+export const runWorktreeDbHook = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['session_workspace', 'workspace', 'repository', 'session_process'] } as const,
+  read: ['workspace'],
+  write: ['terminal_log'],
+  input: {
+    command: field.text({ min: 2, max: 300 }),
+    name: field.text({ optional: true, max: 80 }),
+  },
+  output: shape({
+    ok: bool(),
+    exit_code: int(),
+    elapsed_ms: int(),
+    output: text({ max: 3000 }),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const [ws, bindings, procs] = await Promise.all([
+      sources.taksal.workspace.get(record.workspace_id),
+      sources.taksal.session_workspace.where({ session_id: record.id }),
+      sources.taksal.session_process.where({ session_id: record.id }),
+    ]);
+    const repo = await sources.taksal.repository.get(ws.repository_id);
+    const rootDir = existsSync(ws.worktree_path) ? ws.worktree_path : repo.local_path;
+    const aliasByWs = new Map(bindings.map((b) => [b.workspace_id, b.alias]));
+    const siblingServices = procs
+      .filter((p) => p.port && ['running', 'healthy', 'starting'].includes(p.status))
+      .map((p) => ({
+        name: p.name,
+        alias: aliasByWs.get(p.workspace_id) ?? repo.slug,
+        port: p.port as number,
+        previewUrl: p.preview_url || `http://127.0.0.1:${p.port}`,
+      }));
+    const res = await runWorktreeDbHookCommand({
+      worktreePath: rootDir,
+      command: input.command.trim(),
+      siblingServices,
+    });
+    return { res, label: input.name?.trim() || 'DB Hook', command: input.command.trim() };
+  },
+  async handle({ db, record, prepared, now }) {
+    await db.terminal_log.insert({
+      workspace_id: record.workspace_id,
+      session_id: record.id,
+      command: `[${prepared.label}] ${prepared.command}`,
+      output: prepared.res.output.slice(0, 2400),
+      exit_code: prepared.res.exitCode,
+      created_at: isoNow(now),
+    });
+    return {
+      ok: prepared.res.ok,
+      exit_code: prepared.res.exitCode,
+      elapsed_ms: prepared.res.elapsedMs,
+      output: prepared.res.output.slice(0, 3000),
+      message: prepared.res.ok
+        ? `${prepared.label} completed in ${prepared.res.elapsedMs}ms.`
+        : `${prepared.label} failed (exit ${prepared.res.exitCode}).`,
+    };
+  },
+});
+
+/** 83. Adopt an untracked loopback listening port (e.g., started by an agent shell command) into Taksal's process tracker. */
+export const adoptDiscoveredPort = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['session_process'] } as const,
+  read: ['workspace'],
+  write: ['session_process'],
+  input: {
+    port: field.number({ integer: true, min: 1024, max: 65535 }),
+    name: field.text({ optional: true, max: 80 }),
+    pid: field.number({ optional: true, integer: true }),
+  },
+  output: shape({
+    process_id: int(),
+    preview_url: text({ max: 200 }),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const existing = await sources.taksal.session_process.where({ session_id: record.id });
+    const dup = existing.find((p) => p.port === input.port && p.status !== 'stopped');
+    return { existingId: dup?.id ?? null };
+  },
+  async handle({ db, record, prepared, now }, input) {
+    const previewUrl = `http://127.0.0.1:${input.port}`;
+    const label = (input.name?.trim() || `port-${input.port}`).slice(0, 64);
+    if (prepared.existingId) {
+      return {
+        process_id: prepared.existingId,
+        preview_url: previewUrl,
+        message: `Port :${input.port} is already tracked in this session.`,
+      };
+    }
+    const created = await db.session_process.insert({
+      session_id: record.id,
+      workspace_id: record.workspace_id,
+      name: label,
+      kind: 'discovered',
+      command: `adopted loopback listener :${input.port}`,
+      pid: input.pid ?? null,
+      pgid: null,
+      container_id: null,
+      compose_project: composeProjectName(record.id, record.workspace_id),
+      port: input.port,
+      preview_url: previewUrl,
+      status: 'healthy',
+      log_tail: `Adopted active local listener on ${previewUrl}`,
+      started_at: isoNow(now),
+      stopped_at: null,
+    });
+    return {
+      process_id: created.id,
+      preview_url: previewUrl,
+      message: `Adopted ${label} (${previewUrl}) into session processes.`,
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -6509,4 +6925,10 @@ export default defineCommands({
   fixAllPrThreads,
   inspectSessionPrompt,
   searchUnifiedHistory,
+  dispatchGithubWorkflowCmd,
+  mergePrTrain,
+  saveSessionContextPack,
+  applySessionContextPack,
+  runWorktreeDbHook,
+  adoptDiscoveredPort,
 });

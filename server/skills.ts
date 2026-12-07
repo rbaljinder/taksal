@@ -8,8 +8,8 @@
  *   Taksal's built-in toolkits (`worktree-sandbox`, `github-pr`, `process-docker`, `visual-preview`).
  * - Computes live context-window budgets and deterministic conversation compaction summaries.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, dirname, join, relative } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 
 export interface SkillCatalogEntry {
   readonly id: string;
@@ -793,4 +793,168 @@ export function buildPromptInspectorBreakdown(opts: {
     repoMapSymbols: repoMap.symbolsIndexed,
     blocks,
   };
+}
+
+export interface ContextPackDef {
+  readonly slug: string;
+  readonly name: string;
+  readonly description: string;
+  readonly files: readonly string[];
+  readonly notes: readonly { readonly title: string; readonly content: string }[];
+  readonly skills: readonly string[];
+  readonly filePath: string;
+  readonly source: 'repo' | 'builtin';
+}
+
+function slugifyPackName(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'context-pack'
+  );
+}
+
+/**
+ * Discover reusable repo-native Context Packs stored in `.taksal/packs/*.json`.
+ * Lets teams share subsystem context packs (key files, specs, architectural notes, skills) across sessions.
+ */
+export function discoverContextPacks(worktreePath: string): ContextPackDef[] {
+  const packs: ContextPackDef[] = [];
+  const packsDir = join(worktreePath, '.taksal', 'packs');
+  if (worktreePath && existsSync(packsDir)) {
+    try {
+      const files = readdirSync(packsDir)
+        .filter((f) => f.endsWith('.json'))
+        .sort();
+      for (const file of files.slice(0, 16)) {
+        try {
+          const raw = JSON.parse(readFileSync(join(packsDir, file), 'utf8')) as {
+            name?: string;
+            description?: string;
+            files?: unknown;
+            notes?: unknown;
+            skills?: unknown;
+          };
+          const slug = file.replace(/\.json$/i, '');
+          const fileList = Array.isArray(raw.files)
+            ? raw.files.filter((x): x is string => typeof x === 'string' && !x.includes('..')).slice(0, 24)
+            : [];
+          const noteList = Array.isArray(raw.notes)
+            ? raw.notes
+                .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+                .map((n) => ({
+                  title: String(n.title ?? 'Pack Note').slice(0, 120),
+                  content: String(n.content ?? '').slice(0, 4000),
+                }))
+                .filter((n) => Boolean(n.content))
+                .slice(0, 8)
+            : [];
+          const skillList = Array.isArray(raw.skills)
+            ? raw.skills.filter((x): x is string => typeof x === 'string').slice(0, 12)
+            : [];
+          packs.push({
+            slug,
+            name: String(raw.name ?? slug).slice(0, 80),
+            description: String(raw.description ?? `${fileList.length} file(s)`).slice(0, 200),
+            files: fileList,
+            notes: noteList,
+            skills: skillList,
+            filePath: `.taksal/packs/${file}`,
+            source: 'repo',
+          });
+        } catch {
+          // ignore malformed pack JSON
+        }
+      }
+    } catch {
+      // ignore unreadable packs dir
+    }
+  }
+  return packs;
+}
+
+/** Save a shareable `.taksal/packs/<slug>.json` Context Pack inside the worktree. */
+export function saveContextPack(
+  worktreePath: string,
+  opts: {
+    readonly name: string;
+    readonly description?: string;
+    readonly files: readonly string[];
+    readonly notes?: readonly { readonly title: string; readonly content: string }[];
+    readonly skills?: readonly string[];
+  },
+): ContextPackDef {
+  const slug = slugifyPackName(opts.name);
+  const packsDir = join(worktreePath, '.taksal', 'packs');
+  mkdirSync(packsDir, { recursive: true });
+  const cleanFiles = Array.from(
+    new Set(
+      opts.files
+        .map((f) => f.trim().replace(/^\/+/, ''))
+        .filter((f) => Boolean(f) && !f.includes('..')),
+    ),
+  ).slice(0, 24);
+  const cleanNotes = (opts.notes ?? [])
+    .map((n) => ({ title: n.title.trim().slice(0, 120), content: n.content.trim().slice(0, 4000) }))
+    .filter((n) => Boolean(n.title && n.content))
+    .slice(0, 8);
+  const cleanSkills = Array.from(new Set((opts.skills ?? []).map((s) => s.trim()).filter(Boolean))).slice(0, 12);
+
+  const payload = {
+    name: opts.name.trim().slice(0, 80),
+    description: (opts.description?.trim() || `${cleanFiles.length} file(s), ${cleanNotes.length} note(s)`).slice(0, 200),
+    files: cleanFiles,
+    notes: cleanNotes,
+    skills: cleanSkills,
+  };
+  const absPath = join(packsDir, `${slug}.json`);
+  writeFileSync(absPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+  return {
+    slug,
+    name: payload.name,
+    description: payload.description,
+    files: cleanFiles,
+    notes: cleanNotes,
+    skills: cleanSkills,
+    filePath: `.taksal/packs/${slug}.json`,
+    source: 'repo',
+  };
+}
+
+/** Read a Context Pack's referenced files live from disk (path-traversal guarded) ready to pin into a session. */
+export function hydrateContextPackItems(
+  worktreePath: string,
+  pack: ContextPackDef,
+): Array<{ readonly kind: 'file' | 'note'; readonly ref: string; readonly title: string; readonly content: string; readonly tokensEst: number }> {
+  const root = resolve(worktreePath);
+  const out: Array<{ readonly kind: 'file' | 'note'; readonly ref: string; readonly title: string; readonly content: string; readonly tokensEst: number }> = [];
+
+  for (const rawRef of pack.files) {
+    const relPath = rawRef.replace(/:\d+(?:-\d+)?$/, '').replace(/^\/+/, '').trim();
+    const abs = resolve(root, relPath);
+    if (abs !== root && !abs.startsWith(`${root}/`)) continue;
+    const loaded = readLivePinnedContent(worktreePath, rawRef, 8000);
+    if (!loaded) continue;
+    out.push({
+      kind: 'file',
+      ref: rawRef,
+      title: `${pack.name}: ${basename(relPath)}`,
+      content: loaded.content,
+      tokensEst: loaded.tokensEst,
+    });
+  }
+
+  for (const note of pack.notes) {
+    out.push({
+      kind: 'note',
+      ref: `pack:${pack.slug}:${slugifyPackName(note.title)}`,
+      title: `${pack.name}: ${note.title}`,
+      content: note.content,
+      tokensEst: estimateTokens(note.content),
+    });
+  }
+
+  return out;
 }

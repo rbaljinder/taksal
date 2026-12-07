@@ -94,6 +94,13 @@ export interface ContextSkillsModalProps {
   readonly contextItems: readonly SessionContextItemRow[];
   readonly skills: readonly DiscoveredSkillEntry[];
   readonly plugins: readonly DiscoveredPluginEntry[];
+  readonly contextPacks?: readonly {
+    readonly slug: string;
+    readonly name: string;
+    readonly description: string;
+    readonly files: readonly string[];
+    readonly filePath: string;
+  }[];
   readonly busy: boolean;
   readonly initialTab?: 'context' | 'prompt' | 'skills' | 'plugins';
   readonly onClose: () => void;
@@ -109,6 +116,8 @@ export interface ContextSkillsModalProps {
   }) => void;
   readonly onCompactHistory: () => void;
   readonly onUpdateBudget?: (tokenBudget: number, autoCompactPct: number) => void;
+  readonly onSaveContextPack?: (name: string) => void;
+  readonly onApplyContextPack?: (slug: string) => void;
   readonly onWriteMcpJson?: () => void;
   readonly onOpenFile: (path: string) => void;
 }
@@ -123,6 +132,7 @@ export function ContextSkillsModal({
   contextItems,
   skills,
   plugins,
+  contextPacks = [],
   busy,
   initialTab = 'context',
   onClose,
@@ -131,12 +141,15 @@ export function ContextSkillsModal({
   onUpsertContext,
   onCompactHistory,
   onUpdateBudget,
+  onSaveContextPack,
+  onApplyContextPack,
   onWriteMcpJson,
   onOpenFile,
 }: ContextSkillsModalProps) {
   const [tab, setTab] = useState<'context' | 'prompt' | 'skills' | 'plugins'>(initialTab);
   const [pinPath, setPinPath] = useState(activeFilePath || 'SPEC.md');
   const [noteText, setNoteText] = useState('');
+  const [packNameInput, setPackNameInput] = useState('');
   const [budgetCapInput, setBudgetCapInput] = useState(String(efficiency?.tokenBudget ?? 250000));
   const [autoCompactInput, setAutoCompactInput] = useState(String(efficiency?.autoCompactPct ?? 70));
 
@@ -586,6 +599,69 @@ export function ContextSkillsModal({
                   ))
                 )}
               </div>
+
+              {/* Reusable Repo-Native Context Packs (.taksal/packs/*.json) */}
+              {(onSaveContextPack || onApplyContextPack) && (
+                <div
+                  style={{
+                    border: '1px solid var(--line)',
+                    borderRadius: 'var(--radius)',
+                    background: 'var(--raised)',
+                    padding: '10px 12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 11.5 }}>Reusable Context Packs (<code>.taksal/packs/*.json</code>)</strong>
+                    <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                      {contextPacks.length} saved pack{contextPacks.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  {onSaveContextPack && (
+                    <form
+                      style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!packNameInput.trim()) return;
+                        onSaveContextPack(packNameInput.trim());
+                        setPackNameInput('');
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <TextField
+                          label="Context pack name"
+                          labelHidden
+                          value={packNameInput}
+                          onValueChange={setPackNameInput}
+                          placeholder="Save pinned items as pack (e.g. Auth & Worktree Core)…"
+                        />
+                      </div>
+                      <button type="submit" className="tk-btn-secondary" disabled={busy || !packNameInput.trim()}>
+                        Save Pack
+                      </button>
+                    </form>
+                  )}
+                  {contextPacks.length > 0 && onApplyContextPack && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      {contextPacks.map((pk) => (
+                        <button
+                          key={pk.slug}
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          style={{ fontFamily: 'var(--mono)', fontSize: 11 }}
+                          disabled={busy}
+                          onClick={() => onApplyContextPack(pk.slug)}
+                          title={`${pk.filePath}: ${pk.files.join(', ') || pk.description}`}
+                        >
+                          + Apply {pk.name} ({pk.files.length} files)
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
 

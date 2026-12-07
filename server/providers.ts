@@ -195,12 +195,31 @@ export function createLocalCodingModel(label = 'taksal-local'): AssistantModel {
       }
 
       if (lastToolResults.length > 0) {
+        const formatObservation = (raw: string): string => {
+          try {
+            const parsed = JSON.parse(raw) as Record<string, unknown>;
+            if (Array.isArray(parsed.files) && typeof parsed.count === 'number') {
+              return `Indexed **${parsed.count} files** in \`${String(parsed.repo ?? 'workspace')}\``;
+            }
+            if (typeof parsed.filesChanged === 'number') {
+              return `Checked git diff on \`${String(parsed.branch ?? 'worktree')}\`: **${parsed.filesChanged} file(s)** (+${Number(parsed.insertions ?? 0)} / -${Number(parsed.deletions ?? 0)})`;
+            }
+            if (typeof parsed.path === 'string' && typeof parsed.bytes === 'number') {
+              return `Updated \`${parsed.path}\` (${parsed.bytes} bytes)`;
+            }
+            if (typeof parsed.exitCode === 'number') {
+              return `Ran command (exit ${parsed.exitCode}): ${String(parsed.stdout ?? parsed.stderr ?? '').replace(/\s+/g, ' ').trim().slice(0, 110)}`;
+            }
+          } catch {
+            // plain text observation
+          }
+          return raw.replace(/\s+/g, ' ').trim().slice(0, 140);
+        };
         const snippet = lastToolResults
-          .map((item) => item.replace(/\s+/g, ' ').trim().slice(0, 180))
           .slice(0, 4)
-          .map((line, idx) => `${idx + 1}. ${line}`)
+          .map((item) => `- ${formatObservation(item)}`)
           .join('\n');
-        summaryParts.push('', '**Tool observations:**', snippet);
+        summaryParts.push('', '**Workspace snapshot:**', snippet);
       }
 
       const finalText = summaryParts.join('\n');

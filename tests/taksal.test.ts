@@ -25,6 +25,8 @@ import { runTaksalEvals } from '../server/evals.ts';
 import {
   buildFixAllThreadsPrompt,
   buildLinkedPrBody,
+  buildPrDependencyGraph,
+  discoverRepoWorkflowDispatches,
   evaluatePreMergeGate,
   extractLogFileLocations,
   fetchGithubPrDetail,
@@ -32,6 +34,7 @@ import {
   fetchWorkflowRunJobsAndLogs,
   formatInlineReviewCommentBody,
   inspectBranchTracking,
+  listGithubRunArtifacts,
   listGithubWorkflowRuns,
   parseGithubSlug,
   resolveGithubPrThread,
@@ -83,11 +86,13 @@ import {
   detectPortCollisions,
   detectServiceKind,
   discoverWorkspaceServices,
+  discoverWorktreeDbHooks,
   extractPortFromLogs,
   injectDockerLabels,
   inspectLocalPreviewUrl,
   interactLocalPreviewUrl,
   normalizeLoopbackPreviewUrl,
+  runWorktreeDbHookCommand,
   startManagedService,
   stopManagedService,
 } from '../server/processes.ts';
@@ -95,9 +100,12 @@ import {
   buildCompactRepoMap,
   buildCompactionSummary,
   buildPromptInspectorBreakdown,
+  discoverContextPacks,
   discoverRepoPlugins,
   discoverRepoRules,
   discoverRepoSkills,
+  hydrateContextPackItems,
+  saveContextPack,
   estimateContextBudget,
   readLivePinnedContent,
 } from '../server/skills.ts';
@@ -1509,4 +1517,112 @@ test('Wave 7: Cross-repo sibling service env injection, port collision detector,
   });
   assert.match(proofMd, /Taksal Verification Proof/);
   assert.match(proofMd, /Flow: Smoke flow/);
+});
+
+test('Wave 8: Stacked PR DAG, Workflow Dispatch & Artifacts, Reusable Context Packs, and Worktree DB hooks', async () => {
+  const dag = buildPrDependencyGraph([
+    {
+      id: 1,
+      repo_slug: 'acme/app',
+      pr_number: 10,
+      title: 'Base schema migration',
+      state: 'open',
+      head_branch: 'feat/schema',
+      base_branch: 'main',
+      ci_status: 'passing',
+      review_decision: 'approved',
+      unresolved_comments: 0,
+    },
+    {
+      id: 2,
+      repo_slug: 'acme/app',
+      pr_number: 11,
+      title: 'API endpoints stacked on schema',
+      state: 'open',
+      head_branch: 'feat/api',
+      base_branch: 'feat/schema',
+      ci_status: 'passing',
+      review_decision: 'approved',
+      unresolved_comments: 0,
+    },
+    {
+      id: 3,
+      repo_slug: 'acme/web',
+      pr_number: 5,
+      title: 'UI wiring',
+      body: 'Depends on acme/app#11',
+      state: 'open',
+      head_branch: 'feat/api',
+      base_branch: 'main',
+      ci_status: 'passing',
+      review_decision: 'approved',
+      unresolved_comments: 0,
+    },
+  ]);
+  assert.equal(dag.hasStackOrMultiRepo, true);
+  assert.equal(dag.waves.length, 3);
+  assert.deepEqual(
+    dag.mergeOrder.map((n) => n.key),
+    ['acme/app#10', 'acme/app#11', 'acme/web#5'],
+  );
+
+  const root = await mkdtemp(join(tmpdir(), 'taksal-w8-'));
+  try {
+    // Workflow dispatch discovery
+    await mkdir(join(root, '.github', 'workflows'), { recursive: true });
+    await writeFile(
+      join(root, '.github', 'workflows', 'release.yml'),
+      [
+        'name: Release Check',
+        'on:',
+        '  workflow_dispatch:',
+        '    inputs:',
+        '      env:',
+        '        description: Target environment',
+        '        default: staging',
+      ].join('\n'),
+    );
+    const wfs = discoverRepoWorkflowDispatches(root);
+    assert.equal(wfs.length, 1);
+    assert.equal(wfs[0]?.file, 'release.yml');
+    assert.equal(wfs[0]?.inputs[0]?.name, 'env');
+    assert.equal(wfs[0]?.inputs[0]?.defaultValue, 'staging');
+
+    const arts = await listGithubRunArtifacts({ repoSlug: 'offline-fixture', runId: 904210 });
+    assert.equal(arts.source, 'fallback');
+    assert.ok(arts.artifacts.length >= 1);
+
+    // Context Packs round-trip + path traversal guard
+    await writeFile(join(root, 'README.md'), '# Pack Demo\nHello context packs.\n');
+    const saved = saveContextPack(root, {
+      name: 'Core Auth Pack',
+      files: ['README.md', '../etc/passwd'],
+      notes: [{ title: 'Invariant', content: 'Always verify worktree containment.' }],
+    });
+    assert.equal(saved.slug, 'core-auth-pack');
+    assert.deepEqual(saved.files, ['README.md']);
+
+    const packs = discoverContextPacks(root);
+    assert.equal(packs.length, 1);
+    const hydrated = hydrateContextPackItems(root, packs[0]!);
+    assert.equal(hydrated.length, 2);
+    assert.match(hydrated[0]?.content ?? '', /Hello context packs/);
+
+    // Worktree DB hooks discovery & execution with sibling env
+    await writeFile(
+      join(root, 'package.json'),
+      JSON.stringify({ name: 'demo', scripts: { 'db:seed': 'echo seeded-$TAKSAL_SVC_API_PORT' } }),
+    );
+    const hooks = discoverWorktreeDbHooks(root);
+    assert.ok(hooks.some((h) => h.kind === 'seed' && h.command === 'npm run db:seed'));
+    const run = await runWorktreeDbHookCommand({
+      worktreePath: root,
+      command: 'echo "seeded-$TAKSAL_SVC_API_PORT"',
+      siblingServices: [{ alias: 'api', name: 'api', port: 4211 }],
+    });
+    assert.equal(run.ok, true);
+    assert.match(run.output, /seeded-4211/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -435,19 +435,22 @@ export const TAKSAL_CSS = `
   .tk-shell *, .tk-shell *::before, .tk-shell *::after {
     box-sizing: border-box;
   }
-  .tk-modal-card select,
-  .tk-modal-card button[aria-haspopup="listbox"] {
-    min-height: 36px;
+  .tk-shell select,
+  .tk-shell button[aria-haspopup="listbox"] {
     max-width: 100%;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .tk-modal-card button[aria-haspopup="listbox"] > span {
+  .tk-shell button[aria-haspopup="listbox"] > span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
+  }
+  .tk-modal-card select,
+  .tk-modal-card button[aria-haspopup="listbox"] {
+    min-height: 36px;
   }
   .tk-num {
     font-variant-numeric: tabular-nums;
@@ -588,15 +591,13 @@ export const TAKSAL_CSS = `
     transition: background 140ms var(--tk-ease-out), border-color 140ms var(--tk-ease-out);
   }
   .tk-session-row[data-selected="true"] {
-    background: var(--surface);
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
     border-left-color: var(--accent);
-    box-shadow: inset 0 0 0 1px var(--line);
   }
   .tk-row-actions {
     opacity: 0;
     transition: opacity 140ms var(--tk-ease-out);
   }
-  .tk-session-row[data-selected="true"] .tk-row-actions,
   .tk-session-row:focus-within .tk-row-actions {
     opacity: 1;
   }
@@ -894,9 +895,148 @@ export const TAKSAL_CSS = `
     }
   }
   .tk-thread-scroll {
-    flex: 1;
+    flex: 1 1 0%;
     min-height: 0;
-    padding: 14px 16px;
+    padding: 16px 20px 12px;
+  }
+  /* Editorial, calm thread hierarchy (replaces boxy card-on-card noise) */
+  .tk-thread-scroll .kit-agent-msg {
+    border: none;
+    background: transparent;
+    padding: 6px 2px 14px;
+    border-radius: 0;
+    box-shadow: none;
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+  }
+  .tk-thread-scroll .kit-agent-msg:last-child {
+    border-bottom: none;
+  }
+  .tk-thread-scroll .kit-agent-msg[data-role="user"] {
+    background: color-mix(in srgb, var(--accent) 8%, var(--raised));
+    border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));
+    border-radius: 12px;
+    padding: 10px 14px;
+    margin-bottom: 4px;
+  }
+  .tk-thread-scroll .kit-agent-msg[data-role="system"] {
+    background: color-mix(in srgb, var(--raised) 55%, transparent);
+    border: 1px dashed var(--line);
+    border-radius: 8px;
+    padding: 6px 11px;
+    font-size: 11.5px;
+    color: var(--ink-muted);
+  }
+  .tk-thread-scroll .kit-agent-msg-head {
+    margin-bottom: 4px;
+  }
+  .tk-thread-scroll .kit-agent-msg-body {
+    line-height: 1.62;
+    font-size: 13.5px;
+  }
+  /* Unified single-card Composer Dock */
+  .tk-composer-shell {
+    padding: 8px 14px 12px;
+    background: var(--surface);
+    flex-shrink: 0;
+    position: relative;
+  }
+  .tk-composer-card {
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: 0 2px 10px color-mix(in srgb, var(--ink) 5%, transparent);
+    padding: 6px 10px 8px;
+    transition: border-color 150ms var(--tk-ease-out), box-shadow 150ms var(--tk-ease-out);
+  }
+  .tk-composer-card:focus-within {
+    border-color: color-mix(in srgb, var(--accent) 65%, var(--line));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  .tk-composer-card .kit-agent-composer {
+    border: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    gap: 6px !important;
+  }
+  .tk-composer-card .kit-agent-composer textarea {
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    padding: 4px 2px !important;
+    min-height: 44px !important;
+    max-height: 140px !important;
+    font-size: 13.5px !important;
+    line-height: 1.5 !important;
+    resize: none !important;
+  }
+  .tk-composer-card .kit-agent-composer textarea:focus {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+  .tk-composer-card .kit-agent-composer-foot {
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+    gap: 6px;
+  }
+  .tk-composer-card .kit-agent-composer-slots {
+    flex: 1;
+    min-width: 0;
+    gap: 4px;
+  }
+  .tk-composer-card .kit-agent-composer-slots button[aria-haspopup="listbox"],
+  .tk-composer-card .kit-agent-composer-slots select {
+    min-height: 26px !important;
+    height: 26px !important;
+    padding: 2px 8px !important;
+    font-size: 11.5px !important;
+    border-radius: 7px !important;
+    border-color: transparent !important;
+    background: var(--raised) !important;
+  }
+  .tk-welcome-chip {
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    border-radius: 10px;
+    padding: 9px 12px;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    transition: border-color 140ms var(--tk-ease-out), background 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
+  }
+  .tk-welcome-chip:hover {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+    background: var(--raised);
+  }
+  .tk-welcome-chip:active {
+    transform: scale(0.985);
+  }
+  .tk-nav-tab {
+    border: none;
+    background: transparent;
+    color: var(--ink-muted);
+    padding: 5px 10px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background 140ms var(--tk-ease-out), color 140ms var(--tk-ease-out);
+  }
+  .tk-nav-tab:hover {
+    color: var(--ink);
+    background: color-mix(in srgb, var(--raised) 75%, transparent);
+  }
+  .tk-nav-tab[data-active="true"] {
+    color: var(--ink);
+    background: var(--surface);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 7%, transparent), inset 0 0 0 1px var(--line);
   }
   .tk-md {
     max-width: 820px;

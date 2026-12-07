@@ -143,6 +143,24 @@ export interface GithubCockpitViewProps {
   readonly prDetailById?: Readonly<Record<number, PrDetailViewData>>;
   readonly actionsRuns?: readonly WorkflowRunViewItem[];
   readonly activeActionDetail?: ActionRunDetailViewData | null;
+  readonly workflowDispatches?: readonly {
+    readonly file: string;
+    readonly name: string;
+    readonly source: string;
+    readonly inputs: readonly {
+      readonly name: string;
+      readonly description: string;
+      readonly defaultValue: string;
+      readonly type: string;
+    }[];
+  }[];
+  readonly activeActionArtifacts?: readonly {
+    readonly id: number;
+    readonly name: string;
+    readonly sizeBytes: number;
+    readonly expired: boolean;
+    readonly downloadUrl: string;
+  }[];
   readonly activeSessionId: number | null;
   readonly busy: boolean;
   readonly syncing: boolean;
@@ -175,6 +193,14 @@ export interface GithubCockpitViewProps {
   readonly onListActionsRuns?: (repoId: number, repoSlug?: string, branch?: string) => void;
   readonly onInspectActionJob?: (repoId: number, repoSlug: string, runId: number, jobId?: number) => void;
   readonly onCancelActionRun?: (repoId: number, repoSlug: string, runId: number) => void;
+  readonly onDispatchWorkflow?: (
+    repoId: number,
+    repoSlug: string,
+    workflowFile: string,
+    ref: string,
+    inputs: Record<string, string>,
+  ) => void;
+  readonly onMergePrTrain?: (repoId: number, prIds: readonly number[]) => void;
   readonly onSendCiLogToAgent?: (summary: string) => void;
   readonly onJumpToCodeFile?: (filePath: string, line?: number) => void;
   readonly onStartSessionFromNotif: (itemId: number, repositoryId: number) => void;
@@ -255,6 +281,8 @@ export function GithubCockpitView({
   prDetailById = {},
   actionsRuns = [],
   activeActionDetail = null,
+  workflowDispatches = [],
+  activeActionArtifacts = [],
   activeSessionId,
   busy,
   syncing,
@@ -277,6 +305,8 @@ export function GithubCockpitView({
   onListActionsRuns,
   onInspectActionJob,
   onCancelActionRun,
+  onDispatchWorkflow,
+  onMergePrTrain,
   onSendCiLogToAgent,
   onJumpToCodeFile,
   onStartSessionFromNotif,
@@ -299,6 +329,9 @@ export function GithubCockpitView({
   const [draftSuggestion, setDraftSuggestion] = useState('');
   const [logSearch, setLogSearch] = useState('');
   const [actionsRepoSlug, setActionsRepoSlug] = useState<string>('');
+  const [selectedWorkflowFile, setSelectedWorkflowFile] = useState<string>('');
+  const [dispatchRef, setDispatchRef] = useState<string>('main');
+  const [dispatchInputValues, setDispatchInputValues] = useState<Record<string, string>>({});
   const [reviewEvent, setReviewEvent] = useState<'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT'>('APPROVE');
   const [reviewBody, setReviewBody] = useState('');
   const [mergeMethodByPr, setMergeMethodByPr] = useState<Record<number, 'squash' | 'merge' | 'rebase'>>({});
@@ -449,6 +482,74 @@ export function GithubCockpitView({
       {/* TAB 1 & 2: MY PRS (OUTBOUND) / REVIEW QUEUE (INBOUND) */}
       {(subTab === 'outbound' || subTab === 'inbound') && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {(() => {
+            const openList = activePrList.filter((p) => p.state !== 'merged' && p.state !== 'closed');
+            if (openList.length < 2) return null;
+            const byHead = new Map(openList.map((p) => [`${p.repo_slug}::${p.head_branch}`, p]));
+            const readyList = openList.filter(
+              (p) =>
+                (p.ci_status === 'passing' || p.ci_status === 'none') &&
+                (p.review_decision === 'approved' || p.review_decision === 'none') &&
+                (p.unresolved_comments ?? 0) === 0 &&
+                p.state !== 'draft',
+            );
+            return (
+              <div
+                style={{
+                  border: '1px solid var(--line)',
+                  borderRadius: 'var(--radius)',
+                  background: 'var(--raised)',
+                  padding: '8px 12px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                  fontSize: 11.5,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, fontWeight: 600, color: 'var(--ink-muted)' }}>
+                    PR DEPENDENCY TRAIN
+                  </span>
+                  {openList.map((p, idx) => {
+                    const parent = byHead.get(`${p.repo_slug}::${p.base_branch}`);
+                    const ready = readyList.some((r) => r.id === p.id);
+                    return (
+                      <span
+                        key={p.id}
+                        style={{
+                          fontFamily: 'var(--mono)',
+                          fontSize: 10.5,
+                          padding: '2px 7px',
+                          borderRadius: 6,
+                          border: '1px solid var(--line)',
+                          background: 'var(--surface)',
+                          color: ready ? 'var(--status-good)' : 'var(--ink-muted)',
+                        }}
+                        title={parent ? `Stacked on #${parent.pr_number} (${parent.head_branch})` : `${p.head_branch} -> ${p.base_branch}`}
+                      >
+                        {idx > 0 && parent ? `↳ ` : ''}#{p.pr_number} ({ready ? 'ready' : 'gated'})
+                      </span>
+                    );
+                  })}
+                </div>
+                {onMergePrTrain && (
+                  <button
+                    type="button"
+                    className="tk-btn-secondary"
+                    style={{ fontSize: 11, padding: '3px 9px' }}
+                    disabled={busy || readyList.length === 0}
+                    onClick={() => onMergePrTrain(defaultRepoId, openList.map((p) => p.id))}
+                    title="Merge ready PRs in topological dependency order"
+                  >
+                    Merge Train ({readyList.length}/{openList.length} ready)
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
           {activePrList.length === 0 ? (
             <div
               style={{
@@ -1519,6 +1620,78 @@ export function GithubCockpitView({
             </button>
           </div>
 
+          {/* Workflow Dispatch Launcher */}
+          {onDispatchWorkflow && workflowDispatches.length > 0 && (() => {
+            const activeWf =
+              workflowDispatches.find((w) => w.file === selectedWorkflowFile) ?? workflowDispatches[0]!;
+            return (
+              <div
+                style={{
+                  border: '1px solid var(--line)',
+                  borderRadius: 'var(--radius)',
+                  background: 'var(--raised)',
+                  padding: '8px 12px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  fontSize: 11.5,
+                }}
+              >
+                <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, fontWeight: 600, color: 'var(--ink-muted)' }}>
+                  DISPATCH WORKFLOW
+                </span>
+                <div style={{ width: 230 }}>
+                  <Select
+                    label="Workflow"
+                    labelHidden
+                    value={activeWf.file}
+                    onValueChange={(v) => setSelectedWorkflowFile(v)}
+                    options={workflowDispatches.map((w) => ({ value: w.file, label: w.name }))}
+                  />
+                </div>
+                <div style={{ width: 120 }}>
+                  <TextField
+                    label="Branch ref"
+                    labelHidden
+                    value={dispatchRef}
+                    onValueChange={setDispatchRef}
+                    placeholder="main"
+                  />
+                </div>
+                {activeWf.inputs.slice(0, 2).map((inp) => (
+                  <div key={inp.name} style={{ width: 145 }}>
+                    <TextField
+                      label={inp.name}
+                      labelHidden
+                      value={dispatchInputValues[inp.name] ?? inp.defaultValue}
+                      onValueChange={(val) =>
+                        setDispatchInputValues((prev) => ({ ...prev, [inp.name]: val }))
+                      }
+                      placeholder={`${inp.name}=${inp.defaultValue || 'value'}`}
+                    />
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className="tk-primary-cta"
+                  style={{ padding: '4px 10px', fontSize: 11 }}
+                  disabled={busy}
+                  onClick={() => {
+                    const slug = actionsRepoSlug || watchedRepos[0]?.slug || 'rbaljinder/taksal';
+                    const payload: Record<string, string> = {};
+                    for (const inp of activeWf.inputs) {
+                      payload[inp.name] = dispatchInputValues[inp.name] ?? inp.defaultValue;
+                    }
+                    onDispatchWorkflow(defaultRepoId, slug, activeWf.file, dispatchRef.trim() || 'main', payload);
+                  }}
+                >
+                  Run Workflow
+                </button>
+              </div>
+            );
+          })()}
+
           <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 0.9fr) minmax(0, 1.7fr)', gap: 12, alignItems: 'start' }}>
             {/* Left Rail: Workflow Runs */}
             <div
@@ -1744,6 +1917,34 @@ export function GithubCockpitView({
                           </div>
                         ))}
                       </div>
+                    </div>
+                  )}
+
+                  {/* CI Run Artifacts (Playwright reports, JUnit XML, coverage) */}
+                  {activeActionArtifacts.length > 0 && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', fontWeight: 600, color: 'var(--ink-muted)' }}>
+                        ARTIFACTS ({activeActionArtifacts.length}):
+                      </span>
+                      {activeActionArtifacts.map((art) => (
+                        <a
+                          key={art.id}
+                          href={art.downloadUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="tk-ghost tk-ghost-sm"
+                          style={{
+                            fontFamily: 'var(--mono)',
+                            fontSize: 10.5,
+                            textDecoration: 'none',
+                            border: '1px solid var(--line)',
+                            padding: '2px 7px',
+                          }}
+                          title={`Open CI artifact ${art.name}`}
+                        >
+                          {art.name} · {Math.max(1, Math.round(art.sizeBytes / 1024))} KB
+                        </a>
+                      ))}
                     </div>
                   )}
 

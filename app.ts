@@ -93,6 +93,12 @@ const operatorCommands = [
   'fixAllPrThreads',
   'inspectSessionPrompt',
   'searchUnifiedHistory',
+  'dispatchGithubWorkflowCmd',
+  'mergePrTrain',
+  'saveSessionContextPack',
+  'applySessionContextPack',
+  'runWorktreeDbHook',
+  'adoptDiscoveredPort',
 ] as const;
 
 const operatorFields = {

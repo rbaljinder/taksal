@@ -138,21 +138,26 @@ export function ComposerDock({
           : 'Think: High';
 
   return (
-    <div style={{ borderTop: '1px solid var(--line)', padding: '8px 12px', background: 'var(--surface)', flexShrink: 0, position: 'relative' }}>
+    <div className="tk-composer-shell">
       {filteredMentions.length > 0 && (
         <div
           style={{
-            marginBottom: 6,
+            position: 'absolute',
+            left: 14,
+            right: 14,
+            bottom: 'calc(100% - 4px)',
+            zIndex: 25,
             border: '1px solid var(--line)',
-            borderRadius: 'var(--radius)',
-            background: 'var(--raised)',
+            borderRadius: 10,
+            background: 'var(--surface)',
+            boxShadow: '0 8px 24px color-mix(in srgb, var(--ink) 14%, transparent)',
             overflow: 'hidden',
           }}
         >
-          <div style={{ padding: '4px 8px', borderBottom: '1px solid var(--line)', fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+          <div style={{ padding: '5px 10px', borderBottom: '1px solid var(--line)', fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', background: 'var(--raised)' }}>
             Attach repo context (@diff, @pr, @file, @process, @skill)
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', maxHeight: 180, overflow: 'auto' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', maxHeight: 190, overflow: 'auto' }}>
             {filteredMentions.map((cand) => (
               <button
                 key={cand.id}
@@ -161,7 +166,7 @@ export function ComposerDock({
                 style={{
                   justifyContent: 'space-between',
                   borderRadius: 0,
-                  padding: '5px 9px',
+                  padding: '6px 10px',
                   fontSize: 11.5,
                   gap: 8,
                 }}
@@ -179,16 +184,17 @@ export function ComposerDock({
           </div>
         </div>
       )}
+
       {activeSession && activeSessionApprovals.length > 0 && (
         <div
           className="tk-approval-banner"
           style={{
             marginBottom: 8,
-            border: '1px solid var(--line)',
-            borderLeft: '2px solid var(--status-warning)',
-            borderRadius: 'var(--radius)',
-            background: 'var(--raised)',
-            padding: '6px 8px',
+            border: '1px solid color-mix(in srgb, var(--status-warning) 35%, var(--line))',
+            borderLeft: '3px solid var(--status-warning)',
+            borderRadius: 10,
+            background: 'color-mix(in srgb, var(--status-warning) 6%, var(--surface))',
+            padding: '7px 10px',
             display: 'flex',
             flexDirection: 'column',
             gap: 5,
@@ -249,119 +255,117 @@ export function ComposerDock({
         </div>
       )}
 
-      {activeSession && (
-        <div className="tk-composer-meta">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, flexWrap: 'wrap' }}>
-            {modelOptions.length > 0 && (
-              <div style={{ maxWidth: 210, minWidth: 0 }}>
-                <ModelPicker
-                  value={String(activeSession.provider_account_id ?? modelOptions[0]!.id)}
-                  models={modelOptions}
-                  disabled={busy}
-                  onValueChange={(accountId) => onSwitchModel(Number(accountId))}
-                />
-              </div>
-            )}
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-sm"
-              data-active={reasoningEffort !== 'off' ? 'true' : undefined}
-              onClick={onCycleReasoning}
-              title={`Reasoning effort: ${reasoningEffort} (click to cycle Off / Low / Med / High)`}
-            >
-              {reasoningLabel}
-            </button>
-          </div>
+      <div className="tk-composer-card">
+        <AgentComposer
+          value={composerText}
+          onValueChange={onComposerTextChange}
+          onSubmit={onSubmit}
+          submitLabel={isActiveRunning ? 'Steer' : 'Send'}
+          busy={busy}
+          rows={2}
+          disabled={!activeSession || activeSession.status === 'stopped'}
+          attachments={attachments}
+          onRemoveAttachment={onRemoveAttachment}
+          placeholder={
+            activeSession
+              ? isActiveRunning
+                ? `Steer "${activeSession.title}" mid-flight…`
+                : isPlanMode
+                  ? `Plan architecture read-only (${activeAttached.map((a) => a.shortLabel).join(' + ')})…`
+                  : `Ask anything or describe a change… (@file, /plan, /pr)`
+              : 'Select or start a coding session…'
+          }
+          slashCommands={SLASH_COMMANDS}
+          onStop={activeSession && isActiveRunning ? onStopSession : undefined}
+          slots={
+            activeSession ? (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, width: '100%', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, flexWrap: 'wrap' }}>
+                  {modelOptions.length > 0 && (
+                    <div style={{ maxWidth: 185, minWidth: 0 }}>
+                      <ModelPicker
+                        value={String(activeSession.provider_account_id ?? modelOptions[0]!.id)}
+                        models={modelOptions}
+                        disabled={busy}
+                        onValueChange={(accountId) => onSwitchModel(Number(accountId))}
+                      />
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    data-active={reasoningEffort !== 'off' ? 'true' : undefined}
+                    onClick={onCycleReasoning}
+                    title={`Reasoning effort: ${reasoningEffort} (click to cycle Off / Low / Med / High)`}
+                  >
+                    {reasoningLabel}
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    data-active={isPlanMode ? 'true' : undefined}
+                    disabled={busy}
+                    onClick={onTogglePlan}
+                    title="Toggle Plan mode (read-only spec & architecture · Shift+Tab)"
+                  >
+                    <span
+                      className="tk-dot"
+                      style={{ background: isPlanMode ? 'var(--accent)' : 'var(--line)' }}
+                    />
+                    Plan
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    data-active={!isPlanMode ? 'true' : undefined}
+                    disabled={busy}
+                    onClick={onToggleFullAccess}
+                    title={
+                      isFullAccess
+                        ? 'Full Access armed: autonomous execution without approval pauses (click to return to Sandbox)'
+                        : 'Sandbox-first: local worktree edits & tests run automatically; external/destructive actions pause for approval (click to arm Full Access)'
+                    }
+                  >
+                    <span
+                      className="tk-dot"
+                      style={{
+                        background: isPlanMode
+                          ? 'var(--line)'
+                          : isFullAccess
+                            ? 'var(--status-warning)'
+                            : 'var(--status-good)',
+                      }}
+                    />
+                    {isFullAccess ? 'Full Access' : 'Sandbox'}
+                  </button>
+                </div>
 
-          <button
-            type="button"
-            className="tk-ghost tk-ghost-sm tk-num"
-            style={{
-              fontFamily: 'var(--mono)',
-              fontSize: 10.5,
-              color:
-                contextSummary?.status === 'critical'
-                  ? 'var(--status-critical)'
-                  : contextSummary?.status === 'warn'
-                    ? 'var(--status-warning)'
-                    : 'var(--ink-muted)',
-              whiteSpace: 'nowrap',
-            }}
-            onClick={() => onOpenContextSkills?.('context')}
-            title={`Context & Skills · Usage: ${formatTokens(activeSession.tokens_used)} (${estimateSessionCost(activeSession.tokens_used, activeSession.model_override)})`}
-          >
-            {contextSummary
-              ? `Ctx ${contextSummary.utilizationPct}% · ${contextSummary.skillsCount} skills · ${formatTokens(activeSession.tokens_used)}`
-              : `${formatTokens(activeSession.tokens_used)} · ${estimateSessionCost(activeSession.tokens_used, activeSession.model_override)}`}
-          </button>
-        </div>
-      )}
-
-      <AgentComposer
-        value={composerText}
-        onValueChange={onComposerTextChange}
-        onSubmit={onSubmit}
-        submitLabel={isActiveRunning ? 'Steer' : 'Send'}
-        busy={busy}
-        disabled={!activeSession || activeSession.status === 'stopped'}
-        attachments={attachments}
-        onRemoveAttachment={onRemoveAttachment}
-        placeholder={
-          activeSession
-            ? isActiveRunning
-              ? `Steer "${activeSession.title}" mid-flight…`
-              : isPlanMode
-                ? `Plan architecture read-only (${activeAttached.map((a) => a.shortLabel).join(' + ')})…`
-                : `Ask or instruct agent (${activeAttached.map((a) => a.shortLabel).join(' + ')})… (/plan, /add-repo, /pr)`
-            : 'Select or start a coding session…'
-        }
-        slashCommands={SLASH_COMMANDS}
-        onStop={activeSession && isActiveRunning ? onStopSession : undefined}
-        slots={
-          activeSession ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                data-active={isPlanMode ? 'true' : undefined}
-                disabled={busy}
-                onClick={onTogglePlan}
-                title="Toggle Plan mode (read-only spec & architecture · Shift+Tab)"
-              >
-                <span
-                  className="tk-dot"
-                  style={{ background: isPlanMode ? 'var(--accent)' : 'var(--line)' }}
-                />
-                Plan
-              </button>
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                data-active={!isPlanMode ? 'true' : undefined}
-                disabled={busy}
-                onClick={onToggleFullAccess}
-                title={
-                  isFullAccess
-                    ? 'Full Access armed: autonomous execution without approval pauses (click to return to Sandbox)'
-                    : 'Sandbox-first: local worktree edits & tests run automatically; external/destructive actions pause for approval (click to arm Full Access)'
-                }
-              >
-                <span
-                  className="tk-dot"
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm tk-num"
                   style={{
-                    background: isPlanMode
-                      ? 'var(--line)'
-                      : isFullAccess
-                        ? 'var(--status-warning)'
-                        : 'var(--status-good)',
+                    fontFamily: 'var(--mono)',
+                    fontSize: 10.5,
+                    color:
+                      contextSummary?.status === 'critical'
+                        ? 'var(--status-critical)'
+                        : contextSummary?.status === 'warn'
+                          ? 'var(--status-warning)'
+                          : 'var(--ink-muted)',
+                    whiteSpace: 'nowrap',
                   }}
-                />
-                {isFullAccess ? 'Full Access' : 'Sandbox'}
-              </button>
-            </div>
-          ) : undefined
-        }
-      />
+                  onClick={() => onOpenContextSkills?.('context')}
+                  title={`Context, Skills & Prompt Inspector · Usage: ${formatTokens(activeSession.tokens_used)} (${estimateSessionCost(activeSession.tokens_used, activeSession.model_override)})`}
+                >
+                  {contextSummary
+                    ? `Ctx ${contextSummary.utilizationPct}% · ${contextSummary.skillsCount} skills`
+                    : `${formatTokens(activeSession.tokens_used)} · ${estimateSessionCost(activeSession.tokens_used, activeSession.model_override)}`}
+                </button>
+              </div>
+            ) : undefined
+          }
+        />
+      </div>
     </div>
   );
 }
