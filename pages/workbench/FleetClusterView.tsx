@@ -14,9 +14,15 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { layoutPoint, TextField } from '@mistriwork/mistri/page';
-import { formatTokens } from '../workbenchHelpers.ts';
+import {
+  detectFleetFileOverlaps,
+  formatTokens,
+  type FleetFileOverlap,
+  type FleetModifiedFile,
+} from '../workbenchHelpers.ts';
 import type { LiveStreamSnapshot } from './uiPrimitives.tsx';
 
+export { detectFleetFileOverlaps, type FleetFileOverlap, type FleetModifiedFile };
 export type FleetClusterMode = 'split' | 'forge' | 'stream';
 
 export interface FleetToolCallEntry {
@@ -60,6 +66,7 @@ export interface FleetSessionNode {
   readonly filesChanged: number;
   readonly insertions: number;
   readonly deletions: number;
+  readonly modifiedFiles?: readonly FleetModifiedFile[];
   readonly stream: LiveStreamSnapshot;
   readonly tools: readonly FleetToolCallEntry[];
   readonly pendingApprovals: readonly FleetApprovalEntry[];
@@ -94,7 +101,7 @@ interface CanvasPalette {
 }
 
 interface HitTarget {
-  readonly kind: 'agent' | 'approve';
+  readonly kind: 'agent' | 'approve' | 'overlap';
   readonly sessionId: number;
   readonly approvalId?: number;
   readonly x: number;
@@ -342,6 +349,20 @@ export function FleetClusterView({
     }
     return ordered.slice(0, 8);
   }, [sessions]);
+
+  const overlaps = useMemo(() => detectFleetFileOverlaps(visibleSessions), [visibleSessions]);
+  const overlapsBySession = useMemo(() => {
+    const map = new Map<number, FleetFileOverlap[]>();
+    for (const ov of overlaps) {
+      const aList = map.get(ov.sessionAId) ?? [];
+      aList.push(ov);
+      map.set(ov.sessionAId, aList);
+      const bList = map.get(ov.sessionBId) ?? [];
+      bList.push(ov);
+      map.set(ov.sessionBId, bList);
+    }
+    return map;
+  }, [overlaps]);
 
   const selectedSession =
     visibleSessions.find((s) => s.id === selectedId) ?? visibleSessions[0] ?? null;
@@ -677,6 +698,61 @@ export function FleetClusterView({
         hits.push({ kind: 'agent', sessionId: s.id, x: plat.topCenter.x, y: plat.topCenter.y, r: 44 * scale });
       }
 
+      // Merge-Conflict Overlap Radar: pulsing red dashed arc + clickable "! Overlap: <file>" badge between colliding bays
+      for (const ov of overlaps) {
+        const ptA = bayCenterById.get(ov.sessionAId);
+        const ptB = bayCenterById.get(ov.sessionBId);
+        if (!ptA || !ptB) continue;
+
+        const ctrlX = (ptA.x + ptB.x) / 2;
+        const ctrlY = Math.min(ptA.y, ptB.y) - 72 * scale;
+        const pulse = 0.68 + 0.32 * Math.sin(t * 4.5);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(ptA.x, ptA.y - 20);
+        ctx.quadraticCurveTo(ctrlX, ctrlY, ptB.x, ptB.y - 20);
+        ctx.strokeStyle = pal.critical;
+        ctx.globalAlpha = pulse;
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([6, 4]);
+        ctx.lineDashOffset = -t * 26;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // Quadratic Bézier midpoint at u = 0.5
+        const mx = 0.25 * ptA.x + 0.5 * ctrlX + 0.25 * ptB.x;
+        const my = 0.25 * (ptA.y - 20) + 0.5 * ctrlY + 0.25 * (ptB.y - 20);
+        const firstFile = ov.files[0]?.split('/').pop() ?? 'file';
+        const badgeText =
+          ov.files.length > 1
+            ? `! Overlap: ${firstFile} +${ov.files.length - 1}`
+            : `! Overlap: ${firstFile}`;
+
+        ctx.font = '700 10.5px ui-monospace, SFMono-Regular, monospace';
+        const bw = ctx.measureText(badgeText).width + 14;
+        ctx.fillStyle = pal.critical;
+        ctx.globalAlpha = 0.85 + 0.15 * Math.sin(t * 4.5);
+        ctx.beginPath();
+        ctx.roundRect(mx - bw / 2, my - 11, bw, 21, 5);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = pal.bg;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badgeText, mx, my - 0.5);
+        ctx.textBaseline = 'alphabetic';
+
+        hits.push({
+          kind: 'overlap',
+          sessionId: ov.sessionAId,
+          x: mx,
+          y: my,
+          r: Math.max(bw / 2, 20),
+        });
+      }
+
       forgeHitsRef.current = hits;
     };
 
@@ -757,9 +833,14 @@ export function FleetClusterView({
         ctx.textAlign = 'left';
         ctx.fillText(cleanTitle, 25, yCenter - 3);
 
+        const sessionOverlaps = overlapsBySession.get(s.id) ?? [];
         ctx.font = '500 11px ui-monospace, SFMono-Regular, monospace';
-        ctx.fillStyle = pal.muted;
-        ctx.fillText(`${s.agent_role} · ${formatTokens(s.tokens_used ?? 0)}`, 25, yCenter + 13);
+        ctx.fillStyle = sessionOverlaps.length > 0 ? pal.critical : pal.muted;
+        const metaText =
+          sessionOverlaps.length > 0
+            ? `${s.agent_role} · ! overlap (${sessionOverlaps[0]!.files[0]?.split('/').pop() ?? 'file'})`
+            : `${s.agent_role} · ${formatTokens(s.tokens_used ?? 0)}`;
+        ctx.fillText(metaText.slice(0, 30), 25, yCenter + 13);
 
         hits.push({ kind: 'agent', sessionId: s.id, x: leftPad / 2, y: yCenter, r: rowH * 0.45 });
 
@@ -836,7 +917,7 @@ export function FleetClusterView({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [visibleSessions, selectedSession?.id, showForge, showStream, themeMode, pausedAnim]);
+  }, [visibleSessions, overlaps, overlapsBySession, selectedSession?.id, showForge, showStream, themeMode, pausedAnim]);
 
   const handleCanvasClick = (
     ev: React.MouseEvent<HTMLCanvasElement>,
@@ -857,6 +938,8 @@ export function FleetClusterView({
   };
 
   const pendingForSelected = selectedSession?.pendingApprovals[0] ?? null;
+  const selectedOverlaps = selectedSession ? overlapsBySession.get(selectedSession.id) ?? [] : [];
+  const sessionById = useMemo(() => new Map(visibleSessions.map((s) => [s.id, s])), [visibleSessions]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: 1, minHeight: 0 }}>
@@ -892,7 +975,14 @@ export function FleetClusterView({
             >
               <strong style={{ color: 'var(--ink)' }}>Isometric Taksal Forge</strong>
               <span>· {visibleSessions.length} active bay{visibleSessions.length === 1 ? '' : 's'}</span>
-              <span>· click any bay or amber approval bubble</span>
+              <span
+                style={{
+                  color: overlaps.length > 0 ? 'var(--status-critical)' : 'var(--status-good)',
+                  fontWeight: 600,
+                }}
+              >
+                · {overlaps.length > 0 ? `! ${overlaps.length} conflict overlap${overlaps.length === 1 ? '' : 's'}` : '0 file overlaps'}
+              </span>
             </div>
             <button
               type="button"
@@ -936,7 +1026,7 @@ export function FleetClusterView({
       {selectedSession && (
         <div
           style={{
-            border: '1px solid var(--line)',
+            border: selectedOverlaps.length > 0 ? '1px solid var(--status-critical)' : '1px solid var(--line)',
             borderRadius: 'var(--radius)',
             background: 'var(--surface)',
             padding: '10px 14px',
@@ -956,9 +1046,11 @@ export function FleetClusterView({
                   background:
                     pendingForSelected
                       ? 'var(--status-warning)'
-                      : selectedSession.status === 'running'
-                        ? 'var(--status-good)'
-                        : 'var(--accent)',
+                      : selectedOverlaps.length > 0
+                        ? 'var(--status-critical)'
+                        : selectedSession.status === 'running'
+                          ? 'var(--status-good)'
+                          : 'var(--accent)',
                 }}
               />
               <strong style={{ fontSize: 13 }}>
@@ -974,6 +1066,32 @@ export function FleetClusterView({
                 {formatTokens(selectedSession.tokens_used ?? 0)}
               </span>
             </div>
+            {selectedOverlaps.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                {selectedOverlaps.map((ov) => {
+                  const otherId = ov.sessionAId === selectedSession.id ? ov.sessionBId : ov.sessionAId;
+                  const other = sessionById.get(otherId);
+                  return (
+                    <button
+                      key={ov.key}
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      style={{
+                        borderColor: 'var(--status-critical)',
+                        color: 'var(--status-critical)',
+                        fontSize: 11,
+                        fontFamily: 'var(--mono)',
+                        padding: '1px 7px',
+                      }}
+                      onClick={() => setSelectedId(otherId)}
+                      title={`Jump to colliding session #${otherId}`}
+                    >
+                      ! {ov.sameWorktree ? 'Write overlap' : 'Merge conflict'} with #{otherId} {other?.title.slice(0, 18) ?? ''}: {ov.files.join(', ')}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {pendingForSelected
                 ? `Needs You: ${pendingForSelected.tool_name} — ${pendingForSelected.command_preview}`

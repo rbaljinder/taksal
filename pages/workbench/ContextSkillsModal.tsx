@@ -89,6 +89,7 @@ export interface ContextSkillsModalProps {
   }) => void;
   readonly onCompactHistory: () => void;
   readonly onUpdateBudget?: (tokenBudget: number, autoCompactPct: number) => void;
+  readonly onWriteMcpJson?: () => void;
   readonly onOpenFile: (path: string) => void;
 }
 
@@ -108,6 +109,7 @@ export function ContextSkillsModal({
   onUpsertContext,
   onCompactHistory,
   onUpdateBudget,
+  onWriteMcpJson,
   onOpenFile,
 }: ContextSkillsModalProps) {
   const [tab, setTab] = useState<'context' | 'skills' | 'plugins'>(initialTab);
@@ -601,6 +603,17 @@ export function ContextSkillsModal({
                         >
                           Copy .mcp.json
                         </button>
+                        {onWriteMcpJson && (
+                          <button
+                            type="button"
+                            className="tk-primary-cta"
+                            style={{ fontSize: 11, padding: '3px 9px' }}
+                            disabled={busy}
+                            onClick={onWriteMcpJson}
+                          >
+                            Write .mcp.json to Repo
+                          </button>
+                        )}
                       </div>
                     </div>
                     <div style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', display: 'flex', flexDirection: 'column', gap: 2 }}>

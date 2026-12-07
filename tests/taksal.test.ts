@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -38,13 +38,17 @@ import {
   syncExternalConnector,
 } from '../server/connectors.ts';
 import {
+  buildAcpSelfMcpConfig,
   buildTaksalMcpClientConfig,
   callTaksalMcpTool,
   listTaksalMcpTools,
   normalizeMcpToolAlias,
   resolveTaksalMcpUrl,
   validateSelfMcpCall,
+  writeTaksalMcpJsonToRepo,
 } from '../server/selfMcp.ts';
+import { evaluateDueRoutines, matchesCronExpression } from '../server/scheduler.ts';
+import { detectFleetFileOverlaps } from '../pages/workbenchHelpers.ts';
 import { createLocalCodingModel, resolveProviderChain, type ProviderAccountRecord } from '../server/providers.ts';
 import {
   commitWorktree,
@@ -978,7 +982,161 @@ test('Taksal Self-MCP aliases wire tools, enforces loopback SSRF & anti-self-app
   }
 });
 
+test('Merge-Conflict Overlap Radar detects cross-branch file collisions, same-worktree overlaps, and ignores separate repos', () => {
+  const sample = [
+    {
+      id: 1,
+      modifiedFiles: [
+        { repoId: 10, repoLabel: 'taksal-core', workspaceId: 100, path: 'server/providers.ts' },
+        { repoId: 10, repoLabel: 'taksal-core', workspaceId: 100, path: 'README.md' },
+      ],
+    },
+    {
+      id: 2,
+      modifiedFiles: [
+        { repoId: 10, repoLabel: 'taksal-core', workspaceId: 101, path: 'server/providers.ts' },
+        { repoId: 20, repoLabel: 'taksal-web', workspaceId: 200, path: 'README.md' },
+      ],
+    },
+    {
+      id: 3,
+      modifiedFiles: [
+        { repoId: 10, repoLabel: 'taksal-core', workspaceId: 100, path: 'README.md' },
+      ],
+    },
+  ];
 
+  // Default mode focuses strictly on cross-branch / cross-worktree merge conflicts.
+  const branchOnly = detectFleetFileOverlaps(sample);
+  assert.equal(branchOnly.length, 1);
+  assert.equal(branchOnly[0]?.sessionAId, 1);
+  assert.equal(branchOnly[0]?.sessionBId, 2);
+  assert.deepEqual(branchOnly[0]?.files, ['server/providers.ts']);
+  assert.equal(branchOnly[0]?.sameWorktree, false);
 
+  // Opt-in mode also detects concurrent same-worktree overlaps.
+  const withSameTree = detectFleetFileOverlaps(sample, { includeSameWorktree: true });
+  assert.equal(withSameTree.length, 2);
+  const sameTree = withSameTree.find((o) => o.sessionAId === 1 && o.sessionBId === 3);
+  assert.ok(sameTree);
+  assert.deepEqual(sameTree.files, ['README.md']);
+  assert.equal(sameTree.sameWorktree, true);
+});
 
+test('Background Scheduler evaluates cron, on_ci_fail, on_pr_comment, enforces daily token cap, and runs CLI dry-run', async () => {
+  const at0200 = new Date(2026, 11, 7, 2, 0, 0);
+  const at0215 = new Date(2026, 11, 7, 2, 15, 0);
+  assert.equal(matchesCronExpression('0 2 * * *', at0200), true);
+  assert.equal(matchesCronExpression('0 2 * * *', at0215), false);
+  assert.equal(matchesCronExpression('*/15 * * * *', at0215), true);
+  assert.equal(matchesCronExpression('@every_15m', at0215), true);
+  assert.equal(matchesCronExpression('@daily', new Date(2026, 11, 7, 0, 0, 0)), true);
 
+  const decisions = evaluateDueRoutines({
+    now: at0200,
+    spentTokens24h: 450_000,
+    dailyTokenCap: 500_000,
+    routines: [
+      {
+        id: 1,
+        repository_id: 1,
+        name: 'Nightly Visual QA',
+        kind: 'visual_qa',
+        trigger_kind: 'schedule',
+        cron_expr: '0 2 * * *',
+        token_budget: 40_000,
+        enabled: 1,
+        last_run_at: null,
+      },
+      {
+        id: 2,
+        repository_id: 1,
+        name: 'CI Triage',
+        kind: 'ci_triage',
+        trigger_kind: 'on_ci_fail',
+        cron_expr: null,
+        token_budget: 30_000,
+        enabled: 1,
+        last_run_at: '2026-12-06T12:00:00.000Z',
+      },
+    ],
+    githubPrs: [
+      {
+        id: 10,
+        repository_id: 1,
+        repo_slug: 'acme/app',
+        pr_number: 42,
+        state: 'open',
+        ci_status: 'failing',
+        unresolved_comments: 2,
+        updated_at: '2026-12-07T01:30:00.000Z',
+      },
+    ],
+  });
+
+  assert.equal(decisions.length, 2);
+  // First routine fits inside remaining 50k cap (450k + 40k <= 500k)
+  assert.equal(decisions[0]?.skipped, false);
+  assert.equal(decisions[0]?.triggerSource, 'schedule');
+  // Second routine exceeds rolling 24h cap (490k + 30k > 500k)
+  assert.equal(decisions[1]?.skipped, true);
+  assert.match(decisions[1]?.skipReason ?? '', /Daily scheduler cap reached/i);
+
+  // Verify `taksal scheduler --once --dry-run --json` CLI works cleanly offline against a fresh DB.
+  const execFileAsync = promisify(execFile);
+  const root = await mkdtemp(join(tmpdir(), 'taksal-sched-'));
+  const freshDb = join(root, 'sched.db');
+  try {
+    const env = { ...process.env, TAKSAL_DB: freshDb };
+    await execFileAsync(process.execPath, [join(process.cwd(), 'bin/taksal.mjs'), 'bootstrap', process.cwd(), '--json'], { env });
+    const out = await execFileAsync(
+      process.execPath,
+      [join(process.cwd(), 'bin/taksal.mjs'), 'scheduler', '--once', '--dry-run', '--json'],
+      { env },
+    );
+    const report = JSON.parse(out.stdout) as { dryRun: boolean; errors: string[] };
+    assert.equal(report.dryRun, true);
+    assert.equal(report.errors.length, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Write .mcp.json preserves existing servers and ACP runtimes auto-inject Taksal Self-MCP config', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-mcpjson-'));
+  try {
+    // Seed an existing unrelated MCP server to verify non-destructive merge.
+    await writeFile(
+      join(dir, '.mcp.json'),
+      JSON.stringify({ mcpServers: { postgres: { command: 'npx', args: ['-y', '@mcp/postgres'] } } }, null, 2),
+    );
+    const res = await writeTaksalMcpJsonToRepo({ repoPath: dir, baseUrl: 'http://127.0.0.1:4111' });
+    assert.equal(res.created, false);
+    assert.equal(res.serverCount, 3);
+    const written = JSON.parse(await readFile(res.path, 'utf8')) as {
+      mcpServers: Record<string, { url?: string; command?: string }>;
+    };
+    assert.equal(written.mcpServers.postgres?.command, 'npx');
+    assert.equal(written.mcpServers.taksal?.url, 'http://127.0.0.1:4111/api/apps/taksal/v1/$mcp');
+    assert.equal(written.mcpServers['taksal-stdio']?.command, 'npx');
+
+    // Loopback-only guard must still reject external URLs.
+    await assert.rejects(
+      () => writeTaksalMcpJsonToRepo({ repoPath: dir, baseUrl: 'https://evil.example.com' }),
+      /loopback/i,
+    );
+
+    // ACP Self-MCP builder + runtime constructors must succeed cleanly across Claude, Codex, and Gemini.
+    const acpCfg = buildAcpSelfMcpConfig({ baseUrl: 'http://127.0.0.1:4111', sessionId: 9 });
+    assert.equal(acpCfg.mcpServers.length, 2);
+    assert.equal(acpCfg.extraEnv.TAKSAL_SESSION_ID, '9');
+    assert.equal(acpCfg.extraEnv.TAKSAL_MCP_URL, 'http://127.0.0.1:4111/api/apps/taksal/v1/$mcp');
+
+    for (const kind of ['acp_claude', 'acp_codex', 'acp_gemini', 'acp_custom'] as const) {
+      const rt = createAcpRuntimeForKind(kind, dir, { sessionId: 9, baseUrl: 'http://127.0.0.1:4111' });
+      assert.ok(rt && typeof rt.prompt === 'function', `Expected valid ACP runtime for ${kind}`);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

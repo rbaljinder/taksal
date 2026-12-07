@@ -115,13 +115,51 @@ export function RoutinesView({
             Scheduled &amp; event-driven coding checks with hard token budgets — every finding links back to code diffs
           </span>
         </div>
-        <button
-          type="button"
-          className="tk-primary-cta"
-          onClick={() => setShowCreate((v) => !v)}
-        >
-          {showCreate ? 'Close Form' : '+ New Routine'}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="tk-ghost tk-ghost-sm"
+            title="Copy opt-in background scheduler command"
+            onClick={() => {
+              void navigator.clipboard?.writeText('npx taksal --scheduler --sync-github');
+            }}
+          >
+            Copy Scheduler CLI
+          </button>
+          <button
+            type="button"
+            className="tk-primary-cta"
+            onClick={() => setShowCreate((v) => !v)}
+          >
+            {showCreate ? 'Close Form' : '+ New Routine'}
+          </button>
+        </div>
+      </div>
+
+      {/* Opt-in Background Scheduler Hint */}
+      <div
+        style={{
+          border: '1px solid var(--line)',
+          borderLeft: '2px solid var(--accent)',
+          borderRadius: 'var(--radius)',
+          background: 'var(--raised)',
+          padding: '8px 12px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexWrap: 'wrap',
+          fontSize: 11.5,
+        }}
+      >
+        <div style={{ color: 'var(--ink-muted)' }}>
+          <strong style={{ color: 'var(--ink)' }}>Background Scheduler (Opt-in):</strong>{' '}
+          Run <code>npx taksal --scheduler --sync-github</code> or <code>TAKSAL_SCHEDULER=1</code> to evaluate cron,{' '}
+          <code>on_ci_fail</code>, and <code>on_pr_comment</code> triggers automatically under a 24h token cap (500K tok default).
+        </div>
+        <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)' }}>
+          Dry-run: npx taksal scheduler --once --dry-run
+        </span>
       </div>
 
       {/* Compact Metrics Strip */}

@@ -51,7 +51,7 @@ import {
   type ViewportCaptureResult,
   type ViewportName,
 } from './verify.ts';
-import { callTaksalMcpTool, listTaksalMcpTools } from './selfMcp.ts';
+import { buildAcpSelfMcpConfig, callTaksalMcpTool, listTaksalMcpTools } from './selfMcp.ts';
 
 export type { AgentTurnCheckpoint, AgentTurnResult, PermissionMode, ViewportCaptureResult };
 export type AgentRoleKind = 'lead' | 'coder' | 'researcher' | 'reviewer' | 'cli_worker';
@@ -1004,21 +1004,40 @@ function createEventCollector(
 
 /**
  * Instantiate an ACP v1 external coding-agent runtime from `@mistriwork/acp`
- * (`claudeCodeAcp`, `codexAcp`, `geminiAcp`).
+ * (`claudeCodeAcp`, `codexAcp`, `geminiAcp`) with Taksal Self-MCP automatically injected
+ * via loopback `mcpServers` (Streamable HTTP + stdio bridge) and `extraEnv`.
  */
 export function createAcpRuntimeForKind(
   runtimeKind: Exclude<RuntimeKind, 'native'>,
   worktreePath: string,
+  options?: {
+    readonly sessionId?: number | string | null;
+    readonly baseUrl?: string;
+    readonly injectSelfMcp?: boolean;
+  },
 ): AcpAgentRuntime {
+  const selfMcp =
+    options?.injectSelfMcp === false
+      ? null
+      : buildAcpSelfMcpConfig({
+          baseUrl: options?.baseUrl,
+          sessionId: options?.sessionId,
+        });
+
+  const shared = {
+    cwd: worktreePath,
+    ...(selfMcp ? { mcpServers: selfMcp.mcpServers, extraEnv: selfMcp.extraEnv } : {}),
+  };
+
   switch (runtimeKind) {
     case 'acp_claude':
-      return claudeCodeAcp({ cwd: worktreePath });
+      return claudeCodeAcp(shared);
     case 'acp_codex':
-      return codexAcp({ cwd: worktreePath });
+      return codexAcp(shared);
     case 'acp_gemini':
-      return geminiAcp({ cwd: worktreePath });
+      return geminiAcp(shared);
     case 'acp_custom':
-      return claudeCodeAcp({ id: 'taksal-custom-acp', cwd: worktreePath });
+      return claudeCodeAcp({ id: 'taksal-custom-acp', ...shared });
   }
 }
 
@@ -1042,7 +1061,9 @@ export async function executeCodingTurn(options: {
   });
 
   if (options.context.runtimeKind && options.context.runtimeKind !== 'native') {
-    const runtime = createAcpRuntimeForKind(options.context.runtimeKind, options.context.worktreePath);
+    const runtime = createAcpRuntimeForKind(options.context.runtimeKind, options.context.worktreePath, {
+      sessionId: options.context.sessionId,
+    });
     try {
       const acpResult = await runtime.prompt(options.prompt, {
         principal: options.principal,

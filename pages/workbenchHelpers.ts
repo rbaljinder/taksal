@@ -368,3 +368,89 @@ export function sanitizePreviewHref(raw?: string | null): string | null {
   return null;
 }
 
+export interface FleetModifiedFile {
+  readonly repoId: number;
+  readonly repoLabel: string;
+  readonly workspaceId: number;
+  readonly path: string;
+}
+
+export interface FleetFileOverlap {
+  readonly key: string;
+  readonly sessionAId: number;
+  readonly sessionBId: number;
+  readonly repoLabel: string;
+  readonly files: readonly string[];
+  readonly sameWorktree: boolean;
+}
+
+/**
+ * Detect files simultaneously modified by two or more active sessions in the same repository.
+ * By default reports true cross-worktree merge conflicts (`workspaceIdA !== workspaceIdB`);
+ * pass `{ includeSameWorktree: true }` to also include same-worktree concurrent overlaps.
+ */
+export function detectFleetFileOverlaps(
+  sessions: readonly { readonly id: number; readonly modifiedFiles?: readonly FleetModifiedFile[] }[],
+  opts?: { readonly includeSameWorktree?: boolean },
+): FleetFileOverlap[] {
+  const includeSameWorktree = Boolean(opts?.includeSameWorktree);
+  const byRepoAndPath = new Map<
+    string,
+    { repoLabel: string; path: string; touches: Array<{ sessionId: number; workspaceId: number }> }
+  >();
+
+  for (const s of sessions) {
+    const seenForSession = new Set<string>();
+    for (const mf of s.modifiedFiles ?? []) {
+      const normPath = mf.path.replace(/^\/+/, '').trim();
+      if (!normPath) continue;
+      const fileKey = `${mf.repoId}::${normPath}`;
+      if (seenForSession.has(fileKey)) continue;
+      seenForSession.add(fileKey);
+      const entry = byRepoAndPath.get(fileKey) ?? {
+        repoLabel: mf.repoLabel,
+        path: normPath,
+        touches: [],
+      };
+      entry.touches.push({ sessionId: s.id, workspaceId: mf.workspaceId });
+      byRepoAndPath.set(fileKey, entry);
+    }
+  }
+
+  const pairMap = new Map<
+    string,
+    { sessionAId: number; sessionBId: number; repoLabel: string; files: Set<string>; sameWorktree: boolean }
+  >();
+
+  for (const entry of byRepoAndPath.values()) {
+    if (entry.touches.length < 2) continue;
+    for (let i = 0; i < entry.touches.length; i += 1) {
+      for (let j = i + 1; j < entry.touches.length; j += 1) {
+        const t1 = entry.touches[i]!;
+        const t2 = entry.touches[j]!;
+        if (!includeSameWorktree && t1.workspaceId === t2.workspaceId) continue;
+        const [a, b] = t1.sessionId < t2.sessionId ? [t1, t2] : [t2, t1];
+        const pairKey = `${a.sessionId}-${b.sessionId}`;
+        const existing = pairMap.get(pairKey) ?? {
+          sessionAId: a.sessionId,
+          sessionBId: b.sessionId,
+          repoLabel: entry.repoLabel,
+          files: new Set<string>(),
+          sameWorktree: a.workspaceId === b.workspaceId,
+        };
+        existing.files.add(entry.path);
+        if (a.workspaceId !== b.workspaceId) existing.sameWorktree = false;
+        pairMap.set(pairKey, existing);
+      }
+    }
+  }
+
+  return Array.from(pairMap.entries()).map(([key, v]) => ({
+    key,
+    sessionAId: v.sessionAId,
+    sessionBId: v.sessionBId,
+    repoLabel: v.repoLabel,
+    files: Array.from(v.files).sort(),
+    sameWorktree: v.sameWorktree,
+  }));
+}

@@ -55,6 +55,7 @@ const VALUE_FLAGS = new Set([
   '--message',
   '--search',
   '--status',
+  '--interval',
 ]);
 const BOOL_FLAGS = new Set([
   '--json',
@@ -66,6 +67,9 @@ const BOOL_FLAGS = new Set([
   '--no-import',
   '--include-archived',
   '--once',
+  '--scheduler',
+  '--dry-run',
+  '--sync-github',
 ]);
 const positionals = [];
 for (let i = 0; i < rawArgs.length; i += 1) {
@@ -84,6 +88,7 @@ const KNOWN_SUBCOMMANDS = new Set([
   'dev',
   'up',
   'bootstrap',
+  'scheduler',
   'mcp',
   'mcp-config',
   'help',
@@ -172,14 +177,17 @@ function bootstrapFirstRun({ targetDir, demo }) {
 
   // 1. Auto-migrate if SQLite DB doesn't exist or hasn't been migrated yet.
   if (!dbHasSchema(dbPath)) {
-    const mistriBin = resolveMistriBin();
-    if (!asJson) console.log('Taksal: initializing SQLite database (single migration V1__create.sql)...');
-    execFileSync(mistriBin, ['migrate', 'up', '--app', '.'], {
-      cwd: taksalRoot,
-      env: { ...process.env, TAKSAL_DB: dbPath },
-      stdio: asJson ? 'ignore' : 'inherit',
-    });
-    // If TAKSAL_DB points to a custom path outside taksalRoot, ensure schema is applied directly.
+    const defaultDbPath = resolve(taksalRoot, 'taksal.db');
+    if (dbPath === defaultDbPath) {
+      const mistriBin = resolveMistriBin();
+      if (!asJson) console.log('Taksal: initializing SQLite database (single migration V1__create.sql)...');
+      execFileSync(mistriBin, ['migrate', 'up', '--app', '.'], {
+        cwd: taksalRoot,
+        env: { ...process.env, TAKSAL_DB: dbPath },
+        stdio: asJson ? 'ignore' : 'inherit',
+      });
+    }
+    // Apply single consolidated schema directly for custom TAKSAL_DB paths (or if migrate didn't create it).
     if (!dbHasSchema(dbPath)) {
       const schemaSql = readFileSync(resolve(taksalRoot, 'db/migrations/V1__create.sql'), 'utf8');
       const initDb = new DatabaseSync(dbPath);
@@ -369,11 +377,12 @@ if (cmd === 'help' || rawArgs.includes('--help') || rawArgs.includes('-h')) {
   console.log(`Taksal 0.0.1 CLI — Zero-config Multi-Agent Coding IDE, GitHub PR Cockpit, Connectors & Self-MCP
 
 Launch & MCP commands (auto-migrates & registers your current repo automatically):
-  taksal [dir] [--port 4111] [--demo]       Auto-bootstrap & launch Taksal IDE
-  taksal dev [dir] [--port 4111] [--demo]   Auto-bootstrap & launch in Mistri dev watch mode
-  taksal bootstrap [dir] [--demo] [--json]  Auto-migrate & register repo without starting server
-  taksal mcp [--url http://127.0.0.1:4111]  Run stdio MCP server bridging Claude/Cursor/Codex/Gemini to Taksal
-  taksal mcp-config [--url ...]             Print ready-to-paste .mcp.json and \`claude mcp add\` snippet
+  taksal [dir] [--port 4111] [--demo] [--scheduler] [--sync-github]  Auto-bootstrap & launch Taksal IDE
+  taksal dev [dir] [--port 4111] [--demo] [--scheduler]              Auto-bootstrap & launch in Mistri dev watch mode
+  taksal bootstrap [dir] [--demo] [--json]                           Auto-migrate & register repo without starting server
+  taksal scheduler [--once] [--dry-run] [--sync-github] [--interval 60] [--json]  Run routine & GitHub sync scheduler
+  taksal mcp [--url http://127.0.0.1:4111]                           Run stdio MCP server bridging Claude/Cursor/Codex/Gemini
+  taksal mcp-config [--url ...]                                      Print ready-to-paste .mcp.json and \`claude mcp add\` snippet
 
 Read commands (SQLite):
   taksal status | approvals | workspaces | providers | plan | logs | comments | prs | connectors | routines [--json]
@@ -545,20 +554,76 @@ if (cmd === 'bootstrap') {
   process.exit(0);
 }
 
+if (cmd === 'scheduler') {
+  const { runSchedulerTick, startBackgroundScheduler } = await import('../server/scheduler.ts');
+  const once = rawArgs.includes('--once');
+  const dryRun = rawArgs.includes('--dry-run');
+  const syncGithub = rawArgs.includes('--sync-github');
+  const intervalSec = Math.max(10, Number(getFlagValue('--interval') ?? '60') || 60);
+
+  if (once || dryRun) {
+    const report = await runSchedulerTick({ dbPath, baseUrl, dryRun, syncGithub });
+    print(report, (r) => {
+      console.log(
+        `Taksal Scheduler (${r.dryRun ? 'dry-run' : 'live'}) @ ${r.ranAt} · 24h spend: ${r.spentTokens24h.toLocaleString()}/${r.dailyTokenCap.toLocaleString()} tok`,
+      );
+      if (r.githubSynced) console.log('  GitHub Cockpit synced.');
+      for (const t of r.triggered) {
+        console.log(`  [${t.status}] #${t.routineId} ${t.routineName} (${t.triggerSource}) — ${t.reason}`);
+      }
+      for (const s of r.skipped) {
+        console.log(`  [skipped] #${s.routineId} ${s.routineName} — ${s.skipReason}`);
+      }
+      for (const e of r.errors) {
+        console.error(`  [error] ${e}`);
+      }
+      if (!r.triggered.length && !r.skipped.length && !r.errors.length) {
+        console.log('  No routines due right now.');
+      }
+    });
+    process.exit(report.errors.length > 0 ? 1 : 0);
+  }
+
+  console.log(`Starting Taksal Background Scheduler (interval=${intervalSec}s, syncGithub=${syncGithub}, url=${baseUrl})...`);
+  const handle = startBackgroundScheduler({ dbPath, baseUrl, intervalSec, syncGithub });
+  const stopAndExit = () => {
+    handle.stop();
+    process.exit(0);
+  };
+  process.on('SIGINT', stopAndExit);
+  process.on('SIGTERM', stopAndExit);
+  await new Promise(() => {});
+}
+
 if (cmd === 'start' || cmd === 'dev' || cmd === 'up') {
   const demo = rawArgs.includes('--demo');
+  const enableScheduler =
+    rawArgs.includes('--scheduler') || process.env.TAKSAL_SCHEDULER === '1' || process.env.TAKSAL_SCHEDULER === 'true';
+  const syncGithub = rawArgs.includes('--sync-github') || process.env.TAKSAL_SCHEDULER_SYNC_GITHUB === '1';
+  const intervalSec = Math.max(10, Number(getFlagValue('--interval') ?? '60') || 60);
   const boot = bootstrapFirstRun({ targetDir: launchDirArg, demo });
   const mistriBin = resolveMistriBin();
   const mistriArgs = cmd === 'dev' ? ['dev', '--app', '.', '--port', String(port)] : ['--app', '.', '--port', String(port)];
   console.log(
-    `Starting Taksal 0.0.1 on http://127.0.0.1:${port} (${boot.mode === 'demo' ? 'demo showcase' : `repo: ${boot.repoSlug}`})...`,
+    `Starting Taksal 0.0.1 on http://127.0.0.1:${port} (${boot.mode === 'demo' ? 'demo showcase' : `repo: ${boot.repoSlug}`}${enableScheduler ? ', scheduler ON' : ''})...`,
   );
   const child = spawn(mistriBin, mistriArgs, {
     cwd: taksalRoot,
     env: { ...process.env, TAKSAL_DB: dbPath },
     stdio: 'inherit',
   });
+  let schedulerHandle = null;
+  if (enableScheduler) {
+    const { startBackgroundScheduler } = await import('../server/scheduler.ts');
+    schedulerHandle = startBackgroundScheduler({
+      dbPath,
+      baseUrl: `http://127.0.0.1:${port}`,
+      intervalSec,
+      syncGithub,
+    });
+  }
   const forward = (sig) => {
+    schedulerHandle?.stop();
     try {
       child.kill(sig);
     } catch {
@@ -567,7 +632,10 @@ if (cmd === 'start' || cmd === 'dev' || cmd === 'up') {
   };
   process.on('SIGINT', () => forward('SIGINT'));
   process.on('SIGTERM', () => forward('SIGTERM'));
-  child.on('exit', (code) => process.exit(code ?? 0));
+  child.on('exit', (code) => {
+    schedulerHandle?.stop();
+    process.exit(code ?? 0);
+  });
   await new Promise(() => {});
 }
 

@@ -14,6 +14,11 @@
  *   - Separates read-only MCP queries (`taksal_mcp_read`) from mutating MCP control commands
  *     (`taksal_mcp_run`, gated by Taksal's `beforeTool` approval checkpoints).
  */
+import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { AcpMcpServerSpec } from '@mistriwork/acp';
 import { redactSecrets } from './agent.ts';
 
 export interface TaksalMcpToolSummary {
@@ -266,5 +271,116 @@ export function buildTaksalMcpClientConfig(baseOrigin = 'http://127.0.0.1:4111')
     httpUrl,
     stdioCommand: `npx taksal mcp --url ${cleanOrigin}`,
     mcpJson: JSON.stringify(config, null, 2),
+  };
+}
+
+/**
+ * Build loopback-only ACP v1 `mcpServers` + `extraEnv` for external coding CLI workers
+ * (`claudeCodeAcp`, `codexAcp`, `geminiAcp`) so they automatically discover Taksal Self-MCP.
+ */
+export function buildAcpSelfMcpConfig(opts?: {
+  readonly baseUrl?: string;
+  readonly sessionId?: number | string | null;
+}): {
+  readonly mcpUrl: string;
+  readonly mcpServers: readonly AcpMcpServerSpec[];
+  readonly extraEnv: Readonly<Record<string, string>>;
+} {
+  const mcpUrl = resolveTaksalMcpUrl(opts?.baseUrl);
+  const origin = new URL(mcpUrl).origin;
+  const taksalBin = resolve(fileURLToPath(new URL('../bin/taksal.mjs', import.meta.url)));
+  const envPairs: Array<{ readonly name: string; readonly value: string }> = [
+    { name: 'TAKSAL_URL', value: origin },
+    { name: 'TAKSAL_MCP_URL', value: mcpUrl },
+  ];
+  const extraEnv: Record<string, string> = {
+    TAKSAL_URL: origin,
+    TAKSAL_MCP_URL: mcpUrl,
+  };
+  if (opts?.sessionId != null) {
+    const sid = String(opts.sessionId);
+    envPairs.push({ name: 'TAKSAL_SESSION_ID', value: sid });
+    extraEnv.TAKSAL_SESSION_ID = sid;
+  }
+
+  const mcpServers: readonly AcpMcpServerSpec[] = [
+    {
+      type: 'http',
+      name: 'taksal',
+      url: mcpUrl,
+      headers: [],
+    },
+    {
+      name: 'taksal-stdio',
+      command: process.execPath,
+      args: [taksalBin, 'mcp', '--url', origin],
+      env: envPairs,
+    },
+  ];
+
+  return { mcpUrl, mcpServers, extraEnv };
+}
+
+/**
+ * Safely write or merge Taksal's MCP server entries into `<repoPath>/.mcp.json`
+ * while preserving any existing unrelated `mcpServers` configured in the repository.
+ */
+export async function writeTaksalMcpJsonToRepo(opts: {
+  readonly repoPath: string;
+  readonly baseUrl?: string;
+}): Promise<{
+  readonly path: string;
+  readonly created: boolean;
+  readonly serverCount: number;
+  readonly httpUrl: string;
+}> {
+  const mcpUrl = resolveTaksalMcpUrl(opts.baseUrl);
+  const origin = new URL(mcpUrl).origin;
+  const targetPath = join(resolve(opts.repoPath), '.mcp.json');
+
+  let existing: Record<string, unknown> = {};
+  let created = true;
+  if (existsSync(targetPath)) {
+    created = false;
+    try {
+      const raw = await readFile(targetPath, 'utf8');
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existing = parsed as Record<string, unknown>;
+      }
+    } catch {
+      existing = {};
+    }
+  }
+
+  const prevServers =
+    existing.mcpServers && typeof existing.mcpServers === 'object' && !Array.isArray(existing.mcpServers)
+      ? (existing.mcpServers as Record<string, unknown>)
+      : {};
+
+  const mergedServers: Record<string, unknown> = {
+    ...prevServers,
+    taksal: {
+      type: 'http',
+      url: mcpUrl,
+    },
+    'taksal-stdio': {
+      command: 'npx',
+      args: ['taksal', 'mcp', '--url', origin],
+    },
+  };
+
+  const nextDoc = {
+    ...existing,
+    mcpServers: mergedServers,
+  };
+
+  await writeFile(targetPath, `${JSON.stringify(nextDoc, null, 2)}\n`, 'utf8');
+
+  return {
+    path: targetPath,
+    created,
+    serverCount: Object.keys(mergedServers).length,
+    httpUrl: mcpUrl,
   };
 }

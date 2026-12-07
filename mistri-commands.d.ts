@@ -70,6 +70,7 @@ export type Commands = {
   updateSessionBudget: { target: "session"; targets: "one"; input: "token_budget" | "auto_compact_pct"; output: CommandOutput<CommandModule["updateSessionBudget"]> };
   upsertConnector: { target: "repository"; targets: "one"; input: "provider" | "name" | "base_url" | "credential_env" | "channel_or_project" | "notify_approvals" | "notify_routines" | "notify_prs" | "enabled"; output: CommandOutput<CommandModule["upsertConnector"]> };
   upsertSessionContext: { target: "session"; targets: "one"; input: "kind" | "ref" | "title" | "content" | "enabled" | "remove"; output: CommandOutput<CommandModule["upsertSessionContext"]> };
+  writeMcpConfigToRepo: { target: "workspace"; targets: "one"; input: "base_url"; output: CommandOutput<CommandModule["writeMcpConfigToRepo"]> };
 };
 
 /** Each free-form page's loader, by the page's path (null: it names none): what `PageProps<'<path>'>` types its `data` from. */

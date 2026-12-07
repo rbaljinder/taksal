@@ -217,6 +217,7 @@ const page = definePage({
     'sendConnectorTestAlert',
     'startSessionFromExternalItem',
     'pinExternalItemToSession',
+    'writeMcpConfigToRepo',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -759,6 +760,7 @@ function TaksalIDE() {
   const cmdSendConnectorTestAlert = page.useCommand('sendConnectorTestAlert');
   const cmdStartSessionFromExternalItem = page.useCommand('startSessionFromExternalItem');
   const cmdPinExternalItemToSession = page.useCommand('pinExternalItemToSession');
+  const cmdWriteMcpConfigToRepo = page.useCommand('writeMcpConfigToRepo');
 
   const notify = (tone: 'good' | 'bad' | 'info', text: string) => setToast({ tone, text });
 
@@ -2757,40 +2759,163 @@ function TaksalIDE() {
       {multiRepoFilePatches.length === 0 ? (
         <div
           style={{
-            padding: 32,
+            padding: '24px 22px',
             border: '1px dashed var(--line)',
             borderRadius: 'var(--radius)',
-            textAlign: 'center',
-            color: 'var(--ink-muted)',
-            fontSize: 12.5,
             background: 'var(--surface)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 16,
           }}
         >
-          Working tree is clean — no uncommitted changes in {scopedWorkspaceId === 'all' ? 'attached repos' : focusedWorkspace?.branch ?? 'workspace'}.
-          <div style={{ marginTop: 12, display: 'flex', justifyContent: 'center', gap: 8 }}>
-            <button
-              type="button"
-              className="tk-btn-secondary"
-              onClick={() => {
-                setMainTab('workspace');
-                setShowDiffPane(true);
-                setFilesRailOpen(true);
-                setReviewPane('code');
-                if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id);
-              }}
-            >
-              Browse & Edit Code
-            </button>
-            <button
-              type="button"
-              className="tk-ghost"
-              onClick={() => {
-                setMainTab('workspace');
-                setShowChatPane(true);
-              }}
-            >
-              Prompt Agent
-            </button>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+            <div>
+              <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink)' }}>
+                Clean working tree · {scopedWorkspaceId === 'all' ? 'attached repos' : focusedWorkspace?.branch ?? 'workspace'}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
+                No uncommitted diffs yet. Kick off your first workflow in one click:
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                onClick={() => {
+                  setMainTab('workspace');
+                  setShowDiffPane(true);
+                  setFilesRailOpen(true);
+                  setReviewPane('code');
+                  if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id);
+                }}
+              >
+                Browse &amp; Edit Code
+              </button>
+              {focusedWorkspace && (
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  disabled={busy}
+                  onClick={() => {
+                    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:4111';
+                    void runAction(async () => {
+                      const res = await cmdWriteMcpConfigToRepo.run(
+                        { id: focusedWorkspace.id },
+                        { base_url: origin },
+                      );
+                      await handleSyncSkills();
+                      return res;
+                    });
+                  }}
+                >
+                  Write .mcp.json
+                </button>
+              )}
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                onClick={() => {
+                  setMainTab('workspace');
+                  setShowChatPane(true);
+                }}
+              >
+                Prompt Agent
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+            {[
+              {
+                key: 'spec',
+                tag: 'SPEC & VERIFY',
+                title: 'Scan Repo & Generate SPEC.md',
+                desc: 'Inspect the repository structure and draft a verification-ready SPEC.md with build & test checks.',
+                disabled: busy || !activeSession,
+                onClick: () => {
+                  if (!activeSession) return;
+                  setMainTab('workspace');
+                  setShowChatPane(true);
+                  void runAction(() =>
+                    cmdSendPrompt.run(
+                      { id: activeSession.id },
+                      {
+                        prompt:
+                          'Scan this repository (list_files, package.json / README / key entrypoints) and propose a concise, verification-ready SPEC.md listing core architecture invariants and runnable test/lint checks.',
+                      },
+                    ),
+                  );
+                },
+              },
+              {
+                key: 'github',
+                tag: 'GITHUB COCKPIT',
+                title: 'Sync GitHub PRs & CI',
+                desc: 'Pull open PRs, review queue items, and GitHub Actions check rollups directly into Taksal.',
+                disabled: busy || !focusedRepo,
+                onClick: () => {
+                  if (!focusedRepo) return;
+                  setMainTab('github');
+                  void runAction(() => cmdSyncGithubCockpit.run({ id: focusedRepo.id }, {}));
+                },
+              },
+              {
+                key: 'connectors',
+                tag: 'CONNECTORS HUB',
+                title: 'Start from Jira / Slack',
+                desc: 'Pull Jira tickets, Confluence RFCs, or Slack/Teams threads and spin up an isolated worktree.',
+                disabled: false,
+                onClick: () => {
+                  setMainTab('connectors');
+                },
+              },
+              {
+                key: 'researcher',
+                tag: 'SUB-AGENT',
+                title: 'Spawn Researcher to Map Codebase',
+                desc: 'Launch a read-only researcher sub-agent to map architecture, entrypoints, and hot files.',
+                disabled: busy || !activeSession,
+                onClick: () => {
+                  if (!activeSession) return;
+                  void runAction(() =>
+                    cmdSpawnSubagent.run(
+                      { id: activeSession.id },
+                      {
+                        title: `Codebase Map · ${focusedRepo?.name ?? 'repo'}`,
+                        agent_role: 'researcher',
+                        prompt:
+                          'Explore this repository read-only using list_files and read_file, then summarize the architecture, key modules, test commands, and risky areas.',
+                      },
+                    ),
+                  );
+                },
+              },
+            ].map((card) => (
+              <button
+                key={card.key}
+                type="button"
+                disabled={card.disabled}
+                onClick={card.onClick}
+                style={{
+                  textAlign: 'left',
+                  padding: '12px 13px',
+                  border: '1px solid var(--line)',
+                  borderRadius: 'var(--radius)',
+                  background: 'var(--raised)',
+                  cursor: card.disabled ? 'not-allowed' : 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                  opacity: card.disabled ? 0.6 : 1,
+                }}
+              >
+                <span style={{ fontSize: 10, fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--accent)', letterSpacing: '0.04em' }}>
+                  {card.tag}
+                </span>
+                <strong style={{ fontSize: 12.5, color: 'var(--ink)' }}>{card.title}</strong>
+                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.4 }}>{card.desc}</span>
+              </button>
+            ))}
           </div>
         </div>
       ) : (
@@ -4038,6 +4163,16 @@ function TaksalIDE() {
                         const primary = att[0];
                         const msgs = messagesBySession.get(s.id) ?? [];
                         const lastMsg = msgs[msgs.length - 1];
+                        const modifiedFiles = att.flatMap((a) => {
+                          const raw = extractPatchFromDiffSummary(a.diffSummary);
+                          const sliced = splitUnifiedPatchByFile(raw);
+                          return sliced.map((fp) => ({
+                            repoId: a.repositoryId,
+                            repoLabel: a.shortLabel,
+                            workspaceId: a.workspaceId,
+                            path: fp.path,
+                          }));
+                        });
                         return {
                           id: s.id,
                           parent_session_id: s.parent_session_id,
@@ -4052,6 +4187,7 @@ function TaksalIDE() {
                           filesChanged: att.reduce((acc, a) => acc + a.filesChanged, 0),
                           insertions: att.reduce((acc, a) => acc + a.insertions, 0),
                           deletions: att.reduce((acc, a) => acc + a.deletions, 0),
+                          modifiedFiles,
                           stream: observedStreams.streams[String(s.id)] ?? EMPTY_LIVE_STREAM_SNAPSHOT,
                           tools: (toolsBySession.get(s.id) ?? []).map((t) => ({
                             id: t.id,
@@ -5207,6 +5343,21 @@ function TaksalIDE() {
                   { token_budget: tokenBudget, auto_compact_pct: autoCompactPct },
                 ),
               )
+            }
+            onWriteMcpJson={
+              focusedWorkspace
+                ? () => {
+                    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:4111';
+                    void runAction(async () => {
+                      const res = await cmdWriteMcpConfigToRepo.run(
+                        { id: focusedWorkspace.id },
+                        { base_url: origin },
+                      );
+                      await handleSyncSkills();
+                      return res;
+                    });
+                  }
+                : undefined
             }
             onOpenFile={(fp) => {
               if (!focusedWorkspace) return;

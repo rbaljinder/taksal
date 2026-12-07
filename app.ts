@@ -76,6 +76,7 @@ const operatorCommands = [
   'sendConnectorTestAlert',
   'startSessionFromExternalItem',
   'pinExternalItemToSession',
+  'writeMcpConfigToRepo',
 ] as const;
 
 const operatorFields = {

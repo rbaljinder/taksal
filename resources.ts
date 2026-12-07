@@ -775,6 +775,7 @@ export const resources = {
       createPullRequest: action('Open GitHub PR', { command: 'createPullRequest' }),
       syncGithubPr: action('Sync GitHub PR & CI', { command: 'syncGithubPr' }),
       fetchFailedCi: action('Fetch failing CI logs', { command: 'fetchFailedCi' }),
+      writeMcpConfigToRepo: action('Write .mcp.json to repo', { command: 'writeMcpConfigToRepo' }),
     },
   },
 } satisfies Resources;

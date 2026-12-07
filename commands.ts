@@ -63,6 +63,7 @@ import {
   type ConnectorProvider,
 } from './server/connectors.ts';
 import { resolveProviderChain, type ProviderAccountRecord } from './server/providers.ts';
+import { writeTaksalMcpJsonToRepo } from './server/selfMcp.ts';
 import {
   composeProjectName,
   discoverSessionDockerContainers,
@@ -5470,6 +5471,49 @@ export const pinExternalItemToSession = defineCommand({
   },
 });
 
+/** 61. Write or merge Taksal's loopback MCP config into the workspace/repository `.mcp.json`. */
+export const writeMcpConfigToRepo = defineCommand({
+  source: home,
+  target: 'workspace',
+  read: ['repository'],
+  sources: { taksal: ['repository'] } as const,
+  write: [],
+  input: {
+    base_url: field.text({ optional: true, max: 240 }),
+  },
+  output: shape({
+    path: text({ max: 400 }),
+    created: bool(),
+    server_count: int(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const targetDir = existsSync(record.worktree_path) ? record.worktree_path : repo.local_path;
+    if (!existsSync(targetDir)) {
+      throw new Error(`Worktree directory does not exist: ${targetDir}`);
+    }
+    const res = await writeTaksalMcpJsonToRepo({
+      repoPath: targetDir,
+      ...(input.base_url ? { baseUrl: input.base_url } : {}),
+    });
+    return {
+      path: res.path,
+      created: res.created,
+      serverCount: res.serverCount,
+      httpUrl: res.httpUrl,
+    };
+  },
+  async handle({ prepared }) {
+    return {
+      path: prepared.path,
+      created: prepared.created,
+      server_count: prepared.serverCount,
+      message: `${prepared.created ? 'Created' : 'Updated'} .mcp.json (${prepared.serverCount} server(s)) — Claude Code & Cursor can now auto-discover Taksal MCP.`,
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -5532,4 +5576,5 @@ export default defineCommands({
   sendConnectorTestAlert,
   startSessionFromExternalItem,
   pinExternalItemToSession,
+  writeMcpConfigToRepo,
 });
