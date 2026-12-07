@@ -48,6 +48,21 @@ Taksal includes an offline deterministic coding-agent runner (`taksal-local`) an
 - **GitHub:** authenticated `gh` CLI (`gh auth status`) or `GITHUB_TOKEN`
 - **Connectors:** `JIRA_API_TOKEN` (+ optional `JIRA_EMAIL`), `CONFLUENCE_API_TOKEN`, `SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL`
 
+### Control Taksal via MCP (From Taksal, Claude Code, Codex, Cursor, or Gemini CLI)
+
+Taksal exposes its entire control plane (220+ tools across worktrees, sessions, GitHub PRs, connectors, routines, verification, and previews) as an **MCP 2025-03-26 server**:
+
+- **Claude Code (1-liner over Streamable HTTP):**
+  ```bash
+  claude mcp add --transport http taksal http://127.0.0.1:4111/api/apps/taksal/v1/\$mcp
+  ```
+- **Stdio MCP Bridge (`.mcp.json` for Claude Code / Claude Desktop / Cursor / Codex / Gemini CLI):**
+  ```bash
+  npx taksal mcp-config          # prints ready-to-paste .mcp.json
+  npx taksal mcp                 # runs stdio JSON-RPC bridge to live Taksal server
+  ```
+- **Inside Taksal Itself (Self-Control):** Every coding agent inside Taksal has built-in `taksal_mcp_list`, `taksal_mcp_read`, and `taksal_mcp_run` tools — with hard guardrails that prevent self-approval (`approveRequest`) or same-session prompt recursion, and gate mutating self-control actions behind Taksal's approval queue.
+
 ### Scriptable CLI (`bin/taksal.mjs`)
 
 ```bash

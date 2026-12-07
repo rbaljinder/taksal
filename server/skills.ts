@@ -166,6 +166,15 @@ export const BUILTIN_PLUGINS: readonly PluginCatalogEntry[] = [
     transport: 'native',
     status: 'ready',
   },
+  {
+    id: 'taksal-self-mcp',
+    name: 'Taksal Self-MCP Control Plane',
+    kind: 'mcp',
+    description:
+      'Control Taksal from Taksal (and Claude Code / Cursor / Codex / Gemini CLI) via Streamable HTTP (/api/apps/taksal/v1/$mcp) or stdio (`npx taksal mcp`).',
+    transport: 'mcp',
+    status: 'ready',
+  },
 ];
 
 /** Parse lightweight YAML frontmatter (`name` + `description`) from a SKILL.md document. */

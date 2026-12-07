@@ -579,6 +579,7 @@ function TaksalIDE() {
     { id: 'visual-preview', name: 'Multi-Viewport Browser & Verify', kind: 'builtin', description: 'Headless Chromium screenshots (1280/768/390), console/network telemetry, and spec verification.', transport: 'native', status: 'ready' },
     { id: 'process-docker', name: 'Session Processes & Docker', kind: 'builtin', description: 'Deterministic per-worktree port allocation, isolated Compose projects, and process-tree cleanup.', transport: 'native', status: 'ready' },
     { id: 'github-pr', name: 'GitHub PR & CI Sync', kind: 'builtin', description: 'Branch push, linked multi-repo PRs, CI status checks, and failing job log inspection.', transport: 'native', status: 'ready' },
+    { id: 'taksal-self-mcp', name: 'Taksal Self-MCP Control Plane', kind: 'mcp', description: 'Control Taksal from Taksal (and Claude Code / Cursor / Codex / Gemini CLI) via Streamable HTTP (/api/apps/taksal/v1/$mcp) or stdio (`npx taksal mcp`).', transport: 'mcp', status: 'ready' },
   ]);
 
   const contextBudget = useMemo<ContextBudgetView>(() => {

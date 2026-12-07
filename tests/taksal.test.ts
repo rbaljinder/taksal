@@ -37,6 +37,14 @@ import {
   slugifyTicketBranch,
   syncExternalConnector,
 } from '../server/connectors.ts';
+import {
+  buildTaksalMcpClientConfig,
+  callTaksalMcpTool,
+  listTaksalMcpTools,
+  normalizeMcpToolAlias,
+  resolveTaksalMcpUrl,
+  validateSelfMcpCall,
+} from '../server/selfMcp.ts';
 import { createLocalCodingModel, resolveProviderChain, type ProviderAccountRecord } from '../server/providers.ts';
 import {
   commitWorktree,
@@ -838,6 +846,135 @@ test('Zero-config CLI bootstrap auto-migrates a fresh DB, registers a Git repo, 
     assert.ok(status.readyProviders >= 4);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Taksal Self-MCP aliases wire tools, enforces loopback SSRF & anti-self-approval guardrails, and gates taksal_mcp_run', async () => {
+  assert.equal(normalizeMcpToolAlias('list_github_pr_b3a7acf82992d13b94aa017b'), 'list_github_pr');
+  assert.equal(normalizeMcpToolAlias('run_spawnSubagent_177f95f3017453be354570e1'), 'run_spawnSubagent');
+
+  assert.equal(resolveTaksalMcpUrl('http://127.0.0.1:4111'), 'http://127.0.0.1:4111/api/apps/taksal/v1/$mcp');
+  assert.throws(() => resolveTaksalMcpUrl('https://evil.example.com'), /loopback/i);
+
+  const cfg = buildTaksalMcpClientConfig('http://127.0.0.1:4111');
+  assert.match(cfg.mcpJson, /\/api\/apps\/taksal\/v1\/\$mcp/);
+  assert.match(cfg.mcpJson, /"taksal-stdio"/);
+
+  // Hard security guardrails: NEVER allow self-approval, self-denial, or recursive same-session sendPrompt.
+  assert.equal(
+    validateSelfMcpCall({ alias: 'run_approveRequest', readOnly: false, requireReadOnly: false }).ok,
+    false,
+  );
+  assert.equal(
+    validateSelfMcpCall({ alias: 'run_denyRequest', readOnly: false, requireReadOnly: false }).ok,
+    false,
+  );
+  assert.equal(
+    validateSelfMcpCall({
+      alias: 'run_sendPrompt',
+      readOnly: false,
+      requireReadOnly: false,
+      callerSessionId: 7,
+      args: { key: { id: 7 }, input: { prompt: 'loop forever' } },
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateSelfMcpCall({
+      alias: 'run_spawnSubagent',
+      readOnly: false,
+      requireReadOnly: true,
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateSelfMcpCall({
+      alias: 'list_github_pr',
+      readOnly: true,
+      requireReadOnly: true,
+    }).ok,
+    true,
+  );
+
+  // Permission gating in buildCodingAgent: taksal_mcp_run pauses in Sandbox mode, is allowed in Full Access.
+  const sandboxAgent = buildCodingAgent({
+    sessionId: 1,
+    workspaceName: 'self-mcp-test',
+    branch: 'main',
+    worktreePath: process.cwd(),
+    agentRole: 'lead',
+    permissionMode: 'auto',
+    fullAccess: false,
+    modelId: 'taksal-local',
+    steeringNotes: [],
+  });
+  const beforeTool = sandboxAgent.hooks?.beforeTool as (call: { name: string; input: Record<string, unknown> }) => unknown;
+  assert.equal(beforeTool({ name: 'taksal_mcp_list', input: {} }), undefined);
+  assert.equal(beforeTool({ name: 'taksal_mcp_read', input: { tool: 'list_session' } }), undefined);
+  const paused = beforeTool({ name: 'taksal_mcp_run', input: { tool: 'run_spawnSubagent' } }) as { pause?: unknown };
+  assert.ok(paused?.pause, 'Expected taksal_mcp_run to pause for operator approval in Sandbox mode');
+
+  // Verify live stdio `taksal mcp` bridge against an in-process mock Streamable HTTP MCP server.
+  const http = await import('node:http');
+  const { spawn } = await import('node:child_process');
+  const mockServer = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+    });
+    req.on('end', () => {
+      const rpc = JSON.parse(body) as { id?: number; method?: string };
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (rpc.method === 'initialize') {
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2025-03-26', serverInfo: { name: 'taksal-mock', version: '0.0.1' } } }));
+      } else if (rpc.method === 'tools/list') {
+        res.end(JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: {
+            tools: [
+              { name: 'list_session_aaaaaaaaaaaaaaaaaaaaaaaa', description: 'List sessions', annotations: { readOnlyHint: true }, inputSchema: { properties: { limit: {} } } },
+              { name: 'run_approveRequest_bbbbbbbbbbbbbbbbbbbbbbbb', description: 'Approve', annotations: { readOnlyHint: false }, inputSchema: { properties: {} } },
+            ],
+          },
+        }));
+      } else {
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: '{"items":[{"id":1}]}' }] } }));
+      }
+    });
+  });
+
+  await new Promise<void>((resolveListen) => mockServer.listen(0, '127.0.0.1', () => resolveListen()));
+  const addr = mockServer.address() as { port: number };
+  const mockBase = `http://127.0.0.1:${addr.port}`;
+  try {
+    // 1. Direct server/selfMcp.ts client against mock MCP server (strips hash & filters out approveRequest).
+    const listed = await listTaksalMcpTools({ baseUrl: mockBase });
+    assert.equal(listed.tools.length, 1);
+    assert.equal(listed.tools[0]?.name, 'list_session');
+    const called = await callTaksalMcpTool({ tool: 'list_session', requireReadOnly: true, baseUrl: mockBase });
+    assert.equal(called.ok, true);
+    assert.match(called.output, /"items"/);
+
+    // 2. Stdio `taksal mcp` bridge round-trip.
+    const child = spawn(process.execPath, [join(process.cwd(), 'bin/taksal.mjs'), 'mcp', '--url', mockBase], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const reply = await new Promise<string>((resolveOut, rejectOut) => {
+      let acc = '';
+      child.stdout.on('data', (d) => {
+        acc += d.toString('utf8');
+        if (acc.includes('\n')) resolveOut(acc.trim());
+      });
+      child.on('error', rejectOut);
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 42, method: 'initialize', params: {} }) + '\n');
+      child.stdin.end();
+    });
+    const parsedReply = JSON.parse(reply) as { id: number; result?: { serverInfo?: { name?: string } } };
+    assert.equal(parsedReply.id, 42);
+    assert.equal(parsedReply.result?.serverInfo?.name, 'taksal-mock');
+  } finally {
+    await new Promise<void>((resolveClose) => mockServer.close(() => resolveClose()));
   }
 });
 

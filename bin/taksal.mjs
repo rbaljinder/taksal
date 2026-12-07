@@ -84,6 +84,8 @@ const KNOWN_SUBCOMMANDS = new Set([
   'dev',
   'up',
   'bootstrap',
+  'mcp',
+  'mcp-config',
   'help',
   'status',
   'watch',
@@ -364,12 +366,14 @@ const WRITE_COMMANDS = new Set([
 ]);
 
 if (cmd === 'help' || rawArgs.includes('--help') || rawArgs.includes('-h')) {
-  console.log(`Taksal 0.0.1 CLI — Zero-config Multi-Agent Coding IDE, GitHub PR Cockpit, Connectors & Routines
+  console.log(`Taksal 0.0.1 CLI — Zero-config Multi-Agent Coding IDE, GitHub PR Cockpit, Connectors & Self-MCP
 
-Launch commands (auto-migrates & registers your current repo automatically):
+Launch & MCP commands (auto-migrates & registers your current repo automatically):
   taksal [dir] [--port 4111] [--demo]       Auto-bootstrap & launch Taksal IDE
   taksal dev [dir] [--port 4111] [--demo]   Auto-bootstrap & launch in Mistri dev watch mode
   taksal bootstrap [dir] [--demo] [--json]  Auto-migrate & register repo without starting server
+  taksal mcp [--url http://127.0.0.1:4111]  Run stdio MCP server bridging Claude/Cursor/Codex/Gemini to Taksal
+  taksal mcp-config [--url ...]             Print ready-to-paste .mcp.json and \`claude mcp add\` snippet
 
 Read commands (SQLite):
   taksal status | approvals | workspaces | providers | plan | logs | comments | prs | connectors | routines [--json]
@@ -394,6 +398,143 @@ Control commands (HTTP against --url / TAKSAL_URL, default http://127.0.0.1:4111
   taksal merge <workspaceId> [--target main] [--message "..."] [--json]
   taksal run <workspaceId> "<command>" [--json]`);
   process.exit(0);
+}
+
+if (cmd === 'mcp-config') {
+  const mcpUrl = `${baseUrl}/api/apps/taksal/v1/$mcp`;
+  const config = {
+    mcpServers: {
+      taksal: { type: 'http', url: mcpUrl },
+      'taksal-stdio': { command: 'npx', args: ['taksal', 'mcp', '--url', baseUrl] },
+    },
+  };
+  if (asJson) {
+    console.log(JSON.stringify(config, null, 2));
+  } else {
+    console.log('# Add Taksal MCP directly to Claude Code:');
+    console.log(`claude mcp add --transport http taksal ${mcpUrl}\n`);
+    console.log('# Or paste into .mcp.json (Claude Code / Cursor / Codex / Gemini CLI):');
+    console.log(JSON.stringify(config, null, 2));
+  }
+  process.exit(0);
+}
+
+if (cmd === 'mcp') {
+  // Stdio JSON-RPC 2.0 MCP bridge -> Taksal's Streamable HTTP MCP endpoint (/api/apps/taksal/v1/$mcp).
+  // Supports both NDJSON (MCP 2025-03-26 / Claude Code / Codex / Cursor) and Content-Length framing.
+  const mcpUrl = `${baseUrl}/api/apps/taksal/v1/$mcp`;
+  const origin = new URL(baseUrl).origin;
+  let sessionIdHeader = null;
+  let buffer = Buffer.alloc(0);
+  let useContentLengthFraming = false;
+
+  const writeResponse = (payloadStr) =>
+    new Promise((resolveWrite) => {
+      if (!payloadStr) return resolveWrite();
+      const out = useContentLengthFraming
+        ? `Content-Length: ${Buffer.byteLength(payloadStr, 'utf8')}\r\n\r\n${payloadStr}`
+        : `${payloadStr}\n`;
+      if (process.stdout.write(out)) {
+        resolveWrite();
+      } else {
+        process.stdout.once('drain', resolveWrite);
+      }
+    });
+
+  const forwardMessage = async (rawJson) => {
+    let msg;
+    try {
+      msg = JSON.parse(rawJson);
+    } catch {
+      return;
+    }
+    const isNotification = msg.id === undefined || msg.id === null;
+    try {
+      const headers = {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        origin,
+        ...(sessionIdHeader ? { 'mcp-session-id': sessionIdHeader } : {}),
+      };
+      const res = await fetch(mcpUrl, {
+        method: 'POST',
+        headers,
+        body: rawJson,
+      });
+      const sid = res.headers.get('mcp-session-id');
+      if (sid) sessionIdHeader = sid;
+      if (isNotification || res.status === 202 || res.status === 204) return;
+      const bodyText = (await res.text()).trim();
+      if (!bodyText) return;
+      const jsonLine = bodyText.startsWith('data:')
+        ? bodyText
+            .split('\n')
+            .filter((l) => l.startsWith('data:'))
+            .map((l) => l.slice(5).trim())
+            .filter(Boolean)
+            .pop()
+        : bodyText;
+      if (jsonLine) await writeResponse(jsonLine);
+    } catch (err) {
+      if (!isNotification) {
+        await writeResponse(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: {
+              code: -32000,
+              message: `Taksal MCP bridge could not reach ${mcpUrl} (is Taksal running? Start it with \`npx taksal\`): ${err instanceof Error ? err.message : String(err)}`,
+            },
+          }),
+        );
+      }
+    }
+  };
+
+  let queue = Promise.resolve();
+  const enqueue = (rawJson) => {
+    queue = queue.then(() => forwardMessage(rawJson));
+  };
+
+  const drainBuffer = () => {
+    while (buffer.length > 0) {
+      const asStr = buffer.toString('utf8');
+      if (/^Content-Length:\s*\d+/i.test(asStr)) {
+        useContentLengthFraming = true;
+        const headerEnd = buffer.indexOf('\r\n\r\n');
+        if (headerEnd === -1) return;
+        const headerText = buffer.subarray(0, headerEnd).toString('utf8');
+        const m = /Content-Length:\s*(\d+)/i.exec(headerText);
+        if (!m) {
+          buffer = buffer.subarray(headerEnd + 4);
+          continue;
+        }
+        const len = Number.parseInt(m[1], 10);
+        const total = headerEnd + 4 + len;
+        if (buffer.length < total) return;
+        const body = buffer.subarray(headerEnd + 4, total).toString('utf8').trim();
+        buffer = buffer.subarray(total);
+        if (body) enqueue(body);
+      } else {
+        const nl = buffer.indexOf('\n');
+        if (nl === -1) return;
+        const line = buffer.subarray(0, nl).toString('utf8').trim();
+        buffer = buffer.subarray(nl + 1);
+        if (line) enqueue(line);
+      }
+    }
+  };
+
+  process.stdin.on('data', (chunk) => {
+    buffer = Buffer.concat([buffer, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
+    drainBuffer();
+  });
+  process.stdin.on('end', () => {
+    void queue.finally(() => {
+      process.stdout.end(() => process.exit(0));
+    });
+  });
+  await new Promise(() => {});
 }
 
 if (cmd === 'bootstrap') {

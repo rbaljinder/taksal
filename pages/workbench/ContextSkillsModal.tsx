@@ -534,10 +534,84 @@ export function ContextSkillsModal({
           )}
 
           {tab === 'plugins' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                Built-in Taksal toolkits and workspace <code>.mcp.json</code> / <code>.taksal/plugins.json</code> servers.
+                Built-in Taksal toolkits, self-MCP control plane, and workspace <code>.mcp.json</code> / <code>.taksal/plugins.json</code> servers.
               </div>
+
+              {/* Taksal Self-MCP Exposure Card */}
+              {(() => {
+                const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:4111';
+                const mcpUrl = `${origin}/api/apps/taksal/v1/$mcp`;
+                const claudeAddCmd = `claude mcp add --transport http taksal ${mcpUrl}`;
+                const snippet = JSON.stringify(
+                  {
+                    mcpServers: {
+                      taksal: { type: 'http', url: mcpUrl },
+                      'taksal-stdio': { command: 'npx', args: ['taksal', 'mcp', '--url', origin] },
+                    },
+                  },
+                  null,
+                  2,
+                );
+                return (
+                  <div
+                    style={{
+                      border: '1px solid var(--line)',
+                      borderLeft: '3px solid var(--accent)',
+                      borderRadius: 'var(--radius)',
+                      background: 'var(--raised)',
+                      padding: '10px 12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span className="tk-dot" style={{ background: 'var(--status-good)' }} />
+                        <strong style={{ fontSize: 12.5 }}>Control Taksal via MCP (Self + Claude / Codex / Cursor)</strong>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(claudeAddCmd);
+                          }}
+                        >
+                          Copy claude mcp add
+                        </button>
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(mcpUrl);
+                          }}
+                        >
+                          Copy HTTP URL
+                        </button>
+                        <button
+                          type="button"
+                          className="tk-btn-secondary"
+                          style={{ fontSize: 11, padding: '3px 8px' }}
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(snippet);
+                          }}
+                        >
+                          Copy .mcp.json
+                        </button>
+                      </div>
+                    </div>
+                    <div style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <span>Claude Code: {claudeAddCmd}</span>
+                      <span>Stdio Bridge: npx taksal mcp --url {origin}</span>
+                      <span>In-Agent Tools: taksal_mcp_list · taksal_mcp_read · taksal_mcp_run (approval-gated)</span>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {plugins.map((pl) => {
                 const isEnabled = !disabledPluginRefs.has(pl.id.toLowerCase());
                 return (

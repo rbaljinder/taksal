@@ -51,6 +51,7 @@ import {
   type ViewportCaptureResult,
   type ViewportName,
 } from './verify.ts';
+import { callTaksalMcpTool, listTaksalMcpTools } from './selfMcp.ts';
 
 export type { AgentTurnCheckpoint, AgentTurnResult, PermissionMode, ViewportCaptureResult };
 export type AgentRoleKind = 'lead' | 'coder' | 'researcher' | 'reviewer' | 'cli_worker';
@@ -131,7 +132,14 @@ export interface CodingAgentRunContext {
   readonly visualSnapshots?: ViewportCaptureResult[];
 }
 
-const MUTATING_TOOLS = new Set(['write_file', 'edit_file', 'run_shell', 'acp_delegate', 'attach_repository']);
+const MUTATING_TOOLS = new Set([
+  'write_file',
+  'edit_file',
+  'run_shell',
+  'acp_delegate',
+  'attach_repository',
+  'taksal_mcp_run',
+]);
 const EXTERNAL_OR_DESTRUCTIVE_SHELL_PATTERN =
   /\b(rm\s+-rf|git\s+push\b|gh\s+pr\b|gh\s+release\b|npm\s+publish\b|git\s+reset\s+--hard|drop\s+table|sudo\b|mkfs\b)/i;
 const SECRET_PATTERNS: readonly RegExp[] = [
@@ -156,7 +164,7 @@ export function assessRisk(toolName: string, input: Record<string, unknown>): 'l
     if (EXTERNAL_OR_DESTRUCTIVE_SHELL_PATTERN.test(cmd)) return 'high';
     return 'medium';
   }
-  if (toolName === 'acp_delegate') return 'high';
+  if (toolName === 'acp_delegate' || toolName === 'taksal_mcp_run') return 'high';
   if (toolName === 'write_file' || toolName === 'edit_file' || toolName === 'attach_repository') return 'medium';
   return 'low';
 }
@@ -174,6 +182,9 @@ function summarizeToolCall(toolName: string, input: Record<string, unknown>): st
   }
   if (toolName === 'acp_delegate') {
     return `Delegate to ${String(input.runtime ?? 'acp')} worker`;
+  }
+  if (toolName === 'taksal_mcp_run') {
+    return `Taksal Self-MCP command: ${String(input.tool ?? 'unknown')}`;
   }
   return `Execute ${toolName}`;
 }
@@ -651,6 +662,93 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
     },
   });
 
+  const taksalMcpListTool = defineTool({
+    name: 'taksal_mcp_list',
+    description:
+      'Discover live Taksal Self-MCP tools (sessions, worktrees, GitHub PRs, connectors, routines, verification) so you can inspect or orchestrate Taksal itself.',
+    authority: 'readOnly',
+    input: {
+      filter: { type: 'string', description: 'Optional keyword filter (e.g. "github", "session", "routine", "connector", "workspace")' },
+      only_read_only: { type: 'boolean', description: 'When true, list only read-only query tools (list_*, get_*)' },
+    },
+    async run(input: Record<string, unknown>) {
+      const res = await listTaksalMcpTools({
+        filter: typeof input.filter === 'string' ? input.filter : undefined,
+        onlyReadOnly: Boolean(input.only_read_only),
+        limit: 40,
+      });
+      return {
+        label: `Found ${res.total} Taksal MCP tool(s)`,
+        summary: {
+          mcpUrl: res.mcpUrl,
+          total: res.total,
+          tools: res.tools.map((t) => ({
+            name: t.name,
+            readOnly: t.readOnly,
+            inputKeys: t.inputKeys,
+            description: t.description,
+          })),
+        },
+      };
+    },
+  });
+
+  const taksalMcpReadTool = defineTool({
+    name: 'taksal_mcp_read',
+    description:
+      'Execute a read-only Taksal Self-MCP query (e.g. list_session, list_github_pr, list_external_item, list_routine, get_workspace) to inspect Taksal state.',
+    authority: 'readOnly',
+    input: {
+      tool: { type: 'string', required: true, description: 'Read-only MCP tool alias (e.g. "list_github_pr", "list_session", "list_routine")' },
+      args: { type: 'object', description: 'Optional JSON arguments for the MCP tool' },
+    },
+    async run(input: Record<string, unknown>) {
+      const toolName = String(input.tool ?? '').trim();
+      const args =
+        input.args && typeof input.args === 'object' && !Array.isArray(input.args)
+          ? (input.args as Record<string, unknown>)
+          : {};
+      const res = await callTaksalMcpTool({
+        tool: toolName,
+        args,
+        requireReadOnly: true,
+        callerSessionId: ctx.sessionId ?? null,
+      });
+      return {
+        label: `MCP read ${res.tool}`,
+        summary: { ok: res.ok, tool: res.tool, output: res.output },
+      };
+    },
+  });
+
+  const taksalMcpRunTool = defineTool({
+    name: 'taksal_mcp_run',
+    description:
+      'Control Taksal from Taksal via its live MCP server (e.g. spawnSubagent, launchRace, createWorkspace, syncGithubCockpit, openPrInWorkbench, runRoutineNow, startSessionFromExternalItem). Approval-gated in Sandbox/Ask mode; self-approval is strictly forbidden.',
+    authority: 'proposal',
+    input: {
+      tool: { type: 'string', required: true, description: 'MCP command alias (e.g. "run_spawnSubagent", "run_syncGithubCockpit", "run_launchRace")' },
+      args: { type: 'object', description: 'JSON arguments for the MCP command (typically { key: { id }, input: { ... } })' },
+    },
+    async run(input: Record<string, unknown>) {
+      const toolName = String(input.tool ?? '').trim();
+      const args =
+        input.args && typeof input.args === 'object' && !Array.isArray(input.args)
+          ? (input.args as Record<string, unknown>)
+          : {};
+      const res = await callTaksalMcpTool({
+        tool: toolName,
+        args,
+        requireReadOnly: false,
+        callerSessionId: ctx.sessionId ?? null,
+      });
+      return {
+        label: `MCP run ${res.tool}`,
+        summary: { ok: res.ok, tool: res.tool, output: res.output },
+      };
+    },
+  });
+
   return {
     readOnly: [
       listFilesTool,
@@ -661,6 +759,8 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       updatePlanTool,
       capturePreviewTool,
       verifySpecTool,
+      taksalMcpListTool,
+      taksalMcpReadTool,
     ],
     all: [
       listFilesTool,
@@ -672,6 +772,9 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       updatePlanTool,
       capturePreviewTool,
       verifySpecTool,
+      taksalMcpListTool,
+      taksalMcpReadTool,
+      taksalMcpRunTool,
       writeFileTool,
       editFileTool,
       runShellTool,
@@ -776,6 +879,7 @@ export function buildCodingAgent(ctx: CodingAgentRunContext): AgentDefinition {
       beforeTurn() {
         const extra: string[] = [
           `Workspace: ${ctx.workspaceName} (branch: ${ctx.branch}, mode: ${ctx.permissionMode}).`,
+          'Self-MCP Control Plane: You can inspect Taksal state with `taksal_mcp_list` and `taksal_mcp_read`, or orchestrate Taksal itself (spawn sub-agents, launch races, sync GitHub PRs, run routines, start sessions from Jira/Slack) with `taksal_mcp_run` (approval-gated; self-approval is forbidden).',
         ];
         if (ctx.previewUrl) {
           extra.push(
@@ -1054,6 +1158,22 @@ export async function executeStandaloneApprovedTool(
       ok: res.exitCode === 0,
       summary: `Executed approved shell "${input.command}" (exit ${res.exitCode}): ${out.slice(0, 220)}`,
       terminal: { command: input.command, output: out.slice(0, 8000), exitCode: res.exitCode },
+    };
+  }
+
+  if (tool === 'taksal_mcp_run' && typeof input.tool === 'string') {
+    const args =
+      input.args && typeof input.args === 'object' && !Array.isArray(input.args)
+        ? (input.args as Record<string, unknown>)
+        : {};
+    const res = await callTaksalMcpTool({
+      tool: input.tool,
+      args,
+      requireReadOnly: false,
+    });
+    return {
+      ok: res.ok,
+      summary: `Executed approved Self-MCP ${res.tool}: ${res.output.slice(0, 220)}`,
     };
   }
 
