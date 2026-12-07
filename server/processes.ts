@@ -7,8 +7,9 @@
  * port-isolated, tagged, observable, and torn down cleanly without orphan leaks.
  */
 import { execFile, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { buildSafeChildEnv, killProcessTree, spawnManagedSubprocess } from '@mistriwork/acp';
 
@@ -73,6 +74,52 @@ interface LiveHandle {
 
 const MAX_LOG_CHARS = 12_000;
 const liveHandlesByPid = new Map<number, LiveHandle>();
+
+export interface OptionalPlaywrightModule {
+  readonly chromium: {
+    launch: (opts: { headless: boolean }) => Promise<{
+      newContext: (opts: {
+        viewport?: { width: number; height: number };
+        colorScheme?: 'dark' | 'light';
+      }) => Promise<{
+        newPage: () => Promise<{
+          on: (event: string, listener: (...args: any[]) => void) => void;
+          goto: (url: string, opts?: { waitUntil?: string; timeout?: number }) => Promise<{ status?: () => number } | null>;
+          waitForTimeout: (ms: number) => Promise<void>;
+          title: () => Promise<string>;
+          url: () => string;
+          screenshot: (opts?: { type?: 'png' | 'jpeg' }) => Promise<Buffer>;
+          locator: (selector: string) => {
+            first: () => {
+              click: (opts?: { timeout?: number }) => Promise<void>;
+              fill: (val: string, opts?: { timeout?: number }) => Promise<void>;
+            };
+          };
+          mouse: {
+            click: (x: number, y: number) => Promise<void>;
+            wheel: (dx: number, dy: number) => Promise<void>;
+          };
+        }>;
+        close: () => Promise<void>;
+      }>;
+      close: () => Promise<void>;
+    }>;
+  };
+}
+
+/**
+ * Dynamically load optional `playwright` at runtime without requiring it in `package.json`
+ * so `git clone && npm install && npx taksal` typechecks and starts immediately in ~4s.
+ */
+export async function loadOptionalPlaywright(): Promise<OptionalPlaywrightModule | null> {
+  try {
+    const pkgName: string = 'playwright';
+    const mod = (await import(pkgName)) as Partial<OptionalPlaywrightModule>;
+    return mod?.chromium?.launch ? (mod as OptionalPlaywrightModule) : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Deterministic per-workspace port range so parallel worktrees never collide on :3000 / :5173. */
 export function allocateWorkspacePort(workspaceId: number, slot = 0): number {
@@ -552,34 +599,34 @@ export async function inspectLocalPreviewUrl(opts: {
   // Optional live headless Chromium verification + screenshot capture (when Playwright is installed).
   if (opts.captureScreenshot) {
     try {
-      const pw = (await import('playwright')) as {
-        chromium: { launch: (o: { headless: boolean }) => Promise<any> };
-      };
-      const browser = await pw.chromium.launch({ headless: true });
-      try {
-        const context = await browser.newContext({
-          viewport: {
-            width: Math.min(1440, Math.max(360, opts.viewportWidth ?? 1120)),
-            height: Math.min(960, Math.max(480, opts.viewportHeight ?? 700)),
-          },
-        });
-        const p = await context.newPage();
-        p.on('pageerror', (e: Error) => consoleErrors.push(`pageerror: ${e.message}`));
-        p.on('console', (m: { type: () => string; text: () => string }) => {
-          if (m.type() === 'error') consoleErrors.push(`console.error: ${m.text()}`);
-        });
-        p.on('response', (resp: { status: () => number; url: () => string }) => {
-          if (resp.status() >= 400) failedRequests.push(`HTTP ${resp.status()} ${resp.url()}`);
-        });
-        await p.goto(href, { waitUntil: 'domcontentloaded', timeout: 10_000 });
-        await p.waitForTimeout(600);
-        const liveTitle = await p.title();
-        if (liveTitle) title = liveTitle.slice(0, 120);
-        const buf: Buffer = await p.screenshot({ type: 'png' });
-        screenshotDataUrl = `data:image/png;base64,${buf.toString('base64')}`;
-        await context.close();
-      } finally {
-        await browser.close();
+      const pw = await loadOptionalPlaywright();
+      if (pw) {
+        const browser = await pw.chromium.launch({ headless: true });
+        try {
+          const context = await browser.newContext({
+            viewport: {
+              width: Math.min(1440, Math.max(360, opts.viewportWidth ?? 1120)),
+              height: Math.min(960, Math.max(480, opts.viewportHeight ?? 700)),
+            },
+          });
+          const p = await context.newPage();
+          p.on('pageerror', (e: Error) => consoleErrors.push(`pageerror: ${e.message}`));
+          p.on('console', (m: { type: () => string; text: () => string }) => {
+            if (m.type() === 'error') consoleErrors.push(`console.error: ${m.text()}`);
+          });
+          p.on('response', (resp: { status: () => number; url: () => string }) => {
+            if (resp.status() >= 400) failedRequests.push(`HTTP ${resp.status()} ${resp.url()}`);
+          });
+          await p.goto(href, { waitUntil: 'domcontentloaded', timeout: 10_000 });
+          await p.waitForTimeout(600);
+          const liveTitle = await p.title();
+          if (liveTitle) title = liveTitle.slice(0, 120);
+          const buf: Buffer = await p.screenshot({ type: 'png' });
+          screenshotDataUrl = `data:image/png;base64,${buf.toString('base64')}`;
+          await context.close();
+        } finally {
+          await browser.close();
+        }
       }
     } catch {
       // Playwright not installed or headless launch unavailable — HTML snapshot mode still works cleanly.
@@ -598,4 +645,265 @@ export async function inspectLocalPreviewUrl(opts: {
     failedRequests: Array.from(new Set(failedRequests)).slice(0, 20),
     screenshotDataUrl,
   };
+}
+
+export interface DiscoveredServicePreset {
+  readonly name: string;
+  readonly command: string;
+  readonly kind: 'process' | 'docker' | 'compose';
+  readonly source: 'taksal' | 'package.json' | 'docker-compose' | 'makefile';
+  readonly defaultPort?: number;
+}
+
+/**
+ * Auto-discover runnable local app & container presets from `.taksal/services.json`,
+ * `package.json`, `docker-compose.yml` / `compose.yml`, and `Makefile`.
+ */
+export function discoverWorkspaceServices(worktreePath: string): DiscoveredServicePreset[] {
+  if (!worktreePath || !existsSync(worktreePath)) return [];
+  const presets: DiscoveredServicePreset[] = [];
+  const seen = new Set<string>();
+  const add = (p: DiscoveredServicePreset) => {
+    const key = `${p.name.toLowerCase()}::${p.command}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    presets.push(p);
+  };
+
+  // 1. Explicit `.taksal/services.json`
+  const taksalCfg = join(worktreePath, '.taksal', 'services.json');
+  if (existsSync(taksalCfg)) {
+    try {
+      const parsed = JSON.parse(readFileSync(taksalCfg, 'utf8')) as {
+        services?: Array<{ name?: string; command?: string; kind?: string; port?: number }>;
+      };
+      for (const s of parsed.services ?? []) {
+        if (!s.name || !s.command) continue;
+        add({
+          name: s.name,
+          command: s.command,
+          kind: s.kind === 'docker' || s.kind === 'compose' ? s.kind : 'process',
+          source: 'taksal',
+          ...(typeof s.port === 'number' ? { defaultPort: s.port } : {}),
+        });
+      }
+    } catch {
+      // ignore malformed services.json
+    }
+  }
+
+  // 2. `package.json` scripts
+  const pkgPath = join(worktreePath, 'package.json');
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { scripts?: Record<string, string> };
+      const scripts = pkg.scripts ?? {};
+      for (const key of ['dev', 'start', 'preview', 'serve', 'storybook']) {
+        if (scripts[key]) {
+          add({
+            name: key === 'dev' ? 'dev-server' : key,
+            command: `npm run ${key}`,
+            kind: 'process',
+            source: 'package.json',
+          });
+        }
+      }
+    } catch {
+      // ignore malformed package.json
+    }
+  }
+
+  // 3. `docker-compose.yml` / `compose.yml`
+  for (const composeFile of ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml']) {
+    if (existsSync(join(worktreePath, composeFile))) {
+      add({
+        name: 'compose-stack',
+        command: `docker compose -f ${composeFile} up -d`,
+        kind: 'compose',
+        source: 'docker-compose',
+      });
+      break;
+    }
+  }
+
+  // 4. `Makefile` dev/serve targets
+  const makefile = join(worktreePath, 'Makefile');
+  if (existsSync(makefile)) {
+    try {
+      const mk = readFileSync(makefile, 'utf8');
+      for (const target of ['dev', 'run', 'serve']) {
+        if (new RegExp(`^${target}:`, 'm').test(mk)) {
+          add({
+            name: `make-${target}`,
+            command: `make ${target}`,
+            kind: 'process',
+            source: 'makefile',
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return presets.slice(0, 8);
+}
+
+export interface PreviewConsoleEntry {
+  readonly level: string;
+  readonly text: string;
+}
+
+export interface PreviewNetworkEntry {
+  readonly method: string;
+  readonly url: string;
+  readonly status: number;
+  readonly failed: boolean;
+}
+
+export interface InteractivePreviewResult {
+  readonly ok: boolean;
+  readonly url: string;
+  readonly title: string;
+  readonly statusCode: number;
+  readonly elapsedMs: number;
+  readonly screenshotDataUrl: string | null;
+  readonly consoleEntries: readonly PreviewConsoleEntry[];
+  readonly networkEntries: readonly PreviewNetworkEntry[];
+  readonly consoleErrors: readonly string[];
+  readonly failedRequests: readonly string[];
+  readonly note: string;
+}
+
+/**
+ * Interactive loopback Playwright browser action runner (`navigate`, `click`, `fill`, `scroll`, `reload`).
+ * Allows interacting with real SPAs inside Taksal's Preview tab under Mistri's strict CSP
+ * while streaming back fresh PNG frames + Console and Network inspector telemetry.
+ */
+export async function interactLocalPreviewUrl(opts: {
+  readonly url: string;
+  readonly path?: string;
+  readonly action: 'navigate' | 'click' | 'fill' | 'scroll' | 'reload';
+  readonly x?: number;
+  readonly y?: number;
+  readonly selector?: string;
+  readonly value?: string;
+  readonly viewportWidth?: number;
+  readonly viewportHeight?: number;
+}): Promise<InteractivePreviewResult> {
+  const started = Date.now();
+  const targetUrl = normalizeLoopbackPreviewUrl(opts.url, opts.path ?? '');
+  const href = targetUrl.toString();
+  const vw = Math.min(1440, Math.max(360, opts.viewportWidth ?? 1120));
+  const vh = Math.min(960, Math.max(480, opts.viewportHeight ?? 700));
+
+  const consoleEntries: PreviewConsoleEntry[] = [];
+  const networkEntries: PreviewNetworkEntry[] = [];
+  const consoleErrors: string[] = [];
+  const failedRequests: string[] = [];
+
+  try {
+    const pw = await loadOptionalPlaywright();
+    if (!pw) {
+      return {
+        ok: false,
+        url: href,
+        title: 'Playwright Optional',
+        statusCode: 0,
+        elapsedMs: Date.now() - started,
+        screenshotDataUrl: null,
+        consoleEntries,
+        networkEntries,
+        consoleErrors: [],
+        failedRequests,
+        note: 'Optional headless browser not installed. Run `npm install -D playwright && npx playwright install chromium` for live interactive clicks (HTML Preview works without it).',
+      };
+    }
+    const browser = await pw.chromium.launch({ headless: true });
+    try {
+      const context = await browser.newContext({ viewport: { width: vw, height: vh } });
+      const p = await context.newPage();
+      p.on('pageerror', (e: Error) => {
+        consoleErrors.push(`pageerror: ${e.message}`);
+        consoleEntries.push({ level: 'error', text: `pageerror: ${e.message}` });
+      });
+      p.on('console', (m: { type: () => string; text: () => string }) => {
+        const level = m.type();
+        const text = m.text().slice(0, 400);
+        if (consoleEntries.length < 40) consoleEntries.push({ level, text });
+        if (level === 'error') consoleErrors.push(`console.error: ${text}`);
+      });
+      p.on('response', (resp: { status: () => number; url: () => string; request: () => { method: () => string } }) => {
+        const st = resp.status();
+        const reqUrl = resp.url();
+        const method = resp.request?.()?.method?.() ?? 'GET';
+        if (networkEntries.length < 40) {
+          networkEntries.push({ method, url: reqUrl.slice(0, 220), status: st, failed: st >= 400 });
+        }
+        if (st >= 400) failedRequests.push(`HTTP ${st} ${reqUrl}`);
+      });
+
+      const navRes = await p.goto(href, { waitUntil: 'domcontentloaded', timeout: 10_000 });
+      const statusCode = navRes?.status?.() ?? 200;
+      await p.waitForTimeout(350);
+
+      let actionNote = `Loaded ${href}`;
+      if (opts.action === 'click') {
+        if (opts.selector) {
+          await p.locator(opts.selector).first().click({ timeout: 4000 });
+          actionNote = `Clicked "${opts.selector}"`;
+        } else if (typeof opts.x === 'number' && typeof opts.y === 'number') {
+          await p.mouse.click(Math.max(1, Math.min(vw - 1, opts.x)), Math.max(1, Math.min(vh - 1, opts.y)));
+          actionNote = `Clicked (${Math.round(opts.x)}, ${Math.round(opts.y)})`;
+        }
+        await p.waitForTimeout(450);
+      } else if (opts.action === 'fill' && opts.selector && opts.value !== undefined) {
+        await p.locator(opts.selector).first().fill(opts.value, { timeout: 4000 });
+        actionNote = `Filled "${opts.selector}"`;
+        await p.waitForTimeout(300);
+      } else if (opts.action === 'scroll') {
+        const dy = typeof opts.y === 'number' ? opts.y : 320;
+        await p.mouse.wheel(0, dy);
+        actionNote = `Scrolled ${dy}px`;
+        await p.waitForTimeout(250);
+      }
+
+      const finalUrl = p.url() || href;
+      const title = ((await p.title()) || targetUrl.host).slice(0, 120);
+      const buf: Buffer = await p.screenshot({ type: 'png' });
+      const screenshotDataUrl = `data:image/png;base64,${buf.toString('base64')}`;
+      await context.close();
+
+      return {
+        ok: statusCode >= 200 && statusCode < 400 && consoleErrors.length === 0,
+        url: finalUrl,
+        title,
+        statusCode,
+        elapsedMs: Date.now() - started,
+        screenshotDataUrl,
+        consoleEntries,
+        networkEntries,
+        consoleErrors: Array.from(new Set(consoleErrors)).slice(0, 20),
+        failedRequests: Array.from(new Set(failedRequests)).slice(0, 20),
+        note: `${actionNote} (${statusCode}, ${consoleEntries.length} console, ${networkEntries.length} network).`,
+      };
+    } finally {
+      await browser.close();
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      url: href,
+      title: 'Interactive Preview Error',
+      statusCode: 0,
+      elapsedMs: Date.now() - started,
+      screenshotDataUrl: null,
+      consoleEntries,
+      networkEntries,
+      consoleErrors: [msg],
+      failedRequests,
+      note: `Interactive preview failed: ${msg.slice(0, 160)}`,
+    };
+  }
 }

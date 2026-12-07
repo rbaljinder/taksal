@@ -44,15 +44,22 @@ import {
 } from './server/agent.ts';
 import {
   buildLinkedPrBody,
+  cancelGithubWorkflowRun,
+  checkoutPrRefIntoWorktree,
   fetchFailedCiLogs,
+  fetchGithubPrDetail,
   fetchGithubPrSnapshot,
+  fetchWorkflowRunJobsAndLogs,
   listGithubRepos,
+  listGithubWorkflowRuns,
   mergeGithubPr,
   parseGithubSlug,
   pushAndCreatePullRequest,
+  replyGithubPrComment,
   rerunFailedGithubActions,
   submitGithubPrReview,
   syncWatchedGithubPrs,
+  toggleGithubPrDraft,
   type LinkedPrReference,
 } from './server/github.ts';
 import {
@@ -67,7 +74,9 @@ import { writeTaksalMcpJsonToRepo } from './server/selfMcp.ts';
 import {
   composeProjectName,
   discoverSessionDockerContainers,
+  discoverWorkspaceServices,
   inspectLocalPreviewUrl,
+  interactLocalPreviewUrl,
   reconcileManagedProcessRow,
   startManagedService,
   stopManagedService,
@@ -77,7 +86,9 @@ import {
   buildCompactionSummary,
   discoverRepoPlugins,
   discoverRepoSkills,
+  estimateContextBudget,
   estimateTokens,
+  readLivePinnedContent,
 } from './server/skills.ts';
 import {
   checkSessionBudget,
@@ -100,6 +111,7 @@ import {
 import {
   commitWorktree,
   defaultWorktreePath,
+  indexWorktreeSymbols,
   inspectWorktreeDiff,
   listWorktreeFiles,
   mergeWorktreeBranch,
@@ -840,6 +852,7 @@ export const sendPrompt = defineCommand({
   write: [
     'workspace',
     'session_workspace',
+    'session_context_item',
     'message',
     'approval',
     'provider_account',
@@ -943,19 +956,50 @@ export const sendPrompt = defineCommand({
       .filter((c) => c.kind === 'skill' && !c.enabled)
       .map((c) => c.ref);
     const pinnedContext: PinnedContextEntry[] = contextRows
-      .filter((c) => Boolean(c.enabled) && c.kind !== 'skill' && c.kind !== 'plugin' && Boolean(c.content))
-      .map((c) => ({
-        kind: c.kind,
-        ref: c.ref,
-        title: c.title,
-        content: c.content ?? '',
-      }));
+      .filter((c) => Boolean(c.enabled) && c.kind !== 'skill' && c.kind !== 'plugin')
+      .map((c) => {
+        // Re-read live disk content for pinned files/specs so agents never see stale snapshots.
+        if (c.kind === 'file' || c.kind === 'spec') {
+          const live = readLivePinnedContent(ws.worktree_path, c.ref, 6000);
+          if (live) {
+            return { kind: c.kind, ref: c.ref, title: c.title, content: live.content };
+          }
+        }
+        return { kind: c.kind, ref: c.ref, title: c.title, content: c.content ?? '' };
+      })
+      .filter((c) => Boolean(c.content));
 
     const steeringNotes = priorMessages
       .filter((m: Rows['message']) => m.role === 'steer')
       .map((m: Rows['message']) => m.content);
     const hasCompaction = contextRows.some((c) => c.kind === 'compaction' && Boolean(c.enabled));
-    const historySource = hasCompaction ? priorMessages.slice(-4) : priorMessages;
+
+    // Real auto_compact_pct enforcement: compact older history automatically when utilization meets threshold.
+    let autoCompacted: { readonly summary: string; readonly tokensEst: number; readonly tokensSaved: number } | null = null;
+    const autoCompactPct = record.auto_compact_pct ?? 70;
+    const preBudget = estimateContextBudget({
+      messages: priorMessages,
+      contextItems: contextRows,
+      modelId: record.model_override,
+    });
+    if (!hasCompaction && priorMessages.length >= 6 && preBudget.utilizationPct >= autoCompactPct) {
+      const comp = buildCompactionSummary(priorMessages);
+      if (comp.compactedCount > 0) {
+        autoCompacted = {
+          summary: comp.summary,
+          tokensEst: estimateTokens(comp.summary),
+          tokensSaved: comp.tokensSaved,
+        };
+        pinnedContext.push({
+          kind: 'compaction',
+          ref: 'auto-compact',
+          title: `Auto-Compacted Checkpoint (${comp.compactedCount} turns)`,
+          content: comp.summary,
+        });
+      }
+    }
+
+    const historySource = hasCompaction || autoCompacted ? priorMessages.slice(-4) : priorMessages;
     const pruned = pruneStaleToolHistory(historySource, { keepRecent: 4 });
     const history = pruned.history;
 
@@ -1108,7 +1152,8 @@ export const sendPrompt = defineCommand({
       inputTokens: split.inputTokens,
       cachedTokens: split.cachedTokens,
       outputTokens: split.outputTokens,
-      tokensSaved: pruned.tokensSaved,
+      tokensSaved: pruned.tokensSaved + (autoCompacted?.tokensSaved ?? 0),
+      autoCompacted,
       turnCostUsd,
       stopReason: turn.stopReason,
       pendingToolCalls,
@@ -1131,6 +1176,20 @@ export const sendPrompt = defineCommand({
   async handle({ db, record, prepared, now }, input) {
     const ws = await db.workspace.get(record.workspace_id);
     const replyStamp = isoNow(now);
+
+    if (prepared.autoCompacted) {
+      await db.session_context_item.insert({
+        session_id: record.id,
+        kind: 'compaction',
+        ref: `auto-compact-${Date.now()}`,
+        title: `Auto-Compacted Checkpoint (${record.auto_compact_pct ?? 70}% threshold)`,
+        content: prepared.autoCompacted.summary,
+        tokens_est: prepared.autoCompacted.tokensEst,
+        pinned: true,
+        enabled: true,
+        created_at: replyStamp,
+      });
+    }
 
     for (const snap of prepared.visualSnapshots) {
       await db.visual_snapshot.insert({
@@ -3487,24 +3546,31 @@ export const detachWorkspaceFromSession = defineCommand({
   },
 });
 
-/** 34. First-Class Multi-Repo: search across all workspaces attached to a session simultaneously. */
+/** 34. First-Class Multi-Repo: ripgrep-powered search across attached or all registered repos simultaneously. */
 export const searchSessionWorkspaces = defineCommand({
   source: home,
   target: 'session',
   sources: { taksal: ['session_workspace', 'workspace', 'repository'] } as const,
   input: {
-    query: field.text({ min: 1, max: 200, placeholder: 'Search across all attached repos…' }),
+    query: field.text({ min: 1, max: 200, placeholder: 'Search across attached or all registered repos…' }),
     max_hits: field.number({ optional: true, integer: true }),
+    regex: field.bool({ optional: true }),
+    case_sensitive: field.bool({ optional: true }),
+    glob: field.text({ optional: true, max: 120 }),
+    scope: field.text({ optional: true, max: 24 }),
   },
   output: shape({
     query: text({ max: 200 }),
+    engine: text({ max: 24 }),
     repos_searched: int(),
     total_matches: int(),
     truncated: bool(),
     hits: list(
       shape({
         workspace_id: int(),
+        repository_id: int(),
         repo_alias: text({ max: 120 }),
+        attached: bool(),
         path: text({ max: 300 }),
         line: int(),
         column: int(),
@@ -3522,7 +3588,14 @@ export const searchSessionWorkspaces = defineCommand({
     const repoById = new Map(allRepos.map((r) => [r.id, r]));
 
     const wsIds = new Set<number>([record.workspace_id, ...bindings.map((b) => b.workspace_id)]);
-    const targets: Array<{ workspaceId: number; repoAlias: string; rootPath: string }> = [];
+    const attachedRepoIds = new Set<number>();
+    const targets: Array<{
+      workspaceId: number;
+      repositoryId: number;
+      repoAlias: string;
+      rootPath: string;
+      attached: boolean;
+    }> = [];
 
     for (const wsId of wsIds) {
       const ws = await sources.taksal.workspace.find({ id: wsId });
@@ -3531,19 +3604,48 @@ export const searchSessionWorkspaces = defineCommand({
       const rootPath = existsSync(ws.worktree_path) ? ws.worktree_path : (repo?.local_path ?? '');
       if (!rootPath || !existsSync(rootPath)) continue;
       const alias = bindings.find((b) => b.workspace_id === wsId)?.alias ?? repo?.slug ?? ws.name;
-      targets.push({ workspaceId: wsId, repoAlias: alias, rootPath });
+      attachedRepoIds.add(ws.repository_id);
+      targets.push({
+        workspaceId: wsId,
+        repositoryId: ws.repository_id,
+        repoAlias: alias,
+        rootPath,
+        attached: true,
+      });
+    }
+
+    if (input.scope === 'all_registered') {
+      for (const repo of allRepos) {
+        if (!repo.active || attachedRepoIds.has(repo.id)) continue;
+        if (!repo.local_path || !existsSync(repo.local_path)) continue;
+        targets.push({
+          workspaceId: 0,
+          repositoryId: repo.id,
+          repoAlias: repo.slug || repo.name,
+          rootPath: repo.local_path,
+          attached: false,
+        });
+      }
     }
 
     const limit = Math.max(1, Math.min(100, input.max_hits ?? 80));
-    const report = await searchMultiWorktreeFiles(targets, query, limit);
+    const report = await searchMultiWorktreeFiles(targets, query, {
+      maxHits: limit,
+      regex: Boolean(input.regex),
+      caseSensitive: Boolean(input.case_sensitive),
+      ...(input.glob ? { glob: input.glob } : {}),
+    });
     return {
       query: report.query,
+      engine: report.engine,
       repos_searched: targets.length,
       total_matches: report.totalMatches,
       truncated: report.truncated,
       hits: report.hits.map((h) => ({
         workspace_id: h.workspaceId,
+        repository_id: h.repositoryId ?? 0,
         repo_alias: h.repoAlias.slice(0, 120),
+        attached: h.attached ?? true,
         path: h.path.slice(0, 300),
         line: h.line,
         column: h.column,
@@ -4702,6 +4804,7 @@ export const syncGithubCockpit = defineCommand({
       const repo = repoBySlug.get(pr.repoSlug.toLowerCase());
       const key = `${pr.repoSlug}#${pr.prNumber}`;
       const match = prByKey.get(key);
+      const checksJson = pr.checks.length > 0 ? JSON.stringify(pr.checks) : null;
       if (match) {
         await db.github_pr.update(match, {
           title: pr.title,
@@ -4709,6 +4812,7 @@ export const syncGithubCockpit = defineCommand({
           state: pr.state,
           review_decision: pr.reviewDecision,
           ci_status: pr.ciStatus,
+          ...(checksJson ? { checks_json: checksJson } : {}),
           unresolved_comments: pr.unresolvedComments,
           additions: pr.additions,
           deletions: pr.deletions,
@@ -4733,7 +4837,7 @@ export const syncGithubCockpit = defineCommand({
           deletions: pr.deletions,
           changed_files: pr.changedFiles,
           pr_url: pr.prUrl,
-          checks_json: null,
+          checks_json: checksJson,
           threads_json: null,
           updated_at: stamp,
         });
@@ -4803,7 +4907,7 @@ export const syncGithubCockpit = defineCommand({
   },
 });
 
-/** 53. Open an Outbound or Inbound GitHub PR inside a dedicated Taksal worktree session (with review threads pinned to context). */
+/** 53. Open an Outbound or Inbound GitHub PR inside a dedicated Taksal worktree session (with real PR ref checkout & review threads pinned). */
 export const openPrInWorkbench = defineCommand({
   source: home,
   target: 'github_pr',
@@ -4845,6 +4949,11 @@ export const openPrInWorkbench = defineCommand({
           worktreePath: provisionedPath,
         });
         provisionedPath = wt.worktreePath;
+        await checkoutPrRefIntoWorktree({
+          worktreePath: provisionedPath,
+          prNumber: record.pr_number,
+          branch: uniqueBranch,
+        }).catch(() => undefined);
       } catch {
         // Keep deterministic path if repo is not cloned locally yet.
       }
@@ -5514,6 +5623,428 @@ export const writeMcpConfigToRepo = defineCommand({
   },
 });
 
+/** 62. Zero-worktree PR Detail Inspector (body, commits, unified diff, checks, and review threads). */
+export const inspectGithubPr = defineCommand({
+  source: home,
+  target: 'github_pr',
+  write: ['github_pr'],
+  output: shape({
+    detail_json: text({ max: 120000 }),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record }) {
+    let fallbackChecks: Array<{ name: string; state: string; conclusion: string }> = [];
+    let fallbackThreads: Array<{ file: string; line: number; author: string; body: string }> = [];
+    try {
+      if (record.checks_json) {
+        const raw = JSON.parse(record.checks_json) as Array<Record<string, unknown>>;
+        fallbackChecks = raw.map((c) => ({
+          name: String(c.name ?? 'check'),
+          state: String(c.status ?? c.state ?? 'COMPLETED'),
+          conclusion: String(c.conclusion ?? c.status ?? ''),
+        }));
+      }
+    } catch {
+      // ignore malformed checks_json
+    }
+    try {
+      if (record.threads_json) {
+        const raw = JSON.parse(record.threads_json) as Array<Record<string, unknown>>;
+        fallbackThreads = raw.map((t) => ({
+          file: String(t.file ?? t.path ?? 'diff'),
+          line: Number(t.line ?? 1) || 1,
+          author: String(t.author ?? 'reviewer'),
+          body: String(t.body ?? ''),
+        }));
+      }
+    } catch {
+      // ignore malformed threads_json
+    }
+
+    const detail = await fetchGithubPrDetail({
+      repoSlug: record.repo_slug,
+      prNumber: record.pr_number,
+      fallbackTitle: record.title,
+      fallbackAuthor: record.author,
+      headBranch: record.head_branch,
+      baseBranch: record.base_branch,
+      fallbackState: record.state,
+      fallbackChecks,
+      fallbackThreads,
+    });
+    return { detail };
+  },
+  async handle({ db, record, prepared, now }) {
+    const { detail } = prepared;
+    await db.github_pr.update(record, {
+      ...(detail.checks.length > 0 ? { checks_json: JSON.stringify(detail.checks) } : {}),
+      ...(detail.threads.length > 0 ? { threads_json: JSON.stringify(detail.threads) } : {}),
+      updated_at: isoNow(now),
+    });
+    return {
+      detail_json: JSON.stringify(detail).slice(0, 120_000),
+      message: detail.note.slice(0, 240),
+    };
+  },
+});
+
+/** 63. List recent GitHub Actions workflow runs for a repository / branch. */
+export const listGithubActionsRuns = defineCommand({
+  source: home,
+  target: 'repository',
+  input: {
+    repo_slug: field.text({ optional: true, max: 160 }),
+    branch: field.text({ optional: true, max: 160 }),
+    limit: field.number({ optional: true, integer: true }),
+  },
+  output: shape({
+    runs_json: text({ max: 60000 }),
+    source: text({ max: 24 }),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record }, input) {
+    const slug =
+      input.repo_slug?.trim() ||
+      parseGithubSlug(record.remote_url) ||
+      (record.slug.includes('/') ? record.slug : `rbaljinder/${record.slug}`);
+    const res = await listGithubWorkflowRuns({
+      repoSlug: slug,
+      ...(input.branch ? { branch: input.branch } : {}),
+      ...(input.limit ? { limit: input.limit } : {}),
+    });
+    return { res };
+  },
+  async handle({ prepared }) {
+    return {
+      runs_json: JSON.stringify(prepared.res.runs).slice(0, 60_000),
+      source: prepared.res.source,
+      message: prepared.res.note.slice(0, 240),
+    };
+  },
+});
+
+/** 64. Inspect GitHub Actions run jobs, step tree, ANSI-cleaned logs, and clickable `file:line` annotations. */
+export const inspectGithubActionJob = defineCommand({
+  source: home,
+  target: 'repository',
+  input: {
+    repo_slug: field.text({ optional: true, max: 160 }),
+    run_id: field.number({ integer: true }),
+    job_id: field.number({ optional: true, integer: true }),
+  },
+  output: shape({
+    detail_json: text({ max: 120000 }),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record }, input) {
+    const slug =
+      input.repo_slug?.trim() ||
+      parseGithubSlug(record.remote_url) ||
+      (record.slug.includes('/') ? record.slug : `rbaljinder/${record.slug}`);
+    const detail = await fetchWorkflowRunJobsAndLogs({
+      repoSlug: slug,
+      runId: input.run_id,
+      ...(input.job_id ? { jobId: input.job_id } : {}),
+    });
+    return { detail };
+  },
+  async handle({ prepared }) {
+    return {
+      detail_json: JSON.stringify(prepared.detail).slice(0, 120_000),
+      message: prepared.detail.note.slice(0, 240),
+    };
+  },
+});
+
+/** 65. Cancel an active GitHub Actions workflow run without leaving Taksal. */
+export const cancelGithubActionRun = defineCommand({
+  source: home,
+  target: 'repository',
+  input: {
+    repo_slug: field.text({ optional: true, max: 160 }),
+    run_id: field.number({ integer: true }),
+  },
+  output: shape({
+    ok: bool(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record }, input) {
+    const slug =
+      input.repo_slug?.trim() ||
+      parseGithubSlug(record.remote_url) ||
+      (record.slug.includes('/') ? record.slug : `rbaljinder/${record.slug}`);
+    const res = await cancelGithubWorkflowRun({ repoSlug: slug, runId: input.run_id });
+    return { res };
+  },
+  async handle({ prepared }) {
+    return { ok: prepared.res.ok, message: prepared.res.summary.slice(0, 240) };
+  },
+});
+
+/** 66. Toggle a GitHub PR between Draft and Ready for Review. */
+export const togglePrDraft = defineCommand({
+  source: home,
+  target: 'github_pr',
+  write: ['github_pr'],
+  output: shape({
+    state: text({ max: 24 }),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record }) {
+    const toDraft = record.state !== 'draft';
+    const res = await toggleGithubPrDraft({
+      repoSlug: record.repo_slug,
+      prNumber: record.pr_number,
+      toDraft,
+    });
+    return { toDraft, res };
+  },
+  async handle({ db, record, prepared, now }) {
+    const nextState = prepared.toDraft ? 'draft' : 'open';
+    await db.github_pr.update(record, { state: nextState, updated_at: isoNow(now) });
+    return { state: nextState, message: prepared.res.summary.slice(0, 240) };
+  },
+});
+
+/** 67. Post a direct reply to a PR review thread without leaving Taksal. */
+export const replyGithubPr = defineCommand({
+  source: home,
+  target: 'github_pr',
+  write: ['github_pr'],
+  input: {
+    body: field.textarea({ min: 1, max: 4000 }),
+    file: field.text({ optional: true, max: 300 }),
+    line: field.number({ optional: true, integer: true }),
+  },
+  output: shape({
+    ok: bool(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record }, input) {
+    const res = await replyGithubPrComment({
+      repoSlug: record.repo_slug,
+      prNumber: record.pr_number,
+      body: input.body,
+      ...(input.file ? { file: input.file } : {}),
+      ...(input.line ? { line: input.line } : {}),
+    });
+    return { res };
+  },
+  async handle({ db, record, prepared, now }, input) {
+    let threads: Array<{ file: string; line: number; author: string; body: string }> = [];
+    try {
+      if (record.threads_json) {
+        const raw = JSON.parse(record.threads_json) as Array<Record<string, unknown>>;
+        threads = raw.map((t) => ({
+          file: String(t.file ?? t.path ?? 'diff'),
+          line: Number(t.line ?? 1) || 1,
+          author: String(t.author ?? 'reviewer'),
+          body: String(t.body ?? ''),
+        }));
+      }
+    } catch {
+      threads = [];
+    }
+    threads.push({
+      file: input.file || 'PR conversation',
+      line: input.line ?? 1,
+      author: 'you',
+      body: input.body.trim().slice(0, 800),
+    });
+    await db.github_pr.update(record, {
+      threads_json: JSON.stringify(threads),
+      updated_at: isoNow(now),
+    });
+    return { ok: prepared.res.ok, message: prepared.res.summary.slice(0, 240) };
+  },
+});
+
+/** 68. Fast `⌘P` Quick-Open across attached repositories: fuzzy files + exported code symbols. */
+export const searchSymbolsAndFiles = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['session_workspace', 'workspace', 'repository'] } as const,
+  input: {
+    query: field.text({ optional: true, max: 160 }),
+  },
+  output: shape({
+    files_json: text({ max: 40000 }),
+    symbols_json: text({ max: 40000 }),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const q = (input.query ?? '').trim().toLowerCase();
+    const bindings = await sources.taksal.session_workspace.where({ session_id: record.id });
+    const allRepos = await sources.taksal.repository.where();
+    const repoById = new Map(allRepos.map((r) => [r.id, r]));
+    const wsIds = Array.from(new Set<number>([record.workspace_id, ...bindings.map((b) => b.workspace_id)]));
+
+    const files: Array<{ workspaceId: number; repoAlias: string; path: string }> = [];
+    const symbols: Array<{
+      workspaceId: number;
+      repoAlias: string;
+      name: string;
+      kind: string;
+      path: string;
+      line: number;
+      signature: string;
+    }> = [];
+
+    for (const wsId of wsIds) {
+      const ws = await sources.taksal.workspace.find({ id: wsId });
+      if (!ws || ws.status === 'archived') continue;
+      const repo = repoById.get(ws.repository_id);
+      const rootPath = existsSync(ws.worktree_path) ? ws.worktree_path : (repo?.local_path ?? '');
+      if (!rootPath || !existsSync(rootPath)) continue;
+      const alias = bindings.find((b) => b.workspace_id === wsId)?.alias ?? repo?.slug ?? ws.name;
+
+      const wsFiles = await listWorktreeFiles(rootPath, 300);
+      for (const fp of wsFiles) {
+        if (q && !fp.toLowerCase().includes(q) && !alias.toLowerCase().includes(q)) continue;
+        files.push({ workspaceId: wsId, repoAlias: alias, path: fp });
+        if (files.length >= 60) break;
+      }
+
+      const wsSyms = await indexWorktreeSymbols(rootPath, q, 45);
+      for (const s of wsSyms) {
+        symbols.push({ workspaceId: wsId, repoAlias: alias, ...s });
+        if (symbols.length >= 60) break;
+      }
+    }
+
+    return { files, symbols };
+  },
+  async handle({ prepared }) {
+    return {
+      files_json: JSON.stringify(prepared.files).slice(0, 40_000),
+      symbols_json: JSON.stringify(prepared.symbols).slice(0, 40_000),
+      message: `Indexed ${prepared.files.length} file(s) and ${prepared.symbols.length} symbol(s).`,
+    };
+  },
+});
+
+/** 69. Auto-discover runnable local app & container presets from package.json, docker-compose.yml, Makefile, and .taksal/services.json. */
+export const discoverSessionServices = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['session_workspace', 'workspace', 'repository'] } as const,
+  output: shape({
+    presets_json: text({ max: 24000 }),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }) {
+    const bindings = await sources.taksal.session_workspace.where({ session_id: record.id });
+    const allRepos = await sources.taksal.repository.where();
+    const repoById = new Map(allRepos.map((r) => [r.id, r]));
+    const wsIds = Array.from(new Set<number>([record.workspace_id, ...bindings.map((b) => b.workspace_id)]));
+
+    const allPresets: Array<{
+      workspaceId: number;
+      repoAlias: string;
+      name: string;
+      command: string;
+      kind: string;
+      source: string;
+    }> = [];
+
+    for (const wsId of wsIds) {
+      const ws = await sources.taksal.workspace.find({ id: wsId });
+      if (!ws || ws.status === 'archived') continue;
+      const repo = repoById.get(ws.repository_id);
+      const rootPath = existsSync(ws.worktree_path) ? ws.worktree_path : (repo?.local_path ?? '');
+      if (!rootPath || !existsSync(rootPath)) continue;
+      const alias = bindings.find((b) => b.workspace_id === wsId)?.alias ?? repo?.slug ?? ws.name;
+      for (const p of discoverWorkspaceServices(rootPath)) {
+        allPresets.push({ workspaceId: wsId, repoAlias: alias, ...p });
+      }
+    }
+    return { allPresets };
+  },
+  async handle({ prepared }) {
+    return {
+      presets_json: JSON.stringify(prepared.allPresets).slice(0, 24_000),
+      message: `Discovered ${prepared.allPresets.length} runnable service preset(s).`,
+    };
+  },
+});
+
+/** 70. Interactive headless Playwright browser action (`navigate`, `click`, `fill`, `scroll`, `reload`) with live Console & Network inspector. */
+export const interactPreviewApp = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['session_process'] } as const,
+  input: {
+    url: field.text({ optional: true, max: 300 }),
+    path: field.text({ optional: true, max: 200 }),
+    action: field.text({ max: 24 }),
+    x: field.number({ optional: true }),
+    y: field.number({ optional: true }),
+    selector: field.text({ optional: true, max: 200 }),
+    value: field.text({ optional: true, max: 400 }),
+    viewport_width: field.number({ optional: true, integer: true }),
+    viewport_height: field.number({ optional: true, integer: true }),
+  },
+  output: shape({
+    ok: bool(),
+    url: text({ max: 300 }),
+    title: text({ max: 140 }),
+    status_code: int(),
+    elapsed_ms: int(),
+    screenshot_data_url: text({ max: 2000000 }),
+    console_json: text({ max: 24000 }),
+    network_json: text({ max: 24000 }),
+    console_errors: list(text({ max: 400 }), { max: 20 }),
+    failed_requests: list(text({ max: 400 }), { max: 20 }),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }, input) {
+    let baseUrl = input.url?.trim() ?? '';
+    if (!baseUrl) {
+      const procs = await sources.taksal.session_process.where({ session_id: record.id });
+      const running = procs.find(
+        (p) => (p.status === 'healthy' || p.status === 'running') && Boolean(p.preview_url || p.port),
+      );
+      baseUrl = running?.preview_url || (running?.port ? `http://127.0.0.1:${running.port}` : '');
+    }
+    if (!baseUrl) refuse('No active loopback preview URL found for this session.');
+
+    const actionRaw = input.action.trim().toLowerCase();
+    const action =
+      actionRaw === 'click' || actionRaw === 'fill' || actionRaw === 'scroll' || actionRaw === 'reload'
+        ? actionRaw
+        : 'navigate';
+
+    const res = await interactLocalPreviewUrl({
+      url: baseUrl,
+      ...(input.path ? { path: input.path } : {}),
+      action,
+      ...(typeof input.x === 'number' ? { x: input.x } : {}),
+      ...(typeof input.y === 'number' ? { y: input.y } : {}),
+      ...(input.selector ? { selector: input.selector } : {}),
+      ...(input.value !== undefined ? { value: input.value } : {}),
+      ...(input.viewport_width ? { viewportWidth: input.viewport_width } : {}),
+      ...(input.viewport_height ? { viewportHeight: input.viewport_height } : {}),
+    });
+    return { res };
+  },
+  async handle({ prepared }) {
+    const { res } = prepared;
+    return {
+      ok: res.ok,
+      url: res.url.slice(0, 300),
+      title: res.title.slice(0, 140),
+      status_code: res.statusCode,
+      elapsed_ms: res.elapsedMs,
+      screenshot_data_url: res.screenshotDataUrl ?? '',
+      console_json: JSON.stringify(res.consoleEntries).slice(0, 24_000),
+      network_json: JSON.stringify(res.networkEntries).slice(0, 24_000),
+      console_errors: [...res.consoleErrors],
+      failed_requests: [...res.failedRequests],
+      message: res.note.slice(0, 240),
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -5577,4 +6108,13 @@ export default defineCommands({
   startSessionFromExternalItem,
   pinExternalItemToSession,
   writeMcpConfigToRepo,
+  inspectGithubPr,
+  listGithubActionsRuns,
+  inspectGithubActionJob,
+  cancelGithubActionRun,
+  togglePrDraft,
+  replyGithubPr,
+  searchSymbolsAndFiles,
+  discoverSessionServices,
+  interactPreviewApp,
 });

@@ -4,6 +4,7 @@
  * - Docked ModelPicker + Think effort + tabular session token/cost telemetry
  * - Minimal Plan (Shift+Tab) + Sandbox / Full Access permission switch beside Send/Steer
  */
+import { useMemo } from 'react';
 import {
   AgentComposer,
   ModelPicker,
@@ -25,6 +26,15 @@ export interface ComposerApprovalBannerItem {
   readonly risk: 'low' | 'medium' | 'high';
 }
 
+export interface ComposerMentionCandidate {
+  readonly id: string;
+  readonly kind: 'diff' | 'pr' | 'verify' | 'process' | 'file' | 'skill';
+  readonly token: string;
+  readonly label: string;
+  readonly detail: string;
+  readonly ref?: string;
+}
+
 export interface ComposerDockProps {
   readonly activeSession?: {
     readonly id: number;
@@ -43,10 +53,12 @@ export interface ComposerDockProps {
   readonly isStreamingTurn: boolean;
   readonly composerText: string;
   readonly attachments: readonly ComposerAttachment[];
+  readonly mentionCandidates?: readonly ComposerMentionCandidate[];
   readonly busy: boolean;
   readonly onComposerTextChange: (value: string) => void;
   readonly onSubmit: (text: string) => Promise<void>;
   readonly onRemoveAttachment: (id: string) => void;
+  readonly onPickMention?: (candidate: ComposerMentionCandidate) => void;
   readonly onSwitchModel: (accountId: number) => void;
   readonly onCycleReasoning: () => void;
   readonly onTogglePlan: () => void;
@@ -72,10 +84,12 @@ export function ComposerDock({
   isStreamingTurn,
   composerText,
   attachments,
+  mentionCandidates = [],
   busy,
   onComposerTextChange,
   onSubmit,
   onRemoveAttachment,
+  onPickMention,
   onSwitchModel,
   onCycleReasoning,
   onTogglePlan,
@@ -90,6 +104,30 @@ export function ComposerDock({
   const isFullAccess = !isPlanMode && Boolean(activeSession?.full_access);
   const isActiveRunning = activeSession?.status === 'running' || isStreamingTurn;
 
+  const activeMentionQuery = useMemo(() => {
+    const m = /(?:^|\s)@([A-Za-z0-9_./:-]*)$/.exec(composerText);
+    return m ? m[1]!.toLowerCase() : null;
+  }, [composerText]);
+
+  const filteredMentions = useMemo(() => {
+    if (activeMentionQuery === null || mentionCandidates.length === 0) return [];
+    return mentionCandidates
+      .filter(
+        (c) =>
+          !activeMentionQuery ||
+          c.token.toLowerCase().includes(activeMentionQuery) ||
+          c.label.toLowerCase().includes(activeMentionQuery) ||
+          c.detail.toLowerCase().includes(activeMentionQuery),
+      )
+      .slice(0, 7);
+  }, [activeMentionQuery, mentionCandidates]);
+
+  const handleSelectMention = (cand: ComposerMentionCandidate) => {
+    const replaced = composerText.replace(/(^|\s)@[A-Za-z0-9_./:-]*$/, `$1${cand.token} `);
+    onComposerTextChange(replaced);
+    onPickMention?.(cand);
+  };
+
   const reasoningLabel =
     reasoningEffort === 'off'
       ? 'Think: Off'
@@ -100,7 +138,47 @@ export function ComposerDock({
           : 'Think: High';
 
   return (
-    <div style={{ borderTop: '1px solid var(--line)', padding: '8px 12px', background: 'var(--surface)', flexShrink: 0 }}>
+    <div style={{ borderTop: '1px solid var(--line)', padding: '8px 12px', background: 'var(--surface)', flexShrink: 0, position: 'relative' }}>
+      {filteredMentions.length > 0 && (
+        <div
+          style={{
+            marginBottom: 6,
+            border: '1px solid var(--line)',
+            borderRadius: 'var(--radius)',
+            background: 'var(--raised)',
+            overflow: 'hidden',
+          }}
+        >
+          <div style={{ padding: '4px 8px', borderBottom: '1px solid var(--line)', fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+            Attach repo context (@diff, @pr, @file, @process, @skill)
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', maxHeight: 180, overflow: 'auto' }}>
+            {filteredMentions.map((cand) => (
+              <button
+                key={cand.id}
+                type="button"
+                className="tk-ghost"
+                style={{
+                  justifyContent: 'space-between',
+                  borderRadius: 0,
+                  padding: '5px 9px',
+                  fontSize: 11.5,
+                  gap: 8,
+                }}
+                onClick={() => handleSelectMention(cand)}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                  <span className="tk-badge">{cand.kind}</span>
+                  <strong style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}>{cand.token}</strong>
+                </span>
+                <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {cand.detail}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {activeSession && activeSessionApprovals.length > 0 && (
         <div
           className="tk-approval-banner"

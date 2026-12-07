@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -22,9 +22,14 @@ import {
 import { runTaksalEvals } from '../server/evals.ts';
 import {
   buildLinkedPrBody,
+  extractLogFileLocations,
+  fetchGithubPrDetail,
   fetchGithubPrSnapshot,
+  fetchWorkflowRunJobsAndLogs,
   inspectBranchTracking,
+  listGithubWorkflowRuns,
   parseGithubSlug,
+  stripAnsiCodes,
   summarizeStatusChecks,
   syncWatchedGithubPrs,
 } from '../server/github.ts';
@@ -52,6 +57,7 @@ import { detectFleetFileOverlaps } from '../pages/workbenchHelpers.ts';
 import { createLocalCodingModel, resolveProviderChain, type ProviderAccountRecord } from '../server/providers.ts';
 import {
   commitWorktree,
+  indexWorktreeSymbols,
   inspectWorktreeDiff,
   mergeWorktreeBranch,
   openWorktreeSandbox,
@@ -66,9 +72,11 @@ import {
   allocateWorkspacePort,
   composeProjectName,
   detectServiceKind,
+  discoverWorkspaceServices,
   extractPortFromLogs,
   injectDockerLabels,
   inspectLocalPreviewUrl,
+  interactLocalPreviewUrl,
   normalizeLoopbackPreviewUrl,
   startManagedService,
   stopManagedService,
@@ -76,8 +84,10 @@ import {
 import {
   buildCompactionSummary,
   discoverRepoPlugins,
+  discoverRepoRules,
   discoverRepoSkills,
   estimateContextBudget,
+  readLivePinnedContent,
 } from '../server/skills.ts';
 import {
   checkSessionBudget,
@@ -1138,5 +1148,184 @@ test('Write .mcp.json preserves existing servers and ACP runtimes auto-inject Ta
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 1: GitHub PR Inspector, ANSI stripping, file:line log annotations, and Actions/Logs viewer fallback', async () => {
+  const dirty = '\u001b[31mError:\u001b[0m build failed in \u001b[1mserver/github.ts:88\u001b[0m';
+  assert.equal(stripAnsiCodes(dirty), 'Error: build failed in server/github.ts:88');
+
+  const logSample = [
+    '::error file=server/providers.ts,line=42::Rate-limit cooldown mismatch',
+    '    at resolveProviderChain (server/providers.ts:118:14)',
+    'pages/workbench.page.tsx(512,9): error TS2345: Argument of type string is not assignable',
+  ].join('\n');
+  const locs = extractLogFileLocations(logSample);
+  assert.ok(locs.length >= 2);
+  assert.equal(locs[0]?.file, 'server/providers.ts');
+  assert.equal(locs[0]?.line, 42);
+  assert.ok(locs.some((l) => l.file === 'pages/workbench.page.tsx' && l.line === 512));
+
+  // Offline fixture slug (no slash) exercises deterministic fallback cleanly without network dependency.
+  const detail = await fetchGithubPrDetail({
+    repoSlug: 'offline-taksal-fixture',
+    prNumber: 214,
+    fallbackTitle: 'Add GitHub Actions log viewer',
+    fallbackAuthor: 'rbaljinder',
+    headBranch: 'feat/actions-logs',
+    baseBranch: 'main',
+    fallbackState: 'open',
+  });
+  assert.equal(detail.source, 'fallback');
+  assert.equal(detail.prNumber, 214);
+  assert.ok(detail.commits.length >= 1);
+  assert.ok(detail.diffPatch.includes('diff --git'));
+
+  const runs = await listGithubWorkflowRuns({ repoSlug: 'offline-taksal-fixture', branch: 'feat/actions-logs' });
+  assert.equal(runs.ok, true);
+  assert.ok(runs.runs.length >= 2);
+
+  const jobDetail = await fetchWorkflowRunJobsAndLogs({ repoSlug: 'offline-taksal-fixture', runId: 904210 });
+  assert.ok(jobDetail.jobs.length >= 1);
+  assert.ok(jobDetail.logText.length > 20);
+  assert.ok(jobDetail.annotations.length >= 1);
+});
+
+test('Wave 2: Ripgrep regex/glob code search and multi-language symbol indexer', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-rg-'));
+  try {
+    await mkdir(join(dir, 'src'), { recursive: true });
+    await writeFile(
+      join(dir, 'src', 'auth.ts'),
+      [
+        'export interface SessionToken { readonly id: string; }',
+        'export async function verifySessionToken(raw: string): Promise<boolean> {',
+        '  return raw.startsWith("tok_");',
+        '}',
+        'export const rotateToken = defineCommand({ target: "session" });',
+      ].join('\n'),
+    );
+    await writeFile(
+      join(dir, 'src', 'schema.sql'),
+      'CREATE TABLE IF NOT EXISTS audit_events (id INTEGER PRIMARY KEY);\n',
+    );
+    await writeFile(join(dir, 'README.md'), 'verifySessionToken mentioned in docs\n');
+
+    const globbed = await searchWorktreeFiles(dir, 'verifySession\\w+', {
+      regex: true,
+      caseSensitive: true,
+      glob: '*.ts',
+      maxHits: 20,
+    });
+    assert.ok(globbed.hits.length >= 1);
+    assert.equal(globbed.hits.every((h) => h.path.endsWith('.ts')), true);
+    assert.equal(globbed.hits[0]?.path, 'src/auth.ts');
+
+    const symbols = await indexWorktreeSymbols(dir, 'Token');
+    assert.ok(symbols.some((s) => s.name === 'SessionToken' && s.kind === 'interface'));
+    assert.ok(symbols.some((s) => s.name === 'verifySessionToken' && s.kind === 'function'));
+    assert.ok(symbols.some((s) => s.name === 'rotateToken' && s.kind === 'command'));
+
+    const tables = await indexWorktreeSymbols(dir, 'audit_events');
+    assert.ok(tables.some((s) => s.name === 'audit_events' && s.kind === 'table'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 3: Repo rules discovery, live disk pinned file slicing, and structured compaction checkpoints', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-ctx-'));
+  try {
+    await writeFile(join(dir, 'AGENTS.md'), '# Repo Guidelines\nAlways run npm test before pushing.\n');
+    await writeFile(
+      join(dir, 'handler.ts'),
+      ['line 1', 'line 2', 'export function greet() {', '  return "hello";', '}', 'line 6'].join('\n'),
+    );
+
+    const rules = discoverRepoRules(dir);
+    assert.equal(rules.length, 1);
+    assert.equal(rules[0]?.path, 'AGENTS.md');
+    assert.match(rules[0]?.content ?? '', /npm test/);
+
+    const slice = readLivePinnedContent(dir, 'handler.ts:3-5');
+    assert.ok(slice);
+    assert.equal(slice.fromDisk, true);
+    assert.match(slice.content, /3: export function greet/);
+    assert.match(slice.content, /5: \}/);
+    assert.equal(slice.content.includes('line 1'), false);
+
+    // Reject path traversal outside worktree.
+    assert.equal(readLivePinnedContent(dir, '../etc/passwd'), null);
+
+    const compact = buildCompactionSummary(
+      [
+        { role: 'user', content: 'Refactor auth middleware and add retry backoff' },
+        { role: 'assistant', content: 'Encountered TypeError: cannot read properties of undefined', tool_name: 'run_shell' },
+        { role: 'user', content: 'Fix the null guard' },
+        { role: 'assistant', content: 'Patched null guard in server/providers.ts', tool_name: 'write_file' },
+        { role: 'user', content: 'Turn 3' },
+        { role: 'assistant', content: 'Turn 3 ok' },
+        { role: 'user', content: 'Turn 4' },
+        { role: 'assistant', content: 'Turn 4 ok' },
+      ],
+      {
+        modifiedFiles: ['server/providers.ts', 'tests/taksal.test.ts'],
+        planSteps: ['[completed] Add null guard', '[in_progress] Run tests'],
+      },
+    );
+    assert.equal(compact.compactedCount, 4);
+    assert.match(compact.summary, /server\/providers\.ts/);
+    assert.match(compact.summary, /Add null guard/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 4: Workspace service preset discovery and interactive Playwright preview inspection', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-svc-'));
+  try {
+    await mkdir(join(dir, '.taksal'), { recursive: true });
+    await writeFile(
+      join(dir, '.taksal', 'services.json'),
+      JSON.stringify({ services: [{ name: 'api-gateway', command: 'node api.mjs', kind: 'process', port: 4310 }] }),
+    );
+    await writeFile(
+      join(dir, 'package.json'),
+      JSON.stringify({ name: 'demo', scripts: { dev: 'vite --port 5173', start: 'node index.js' } }),
+    );
+    await writeFile(
+      join(dir, 'docker-compose.yml'),
+      'services:\n  postgres:\n    image: postgres:16\n  redis:\n    image: redis:7\n',
+    );
+
+    const presets = discoverWorkspaceServices(dir);
+    assert.ok(presets.some((p) => p.name === 'api-gateway' && p.source === 'taksal' && p.defaultPort === 4310));
+    assert.ok(presets.some((p) => p.command === 'npm run dev' && p.source === 'package.json'));
+    assert.ok(presets.some((p) => p.source === 'docker-compose' && p.kind === 'compose'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+
+  // Exercise interactive Playwright preview (navigate + click + scroll) against the built-in loopback demo app.
+  const srv = await startManagedService({
+    sessionId: 99,
+    workspaceId: 99,
+    cwd: process.cwd(),
+    name: 'interactive-preview-test',
+    command: 'taksal:demo-http',
+  });
+  try {
+    const snap = await interactLocalPreviewUrl({
+      url: srv.previewUrl!,
+      path: '/',
+      action: 'navigate',
+      viewportWidth: 1280,
+    });
+    assert.equal(snap.ok, true);
+    assert.equal(snap.statusCode, 200);
+    assert.ok(snap.screenshotDataUrl && snap.screenshotDataUrl.startsWith('data:image/png;base64,'));
+    assert.ok(Array.isArray(snap.networkEntries) && snap.networkEntries.length >= 1);
+  } finally {
+    await stopManagedService({ pid: srv.pid, pgid: srv.pgid, kind: srv.kind });
   }
 });

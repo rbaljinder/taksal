@@ -64,7 +64,7 @@ import {
   type SessionProcessRow,
   type VisualSnapshotRow,
 } from './workbench/AppPreviewPane.tsx';
-import { ComposerDock } from './workbench/ComposerDock.tsx';
+import { ComposerDock, type ComposerMentionCandidate } from './workbench/ComposerDock.tsx';
 import {
   ContextSkillsModal,
   type ContextBudgetView,
@@ -84,8 +84,11 @@ import {
 } from './workbench/FleetClusterView.tsx';
 import {
   GithubCockpitView,
+  type ActionRunDetailViewData,
   type DiscoveredGithubRepoEntry,
   type GithubPrRow,
+  type PrDetailViewData,
+  type WorkflowRunViewItem,
 } from './workbench/GithubCockpitView.tsx';
 import {
   NotificationInbox,
@@ -218,6 +221,15 @@ const page = definePage({
     'startSessionFromExternalItem',
     'pinExternalItemToSession',
     'writeMcpConfigToRepo',
+    'inspectGithubPr',
+    'listGithubActionsRuns',
+    'inspectGithubActionJob',
+    'cancelGithubActionRun',
+    'togglePrDraft',
+    'replyGithubPr',
+    'searchSymbolsAndFiles',
+    'discoverSessionServices',
+    'interactPreviewApp',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -323,11 +335,32 @@ function TaksalIDE() {
   const [checksExpanded, setChecksExpanded] = useState(false);
   const [syncingPr, setSyncingPr] = useState(false);
 
-  // Cross-repo code search state (⌘⇧F).
+  // Cross-repo code search state (⌘⇧F) & Quick-Open (⌘P).
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchRegex, setSearchRegex] = useState(false);
+  const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
+  const [searchGlob, setSearchGlob] = useState('');
+  const [searchScope, setSearchScope] = useState<'attached' | 'all_registered'>('attached');
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchHits, setSearchHits] = useState<readonly SearchHit[]>([]);
   const [searchMeta, setSearchMeta] = useState<{ total: number; truncated: boolean; label: string } | null>(null);
+
+  const [quickOpenOpen, setQuickOpenOpen] = useState(false);
+  const [quickOpenQuery, setQuickOpenQuery] = useState('');
+  const [quickOpenFiles, setQuickOpenFiles] = useState<readonly { workspaceId: number; repoAlias: string; path: string }[]>([]);
+  const [quickOpenSymbols, setQuickOpenSymbols] = useState<
+    readonly { workspaceId: number; repoAlias: string; name: string; kind: string; path: string; line: number; signature: string }[]
+  >([]);
+
+  // GitHub PR Inspector & Actions/Logs viewer state.
+  const [prDetailById, setPrDetailById] = useState<Record<number, PrDetailViewData>>({});
+  const [actionsRuns, setActionsRuns] = useState<readonly WorkflowRunViewItem[]>([]);
+  const [activeActionDetail, setActiveActionDetail] = useState<ActionRunDetailViewData | null>(null);
+
+  // Discovered repo-native service presets (package.json, docker-compose, Makefile, .taksal/services.json).
+  const [servicePresets, setServicePresets] = useState<
+    readonly { workspaceId: number; repoAlias: string; name: string; command: string; kind: string; source: string; defaultPort?: number; port?: number }[]
+  >([]);
 
   // Terminal, session processes & built-in browser preview state.
   const [termCommand, setTermCommand] = useState('');
@@ -761,6 +794,15 @@ function TaksalIDE() {
   const cmdStartSessionFromExternalItem = page.useCommand('startSessionFromExternalItem');
   const cmdPinExternalItemToSession = page.useCommand('pinExternalItemToSession');
   const cmdWriteMcpConfigToRepo = page.useCommand('writeMcpConfigToRepo');
+  const cmdInspectGithubPr = page.useCommand('inspectGithubPr');
+  const cmdListGithubActionsRuns = page.useCommand('listGithubActionsRuns');
+  const cmdInspectGithubActionJob = page.useCommand('inspectGithubActionJob');
+  const cmdCancelGithubActionRun = page.useCommand('cancelGithubActionRun');
+  const cmdTogglePrDraft = page.useCommand('togglePrDraft');
+  const cmdReplyGithubPr = page.useCommand('replyGithubPr');
+  const cmdSearchSymbolsAndFiles = page.useCommand('searchSymbolsAndFiles');
+  const cmdDiscoverSessionServices = page.useCommand('discoverSessionServices');
+  const cmdInteractPreviewApp = page.useCommand('interactPreviewApp');
 
   const notify = (tone: 'good' | 'bad' | 'info', text: string) => setToast({ tone, text });
 
@@ -974,6 +1016,13 @@ function TaksalIDE() {
       if (k === 'k') {
         ev.preventDefault();
         setPaletteOpen((v) => !v);
+      } else if (k === 'p') {
+        ev.preventDefault();
+        setQuickOpenOpen((v) => {
+          const next = !v;
+          if (next) void handleOpenQuickOpen('');
+          return next;
+        });
       } else if (k === 'i') {
         ev.preventDefault();
         setInboxOpen((v) => !v);
@@ -1670,54 +1719,203 @@ function TaksalIDE() {
     if (!q || !activeSession) return;
     setSearchLoading(true);
     try {
-      if (isMultiRepoSession && scopedWorkspaceId === 'all') {
-        const outcome = await cmdSearchSessionWorkspaces.run({ id: activeSession.id }, { query: q, max_hits: 80 });
-        if (outcome.status === 'applied' && outcome.output) {
-          setSearchHits(
-            outcome.output.hits.map((h) => ({
-              workspaceId: h.workspace_id,
-              repoAlias: shortRepoLabel(h.repo_alias),
-              path: h.path,
-              line: h.line,
-              column: h.column,
-              preview: h.preview,
-            })),
-          );
-          setSearchMeta({
-            total: outcome.output.total_matches,
-            truncated: outcome.output.truncated,
-            label: `${outcome.output.repos_searched} attached repos`,
-          });
-        } else if (outcome.status === 'refused') {
-          notify('bad', outcome.message);
-        }
-      } else if (focusedWorkspace) {
-        const outcome = await cmdSearchWorktree.run({ id: focusedWorkspace.id }, { query: q, max_hits: 60 });
-        if (outcome.status === 'applied' && outcome.output) {
-          const alias = shortRepoLabel(focusedRepo?.slug ?? focusedWorkspace.name);
-          setSearchHits(
-            outcome.output.hits.map((h) => ({
-              workspaceId: focusedWorkspace.id,
-              repoAlias: alias,
-              path: h.path,
-              line: h.line,
-              column: h.column,
-              preview: h.preview,
-            })),
-          );
-          setSearchMeta({
-            total: outcome.output.total_matches,
-            truncated: outcome.output.truncated,
-            label: `${alias} (${outcome.output.root_mode})`,
-          });
-        } else if (outcome.status === 'refused') {
-          notify('bad', outcome.message);
-        }
+      const inputPayload: {
+        query: string;
+        max_hits: number;
+        regex?: boolean;
+        case_sensitive?: boolean;
+        glob?: string;
+        scope?: string;
+      } = {
+        query: q,
+        max_hits: 90,
+        scope: searchScope,
+      };
+      if (searchRegex) inputPayload.regex = true;
+      if (searchCaseSensitive) inputPayload.case_sensitive = true;
+      if (searchGlob.trim()) inputPayload.glob = searchGlob.trim();
+
+      const outcome = await cmdSearchSessionWorkspaces.run({ id: activeSession.id }, inputPayload);
+      if (outcome.status === 'applied' && outcome.output) {
+        setSearchHits(
+          outcome.output.hits.map((h) => ({
+            workspaceId: h.workspace_id,
+            repositoryId: h.repository_id,
+            repoAlias: shortRepoLabel(h.repo_alias),
+            attached: h.attached,
+            path: h.path,
+            line: h.line,
+            column: h.column,
+            preview: h.preview,
+          })),
+        );
+        setSearchMeta({
+          total: outcome.output.total_matches,
+          truncated: outcome.output.truncated,
+          label: `${outcome.output.repos_searched} ${searchScope === 'all_registered' ? 'registered' : 'attached'} repo(s) via ${outcome.output.engine}`,
+        });
+      } else if (outcome.status === 'refused') {
+        notify('bad', outcome.message);
       }
     } catch (err) {
       notify('bad', err instanceof Error ? err.message : String(err));
     } finally {
       setSearchLoading(false);
+    }
+  }
+
+  async function handleOpenQuickOpen(queryText: string) {
+    if (!activeSession) return;
+    const outcome = await cmdSearchSymbolsAndFiles.run(
+      { id: activeSession.id },
+      queryText.trim() ? { query: queryText.trim() } : {},
+    );
+    if (outcome.status === 'applied' && outcome.output) {
+      try {
+        setQuickOpenFiles(JSON.parse(outcome.output.files_json) as typeof quickOpenFiles);
+        setQuickOpenSymbols(JSON.parse(outcome.output.symbols_json) as typeof quickOpenSymbols);
+      } catch {
+        // ignore malformed json
+      }
+    }
+  }
+
+  async function handleInspectPr(prId: number) {
+    await runAction(async () => {
+      const out = await cmdInspectGithubPr.run({ id: prId }, {});
+      if (out.status === 'applied' && out.output?.detail_json) {
+        try {
+          const detail = JSON.parse(out.output.detail_json) as PrDetailViewData;
+          setPrDetailById((prev) => ({ ...prev, [prId]: detail }));
+        } catch {
+          // ignore malformed detail
+        }
+      }
+      return out;
+    });
+  }
+
+  async function handleListActionsRuns(repoId: number, repoSlug?: string, branch?: string) {
+    await runAction(async () => {
+      const input: { repo_slug?: string; branch?: string; limit?: number } = { limit: 15 };
+      if (repoSlug) input.repo_slug = repoSlug;
+      if (branch) input.branch = branch;
+      const out = await cmdListGithubActionsRuns.run({ id: repoId }, input);
+      if (out.status === 'applied' && out.output?.runs_json) {
+        try {
+          const runs = JSON.parse(out.output.runs_json) as WorkflowRunViewItem[];
+          setActionsRuns(runs);
+          if (runs[0] && repoSlug) {
+            void handleInspectActionJob(repoId, repoSlug, runs[0].runId);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return out;
+    });
+  }
+
+  async function handleInspectActionJob(repoId: number, repoSlug: string, runId: number, jobId?: number) {
+    await runAction(async () => {
+      const input: { repo_slug: string; run_id: number; job_id?: number } = {
+        repo_slug: repoSlug,
+        run_id: runId,
+      };
+      if (jobId != null) input.job_id = jobId;
+      const out = await cmdInspectGithubActionJob.run({ id: repoId }, input);
+      if (out.status === 'applied' && out.output?.detail_json) {
+        try {
+          const detail = JSON.parse(out.output.detail_json) as ActionRunDetailViewData;
+          setActiveActionDetail(detail);
+        } catch {
+          // ignore
+        }
+      }
+      return out;
+    });
+  }
+
+  async function handleDiscoverServices() {
+    if (!activeSession) return;
+    await runAction(async () => {
+      const out = await cmdDiscoverSessionServices.run({ id: activeSession.id }, {});
+      if (out.status === 'applied' && out.output?.presets_json) {
+        try {
+          setServicePresets(JSON.parse(out.output.presets_json) as typeof servicePresets);
+        } catch {
+          // ignore
+        }
+      }
+      return out;
+    });
+  }
+
+  async function handleInteractPreview(opts: {
+    action: 'navigate' | 'click' | 'fill' | 'scroll' | 'reload';
+    x?: number;
+    y?: number;
+    selector?: string;
+    value?: string;
+    viewportWidth?: number;
+  }) {
+    if (!activeSession) return;
+    const activeProc =
+      sessionProcessList.find((p) => p.id === selectedProcessId) ??
+      sessionProcessList.find((p) => (p.status === 'healthy' || p.status === 'running') && Boolean(p.preview_url || p.port));
+    const url = activeProc?.preview_url || (activeProc?.port ? `http://127.0.0.1:${activeProc.port}` : undefined);
+    setPreviewLoading(true);
+    try {
+      const payload: {
+        url?: string;
+        path?: string;
+        action: string;
+        x?: number;
+        y?: number;
+        selector?: string;
+        value?: string;
+        viewport_width?: number;
+      } = { action: opts.action };
+      if (url) payload.url = url;
+      if (previewPath.trim()) payload.path = previewPath.trim();
+      if (typeof opts.x === 'number') payload.x = opts.x;
+      if (typeof opts.y === 'number') payload.y = opts.y;
+      if (opts.selector) payload.selector = opts.selector;
+      if (opts.value !== undefined) payload.value = opts.value;
+      if (opts.viewportWidth) payload.viewport_width = opts.viewportWidth;
+
+      const out = await cmdInteractPreviewApp.run({ id: activeSession.id }, payload);
+      if (out.status === 'applied' && out.output) {
+        let consoleEntries: { level: string; text: string }[] = [];
+        let networkEntries: { method: string; url: string; status: number; failed: boolean }[] = [];
+        try {
+          consoleEntries = JSON.parse(out.output.console_json) as typeof consoleEntries;
+        } catch {
+          consoleEntries = [];
+        }
+        try {
+          networkEntries = JSON.parse(out.output.network_json) as typeof networkEntries;
+        } catch {
+          networkEntries = [];
+        }
+        setPreviewSnapshot((prev) => ({
+          url: out.output.url,
+          ok: out.output.ok,
+          statusCode: out.output.status_code,
+          title: out.output.title,
+          html: prev?.html ?? '',
+          elapsedMs: out.output.elapsed_ms,
+          consoleErrors: out.output.console_errors,
+          failedRequests: out.output.failed_requests,
+          consoleEntries,
+          networkEntries,
+          screenshotDataUrl: out.output.screenshot_data_url || prev?.screenshotDataUrl || null,
+        }));
+      } else if (out.status === 'refused') {
+        notify('bad', out.message);
+      }
+    } finally {
+      setPreviewLoading(false);
     }
   }
 
@@ -2181,6 +2379,12 @@ function TaksalIDE() {
       { id: 'new-worktree', label: 'New Isolated Git Worktree', group: 'Git' },
       { id: 'launch-race', label: 'Launch Parallel Race (Compare 2 Models)', group: 'Sessions' },
       {
+        id: 'quick-open',
+        label: 'Quick-Open File or Symbol',
+        shortcut: '⌘P',
+        group: 'Navigation',
+      },
+      {
         id: 'search-code',
         label: isMultiRepoSession ? 'Search Across All Attached Repos' : 'Search Worktree Code',
         shortcut: '⌘⇧F',
@@ -2287,6 +2491,11 @@ function TaksalIDE() {
       case 'launch-race':
         setModal('race');
         break;
+      case 'quick-open':
+        setQuickOpenOpen(true);
+        setQuickOpenQuery('');
+        void handleOpenQuickOpen('');
+        break;
       case 'search-code':
         setMainTab('search');
         break;
@@ -2304,6 +2513,110 @@ function TaksalIDE() {
   const focusedPrState = focusedWorkspace ? prByWorkspace[focusedWorkspace.id] : undefined;
   const focusedPrUrl = focusedPrState?.prUrl || focusedWorkspace?.pr_url || '';
   const focusedPrNumber = focusedPrState?.prNumber || extractPrNumber(focusedPrUrl);
+
+  const composerMentionCandidates = useMemo<ComposerMentionCandidate[]>(() => {
+    const out: ComposerMentionCandidate[] = [
+      {
+        id: 'm-diff',
+        kind: 'diff',
+        token: '@diff',
+        label: 'Active Diff',
+        detail: `${multiRepoFilePatches.length} modified file(s) across attached worktrees`,
+      },
+      {
+        id: 'm-pr',
+        kind: 'pr',
+        token: '@pr',
+        label: 'Active PR & CI',
+        detail: focusedPrState ? `PR #${focusedPrState.prNumber ?? ''} (${focusedPrState.ciOverall})` : 'Current branch PR tracking',
+      },
+      {
+        id: 'm-verify',
+        kind: 'verify',
+        token: '@verify',
+        label: 'Latest Verification',
+        detail: latestVerification
+          ? `${latestVerification.status} (${latestVerification.passed_checks ?? 0}/${latestVerification.total_checks ?? 0})`
+          : 'SPEC.md checks',
+      },
+    ];
+    for (const p of sessionProcessList.slice(0, 4)) {
+      out.push({
+        id: `m-proc-${p.id}`,
+        kind: 'process',
+        token: `@process:${p.name}`,
+        label: p.name,
+        detail: `${p.status}${p.port ? ` :${p.port}` : ''} · attach log tail`,
+        ref: String(p.id),
+      });
+    }
+    const seenFiles = new Set<string>();
+    for (const fp of multiRepoFilePatches.slice(0, 12)) {
+      if (seenFiles.has(fp.path)) continue;
+      seenFiles.add(fp.path);
+      out.push({
+        id: `m-file-${fp.key}`,
+        kind: 'file',
+        token: `@file:${fp.path}`,
+        label: fp.path,
+        detail: `${fp.repoAlias} (+${fp.additions}/-${fp.deletions})`,
+        ref: fp.path,
+      });
+    }
+    for (const cachedPath of (focusedWorkspace ? workspaceFilesCache[focusedWorkspace.id] ?? [] : []).slice(0, 18)) {
+      if (seenFiles.has(cachedPath)) continue;
+      seenFiles.add(cachedPath);
+      out.push({
+        id: `m-cfile-${cachedPath}`,
+        kind: 'file',
+        token: `@file:${cachedPath}`,
+        label: cachedPath,
+        detail: 'Pin live worktree file into context',
+        ref: cachedPath,
+      });
+    }
+    for (const sk of discoveredSkills.slice(0, 6)) {
+      out.push({
+        id: `m-skill-${sk.id}`,
+        kind: 'skill',
+        token: `@skill:${sk.id}`,
+        label: sk.name,
+        detail: sk.description.slice(0, 80),
+        ref: sk.id,
+      });
+    }
+    return out;
+  }, [multiRepoFilePatches, focusedPrState, latestVerification, sessionProcessList, focusedWorkspace, workspaceFilesCache, discoveredSkills]);
+
+  function handlePickMention(cand: ComposerMentionCandidate) {
+    if (!activeSession) return;
+    if (cand.kind === 'file' && cand.ref) {
+      void handleUpsertContext({
+        kind: cand.ref.toLowerCase().endsWith('.md') ? 'spec' : 'file',
+        ref: cand.ref,
+        title: cand.ref,
+        enabled: true,
+      });
+      setAttachments((prev) =>
+        prev.some((a) => a.id === cand.id)
+          ? prev
+          : [...prev, { id: cand.id, label: cand.token, path: cand.ref, text: `Live-pinned ${cand.ref}` }],
+      );
+    } else if (cand.kind === 'process' && cand.ref) {
+      const proc = sessionProcessList.find((p) => String(p.id) === cand.ref);
+      setAttachments((prev) =>
+        prev.some((a) => a.id === cand.id)
+          ? prev
+          : [...prev, { id: cand.id, label: cand.token, text: (proc?.log_tail || proc?.command || '').slice(-300) }],
+      );
+    } else {
+      setAttachments((prev) =>
+        prev.some((a) => a.id === cand.id)
+          ? prev
+          : [...prev, { id: cand.id, label: cand.token, text: cand.detail }],
+      );
+    }
+  }
 
   const isStreamingTurn =
     stream.status === 'streaming' &&
@@ -3415,6 +3728,19 @@ function TaksalIDE() {
               type="button"
               className="tk-ghost"
               style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}
+              onClick={() => {
+                setQuickOpenOpen(true);
+                setQuickOpenQuery('');
+                void handleOpenQuickOpen('');
+              }}
+              title="Quick-Open File or Symbol (⌘P)"
+            >
+              ⌘P
+            </button>
+            <button
+              type="button"
+              className="tk-ghost"
+              style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}
               onClick={() => setPaletteOpen(true)}
               title="Command Palette (⌘K)"
             >
@@ -3667,6 +3993,7 @@ function TaksalIDE() {
                                 });
                               }
                             }}
+                            onInteractPreview={(opts) => void handleInteractPreview(opts)}
                             onCaptureAllViewports={() => void handleCaptureViewports()}
                             onRunVerifySpec={() => void handleRunVerification()}
                             onStartService={(proc) => {
@@ -4069,10 +4396,12 @@ function TaksalIDE() {
                         isStreamingTurn={isStreamingTurn}
                         composerText={composerText}
                         attachments={attachments}
+                        mentionCandidates={composerMentionCandidates}
                         busy={busy}
                         onComposerTextChange={setComposerText}
                         onSubmit={handleComposerSubmit}
                         onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+                        onPickMention={handlePickMention}
                         onSwitchModel={(accountId) => {
                           if (!activeSession) return;
                           void runAction(() =>
@@ -4293,41 +4622,90 @@ function TaksalIDE() {
               </div>
             )}
 
-            {/* === TAB 3: CROSS-REPO WORKTREE SEARCH (⌘⇧F) === */}
+            {/* === TAB 3: CROSS-REPO RIPGREP SEARCH (⌘⇧F) === */}
             {mainTab === 'search' && (
-              <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, padding: '16px 20px', gap: 12 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, padding: '16px 20px', gap: 10 }}>
                 <form
-                  style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
                   onSubmit={(e) => {
                     e.preventDefault();
                     void handleSearchCode(searchQuery);
                   }}
                 >
-                  <div style={{ flex: 1 }}>
+                  <div style={{ flex: 1, minWidth: 240 }}>
                     <TextField
-                      label="Search across attached repositories"
+                      label="Search across repositories"
                       labelHidden
                       value={searchQuery}
                       onValueChange={setSearchQuery}
                       placeholder={
-                        isMultiRepoSession && scopedWorkspaceId === 'all'
-                          ? `Search across all ${activeAttached.length} attached repos… (⌘⇧F)`
-                          : `Search across ${focusedWorkspace?.branch ?? 'worktree'}… (⌘⇧F)`
+                        searchScope === 'all_registered'
+                          ? `Ripgrep across all ${repoList.length} registered repos… (⌘⇧F)`
+                          : isMultiRepoSession && scopedWorkspaceId === 'all'
+                            ? `Ripgrep across all ${activeAttached.length} attached repos… (⌘⇧F)`
+                            : `Ripgrep across ${focusedWorkspace?.branch ?? 'worktree'}… (⌘⇧F)`
                       }
                     />
+                  </div>
+                  <div style={{ width: 132 }}>
+                    <TextField
+                      label="Glob filter"
+                      labelHidden
+                      value={searchGlob}
+                      onValueChange={setSearchGlob}
+                      placeholder="glob: *.ts"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    style={{ fontFamily: 'var(--mono)' }}
+                    data-active={searchRegex ? 'true' : undefined}
+                    onClick={() => setSearchRegex((v) => !v)}
+                    title="Toggle regular expression mode"
+                  >
+                    .*
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    style={{ fontFamily: 'var(--mono)' }}
+                    data-active={searchCaseSensitive ? 'true' : undefined}
+                    onClick={() => setSearchCaseSensitive((v) => !v)}
+                    title="Toggle case-sensitive search"
+                  >
+                    Aa
+                  </button>
+                  <div className="tk-seg-track">
+                    <button
+                      type="button"
+                      className="tk-seg"
+                      data-active={searchScope === 'attached' ? 'true' : undefined}
+                      onClick={() => setSearchScope('attached')}
+                    >
+                      Attached ({activeAttached.length})
+                    </button>
+                    <button
+                      type="button"
+                      className="tk-seg"
+                      data-active={searchScope === 'all_registered' ? 'true' : undefined}
+                      onClick={() => setSearchScope('all_registered')}
+                    >
+                      All Repos ({repoList.length})
+                    </button>
                   </div>
                   <button type="submit" className="tk-primary-cta" disabled={searchLoading || !searchQuery.trim() || !activeSession}>
                     {searchLoading ? 'Searching…' : 'Search'}
                   </button>
                 </form>
 
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, color: 'var(--ink-muted)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: 12, color: 'var(--ink-muted)' }}>
                   <span>
                     {searchMeta
                       ? `${searchMeta.total} match(es) across ${searchMeta.label}${searchMeta.truncated ? ' (truncated)' : ''}`
-                      : 'Search code across all repositories attached to the active session.'}
+                      : 'Ripgrep-powered search across attached worktrees or all registered repositories.'}
                   </span>
-                  <div style={{ display: 'flex', gap: 4 }}>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                     {['createWorktreeSandbox', 'defineCommand', 'session_workspace'].map((q) => (
                       <button
                         key={q}
@@ -4375,35 +4753,84 @@ function TaksalIDE() {
                           gap: 2,
                         }}
                         onClick={() => {
-                          setScopedWorkspaceId(hit.workspaceId);
-                          setMainTab('workspace');
-                          setShowDiffPane(true);
-                          setFilesRailOpen(true);
-                          setReviewPane('code');
-                          void loadWorkspaceFile(hit.workspaceId, hit.path);
+                          if (hit.attached !== false && hit.workspaceId > 0) {
+                            setScopedWorkspaceId(hit.workspaceId);
+                            setMainTab('workspace');
+                            setShowDiffPane(true);
+                            setFilesRailOpen(true);
+                            setReviewPane('code');
+                            void loadWorkspaceFile(hit.workspaceId, hit.path);
+                          } else {
+                            notify('info', `Attach ${hit.repoAlias} first to open ${hit.path} in the editor.`);
+                          }
                         }}
                       >
-                        <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 600, color: 'var(--accent)' }}>
-                          [{hit.repoAlias}] {hit.path}:{hit.line}
+                        <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 600, color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span>[{hit.repoAlias}] {hit.path}:{hit.line}</span>
+                          {hit.attached === false && (
+                            <span style={{ fontSize: 10, padding: '0 5px', border: '1px solid var(--line)', borderRadius: 'var(--radius)', color: 'var(--ink-muted)' }}>
+                              unattached
+                            </span>
+                          )}
                         </span>
                         <code style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {hit.preview}
                         </code>
                       </button>
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        onClick={() =>
-                          handleAddToChat({
-                            path: `${hit.repoAlias}/${hit.path}`,
-                            startLine: hit.line,
-                            endLine: hit.line,
-                            text: hit.preview,
-                          })
-                        }
-                      >
-                        + Chat
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                        {hit.attached === false && hit.repositoryId && activeSession && (
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-sm"
+                            style={{ color: 'var(--accent)', fontWeight: 600 }}
+                            disabled={busy}
+                            onClick={() => {
+                              const repoId = hit.repositoryId;
+                              if (!repoId) return;
+                              void runAction(() =>
+                                cmdAttachWorkspace.run(
+                                  { id: activeSession.id },
+                                  { repository_id: repoId, added_by: 'user' },
+                                ),
+                              );
+                            }}
+                          >
+                            Attach Repo
+                          </button>
+                        )}
+                        {activeSession && (
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-sm"
+                            disabled={busy}
+                            onClick={() =>
+                              void handleUpsertContext({
+                                kind: hit.path.toLowerCase().endsWith('.md') ? 'spec' : 'file',
+                                ref: `${hit.path}:${Math.max(1, hit.line - 15)}-${hit.line + 35}`,
+                                title: `${hit.path}:L${hit.line}`,
+                                enabled: true,
+                              })
+                            }
+                            title="Pin live file slice around this match into session context"
+                          >
+                            Pin
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          onClick={() =>
+                            handleAddToChat({
+                              path: `${hit.repoAlias}/${hit.path}`,
+                              startLine: hit.line,
+                              endLine: hit.line,
+                              text: hit.preview,
+                            })
+                          }
+                        >
+                          + Chat
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -4604,6 +5031,9 @@ function TaksalIDE() {
                 }))}
                 notifications={githubNotifications}
                 discoveredRepos={discoveredGithubRepos}
+                prDetailById={prDetailById}
+                actionsRuns={actionsRuns}
+                activeActionDetail={activeActionDetail}
                 activeSessionId={activeSession?.id ?? null}
                 busy={busy}
                 syncing={syncingCockpit}
@@ -4663,6 +5093,7 @@ function TaksalIDE() {
                     return out;
                   });
                 }}
+                onInspectPr={(prId) => void handleInspectPr(prId)}
                 onSubmitPrReview={(prId, event, body) =>
                   void runAction(() =>
                     cmdSubmitPrReview.run({ id: prId }, body ? { event, body } : { event }),
@@ -4674,6 +5105,53 @@ function TaksalIDE() {
                 onRerunChecks={(prId) =>
                   void runAction(() => cmdRerunGithubChecks.run({ id: prId }, {}))
                 }
+                onTogglePrDraft={(prId) =>
+                  void runAction(async () => {
+                    const out = await cmdTogglePrDraft.run({ id: prId }, {});
+                    if (out.status === 'applied') void handleInspectPr(prId);
+                    return out;
+                  })
+                }
+                onReplyPrThread={(prId, body, file, line) => {
+                  const payload: { body: string; file?: string; line?: number } = { body };
+                  if (file) payload.file = file;
+                  if (typeof line === 'number' && line > 0) payload.line = line;
+                  void runAction(async () => {
+                    const out = await cmdReplyGithubPr.run({ id: prId }, payload);
+                    if (out.status === 'applied') void handleInspectPr(prId);
+                    return out;
+                  });
+                }}
+                onListActionsRuns={(repoId, slug, branch) =>
+                  void handleListActionsRuns(repoId, slug, branch)
+                }
+                onInspectActionJob={(repoId, slug, runId, jobId) =>
+                  void handleInspectActionJob(repoId, slug, runId, jobId)
+                }
+                onCancelActionRun={(repoId, slug, runId) =>
+                  void runAction(async () => {
+                    const out = await cmdCancelGithubActionRun.run(
+                      { id: repoId },
+                      { repo_slug: slug, run_id: runId },
+                    );
+                    if (out.status === 'applied') void handleListActionsRuns(repoId, slug);
+                    return out;
+                  })
+                }
+                onSendCiLogToAgent={(summary) => {
+                  setComposerText(summary);
+                  setMainTab('workspace');
+                  setShowChatPane(true);
+                  notify('info', 'Loaded failing CI log details into chat composer — review and press Send.');
+                }}
+                onJumpToCodeFile={(filePath) => {
+                  if (!focusedWorkspace) return;
+                  setMainTab('workspace');
+                  setShowDiffPane(true);
+                  setFilesRailOpen(true);
+                  setReviewPane('code');
+                  void loadWorkspaceFile(focusedWorkspace.id, filePath);
+                }}
                 onStartSessionFromNotif={(itemId, repositoryId) => {
                   void runAction(async () => {
                     const out = await cmdStartSessionFromExternalItem.run(
@@ -5112,6 +5590,15 @@ function TaksalIDE() {
                         type="button"
                         className="tk-ghost tk-ghost-sm"
                         disabled={busy || !activeSession}
+                        onClick={() => void handleDiscoverServices()}
+                        title="Auto-detect dev servers and services from package.json, docker-compose.yml, Makefile, and .taksal/services.json"
+                      >
+                        Discover Presets
+                      </button>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy || !activeSession}
                         onClick={() =>
                           void handleStartService({
                             name: 'test-http',
@@ -5124,9 +5611,39 @@ function TaksalIDE() {
                       </button>
                     </form>
 
+                    {servicePresets.length > 0 && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', fontSize: 11.5 }}>
+                        <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>Detected presets:</span>
+                        {servicePresets.map((preset) => {
+                          const pPort = preset.defaultPort ?? preset.port;
+                          return (
+                            <button
+                              key={`${preset.source}:${preset.name}`}
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              style={{ fontFamily: 'var(--mono)', fontSize: 11 }}
+                              disabled={busy}
+                              onClick={() =>
+                                void handleStartService({
+                                  name: preset.name,
+                                  command: preset.command,
+                                  ...(pPort ? { port: pPort } : {}),
+                                  openPreview: preset.kind === 'process',
+                                })
+                              }
+                              title={`${preset.command} (${preset.source})`}
+                            >
+                              + {preset.name}
+                              {pPort ? ` :${pPort}` : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     {sessionProcessList.length === 0 ? (
                       <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '8px 4px' }}>
-                        No tracked processes or Docker containers in this session yet. Start a dev server, test app, or Compose stack above (auto-injected with isolated <code>PORT</code> &amp; <code>COMPOSE_PROJECT_NAME</code>).
+                        No tracked processes or Docker containers in this session yet. Click <strong>Discover Presets</strong> or start a dev server / Compose stack above (auto-injected with isolated <code>PORT</code> &amp; <code>COMPOSE_PROJECT_NAME</code>).
                       </div>
                     ) : (
                       <div style={{ display: 'grid', gridTemplateColumns: selectedLogProcId ? 'minmax(0, 1.15fr) minmax(0, 1fr)' : 'minmax(0, 1fr)', gap: 8, flex: 1, minHeight: 0 }}>
@@ -5247,15 +5764,44 @@ function TaksalIDE() {
                         {selectedLogProcId && (() => {
                           const targetProc = sessionProcessList.find((p) => p.id === selectedLogProcId);
                           if (!targetProc) return null;
+                          const isErrorState =
+                            targetProc.status === 'failed' ||
+                            targetProc.status === 'unhealthy' ||
+                            targetProc.status === 'stopped';
                           return (
-                            <div style={{ minHeight: 0, overflow: 'auto' }}>
-                              <TerminalOutput
-                                title={`${targetProc.name} (${targetProc.kind}${targetProc.port ? ` :${targetProc.port}` : ''})`}
-                                text={targetProc.log_tail || 'No log output captured yet.'}
-                                searchable
-                                autoFollow
-                                virtualizeThreshold={200}
-                              />
+                            <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', gap: 4, overflow: 'hidden' }}>
+                              {targetProc.log_tail && (
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
+                                  <button
+                                    type="button"
+                                    className="tk-ghost tk-ghost-sm"
+                                    style={{
+                                      color: isErrorState ? 'var(--status-critical)' : 'var(--accent)',
+                                      fontWeight: 600,
+                                    }}
+                                    onClick={() => {
+                                      const tail = (targetProc.log_tail || '').slice(-2200);
+                                      setComposerText(
+                                        `Investigate ${targetProc.status} service \`${targetProc.name}\` (\`${targetProc.command}\`):\n\`\`\`\n${tail}\n\`\`\`\nIdentify the root cause and fix it.`,
+                                      );
+                                      setMainTab('workspace');
+                                      setShowChatPane(true);
+                                      notify('info', `Loaded ${targetProc.name} logs into chat composer.`);
+                                    }}
+                                  >
+                                    {isErrorState ? 'Send Crash Logs to Agent' : 'Send Logs to Agent'}
+                                  </button>
+                                </div>
+                              )}
+                              <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+                                <TerminalOutput
+                                  title={`${targetProc.name} (${targetProc.kind}${targetProc.port ? ` :${targetProc.port}` : ''})`}
+                                  text={targetProc.log_tail || 'No log output captured yet.'}
+                                  searchable
+                                  autoFollow
+                                  virtualizeThreshold={200}
+                                />
+                              </div>
                             </div>
                           );
                         })()}
@@ -5310,6 +5856,187 @@ function TaksalIDE() {
           items={paletteItems}
           onSelect={handlePaletteSelect}
         />
+
+        {/* === MODAL: ⌘P QUICK-OPEN FILES & SYMBOLS === */}
+        {quickOpenOpen && activeSession && (
+          <ModalShell title="Quick-Open File or Symbol (⌘P)" onClose={() => setQuickOpenOpen(false)}>
+            <TextField
+              label="Filter files and symbols"
+              labelHidden
+              value={quickOpenQuery}
+              onValueChange={(val) => {
+                setQuickOpenQuery(val);
+                void handleOpenQuickOpen(val);
+              }}
+              placeholder="Type a file path, function, command, or SQL table…"
+            />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '56vh', overflow: 'auto' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Symbols ({quickOpenSymbols.length})
+                </div>
+                {quickOpenSymbols.length === 0 ? (
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '2px 0' }}>
+                    No matching symbols.
+                  </div>
+                ) : (
+                  quickOpenSymbols.slice(0, 18).map((sym, idx) => (
+                    <div
+                      key={`${sym.workspaceId}:${sym.path}:${sym.line}:${sym.name}:${idx}`}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '5px 8px',
+                        borderRadius: 'var(--radius)',
+                        border: '1px solid var(--line)',
+                        background: 'var(--raised)',
+                        fontSize: 12,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          border: 'none',
+                          background: 'transparent',
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                          padding: 0,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                        onClick={() => {
+                          setQuickOpenOpen(false);
+                          setScopedWorkspaceId(sym.workspaceId);
+                          setMainTab('workspace');
+                          setShowDiffPane(true);
+                          setFilesRailOpen(true);
+                          setReviewPane('code');
+                          void loadWorkspaceFile(sym.workspaceId, sym.path);
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontFamily: 'var(--mono)',
+                            padding: '1px 5px',
+                            borderRadius: 'var(--radius)',
+                            border: '1px solid var(--line)',
+                            background: 'var(--surface)',
+                            color: 'var(--accent)',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {sym.kind}
+                        </span>
+                        <strong style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--ink)' }}>
+                          {sym.name}
+                        </strong>
+                        <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {sym.path}:{sym.line}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy}
+                        onClick={() =>
+                          void handleUpsertContext({
+                            kind: 'file',
+                            ref: `${sym.path}:${Math.max(1, sym.line - 5)}-${sym.line + 45}`,
+                            title: `${sym.name} (${sym.path}:L${sym.line})`,
+                            enabled: true,
+                          })
+                        }
+                        title="Pin this symbol's code slice into live session context"
+                      >
+                        Pin
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Files ({quickOpenFiles.length})
+                </div>
+                {quickOpenFiles.length === 0 ? (
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '2px 0' }}>
+                    No matching files.
+                  </div>
+                ) : (
+                  quickOpenFiles.slice(0, 24).map((f, idx) => (
+                    <div
+                      key={`${f.workspaceId}:${f.path}:${idx}`}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '5px 8px',
+                        borderRadius: 'var(--radius)',
+                        border: '1px solid var(--line)',
+                        background: 'var(--surface)',
+                        fontSize: 12,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          border: 'none',
+                          background: 'transparent',
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                          padding: 0,
+                          fontFamily: 'var(--mono)',
+                          fontSize: 11.5,
+                          color: 'var(--accent)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                        onClick={() => {
+                          setQuickOpenOpen(false);
+                          setScopedWorkspaceId(f.workspaceId);
+                          setMainTab('workspace');
+                          setShowDiffPane(true);
+                          setFilesRailOpen(true);
+                          setReviewPane('code');
+                          void loadWorkspaceFile(f.workspaceId, f.path);
+                        }}
+                      >
+                        [{f.repoAlias}] {f.path}
+                      </button>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy}
+                        onClick={() =>
+                          void handleUpsertContext({
+                            kind: f.path.toLowerCase().endsWith('.md') ? 'spec' : 'file',
+                            ref: f.path,
+                            title: f.path,
+                            enabled: true,
+                          })
+                        }
+                        title="Pin live worktree file into session context"
+                      >
+                        Pin
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </ModalShell>
+        )}
 
         {/* === MODAL: CONTEXT BUDGET, SKILLS & PLUGINS === */}
         {modal === 'context' && activeSession && (

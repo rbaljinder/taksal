@@ -2,9 +2,11 @@
  * Taksal Git worktree & sandbox helpers built directly on `@mistriwork/acp`
  * (`createWorktreeSandbox`, `createWorkspaceSandbox`).
  */
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import {
   createWorkspaceSandbox,
   createWorktreeSandbox,
@@ -289,30 +291,150 @@ export interface WorktreeSearchHit {
   readonly preview: string;
 }
 
+export interface WorktreeSearchOptions {
+  readonly maxHits?: number;
+  readonly regex?: boolean;
+  readonly caseSensitive?: boolean;
+  readonly glob?: string;
+}
+
 export interface WorktreeSearchReport {
   readonly query: string;
+  readonly engine: 'ripgrep' | 'node';
   readonly totalMatches: number;
   readonly truncated: boolean;
   readonly hits: readonly WorktreeSearchHit[];
 }
 
+const execFileAsync = promisify(execFile);
+
 /**
- * Safe, root-contained case-insensitive search across all text files in a worktree
- * (skips `.git`, `node_modules`, build directories, and binary / oversized files).
+ * Fast, root-contained ripgrep-powered search across the entire worktree (no 320-file blind spot),
+ * supporting regex, case-sensitivity, and glob filters (`*.ts`, `!*.test.ts`), with graceful Node fallback.
  */
 export async function searchWorktreeFiles(
   rootPath: string,
   query: string,
-  maxHits = 60,
+  maxHitsOrOpts: number | WorktreeSearchOptions = 60,
 ): Promise<WorktreeSearchReport> {
   const root = resolve(rootPath);
   const needle = query.trim();
+  const opts: WorktreeSearchOptions =
+    typeof maxHitsOrOpts === 'number' ? { maxHits: maxHitsOrOpts } : maxHitsOrOpts;
+  const maxHits = Math.max(1, Math.min(200, opts.maxHits ?? 60));
+
   if (!needle || !existsSync(root)) {
-    return { query: needle, totalMatches: 0, truncated: false, hits: [] };
+    return { query: needle, engine: 'node', totalMatches: 0, truncated: false, hits: [] };
   }
 
-  const lowerNeedle = needle.toLowerCase();
-  const files = await listWorktreeFiles(root, 320);
+  // Primary engine: ripgrep (`rg --json`) for sub-50ms full-repo search with regex & glob support.
+  try {
+    const rgArgs = [
+      '--json',
+      '--line-number',
+      '--column',
+      '--max-filesize',
+      '512K',
+      '--glob',
+      '!.git',
+      '--glob',
+      '!node_modules',
+      '--glob',
+      '!dist',
+      '--glob',
+      '!.next',
+      '--glob',
+      '!build',
+      '--glob',
+      '!coverage',
+    ];
+    if (!opts.caseSensitive) rgArgs.push('--ignore-case');
+    if (!opts.regex) rgArgs.push('--fixed-strings');
+    if (opts.glob?.trim()) {
+      for (const g of opts.glob.split(',').map((s) => s.trim()).filter(Boolean)) {
+        rgArgs.push('--glob', g);
+      }
+    }
+    rgArgs.push('--', needle, '.');
+
+    let stdout = '';
+    try {
+      const res = await execFileAsync('rg', rgArgs, {
+        cwd: root,
+        maxBuffer: 4 * 1024 * 1024,
+        timeout: 12_000,
+      });
+      stdout = res.stdout;
+    } catch (err: unknown) {
+      // rg exits 1 when there are zero matches (normal); exit 2 or ENOENT means fallback.
+      const e = err as { code?: number | string; stdout?: string };
+      if (e.code === 1) {
+        return { query: needle, engine: 'ripgrep', totalMatches: 0, truncated: false, hits: [] };
+      }
+      if (typeof e.stdout === 'string' && e.stdout.includes('"type":"match"')) {
+        stdout = e.stdout;
+      } else {
+        throw err;
+      }
+    }
+
+    const hits: WorktreeSearchHit[] = [];
+    let totalMatches = 0;
+    let truncated = false;
+
+    for (const rawLine of stdout.split('\n')) {
+      if (!rawLine) continue;
+      let ev: {
+        type?: string;
+        data?: {
+          path?: { text?: string };
+          lines?: { text?: string };
+          line_number?: number;
+          submatches?: Array<{ start?: number }>;
+        };
+      };
+      try {
+        ev = JSON.parse(rawLine);
+      } catch {
+        continue;
+      }
+      if (ev.type !== 'match' || !ev.data?.path?.text) continue;
+      totalMatches += 1;
+      if (hits.length < maxHits) {
+        const relPath = ev.data.path.text.replace(/^\.\//, '');
+        hits.push({
+          path: relPath,
+          line: Number(ev.data.line_number ?? 1),
+          column: Number(ev.data.submatches?.[0]?.start ?? 0) + 1,
+          preview: String(ev.data.lines?.text ?? '').trim().slice(0, 180),
+        });
+      } else {
+        truncated = true;
+      }
+    }
+    return { query: needle, engine: 'ripgrep', totalMatches, truncated, hits };
+  } catch {
+    // Fall through to pure-Node search if `rg` is unavailable or regex syntax is invalid.
+  }
+
+  let matcher: ((lineText: string) => number) | null = null;
+  if (opts.regex) {
+    try {
+      const re = new RegExp(needle, opts.caseSensitive ? '' : 'i');
+      matcher = (lineText) => {
+        const m = re.exec(lineText);
+        return m ? m.index : -1;
+      };
+    } catch {
+      matcher = null;
+    }
+  }
+  if (!matcher) {
+    const targetNeedle = opts.caseSensitive ? needle : needle.toLowerCase();
+    matcher = (lineText) => (opts.caseSensitive ? lineText : lineText.toLowerCase()).indexOf(targetNeedle);
+  }
+
+  const files = await listWorktreeFiles(root, 1200);
   const hits: WorktreeSearchHit[] = [];
   let totalMatches = 0;
   let truncated = false;
@@ -321,14 +443,13 @@ export async function searchWorktreeFiles(
     const absPath = join(root, relPath);
     const raw = await readFile(absPath).catch(() => null);
     if (!raw || raw.length === 0 || raw.length > 262_144) continue;
-    // Skip binary files containing NUL bytes.
     if (raw.includes(0)) continue;
 
     const text = raw.toString('utf8');
     const lines = text.split('\n');
     for (let i = 0; i < lines.length; i += 1) {
       const lineText = lines[i]!;
-      const col = lineText.toLowerCase().indexOf(lowerNeedle);
+      const col = matcher(lineText);
       if (col < 0) continue;
       totalMatches += 1;
       if (hits.length < maxHits) {
@@ -344,45 +465,127 @@ export async function searchWorktreeFiles(
     }
   }
 
-  return { query: needle, totalMatches, truncated, hits };
+  return { query: needle, engine: 'node', totalMatches, truncated, hits };
+}
+
+export interface WorktreeSymbolEntry {
+  readonly name: string;
+  readonly kind: 'function' | 'class' | 'interface' | 'type' | 'command' | 'table' | 'const';
+  readonly path: string;
+  readonly line: number;
+  readonly signature: string;
+}
+
+const SYMBOL_REGEX =
+  /^(?:export\s+)?(?:async\s+)?(function|class|interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)|^export\s+const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*defineCommand\b|^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)|^(?:def|class)\s+([A-Za-z_][A-Za-z0-9_]*)|^func\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)/;
+
+/** Index exported functions, classes, interfaces, types, Mistri commands, and SQL tables across a worktree. */
+export async function indexWorktreeSymbols(
+  rootPath: string,
+  query = '',
+  limit = 80,
+): Promise<WorktreeSymbolEntry[]> {
+  const root = resolve(rootPath);
+  if (!existsSync(root)) return [];
+  const q = query.trim().toLowerCase();
+
+  const report = await searchWorktreeFiles(
+    root,
+    '^(export\\s+)?(async\\s+)?(function|class|interface|type)\\s+[A-Za-z_$]|^export\\s+const\\s+[A-Za-z_$][A-Za-z0-9_$]*\\s*=\\s*defineCommand|^CREATE\\s+TABLE|^(def|class)\\s+[A-Za-z_]|^func\\s+',
+    { maxHits: 200, regex: true, caseSensitive: false },
+  );
+
+  const out: WorktreeSymbolEntry[] = [];
+  const seen = new Set<string>();
+  for (const h of report.hits) {
+    if (h.path.endsWith('.d.ts')) continue;
+    const m = SYMBOL_REGEX.exec(h.preview);
+    if (!m) continue;
+    let kind: WorktreeSymbolEntry['kind'] = 'function';
+    let name = '';
+    if (m[1] && m[2]) {
+      kind = m[1].toLowerCase() as WorktreeSymbolEntry['kind'];
+      name = m[2];
+    } else if (m[3]) {
+      kind = 'command';
+      name = m[3];
+    } else if (m[4]) {
+      kind = 'table';
+      name = m[4];
+    } else if (m[5]) {
+      kind = h.preview.startsWith('class') ? 'class' : 'function';
+      name = m[5];
+    } else if (m[6]) {
+      kind = 'function';
+      name = m[6];
+    }
+    if (!name) continue;
+    if (q && !name.toLowerCase().includes(q) && !h.path.toLowerCase().includes(q)) continue;
+    const key = `${h.path}:${h.line}:${name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      name,
+      kind,
+      path: h.path,
+      line: h.line,
+      signature: h.preview.slice(0, 120),
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 export interface MultiWorktreeSearchTarget {
   readonly workspaceId: number;
+  readonly repositoryId?: number;
   readonly repoAlias: string;
   readonly rootPath: string;
+  readonly attached?: boolean;
 }
 
 export interface MultiWorktreeSearchHit extends WorktreeSearchHit {
   readonly workspaceId: number;
+  readonly repositoryId?: number;
   readonly repoAlias: string;
+  readonly attached?: boolean;
 }
 
 export interface MultiWorktreeSearchReport {
   readonly query: string;
+  readonly engine: 'ripgrep' | 'node';
   readonly totalMatches: number;
   readonly truncated: boolean;
   readonly hits: readonly MultiWorktreeSearchHit[];
 }
 
-/** Search across multiple attached workspaces belonging to a multi-repo session. */
+/** Search across multiple workspaces (attached or all registered repositories) with regex/glob support. */
 export async function searchMultiWorktreeFiles(
   targets: readonly MultiWorktreeSearchTarget[],
   query: string,
-  maxHits = 80,
+  maxHitsOrOpts: number | WorktreeSearchOptions = 80,
 ): Promise<MultiWorktreeSearchReport> {
   const needle = query.trim();
+  const opts: WorktreeSearchOptions =
+    typeof maxHitsOrOpts === 'number' ? { maxHits: maxHitsOrOpts } : maxHitsOrOpts;
+  const maxHits = Math.max(1, Math.min(200, opts.maxHits ?? 80));
+
   if (!needle || targets.length === 0) {
-    return { query: needle, totalMatches: 0, truncated: false, hits: [] };
+    return { query: needle, engine: 'node', totalMatches: 0, truncated: false, hits: [] };
   }
 
   const perTargetLimit = Math.max(20, Math.ceil(maxHits / Math.max(1, targets.length)) + 10);
   const hits: MultiWorktreeSearchHit[] = [];
   let totalMatches = 0;
   let truncated = false;
+  let engine: 'ripgrep' | 'node' = 'node';
 
   for (const target of targets) {
-    const report = await searchWorktreeFiles(target.rootPath, needle, perTargetLimit);
+    const report = await searchWorktreeFiles(target.rootPath, needle, {
+      ...opts,
+      maxHits: perTargetLimit,
+    });
+    if (report.engine === 'ripgrep') engine = 'ripgrep';
     totalMatches += report.totalMatches;
     if (report.truncated) truncated = true;
     for (const h of report.hits) {
@@ -390,7 +593,9 @@ export async function searchMultiWorktreeFiles(
         hits.push({
           ...h,
           workspaceId: target.workspaceId,
+          ...(target.repositoryId != null ? { repositoryId: target.repositoryId } : {}),
           repoAlias: target.repoAlias,
+          ...(target.attached !== undefined ? { attached: target.attached } : {}),
         });
       } else {
         truncated = true;
@@ -398,7 +603,7 @@ export async function searchMultiWorktreeFiles(
     }
   }
 
-  return { query: needle, totalMatches, truncated, hits };
+  return { query: needle, engine, totalMatches, truncated, hits };
 }
 
 /**

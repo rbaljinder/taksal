@@ -46,7 +46,9 @@ export interface LoadedFileState {
 
 export interface SearchHit {
   readonly workspaceId: number;
+  readonly repositoryId?: number;
   readonly repoAlias: string;
+  readonly attached?: boolean;
   readonly path: string;
   readonly line: number;
   readonly column: number;

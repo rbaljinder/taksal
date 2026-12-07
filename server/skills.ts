@@ -394,8 +394,80 @@ export function estimateContextBudget(opts: {
   };
 }
 
-/** Deterministically compact older conversation turns into a dense context checkpoint. */
-export function buildCompactionSummary(messages: readonly ContextMessageLike[]): {
+/** Discover repo-native agent rule files (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.github/copilot-instructions.md`). */
+export function discoverRepoRules(worktreePath: string): Array<{
+  readonly path: string;
+  readonly title: string;
+  readonly content: string;
+  readonly tokensEst: number;
+}> {
+  if (!worktreePath || !existsSync(worktreePath)) return [];
+  const candidates = ['AGENTS.md', 'CLAUDE.md', '.cursorrules', '.github/copilot-instructions.md'];
+  const out: Array<{ path: string; title: string; content: string; tokensEst: number }> = [];
+  for (const rel of candidates) {
+    const abs = join(worktreePath, rel);
+    if (!existsSync(abs)) continue;
+    try {
+      const content = readFileSync(abs, 'utf8').trim().slice(0, 8000);
+      if (!content) continue;
+      out.push({
+        path: rel,
+        title: `Repo Rules (${rel})`,
+        content,
+        tokensEst: estimateTokens(content),
+      });
+    } catch {
+      // skip unreadable rule files
+    }
+  }
+  return out;
+}
+
+/**
+ * Re-read live disk content for a pinned file/spec ref (supports optional `path:start-end` line range)
+ * so coding agents always inspect fresh code rather than stale pin-time snapshots.
+ */
+export function readLivePinnedContent(
+  worktreePath: string,
+  ref: string,
+  maxChars = 6000,
+): { readonly content: string; readonly tokensEst: number; readonly fromDisk: boolean } | null {
+  if (!worktreePath || !ref) return null;
+  const rangeMatch = ref.match(/^(.+?):(\d+)(?:-(\d+))?$/);
+  const relPath = (rangeMatch?.[1] ?? ref).replace(/^\/+/, '').trim();
+  if (!relPath || relPath.includes('..')) return null;
+
+  const abs = join(worktreePath, relPath);
+  if (!existsSync(abs)) return null;
+  try {
+    const stat = statSync(abs);
+    if (!stat.isFile() || stat.size > 512_000) return null;
+    const full = readFileSync(abs, 'utf8');
+    let sliced = full;
+    if (rangeMatch?.[2]) {
+      const start = Math.max(1, Number.parseInt(rangeMatch[2], 10));
+      const end = rangeMatch[3] ? Math.max(start, Number.parseInt(rangeMatch[3], 10)) : start + 80;
+      const lines = full.split('\n');
+      sliced = lines
+        .slice(start - 1, end)
+        .map((ln, idx) => `${start + idx}: ${ln}`)
+        .join('\n');
+    }
+    const content = sliced.slice(0, maxChars);
+    return { content, tokensEst: estimateTokens(content), fromDisk: true };
+  } catch {
+    return null;
+  }
+}
+
+/** Deterministically compact older conversation turns into a structured technical handoff checkpoint. */
+export function buildCompactionSummary(
+  messages: readonly ContextMessageLike[],
+  opts?: {
+    readonly modifiedFiles?: readonly string[];
+    readonly planSteps?: readonly string[];
+  },
+): {
   readonly summary: string;
   readonly compactedCount: number;
   readonly keptCount: number;
@@ -423,31 +495,42 @@ export function buildCompactionSummary(messages: readonly ContextMessageLike[]):
   const userGoals = older
     .filter((m) => m.role === 'user')
     .slice(-4)
-    .map((m) => `- ${m.content.replace(/\s+/g, ' ').trim().slice(0, 160)}`);
+    .map((m) => `- ${m.content.replace(/\s+/g, ' ').trim().slice(0, 180)}`);
   const steering = older
     .filter((m) => m.role === 'steer')
-    .map((m) => `- ${m.content.replace(/\s+/g, ' ').trim().slice(0, 160)}`);
+    .map((m) => `- ${m.content.replace(/\s+/g, ' ').trim().slice(0, 180)}`);
   const toolsUsed = Array.from(
     new Set(
       older
         .map((m) => m.tool_name)
         .filter((t): t is string => Boolean(t && t.trim())),
     ),
-  ).slice(0, 12);
+  ).slice(0, 14);
   const keyOutputs = older
     .filter((m) => m.role === 'assistant')
     .slice(-3)
-    .map((m) => `- ${m.content.replace(/\s+/g, ' ').trim().slice(0, 180)}`);
+    .map((m) => `- ${m.content.replace(/\s+/g, ' ').trim().slice(0, 200)}`);
+  const errorSignals = older
+    .filter((m) => /\b(error|failed|exception|refused|ts\d{4})\b/i.test(m.content))
+    .slice(-3)
+    .map((m) => `- [${m.role}] ${m.content.replace(/\s+/g, ' ').trim().slice(0, 160)}`);
 
   const sections = [
-    `Compacted ${older.length} earlier turn(s) (preserving latest ${recent.length} verbatim):`,
+    `Structured Checkpoint (Compacted ${older.length} earlier turn(s), kept latest ${recent.length} verbatim):`,
     userGoals.length > 0 ? `User Requests:\n${userGoals.join('\n')}` : null,
     steering.length > 0 ? `Steering Constraints:\n${steering.join('\n')}` : null,
+    opts?.modifiedFiles && opts.modifiedFiles.length > 0
+      ? `Modified Files (live worktree diff):\n${opts.modifiedFiles.slice(0, 16).map((f) => `- ${f}`).join('\n')}`
+      : null,
+    opts?.planSteps && opts.planSteps.length > 0
+      ? `Active Plan Steps:\n${opts.planSteps.slice(0, 10).map((s) => `- ${s}`).join('\n')}`
+      : null,
     keyOutputs.length > 0 ? `Key Progress:\n${keyOutputs.join('\n')}` : null,
+    errorSignals.length > 0 ? `Recent Errors / Signals:\n${errorSignals.join('\n')}` : null,
     toolsUsed.length > 0 ? `Tools Executed: ${toolsUsed.join(', ')}` : null,
   ].filter(Boolean);
 
-  const summary = sections.join('\n\n').slice(0, 2400);
+  const summary = sections.join('\n\n').slice(0, 3200);
   const recentTokens = recent.reduce((sum, m) => sum + estimateTokens(m.content) + estimateTokens(m.reasoning), 0);
   const afterTokens = recentTokens + estimateTokens(summary);
 

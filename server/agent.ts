@@ -40,11 +40,13 @@ import {
   type RunAgentOptions,
 } from '@mistriwork/mistri/agents';
 import {
+  indexWorktreeSymbols,
   inspectWorktreeDiff,
   listWorktreeFiles,
   openWorktreeSandbox,
+  searchWorktreeFiles,
 } from './worktree.ts';
-import { discoverRepoSkills } from './skills.ts';
+import { discoverRepoRules, discoverRepoSkills } from './skills.ts';
 import {
   captureViewportMatrix,
   runVerificationContract,
@@ -274,47 +276,62 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
 
   const searchCodeTool = defineTool({
     name: 'search_code',
-    description: 'Search files in an attached worktree (or all attached repos when `repo` is "*") for a literal substring.',
+    description:
+      'Fast ripgrep-powered code search across an attached worktree (or all attached repos when `repo` is "*"). Supports regex and file globs.',
     authority: 'readOnly',
     input: {
-      query: { type: 'string', required: true, description: 'Text substring to search for' },
+      query: { type: 'string', required: true, description: 'Text or regex pattern to search for' },
       repo: { type: 'string', description: 'Optional repo alias/slug, or "*" to search all attached repos' },
+      regex: { type: 'boolean', description: 'Treat query as regular expression (default false)' },
+      glob: { type: 'string', description: 'Optional comma-separated glob filter (e.g. "*.ts,!*.test.ts")' },
     },
-    async run(input: Record<string, unknown>, toolCtx: AgentToolContext) {
-      const query = String(input.query).toLowerCase();
+    async run(input: Record<string, unknown>) {
+      const query = String(input.query ?? '').trim();
       const targets =
         input.repo === '*' && ctx.attachedWorkspaces && ctx.attachedWorkspaces.length > 0
           ? ctx.attachedWorkspaces.map((w) => ({
               alias: w.alias,
               worktreePath: w.worktreePath,
-              isPrimary: w.worktreePath === ctx.worktreePath,
             }))
           : [resolveRepoTarget(ctx, input.repo)];
 
       const matches: Array<{ repo: string; path: string; line: number; text: string }> = [];
+      let engine = 'node';
       for (const target of targets) {
-        if (matches.length >= 25) break;
-        const sandbox = target.isPrimary && toolCtx.sandbox ? toolCtx.sandbox : openWorktreeSandbox(target.worktreePath);
-        const files = await listWorktreeFiles(target.worktreePath, 100);
-        for (const file of files) {
-          if (matches.length >= 25) break;
-          try {
-            const content = await sandbox.readFile(file);
-            const lines = content.split('\n');
-            for (let i = 0; i < lines.length; i += 1) {
-              if (lines[i]!.toLowerCase().includes(query)) {
-                matches.push({ repo: target.alias, path: file, line: i + 1, text: lines[i]!.trim().slice(0, 140) });
-                if (matches.length >= 25) break;
-              }
-            }
-          } catch {
-            // Skip unreadable files.
-          }
+        if (matches.length >= 40) break;
+        const rep = await searchWorktreeFiles(target.worktreePath, query, {
+          maxHits: 40 - matches.length,
+          regex: Boolean(input.regex),
+          glob: typeof input.glob === 'string' ? input.glob : undefined,
+        });
+        if (rep.engine === 'ripgrep') engine = 'ripgrep';
+        for (const h of rep.hits) {
+          matches.push({ repo: target.alias, path: h.path, line: h.line, text: h.preview });
         }
       }
       return {
-        label: `Found ${matches.length} matches for "${String(input.query)}"`,
-        summary: { query: input.query, matches },
+        label: `Found ${matches.length} match(es) via ${engine} for "${query}"`,
+        summary: { query, engine, matches },
+      };
+    },
+  });
+
+  const searchSymbolsTool = defineTool({
+    name: 'search_symbols',
+    description:
+      'Locate exported functions, classes, interfaces, types, Mistri commands, and SQL tables across an attached worktree.',
+    authority: 'readOnly',
+    input: {
+      query: { type: 'string', description: 'Optional symbol name or file filter' },
+      repo: { type: 'string', description: 'Optional attached repository alias or slug' },
+    },
+    async run(input: Record<string, unknown>) {
+      const target = resolveRepoTarget(ctx, input.repo);
+      const q = typeof input.query === 'string' ? input.query : '';
+      const symbols = await indexWorktreeSymbols(target.worktreePath, q, 50);
+      return {
+        label: `Indexed ${symbols.length} symbol(s) in ${target.alias}`,
+        summary: { repo: target.alias, count: symbols.length, symbols },
       };
     },
   });
@@ -754,6 +771,7 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       listFilesTool,
       readFileTool,
       searchCodeTool,
+      searchSymbolsTool,
       gitDiffTool,
       listAvailableReposTool,
       updatePlanTool,
@@ -766,6 +784,7 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       listFilesTool,
       readFileTool,
       searchCodeTool,
+      searchSymbolsTool,
       gitDiffTool,
       listAvailableReposTool,
       attachRepositoryTool,
@@ -886,11 +905,18 @@ export function buildCodingAgent(ctx: CodingAgentRunContext): AgentDefinition {
             `Active session preview server: ${ctx.previewUrl} — call \`capture_preview\` to verify desktop/tablet/mobile rendering and zero console errors.`,
           );
         }
+        const repoRules = discoverRepoRules(ctx.worktreePath);
+        if (repoRules.length > 0) {
+          extra.push(
+            'Repository rules (auto-discovered from worktree):',
+            ...repoRules.map((r) => `--- [RULES: ${r.path}] ---\n${r.content.slice(0, 3500)}`),
+          );
+        }
         if (ctx.pinnedContext && ctx.pinnedContext.length > 0) {
           extra.push(
-            'Pinned session context (explicitly attached by the operator):',
+            'Pinned session context (live-synced from worktree & operator notes):',
             ...ctx.pinnedContext.map(
-              (c) => `--- [${c.kind.toUpperCase()}] ${c.title} (${c.ref}) ---\n${c.content.slice(0, 1800)}`,
+              (c) => `--- [${c.kind.toUpperCase()}] ${c.title} (${c.ref}) ---\n${c.content.slice(0, 6000)}`,
             ),
           );
         }

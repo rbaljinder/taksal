@@ -14,6 +14,7 @@ export type Commands = {
   archiveSession: { target: "session"; targets: "one"; input: "archived"; output: CommandOutput<CommandModule["archiveSession"]> };
   archiveWorkspace: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["archiveWorkspace"]> };
   attachWorkspaceToSession: { target: "session"; targets: "one"; input: "repository_id" | "workspace_id" | "branch" | "alias" | "added_by"; output: CommandOutput<CommandModule["attachWorkspaceToSession"]> };
+  cancelGithubActionRun: { target: "repository"; targets: "one"; input: "repo_slug" | "run_id"; output: CommandOutput<CommandModule["cancelGithubActionRun"]> };
   captureSessionViewports: { target: "session"; targets: "one"; input: "url" | "path" | "label" | "viewports" | "color_scheme" | "process_id"; output: CommandOutput<CommandModule["captureSessionViewports"]> };
   commitWorkspace: { target: "workspace"; targets: "one"; input: "commit_message"; output: CommandOutput<CommandModule["commitWorkspace"]> };
   compactSessionContext: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["compactSessionContext"]> };
@@ -24,10 +25,15 @@ export type Commands = {
   denyRequest: { target: "approval"; targets: "one"; input: "decision_note"; output: CommandOutput<CommandModule["denyRequest"]> };
   detachWorkspaceFromSession: { target: "session"; targets: "one"; input: "workspace_id"; output: CommandOutput<CommandModule["detachWorkspaceFromSession"]> };
   discoverGithubRepos: { target: "repository"; targets: "one"; input: "owner"; output: CommandOutput<CommandModule["discoverGithubRepos"]> };
+  discoverSessionServices: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["discoverSessionServices"]> };
   fetchFailedCi: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["fetchFailedCi"]> };
   forkSession: { target: "session"; targets: "one"; input: "title" | "create_worktree" | "branch_name" | "provider_account_id" | "model_override" | "runtime_kind" | "permission_mode"; output: CommandOutput<CommandModule["forkSession"]> };
+  inspectGithubActionJob: { target: "repository"; targets: "one"; input: "repo_slug" | "run_id" | "job_id"; output: CommandOutput<CommandModule["inspectGithubActionJob"]> };
+  inspectGithubPr: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectGithubPr"]> };
   inspectPreviewApp: { target: "session"; targets: "one"; input: "url" | "path" | "capture_screenshot" | "viewport_width"; output: CommandOutput<CommandModule["inspectPreviewApp"]> };
+  interactPreviewApp: { target: "session"; targets: "one"; input: "url" | "path" | "action" | "x" | "y" | "selector" | "value" | "viewport_width" | "viewport_height"; output: CommandOutput<CommandModule["interactPreviewApp"]> };
   launchRace: { target: "repository"; targets: "one"; input: "title" | "prompt" | "permission_mode"; output: CommandOutput<CommandModule["launchRace"]> };
+  listGithubActionsRuns: { target: "repository"; targets: "one"; input: "repo_slug" | "branch" | "limit"; output: CommandOutput<CommandModule["listGithubActionsRuns"]> };
   mergeGithubPullRequest: { target: "github_pr"; targets: "one"; input: "method"; output: CommandOutput<CommandModule["mergeGithubPullRequest"]> };
   mergeWorkspace: { target: "workspace"; targets: "one"; input: "target_branch" | "commit_message"; output: CommandOutput<CommandModule["mergeWorkspace"]> };
   openPrInWorkbench: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["openPrInWorkbench"]> };
@@ -37,6 +43,7 @@ export type Commands = {
   refreshDiff: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["refreshDiff"]> };
   registerGithubRepo: { target: "repository"; targets: "one"; input: "slug" | "name" | "default_branch" | "remote_url"; output: CommandOutput<CommandModule["registerGithubRepo"]> };
   renameSession: { target: "session"; targets: "one"; input: "title" | "agent_role"; output: CommandOutput<CommandModule["renameSession"]> };
+  replyGithubPr: { target: "github_pr"; targets: "one"; input: "body" | "file" | "line"; output: CommandOutput<CommandModule["replyGithubPr"]> };
   rerunGithubChecks: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["rerunGithubChecks"]> };
   resetCooldown: { target: "provider_account"; targets: "one"; input: never; output: CommandOutput<CommandModule["resetCooldown"]> };
   revertWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path"; output: CommandOutput<CommandModule["revertWorktreeFile"]> };
@@ -44,8 +51,9 @@ export type Commands = {
   runSessionVerification: { target: "session"; targets: "one"; input: "spec_path" | "seed_plan" | "color_scheme"; output: CommandOutput<CommandModule["runSessionVerification"]> };
   runTerminalCommand: { target: "workspace"; targets: "one"; input: "command" | "session_id"; output: CommandOutput<CommandModule["runTerminalCommand"]> };
   saveWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path" | "content"; output: CommandOutput<CommandModule["saveWorktreeFile"]> };
-  searchSessionWorkspaces: { target: "session"; targets: "one"; input: "query" | "max_hits"; output: CommandOutput<CommandModule["searchSessionWorkspaces"]> };
+  searchSessionWorkspaces: { target: "session"; targets: "one"; input: "query" | "max_hits" | "regex" | "case_sensitive" | "glob" | "scope"; output: CommandOutput<CommandModule["searchSessionWorkspaces"]> };
   searchSessions: { target: "session"; targets: "one"; input: "query" | "status" | "repository_id" | "include_archived"; output: CommandOutput<CommandModule["searchSessions"]> };
+  searchSymbolsAndFiles: { target: "session"; targets: "one"; input: "query"; output: CommandOutput<CommandModule["searchSymbolsAndFiles"]> };
   searchWorktree: { target: "workspace"; targets: "one"; input: "query" | "max_hits"; output: CommandOutput<CommandModule["searchWorktree"]> };
   sendCommentToAgent: { target: "diff_comment"; targets: "one"; input: never; output: CommandOutput<CommandModule["sendCommentToAgent"]> };
   sendConnectorTestAlert: { target: "connector"; targets: "one"; input: "event_kind" | "title" | "body"; output: CommandOutput<CommandModule["sendConnectorTestAlert"]> };
@@ -65,6 +73,7 @@ export type Commands = {
   syncSessionServices: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["syncSessionServices"]> };
   syncSessionSkills: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["syncSessionSkills"]> };
   togglePinSession: { target: "session"; targets: "one"; input: "pinned"; output: CommandOutput<CommandModule["togglePinSession"]> };
+  togglePrDraft: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["togglePrDraft"]> };
   toggleRoutine: { target: "routine"; targets: "one"; input: never; output: CommandOutput<CommandModule["toggleRoutine"]> };
   toggleWatchRepository: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["toggleWatchRepository"]> };
   updateSessionBudget: { target: "session"; targets: "one"; input: "token_budget" | "auto_compact_pct"; output: CommandOutput<CommandModule["updateSessionBudget"]> };

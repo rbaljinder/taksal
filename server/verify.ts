@@ -11,7 +11,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { normalizeLoopbackPreviewUrl } from './processes.ts';
+import { loadOptionalPlaywright, normalizeLoopbackPreviewUrl } from './processes.ts';
 import { inspectWorktreeDiff, openWorktreeSandbox } from './worktree.ts';
 
 export type ViewportName = 'desktop' | 'tablet' | 'mobile';
@@ -176,9 +176,10 @@ export async function captureViewportMatrix(opts: {
   const requested: readonly ViewportName[] =
     opts.viewports && opts.viewports.length > 0 ? opts.viewports : ['desktop', 'tablet', 'mobile'];
 
-  // First try real multi-viewport headless Chromium via Playwright (reusing 1 browser across all viewports).
+  // First try real multi-viewport headless Chromium via optional Playwright (reusing 1 browser across all viewports).
   try {
-    const pw = await import('playwright');
+    const pw = await loadOptionalPlaywright();
+    if (!pw) throw new Error('Optional playwright package not installed.');
     const browser = await pw.chromium.launch({ headless: true });
     const results: ViewportCaptureResult[] = [];
     try {
@@ -206,7 +207,7 @@ export async function captureViewportMatrix(opts: {
             if (res.status() >= 400) failedRequests.push(`HTTP ${res.status()} ${res.url()}`.slice(0, 320));
           });
           const navRes = await page.goto(href, { waitUntil: 'domcontentloaded', timeout: 10_000 });
-          httpStatus = navRes?.status() ?? 200;
+          httpStatus = navRes?.status?.() ?? 200;
           await page.waitForTimeout(400);
           const liveTitle = await page.title();
           if (liveTitle) title = liveTitle.slice(0, 120);

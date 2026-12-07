@@ -10,7 +10,7 @@
  *   `Send Errors to Agent` feedback!
  */
 import { useEffect, useState } from 'react';
-import { TextField } from '@mistriwork/mistri/page';
+import { layoutPoint, TextField } from '@mistriwork/mistri/page';
 import { statusDotColor, UiIcon } from './uiPrimitives.tsx';
 
 export interface SessionProcessRow {
@@ -38,6 +38,8 @@ export interface PreviewSnapshotState {
   readonly elapsedMs: number;
   readonly consoleErrors: readonly string[];
   readonly failedRequests: readonly string[];
+  readonly consoleEntries?: readonly { readonly level: string; readonly text: string }[];
+  readonly networkEntries?: readonly { readonly method: string; readonly url: string; readonly status: number; readonly failed: boolean }[];
   readonly screenshotDataUrl: string | null;
   readonly error?: string;
 }
@@ -82,6 +84,14 @@ export interface AppPreviewPaneProps {
   readonly onSelectProcess: (id: number) => void;
   readonly onPreviewPathChange: (path: string) => void;
   readonly onRefreshPreview: (opts: { captureScreenshot: boolean; viewportWidth?: number }) => void;
+  readonly onInteractPreview?: (opts: {
+    action: 'navigate' | 'click' | 'fill' | 'scroll' | 'reload';
+    x?: number;
+    y?: number;
+    selector?: string;
+    value?: string;
+    viewportWidth?: number;
+  }) => void;
   readonly onCaptureAllViewports: () => void;
   readonly onRunVerifySpec: () => void;
   readonly onStartService: (proc?: SessionProcessRow) => void;
@@ -102,6 +112,7 @@ export function AppPreviewPane({
   onSelectProcess,
   onPreviewPathChange,
   onRefreshPreview,
+  onInteractPreview,
   onCaptureAllViewports,
   onRunVerifySpec,
   onStartService,
@@ -114,6 +125,8 @@ export function AppPreviewPane({
   const [compareBeforeAfter, setCompareBeforeAfter] = useState(false);
   const [viewport, setViewport] = useState<ViewportPreset>('full');
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [lightboxSnap, setLightboxSnap] = useState<VisualSnapshotRow | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<'none' | 'console' | 'network'>('none');
 
   const webCandidates = processes.filter((p) => Boolean(p.preview_url || p.port));
   const activeProc =
@@ -545,11 +558,18 @@ export function AppPreviewPane({
                         </div>
                       </div>
                       {snap.image_data_url ? (
-                        <img
-                          src={snap.image_data_url}
-                          alt={snap.label}
-                          style={{ width: '100%', height: 170, objectFit: 'cover', objectPosition: 'top', display: 'block' }}
-                        />
+                        <button
+                          type="button"
+                          onClick={() => setLightboxSnap(snap)}
+                          style={{ padding: 0, border: 'none', background: 'transparent', cursor: 'zoom-in', width: '100%', display: 'block' }}
+                          title="Click to inspect full-size screenshot"
+                        >
+                          <img
+                            src={snap.image_data_url}
+                            alt={snap.label}
+                            style={{ width: '100%', height: 170, objectFit: 'cover', objectPosition: 'top', display: 'block' }}
+                          />
+                        </button>
                       ) : (
                         <div style={{ padding: 18, fontSize: 11.5, color: 'var(--ink-muted)' }}>
                           Verified {snap.url} (HTTP {snap.http_status ?? 200})
@@ -643,21 +663,139 @@ export function AppPreviewPane({
             </div>
           </div>
         ) : renderMode === 'screenshot' && snapshot?.screenshotDataUrl ? (
-          <div
-            style={{
-              width: VIEWPORT_WIDTHS[viewport],
-              maxWidth: '100%',
-              border: '1px solid var(--line)',
-              borderRadius: 'var(--radius)',
-              overflow: 'hidden',
-              background: 'var(--surface)',
-            }}
-          >
-            <img
-              src={snapshot.screenshotDataUrl}
-              alt={`Live browser render of ${snapshot.url}`}
-              style={{ width: '100%', height: 'auto', display: 'block' }}
-            />
+          <div style={{ width: VIEWPORT_WIDTHS[viewport], maxWidth: '100%', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div
+              style={{
+                border: '1px solid var(--line)',
+                borderRadius: 'var(--radius)',
+                overflow: 'hidden',
+                background: 'var(--surface)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  padding: '5px 10px',
+                  borderBottom: '1px solid var(--line)',
+                  background: 'var(--raised)',
+                  fontSize: 11,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span style={{ color: 'var(--ink-muted)', fontFamily: 'var(--mono)' }}>
+                  Interactive Playwright · click anywhere on the render to dispatch a real click
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  {onInteractPreview && (
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      disabled={busy || loading}
+                      onClick={() => {
+                        const vpW = viewport === 'mobile' ? 390 : viewport === 'tablet' ? 768 : 1120;
+                        onInteractPreview({ action: 'scroll', y: 360, viewportWidth: vpW });
+                      }}
+                    >
+                      Scroll ↓
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    data-active={inspectorTab === 'console' ? 'true' : undefined}
+                    onClick={() => setInspectorTab((t) => (t === 'console' ? 'none' : 'console'))}
+                  >
+                    Console ({snapshot.consoleEntries?.length ?? snapshot.consoleErrors.length})
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    data-active={inspectorTab === 'network' ? 'true' : undefined}
+                    onClick={() => setInspectorTab((t) => (t === 'network' ? 'none' : 'network'))}
+                  >
+                    Network ({snapshot.networkEntries?.length ?? snapshot.failedRequests.length})
+                  </button>
+                </div>
+              </div>
+              <img
+                src={snapshot.screenshotDataUrl}
+                alt={`Live browser render of ${snapshot.url}`}
+                style={{ width: '100%', height: 'auto', display: 'block', cursor: onInteractPreview ? 'crosshair' : 'default' }}
+                onClick={(ev) => {
+                  if (!onInteractPreview || busy || loading) return;
+                  const pt = layoutPoint(ev, ev.currentTarget);
+                  if (!pt) return;
+                  const vpW = viewport === 'mobile' ? 390 : viewport === 'tablet' ? 768 : 1120;
+                  const vpH = 700;
+                  const imgW = Math.max(1, ev.currentTarget.clientWidth);
+                  const imgH = Math.max(1, ev.currentTarget.clientHeight);
+                  onInteractPreview({
+                    action: 'click',
+                    x: Math.round((pt.x / imgW) * vpW),
+                    y: Math.round((pt.y / imgH) * vpH),
+                    viewportWidth: vpW,
+                  });
+                }}
+              />
+            </div>
+
+            {inspectorTab !== 'none' && (
+              <div
+                style={{
+                  border: '1px solid var(--line)',
+                  borderRadius: 'var(--radius)',
+                  background: 'var(--surface)',
+                  padding: '8px 10px',
+                  maxHeight: 190,
+                  overflow: 'auto',
+                  fontFamily: 'var(--mono)',
+                  fontSize: 11,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                {inspectorTab === 'console' ? (
+                  (snapshot.consoleEntries && snapshot.consoleEntries.length > 0
+                    ? snapshot.consoleEntries
+                    : snapshot.consoleErrors.map((e) => ({ level: 'error', text: e }))
+                  ).length === 0 ? (
+                    <span style={{ color: 'var(--ink-muted)' }}>Zero browser console entries captured.</span>
+                  ) : (
+                    (snapshot.consoleEntries && snapshot.consoleEntries.length > 0
+                      ? snapshot.consoleEntries
+                      : snapshot.consoleErrors.map((e) => ({ level: 'error', text: e }))
+                    ).map((entry, idx) => (
+                      <div
+                        key={`c-${idx}`}
+                        style={{
+                          color: entry.level === 'error' ? 'var(--status-critical)' : entry.level === 'warning' ? 'var(--status-warning)' : 'var(--ink)',
+                        }}
+                      >
+                        [{entry.level}] {entry.text}
+                      </div>
+                    ))
+                  )
+                ) : (snapshot.networkEntries && snapshot.networkEntries.length > 0 ? snapshot.networkEntries : []).length === 0 ? (
+                  <span style={{ color: 'var(--ink-muted)' }}>Click or interact with Live Verify to capture Network requests.</span>
+                ) : (
+                  (snapshot.networkEntries ?? []).map((req, idx) => (
+                    <div
+                      key={`n-${idx}`}
+                      style={{ color: req.failed ? 'var(--status-critical)' : 'var(--ink-muted)' }}
+                    >
+                      <strong style={{ color: req.failed ? 'var(--status-critical)' : 'var(--status-good)' }}>
+                        {req.status}
+                      </strong>{' '}
+                      {req.method} {req.url}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </div>
         ) : blobUrl ? (
           <iframe
@@ -713,6 +851,68 @@ export function AppPreviewPane({
           </div>
         )}
       </div>
+
+      {/* Full-Size Visual Snapshot Lightbox */}
+      {lightboxSnap && lightboxSnap.image_data_url && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 80,
+            background: 'color-mix(in srgb, var(--ink) 60%, transparent)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setLightboxSnap(null);
+          }}
+        >
+          <section
+            aria-label="Full-size visual snapshot"
+            style={{
+              width: 'min(1180px, 95vw)',
+              maxHeight: '92vh',
+              borderRadius: 'var(--radius)',
+              border: '1px solid var(--line)',
+              background: 'var(--surface)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '8px 14px',
+                borderBottom: '1px solid var(--line)',
+                background: 'var(--raised)',
+                fontSize: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <strong>{lightboxSnap.label}</strong>
+                <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
+                  {lightboxSnap.viewport} ({lightboxSnap.width}×{lightboxSnap.height}) · HTTP {lightboxSnap.http_status ?? 200}
+                </span>
+              </div>
+              <button type="button" className="tk-ghost tk-ghost-sm" onClick={() => setLightboxSnap(null)}>
+                Close
+              </button>
+            </div>
+            <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: 14, display: 'flex', justifyContent: 'center', background: 'var(--ground)' }}>
+              <img
+                src={lightboxSnap.image_data_url}
+                alt={lightboxSnap.label}
+                style={{ maxWidth: '100%', height: 'auto', border: '1px solid var(--line)', borderRadius: 'var(--radius)' }}
+              />
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

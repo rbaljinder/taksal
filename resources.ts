@@ -357,9 +357,12 @@ export const resources = {
     },
     actions: {
       openPrInWorkbench: action('Open PR in worktree', { command: 'openPrInWorkbench' }),
+      inspectGithubPr: action('Inspect PR diff & commits', { command: 'inspectGithubPr' }),
       submitPrReview: action('Submit GitHub review', { command: 'submitPrReview' }),
       mergeGithubPullRequest: action('Merge PR', { command: 'mergeGithubPullRequest' }),
       rerunGithubChecks: action('Re-run failed CI', { command: 'rerunGithubChecks' }),
+      togglePrDraft: action('Toggle Draft / Ready', { command: 'togglePrDraft' }),
+      replyGithubPr: action('Reply to PR thread', { command: 'replyGithubPr' }),
     },
   },
 
@@ -493,6 +496,9 @@ export const resources = {
       toggleWatchRepository: action('Watch / unwatch repo', { command: 'toggleWatchRepository' }),
       registerGithubRepo: action('Add GitHub repo', { command: 'registerGithubRepo' }),
       syncGithubCockpit: action('Sync GitHub PRs & inbox', { command: 'syncGithubCockpit' }),
+      listGithubActionsRuns: action('List GitHub Actions runs', { command: 'listGithubActionsRuns' }),
+      inspectGithubActionJob: action('Inspect Actions job logs', { command: 'inspectGithubActionJob' }),
+      cancelGithubActionRun: action('Cancel Actions run', { command: 'cancelGithubActionRun' }),
       upsertConnector: action('Configure connector', { command: 'upsertConnector' }),
     },
   },
@@ -668,6 +674,9 @@ export const resources = {
       upsertSessionContext: action('Pin or toggle context', { command: 'upsertSessionContext' }),
       compactSessionContext: action('Compact context', { command: 'compactSessionContext' }),
       updateSessionBudget: action('Update budget & auto-compact', { command: 'updateSessionBudget' }),
+      searchSymbolsAndFiles: action('Quick-open files & symbols', { command: 'searchSymbolsAndFiles' }),
+      discoverSessionServices: action('Discover repo services', { command: 'discoverSessionServices' }),
+      interactPreviewApp: action('Interact with live preview', { command: 'interactPreviewApp' }),
     },
   },
 

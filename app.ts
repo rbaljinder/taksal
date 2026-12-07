@@ -77,6 +77,15 @@ const operatorCommands = [
   'startSessionFromExternalItem',
   'pinExternalItemToSession',
   'writeMcpConfigToRepo',
+  'inspectGithubPr',
+  'listGithubActionsRuns',
+  'inspectGithubActionJob',
+  'cancelGithubActionRun',
+  'togglePrDraft',
+  'replyGithubPr',
+  'searchSymbolsAndFiles',
+  'discoverSessionServices',
+  'interactPreviewApp',
 ] as const;
 
 const operatorFields = {
