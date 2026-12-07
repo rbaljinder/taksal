@@ -43,6 +43,7 @@ import {
   type ViewportCaptureResult,
 } from './server/agent.ts';
 import { launchDesktopAppWindow } from './server/desktopApp.ts';
+import { runEnvironmentDoctor } from './server/doctor.ts';
 import {
   buildFixAllThreadsPrompt,
   buildLinkedPrBody,
@@ -6846,6 +6847,37 @@ export const adoptDiscoveredPort = defineCommand({
   },
 });
 
+/** 84. Environment & Provider Doctor: zero-secret readiness check of LLM keys, ACP CLIs, and local toolchain. */
+export const inspectEnvironmentDoctor = defineCommand({
+  source: home,
+  target: 'repository',
+  sources: { taksal: ['provider_account'] } as const,
+  output: shape({
+    report_json: text({ max: 24000 }),
+    ready_count: int(),
+    total_count: int(),
+    can_run_live_ai: bool(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ sources }) {
+    const accounts = await sources.taksal.provider_account.where();
+    const extraEnvVars = accounts
+      .map((a) => a.api_key_env)
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+    const report = await runEnvironmentDoctor({ extraEnvVars });
+    return { report };
+  },
+  async handle({ prepared }) {
+    return {
+      report_json: JSON.stringify(prepared.report).slice(0, 24_000),
+      ready_count: prepared.report.readyCount,
+      total_count: prepared.report.totalCount,
+      can_run_live_ai: prepared.report.canRunLiveAi,
+      message: prepared.report.summary.slice(0, 240),
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -6931,4 +6963,5 @@ export default defineCommands({
   applySessionContextPack,
   runWorktreeDbHook,
   adoptDiscoveredPort,
+  inspectEnvironmentDoctor,
 });

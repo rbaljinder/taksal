@@ -255,12 +255,33 @@ export function ComposerDock({
         </div>
       )}
 
-      <div className="tk-composer-card">
+      <div
+        className="tk-composer-card"
+        onKeyDownCapture={(ev) => {
+          if (
+            ev.key === 'Enter' &&
+            !ev.shiftKey &&
+            !ev.altKey &&
+            !ev.metaKey &&
+            !ev.ctrlKey &&
+            !ev.nativeEvent.isComposing &&
+            filteredMentions.length === 0 &&
+            !(composerText.trimStart().startsWith('/') && !composerText.includes(' ') && !composerText.includes('\n')) &&
+            (composerText.trim().length > 0 || attachments.length > 0) &&
+            !busy &&
+            activeSession &&
+            activeSession.status !== 'stopped'
+          ) {
+            ev.preventDefault();
+            void onSubmit(composerText);
+          }
+        }}
+      >
         <AgentComposer
           value={composerText}
           onValueChange={onComposerTextChange}
           onSubmit={onSubmit}
-          submitLabel={isActiveRunning ? 'Steer' : 'Send'}
+          submitLabel={isActiveRunning ? 'Steer ↵' : 'Send ↵'}
           busy={busy}
           rows={2}
           disabled={!activeSession || activeSession.status === 'stopped'}
@@ -269,10 +290,10 @@ export function ComposerDock({
           placeholder={
             activeSession
               ? isActiveRunning
-                ? `Steer "${activeSession.title}" mid-flight…`
+                ? `Steer "${activeSession.title}" mid-flight… (Enter to steer)`
                 : isPlanMode
                   ? `Plan architecture read-only (${activeAttached.map((a) => a.shortLabel).join(' + ')})…`
-                  : `Ask anything or describe a change… (@file, /plan, /pr)`
+                  : `Ask anything or describe a change… (Enter to send · Shift+Enter newline · @file)`
               : 'Select or start a coding session…'
           }
           slashCommands={SLASH_COMMANDS}

@@ -99,6 +99,7 @@ const operatorCommands = [
   'applySessionContextPack',
   'runWorktreeDbHook',
   'adoptDiscoveredPort',
+  'inspectEnvironmentDoctor',
 ] as const;
 
 const operatorFields = {

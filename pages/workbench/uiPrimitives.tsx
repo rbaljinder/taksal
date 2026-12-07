@@ -1038,6 +1038,26 @@ export const TAKSAL_CSS = `
     background: var(--surface);
     box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 7%, transparent), inset 0 0 0 1px var(--line);
   }
+  .tk-modal-backdrop {
+    backdrop-filter: blur(4px);
+  }
+  @keyframes tk-pulse {
+    0%, 100% { opacity: 0.35; transform: scale(0.92); }
+    50% { opacity: 1; transform: scale(1.08); }
+  }
+  .tk-thinking-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 99px;
+    background: var(--accent);
+    animation: tk-pulse 1.3s ease-in-out infinite;
+    flex-shrink: 0;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tk-thinking-dot {
+      animation: none;
+    }
+  }
   .tk-md {
     max-width: 820px;
     margin: 0 auto;

@@ -1,0 +1,284 @@
+/**
+ * Environment & Provider Doctor Modal (`pages/workbench/EnvironmentDoctorModal.tsx`).
+ *
+ * Gives first-time and daily-driver users a clear, zero-secret view of:
+ * - LLM API key presence (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`)
+ * - External ACP CLI workers (`claude-agent-acp`, `codex-acp`, `gemini`)
+ * - Local IDE toolchain (`git`, `gh` auth, `rg`, `docker`, optional `playwright`)
+ * with 1-click Copy buttons for setup commands and instant live Re-check.
+ */
+import { useEffect, useState } from 'react';
+import { UiIcon } from './uiPrimitives.tsx';
+
+export interface DoctorCheckViewItem {
+  readonly id: string;
+  readonly name: string;
+  readonly category: 'ai_providers' | 'acp_workers' | 'toolchain';
+  readonly status: 'ready' | 'missing' | 'warning';
+  readonly detail: string;
+  readonly setupCommand?: string;
+}
+
+export interface EnvironmentDoctorViewReport {
+  readonly checkedAt: string;
+  readonly nodeVersion: string;
+  readonly platform: string;
+  readonly readyCount: number;
+  readonly totalCount: number;
+  readonly canRunLiveAi: boolean;
+  readonly items: readonly DoctorCheckViewItem[];
+  readonly summary: string;
+}
+
+export interface EnvironmentDoctorModalProps {
+  readonly report: EnvironmentDoctorViewReport | null;
+  readonly loading: boolean;
+  readonly onClose: () => void;
+  readonly onRefresh: () => void;
+  readonly onCopyNotice?: (text: string) => void;
+}
+
+const SECTION_META: readonly {
+  readonly id: 'ai_providers' | 'acp_workers' | 'toolchain';
+  readonly title: string;
+  readonly subtitle: string;
+}[] = [
+  {
+    id: 'ai_providers',
+    title: 'LLM API Keys (Native Harness)',
+    subtitle: 'Presence checked locally from shell environment — raw keys are never stored in SQLite.',
+  },
+  {
+    id: 'acp_workers',
+    title: 'External ACP CLI Workers',
+    subtitle: 'Optional local coding agents (`claude-agent-acp`, `codex-acp`, `gemini`) managed over ACP.',
+  },
+  {
+    id: 'toolchain',
+    title: 'Local IDE Toolchain',
+    subtitle: 'Git worktrees, GitHub CLI cockpit, ripgrep search, Docker stacks, and Playwright Visual QA.',
+  },
+];
+
+export function EnvironmentDoctorModal({
+  report,
+  loading,
+  onClose,
+  onRefresh,
+  onCopyNotice,
+}: EnvironmentDoctorModalProps) {
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const statusColor = (status: 'ready' | 'missing' | 'warning') =>
+    status === 'ready'
+      ? 'var(--status-good)'
+      : status === 'warning'
+        ? 'var(--status-warning)'
+        : 'var(--ink-muted)';
+
+  const statusLabel = (status: 'ready' | 'missing' | 'warning') =>
+    status === 'ready' ? 'Ready' : status === 'warning' ? 'Optional / Action' : 'Not Configured';
+
+  return (
+    <div
+      className="tk-modal-backdrop"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 60,
+        background: 'color-mix(in srgb, var(--ink) 40%, transparent)',
+        backdropFilter: 'blur(4px)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 16,
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <section
+        aria-label="Environment & Provider Doctor"
+        className="tk-modal-card"
+        style={{
+          width: 'min(740px, 95vw)',
+          maxHeight: '86vh',
+          background: 'var(--surface)',
+          border: '1px solid var(--line)',
+          borderRadius: 12,
+          padding: 18,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 14,
+          boxShadow: '0 20px 52px color-mix(in srgb, var(--ink) 26%, transparent)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Environment &amp; Provider Doctor</h3>
+            <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontFamily: 'var(--mono)', marginTop: 2 }}>
+              {report
+                ? `Node ${report.nodeVersion} · ${report.platform} · ${report.readyCount}/${report.totalCount} ready`
+                : 'Inspecting local credentials, ACP workers, and CLI tools…'}
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="tk-btn-secondary"
+              disabled={loading}
+              onClick={onRefresh}
+            >
+              <UiIcon name="refresh" size={11} />
+              <span>{loading ? 'Checking…' : 'Re-check'}</span>
+            </button>
+            <button type="button" className="tk-ghost tk-ghost-sm" aria-label="Close" onClick={onClose}>
+              <UiIcon name="close" size={14} />
+            </button>
+          </div>
+        </div>
+
+        {report && (
+          <div
+            style={{
+              padding: '9px 12px',
+              borderRadius: 9,
+              border: `1px solid ${report.canRunLiveAi ? 'color-mix(in srgb, var(--status-good) 35%, var(--line))' : 'color-mix(in srgb, var(--status-warning) 40%, var(--line))'}`,
+              background: report.canRunLiveAi
+                ? 'color-mix(in srgb, var(--status-good) 8%, var(--surface))'
+                : 'color-mix(in srgb, var(--status-warning) 8%, var(--surface))',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              fontSize: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span
+                className="tk-dot"
+                style={{ background: report.canRunLiveAi ? 'var(--status-good)' : 'var(--status-warning)' }}
+              />
+              <span>
+                <strong>{report.canRunLiveAi ? 'Live AI Enabled' : 'Offline Fallback Active'}</strong>
+                {' — '}
+                {report.canRunLiveAi
+                  ? 'At least one LLM API key or external ACP CLI worker is ready.'
+                  : 'Export an API key (e.g. ANTHROPIC_API_KEY) or install an ACP CLI and restart Taksal to run live coding turns.'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {!report ? (
+            <div style={{ padding: 24, textAlign: 'center', fontSize: 12.5, color: 'var(--ink-muted)' }}>
+              Running local environment diagnostics…
+            </div>
+          ) : (
+            SECTION_META.map((sec) => {
+              const rows = report.items.filter((i) => i.category === sec.id);
+              if (rows.length === 0) return null;
+              return (
+                <div key={sec.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div>
+                    <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink)' }}>{sec.title}</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{sec.subtitle}</div>
+                  </div>
+                  <div
+                    style={{
+                      border: '1px solid var(--line)',
+                      borderRadius: 9,
+                      background: 'var(--raised)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {rows.map((item, idx) => (
+                      <div
+                        key={item.id}
+                        style={{
+                          padding: '8px 11px',
+                          borderBottom: idx < rows.length - 1 ? '1px solid var(--line)' : undefined,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: '1 1 260px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                            <span className="tk-dot" style={{ background: statusColor(item.status) }} />
+                            <strong style={{ fontSize: 12 }}>{item.name}</strong>
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontFamily: 'var(--mono)',
+                                color: statusColor(item.status),
+                              }}
+                            >
+                              {statusLabel(item.status)}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2, paddingLeft: 13 }}>
+                            {item.detail}
+                          </div>
+                        </div>
+
+                        {item.setupCommand && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, maxWidth: '100%' }}>
+                            <code
+                              style={{
+                                fontSize: 10.5,
+                                fontFamily: 'var(--mono)',
+                                padding: '3px 7px',
+                                borderRadius: 6,
+                                background: 'var(--surface)',
+                                border: '1px solid var(--line)',
+                                color: 'var(--ink)',
+                                maxWidth: 260,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title={item.setupCommand}
+                            >
+                              {item.setupCommand}
+                            </code>
+                            <button
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(item.setupCommand!);
+                                setCopiedId(item.id);
+                                onCopyNotice?.(`Copied: ${item.setupCommand}`);
+                                window.setTimeout(() => setCopiedId((cur) => (cur === item.id ? null : cur)), 1800);
+                              }}
+                            >
+                              {copiedId === item.id ? 'Copied' : 'Copy'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

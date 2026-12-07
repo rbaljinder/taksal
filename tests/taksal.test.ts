@@ -21,6 +21,7 @@ import {
   resolveRepoTarget,
 } from '../server/agent.ts';
 import { launchDesktopAppWindow } from '../server/desktopApp.ts';
+import { runEnvironmentDoctor } from '../server/doctor.ts';
 import { runTaksalEvals } from '../server/evals.ts';
 import {
   buildFixAllThreadsPrompt,
@@ -1624,5 +1625,48 @@ test('Wave 8: Stacked PR DAG, Workflow Dispatch & Artifacts, Reusable Context Pa
     assert.match(run.output, /seeded-4211/);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Environment & Provider Doctor probes zero-secret env presence, custom keys, ACP CLIs, and local toolchain', async () => {
+  const sentinelSecret = 'sk-taksal-never-leak-9876543210';
+  const prevCustom = process.env.TAKSAL_TEST_CUSTOM_KEY;
+  process.env.TAKSAL_TEST_CUSTOM_KEY = sentinelSecret;
+  try {
+    const report = await runEnvironmentDoctor({
+      extraEnvVars: ['TAKSAL_TEST_CUSTOM_KEY', 'TAKSAL_TEST_MISSING_KEY', 'invalid-name!'],
+    });
+    assert.ok(report.checkedAt.length > 0);
+    assert.ok(report.nodeVersion.startsWith('v'));
+    assert.ok(report.totalCount >= 10);
+    assert.equal(report.canRunLiveAi, true);
+
+    const customReady = report.items.find((i) => i.id === 'env_taksal_test_custom_key');
+    assert.equal(customReady?.status, 'ready');
+    assert.equal(customReady?.category, 'ai_providers');
+
+    const customMissing = report.items.find((i) => i.id === 'env_taksal_test_missing_key');
+    assert.equal(customMissing?.status, 'missing');
+    assert.match(customMissing?.setupCommand ?? '', /export TAKSAL_TEST_MISSING_KEY=/);
+
+    // Invalid env var name must be safely ignored
+    assert.equal(report.items.some((i) => i.name.includes('invalid-name')), false);
+
+    // Toolchain probes must be present, with git ready on this host
+    const gitItem = report.items.find((i) => i.id === 'tool_git');
+    assert.equal(gitItem?.status, 'ready');
+    assert.ok(report.items.some((i) => i.id === 'tool_gh' && i.category === 'toolchain'));
+    assert.ok(report.items.some((i) => i.id === 'tool_rg' && i.category === 'toolchain'));
+    assert.ok(report.items.some((i) => i.id === 'tool_playwright' && i.category === 'toolchain'));
+
+    // Strictly zero-secret: raw secret value must NEVER appear anywhere in serialized output
+    const serialized = JSON.stringify(report);
+    assert.equal(serialized.includes(sentinelSecret), false);
+  } finally {
+    if (prevCustom === undefined) {
+      delete process.env.TAKSAL_TEST_CUSTOM_KEY;
+    } else {
+      process.env.TAKSAL_TEST_CUSTOM_KEY = prevCustom;
+    }
   }
 });

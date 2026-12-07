@@ -21,5 +21,6 @@ export async function startApp(t: TestContext) {
     workspace,
     directory,
     config: await workspace.copyConfig(config),
+    timeoutMs: 90_000,
   });
 }

@@ -79,6 +79,10 @@ import {
   type ExternalItemRow,
 } from './workbench/ConnectorsView.tsx';
 import {
+  EnvironmentDoctorModal,
+  type EnvironmentDoctorViewReport,
+} from './workbench/EnvironmentDoctorModal.tsx';
+import {
   FleetClusterView,
   type FleetClusterMode,
   type FleetSessionNode,
@@ -244,6 +248,7 @@ const page = definePage({
     'applySessionContextPack',
     'runWorktreeDbHook',
     'adoptDiscoveredPort',
+    'inspectEnvironmentDoctor',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -847,6 +852,16 @@ function TaksalIDE() {
   const cmdApplySessionContextPack = page.useCommand('applySessionContextPack');
   const cmdRunWorktreeDbHook = page.useCommand('runWorktreeDbHook');
   const cmdAdoptDiscoveredPort = page.useCommand('adoptDiscoveredPort');
+  const cmdInspectEnvironmentDoctor = page.useCommand('inspectEnvironmentDoctor');
+  const [doctorOpen, setDoctorOpen] = useState(false);
+  const [doctorLoading, setDoctorLoading] = useState(false);
+  const [doctorReport, setDoctorReport] = useState<EnvironmentDoctorViewReport | null>(null);
+  const [optimisticTurn, setOptimisticTurn] = useState<{
+    readonly sessionId: number;
+    readonly prompt: string;
+    readonly modelLabel: string;
+  } | null>(null);
+  const doctorAutoCheckedRef = useRef(false);
 
   const [workflowDispatches, setWorkflowDispatches] = useState<
     readonly {
@@ -1173,11 +1188,33 @@ function TaksalIDE() {
     }
   };
 
-  // Global IDE keyboard shortcuts (⌘B sidebar, ⌘⇧E tree, ⌘E diff, ⌘L chat, ⌘J drawer, ⌘1/2/3 presets, Shift+Tab plan).
+  // Global IDE keyboard shortcuts (Esc close overlays, ⌘B sidebar, ⌘⇧E tree, ⌘E diff, ⌘L chat, ⌘J drawer, ⌘1/2/3 presets, Shift+Tab plan).
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+        if (doctorOpen) {
+          ev.preventDefault();
+          setDoctorOpen(false);
+          return;
+        }
+        if (quickOpenOpen) {
+          ev.preventDefault();
+          setQuickOpenOpen(false);
+          return;
+        }
+        if (inboxOpen) {
+          ev.preventDefault();
+          setInboxOpen(false);
+          return;
+        }
+        if (modal) {
+          ev.preventDefault();
+          setModal(null);
+          return;
+        }
+      }
       if (ev.key === 'Tab' && ev.shiftKey && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
-        if (!paletteOpen && !modal && activeSession) {
+        if (!paletteOpen && !modal && !doctorOpen && !quickOpenOpen && activeSession) {
           ev.preventDefault();
           togglePlanMode();
         }
@@ -1236,7 +1273,7 @@ function TaksalIDE() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mainTab, showDiffPane, showChatPane, paletteOpen, modal, activeSession?.id, activeSession?.permission_mode, busy]);
+  }, [mainTab, showDiffPane, showChatPane, paletteOpen, modal, doctorOpen, quickOpenOpen, inboxOpen, activeSession?.id, activeSession?.permission_mode, busy]);
 
   // Seed default modal selections.
   useEffect(() => {
@@ -1472,16 +1509,28 @@ function TaksalIDE() {
   }, [messageList]);
 
   const threadMessages = useMemo(() => {
+    const hasOptimistic = Boolean(optimisticTurn && activeSession && optimisticTurn.sessionId === activeSession.id);
+    const baseMessages = hasOptimistic
+      ? [
+          ...persistedThreadMessages,
+          {
+            id: `optimistic-user-${optimisticTurn!.sessionId}`,
+            role: 'user' as const,
+            content: optimisticTurn!.prompt,
+            model: optimisticTurn!.modelLabel,
+          },
+        ]
+      : persistedThreadMessages;
     const hasLiveTurn =
       activeSession?.status === 'running' ||
       (stream.status === 'streaming' &&
         (Boolean(stream.text) || Boolean(stream.reasoning) || stream.toolCalls.length > 0));
-    if (!hasLiveTurn) return persistedThreadMessages;
-    return mergeStreamingTurn(persistedThreadMessages, stream, {
+    if (!hasLiveTurn) return baseMessages;
+    return mergeStreamingTurn(baseMessages, stream, {
       id: activeSession ? `stream-${activeSession.id}` : 'stream',
       model: activeSession?.model_override || undefined,
     });
-  }, [persistedThreadMessages, stream, activeSession?.id, activeSession?.status, activeSession?.model_override]);
+  }, [persistedThreadMessages, optimisticTurn, stream, activeSession?.id, activeSession?.status, activeSession?.model_override]);
 
   const planViewSteps = useMemo<PlanStep[]>(
     () =>
@@ -2278,6 +2327,12 @@ function TaksalIDE() {
       setMainTab('observe');
       return;
     }
+    if (text === '/doctor' || text === '/env' || text === '/setup') {
+      setComposerText('');
+      setDoctorOpen(true);
+      void handleRunDoctor();
+      return;
+    }
     if (text.startsWith('/spawn ') || text.startsWith('/review ')) {
       const isReview = text.startsWith('/review ');
       const brief = text.replace(/^\/(spawn|review)\s+/, '').trim();
@@ -2303,9 +2358,48 @@ function TaksalIDE() {
     if (activeSession.status === 'running' || isStreamingTurn) {
       await runAction(() => cmdSteerSession.run({ id: activeSession.id }, { directive: fullText }));
     } else {
-      await runAction(() => cmdSendPrompt.run({ id: activeSession.id }, { prompt: fullText }));
+      const activeModelLabel =
+        activeSession.model_override ||
+        modelOptions.find((m) => Number(m.id) === activeSession.provider_account_id)?.label ||
+        'assistant';
+      setOptimisticTurn({
+        sessionId: activeSession.id,
+        prompt: fullText,
+        modelLabel: activeModelLabel,
+      });
+      try {
+        await runAction(() => cmdSendPrompt.run({ id: activeSession.id }, { prompt: fullText }));
+      } finally {
+        setOptimisticTurn(null);
+      }
     }
   }
+
+  async function handleRunDoctor(silent = false) {
+    const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!targetRepoId) return;
+    setDoctorLoading(true);
+    try {
+      const out = await cmdInspectEnvironmentDoctor.run({ id: targetRepoId }, {});
+      if (out.status === 'applied' && out.output?.report_json) {
+        try {
+          setDoctorReport(JSON.parse(out.output.report_json) as EnvironmentDoctorViewReport);
+          if (!silent && out.output.message) notify('info', out.output.message);
+        } catch {
+          // ignore malformed JSON
+        }
+      }
+    } finally {
+      setDoctorLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (doctorAutoCheckedRef.current) return;
+    if (!repoList[0]?.id) return;
+    doctorAutoCheckedRef.current = true;
+    void handleRunDoctor(true);
+  }, [repoList[0]?.id]);
 
   async function handleSubmitLineComment(sendImmediately: boolean) {
     if (!pendingComment || !commentBody.trim()) return;
@@ -2623,18 +2717,29 @@ function TaksalIDE() {
         group: 'Navigation',
       },
       {
+        id: 'open-doctor',
+        label: doctorReport
+          ? `Environment & Provider Doctor (${doctorReport.readyCount}/${doctorReport.totalCount} ready)`
+          : 'Open Environment & Provider Doctor (API Keys, ACP CLIs, Toolchain)',
+        group: 'System',
+      },
+      {
         id: 'open-as-app',
         label: 'Open Taksal as Standalone Desktop App Window (Chrome/Edge/Brave --app)',
         group: 'Layout',
       },
       { id: 'open-overview', label: 'Open Mistri Overview Dashboard', group: 'Navigation' },
     ],
-    [activeSession, focusedWorkspace, isMultiRepoSession, activeAttached.length, diffStyle, bottomCollapsed, sidebarMode, filesRailOpen, showDiffPane, showChatPane, chatPosition, raceCandidates.length, routineList.length, githubPrList.length, connectorList.length],
+    [activeSession, focusedWorkspace, isMultiRepoSession, activeAttached.length, diffStyle, bottomCollapsed, sidebarMode, filesRailOpen, showDiffPane, showChatPane, chatPosition, raceCandidates.length, routineList.length, githubPrList.length, connectorList.length, doctorReport],
   );
 
   function handlePaletteSelect(item: CommandPaletteItem) {
     setPaletteOpen(false);
     switch (item.id) {
+      case 'open-doctor':
+        setDoctorOpen(true);
+        void handleRunDoctor();
+        break;
       case 'open-as-app':
         void handleOpenAsApp();
         break;
@@ -4011,6 +4116,23 @@ function TaksalIDE() {
             onToggleArchive={(id) => void runAction(() => cmdArchiveSession.run({ id }, {}))}
             onStartResize={startResizeDrag('sidebar')}
             onResetWidth={() => setSidebarWidth(236)}
+            doctorStatus={
+              doctorReport
+                ? {
+                    ready: doctorReport.readyCount,
+                    total: doctorReport.totalCount,
+                    liveAi: doctorReport.canRunLiveAi,
+                  }
+                : null
+            }
+            onOpenDoctor={() => {
+              setDoctorOpen(true);
+              void handleRunDoctor();
+            }}
+            onOpenProcesses={() => {
+              setBottomCollapsed(false);
+              setBottomTab('processes');
+            }}
           />
 
           {/* === MAIN STAGE === */}
@@ -4731,6 +4853,23 @@ function TaksalIDE() {
                         ...(!showDiffPane ? { maxWidth: 820, margin: '0 auto', width: '100%' } : {}),
                       }}
                     >
+                      {optimisticTurn && activeSession && optimisticTurn.sessionId === activeSession.id && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            padding: '6px 14px 2px',
+                            fontSize: 12,
+                            color: 'var(--ink-muted)',
+                          }}
+                        >
+                          <span className="tk-thinking-dot" aria-hidden="true" />
+                          <span>
+                            Thinking with <strong style={{ color: 'var(--ink)', fontWeight: 500 }}>{optimisticTurn.modelLabel}</strong>…
+                          </span>
+                        </div>
+                      )}
                       <ComposerDock
                         activeSession={activeSession}
                         activeAttached={activeAttached}
@@ -6652,6 +6791,17 @@ function TaksalIDE() {
               </div>
             </div>
           </ModalShell>
+        )}
+
+        {/* === MODAL: ENVIRONMENT & PROVIDER DOCTOR === */}
+        {doctorOpen && (
+          <EnvironmentDoctorModal
+            report={doctorReport}
+            loading={doctorLoading}
+            onClose={() => setDoctorOpen(false)}
+            onRefresh={() => void handleRunDoctor()}
+            onCopyNotice={(msg) => notify('good', msg)}
+          />
         )}
 
         {/* === MODAL: CONTEXT BUDGET, SKILLS & PLUGINS === */}

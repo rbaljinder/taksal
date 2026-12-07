@@ -507,6 +507,7 @@ export const resources = {
       mergePrTrain: action('Run coordinated PR merge train', { command: 'mergePrTrain' }),
       upsertConnector: action('Configure connector', { command: 'upsertConnector' }),
       openDesktopAppWindow: action('Open as Standalone App Window', { command: 'openDesktopAppWindow' }),
+      inspectEnvironmentDoctor: action('Environment & Provider Doctor', { command: 'inspectEnvironmentDoctor' }),
     },
   },
 

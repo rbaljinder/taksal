@@ -8,7 +8,7 @@
  *   with per-session enable/disable toggles.
  * - Plugins & MCP tab: built-in Taksal toolkits + discovered .mcp.json servers.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { TextField } from '@mistriwork/mistri/page';
 import { formatTokens } from '../workbenchHelpers.ts';
 import { UiIcon } from './uiPrimitives.tsx';
@@ -152,6 +152,17 @@ export function ContextSkillsModal({
   const [packNameInput, setPackNameInput] = useState('');
   const [budgetCapInput, setBudgetCapInput] = useState(String(efficiency?.tokenBudget ?? 250000));
   const [autoCompactInput, setAutoCompactInput] = useState(String(efficiency?.autoCompactPct ?? 70));
+
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const cacheHitPct =
     efficiency && efficiency.inputTokens > 0

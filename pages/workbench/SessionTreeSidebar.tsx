@@ -66,6 +66,9 @@ export interface SessionTreeSidebarProps<T extends SidebarSessionRecord = Sideba
   readonly onToggleArchive: (id: number) => void;
   readonly onStartResize: (ev: ReactPointerEvent<HTMLDivElement>) => void;
   readonly onResetWidth: () => void;
+  readonly doctorStatus?: { readonly ready: number; readonly total: number; readonly liveAi: boolean } | null;
+  readonly onOpenDoctor?: () => void;
+  readonly onOpenProcesses?: () => void;
 }
 
 export function SessionTreeSidebar<T extends SidebarSessionRecord>({
@@ -101,6 +104,9 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
   onToggleArchive,
   onStartResize,
   onResetWidth,
+  doctorStatus = null,
+  onOpenDoctor,
+  onOpenProcesses,
 }: SessionTreeSidebarProps<T>) {
   if (mode === 'hidden') return null;
 
@@ -196,6 +202,46 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
             </button>
           );
         })}
+        {onOpenDoctor && (
+          <div
+            style={{
+              marginTop: 'auto',
+              paddingTop: 8,
+              borderTop: '1px solid var(--line)',
+              width: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            <button
+              type="button"
+              className="tk-rail-btn"
+              onClick={onOpenDoctor}
+              title={
+                doctorStatus
+                  ? `Environment & Provider Doctor (${doctorStatus.ready}/${doctorStatus.total} ready · ${doctorStatus.liveAi ? 'Live AI ready' : 'Offline fallback'})`
+                  : 'Environment & Provider Doctor (API keys, ACP CLIs, toolchain)'
+              }
+              aria-label="Open Environment & Provider Doctor"
+              style={{ fontSize: 10.5, fontFamily: 'var(--mono)' }}
+            >
+              ENV
+              <span
+                style={{
+                  position: 'absolute',
+                  bottom: 3,
+                  right: 3,
+                  width: 6,
+                  height: 6,
+                  borderRadius: '999px',
+                  background: doctorStatus?.liveAi ? 'var(--status-good)' : 'var(--status-warning)',
+                }}
+              />
+            </button>
+          </div>
+        )}
       </aside>
     );
   }
@@ -597,6 +643,60 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
             </>
           )}
         </div>
+
+        {/* Calm IDE Bottom Utility Strip (Env Doctor + Processes shortcut) */}
+        {(onOpenDoctor || onOpenProcesses) && (
+          <div
+            style={{
+              borderTop: '1px solid var(--line)',
+              padding: '7px 8px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 4,
+              flexShrink: 0,
+            }}
+          >
+            {onOpenDoctor && (
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                style={{ fontSize: 11, gap: 6, flex: 1, justifyContent: 'flex-start' }}
+                onClick={onOpenDoctor}
+                title="Check API keys, ACP CLIs (Claude/Codex/Gemini), GitHub CLI, Docker & Playwright"
+              >
+                <span
+                  className="tk-dot"
+                  style={{
+                    background: doctorStatus
+                      ? doctorStatus.liveAi
+                        ? 'var(--status-good)'
+                        : 'var(--status-warning)'
+                      : 'var(--ink-muted)',
+                  }}
+                />
+                <span>
+                  {doctorStatus
+                    ? doctorStatus.liveAi
+                      ? `Env ${doctorStatus.ready}/${doctorStatus.total}`
+                      : 'Setup AI / CLI'
+                    : 'Env & Keys'}
+                </span>
+              </button>
+            )}
+            {onOpenProcesses && (
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                style={{ fontSize: 11 }}
+                onClick={onOpenProcesses}
+                title="Open Processes, Verify & Terminal drawer (⌘J)"
+              >
+                Terminal
+              </button>
+            )}
+          </div>
+        )}
       </aside>
 
       {/* GPU-composited Drag Handle: Sidebar <-> Workspace */}
