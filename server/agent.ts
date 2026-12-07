@@ -11,6 +11,8 @@
  * - Root-contained `@mistriwork/acp` `createWorkspaceSandbox` + `inspectWorktreeDiff`.
  * - Structured plan updates (`update_plan`) and terminal log capture for `@mistriwork/agent-ui`.
  */
+import { accessSync, constants as fsConstants } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import {
   claudeCodeAcp,
   codexAcp,
@@ -1067,6 +1069,39 @@ export function createAcpRuntimeForKind(
   }
 }
 
+const ACP_BINARY_BY_KIND: Record<Exclude<RuntimeKind, 'native'>, { readonly bin: string; readonly installHint: string }> = {
+  acp_claude: { bin: 'claude-agent-acp', installHint: 'npm install -g @zed-industries/claude-code-acp' },
+  acp_codex: { bin: 'codex-acp', installHint: 'npm install -g @zed-industries/codex-acp' },
+  acp_gemini: { bin: 'gemini', installHint: 'npm install -g @google/gemini-cli' },
+  acp_custom: { bin: 'claude-agent-acp', installHint: 'npm install -g @zed-industries/claude-code-acp' },
+};
+
+/**
+ * Pre-flight check whether the external ACP CLI binary exists and is executable on PATH.
+ * Prevents `@mistriwork/acp` from emitting an unhandled `ChildProcess` `ENOENT` error event
+ * that would crash the Mistri server when an ACP CLI is not installed locally.
+ */
+export function resolveAcpBinaryAvailability(
+  runtimeKind: Exclude<RuntimeKind, 'native'>,
+  envPath: string = process.env.PATH ?? '',
+): { readonly available: boolean; readonly binary: string; readonly resolvedPath: string | null; readonly installHint: string } {
+  const spec = ACP_BINARY_BY_KIND[runtimeKind];
+  const dirs = envPath.split(delimiter).filter(Boolean);
+  const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate = join(dir, `${spec.bin}${ext}`);
+      try {
+        accessSync(candidate, fsConstants.X_OK);
+        return { available: true, binary: spec.bin, resolvedPath: candidate, installHint: spec.installHint };
+      } catch {
+        // continue searching PATH
+      }
+    }
+  }
+  return { available: false, binary: spec.bin, resolvedPath: null, installHint: spec.installHint };
+}
+
 /**
  * Execute one coding-agent turn via Mistri 1.4.0 `runAgentTurn` (or live ACP v1 runtime
  * when `runtimeKind !== 'native'`), streaming live `AgentEvent`s to `createAgentStreamBridge`.
@@ -1086,30 +1121,37 @@ export async function executeCodingTurn(options: {
     confirmDestructiveInAuto: true,
   });
 
+  let fallbackNotice = '';
   if (options.context.runtimeKind && options.context.runtimeKind !== 'native') {
-    const runtime = createAcpRuntimeForKind(options.context.runtimeKind, options.context.worktreePath, {
-      sessionId: options.context.sessionId,
-    });
-    try {
-      const acpResult = await runtime.prompt(options.prompt, {
-        principal: options.principal,
-        cwd: options.context.worktreePath,
-        permissions,
-        sandbox,
-        emit: collector.emit,
+    const check = resolveAcpBinaryAvailability(options.context.runtimeKind);
+    if (check.available) {
+      const runtime = createAcpRuntimeForKind(options.context.runtimeKind, options.context.worktreePath, {
+        sessionId: options.context.sessionId,
       });
-      return acpResult;
-    } catch {
-      // Graceful fallback to native Mistri harness when local ACP CLI binary is not installed.
-    } finally {
-      await Promise.resolve(runtime.close?.()).catch(() => undefined);
+      try {
+        const acpResult = await runtime.prompt(options.prompt, {
+          principal: options.principal,
+          cwd: options.context.worktreePath,
+          permissions,
+          sandbox,
+          emit: collector.emit,
+        });
+        return acpResult;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        fallbackNotice = `[ACP runtime \`${check.binary}\` failed (${msg.slice(0, 120)}); fell back to Native Mistri harness.]\n\n`;
+      } finally {
+        await Promise.resolve(runtime.close?.()).catch(() => undefined);
+      }
+    } else {
+      fallbackNotice = `[Local ACP CLI \`${check.binary}\` is not installed on PATH — ran turn on Native Mistri harness instead. To enable external ACP CLI mode, install with \`${check.installHint}\`.]\n\n`;
     }
   }
 
   const agent = buildCodingAgent(options.context);
   const artifacts = createMemoryArtifactStore();
 
-  return runAgentTurn(agent, options.prompt, {
+  const nativeTurn = await runAgentTurn(agent, options.prompt, {
     model: options.model,
     principal: options.principal,
     history: options.history,
@@ -1119,6 +1161,13 @@ export async function executeCodingTurn(options: {
     effort: 'medium',
     emit: collector.emit,
   });
+  if (fallbackNotice && 'text' in nativeTurn && typeof nativeTurn.text === 'string') {
+    return {
+      ...nativeTurn,
+      text: `${fallbackNotice}${nativeTurn.text}`,
+    };
+  }
+  return nativeTurn;
 }
 
 /**

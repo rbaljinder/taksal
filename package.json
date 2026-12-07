@@ -15,6 +15,7 @@
     "test": "node --test 'tests/*.test.ts'",
     "cli": "node bin/taksal.mjs",
     "start": "node bin/taksal.mjs start",
+    "app": "node bin/taksal.mjs start --app",
     "format": "oxfmt \"**/*.ts\"",
     "format:check": "oxfmt --check \"**/*.ts\""
   },

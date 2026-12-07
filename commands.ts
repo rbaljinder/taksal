@@ -42,6 +42,7 @@ import {
   type RuntimeKind,
   type ViewportCaptureResult,
 } from './server/agent.ts';
+import { launchDesktopAppWindow } from './server/desktopApp.ts';
 import {
   buildLinkedPrBody,
   cancelGithubWorkflowRun,
@@ -6045,6 +6046,37 @@ export const interactPreviewApp = defineCommand({
   },
 });
 
+/** 71. Launch Taksal in a standalone frameless Chrome/Brave/Edge `--app=` desktop window (loopback-only). */
+export const openDesktopAppWindow = defineCommand({
+  source: home,
+  target: 'repository',
+  input: {
+    url: field.text({ optional: true, max: 240 }),
+  },
+  output: shape({
+    ok: bool(),
+    mode: text({ max: 32 }),
+    browser: text({ max: 64 }),
+    message: text({ max: 320 }),
+  }),
+  async prepare(_ctx, input) {
+    const rawUrl = input.url?.trim() || 'http://localhost:4111/';
+    try {
+      return launchDesktopAppWindow(rawUrl, { fallbackToTab: false });
+    } catch (err) {
+      refuse(err instanceof Error ? err.message : String(err));
+    }
+  },
+  async handle({ prepared }) {
+    return {
+      ok: prepared.ok,
+      mode: prepared.mode,
+      browser: prepared.browser,
+      message: prepared.message.slice(0, 320),
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -6117,4 +6149,5 @@ export default defineCommands({
   searchSymbolsAndFiles,
   discoverSessionServices,
   interactPreviewApp,
+  openDesktopAppWindow,
 });

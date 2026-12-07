@@ -230,6 +230,7 @@ const page = definePage({
     'searchSymbolsAndFiles',
     'discoverSessionServices',
     'interactPreviewApp',
+    'openDesktopAppWindow',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -238,10 +239,19 @@ export default page;
 
 const createPierreEditor = (opts: ConstructorParameters<typeof PierreEditor>[0]) => new PierreEditor(opts);
 
+interface BeforeInstallPromptEventLike extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 function TaksalIDE() {
   const navigate = useNavigate();
   const look = useLook();
   const [sessionParam, setSessionParam] = page.useParam('session');
+
+  // Standalone app / PWA detection + install prompt handle.
+  const [isStandaloneApp, setIsStandaloneApp] = useState(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEventLike | null>(null);
 
   // Load saved ergonomic layout prefs safely from localStorage.
   const savedLayout = useMemo(() => {
@@ -803,6 +813,72 @@ function TaksalIDE() {
   const cmdSearchSymbolsAndFiles = page.useCommand('searchSymbolsAndFiles');
   const cmdDiscoverSessionServices = page.useCommand('discoverSessionServices');
   const cmdInteractPreviewApp = page.useCommand('interactPreviewApp');
+  const cmdOpenDesktopApp = page.useCommand('openDesktopAppWindow');
+
+  // Inject installable Web App Manifest + SVG icon and detect standalone app window / PWA install prompt.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const standalone =
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.matchMedia?.('(display-mode: minimal-ui)').matches ||
+      Boolean((window.navigator as { standalone?: boolean }).standalone);
+    setIsStandaloneApp(standalone);
+
+    const iconSvg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="currentColor"/><path d="M16 20h32v6H35v22h-6V26H16z" fill="white"/></svg>';
+    const iconHref = `data:image/svg+xml,${encodeURIComponent(iconSvg)}`;
+    const manifest = {
+      name: 'Taksal Coding IDE',
+      short_name: 'Taksal',
+      description: 'Local-first multi-repo multi-agent coding IDE & orchestrator',
+      start_url: '/',
+      display: 'standalone',
+      icons: [{ src: iconHref, sizes: '64x64', type: 'image/svg+xml', purpose: 'any' }],
+    };
+    const manifestHref = `data:application/manifest+json,${encodeURIComponent(JSON.stringify(manifest))}`;
+    if (!document.querySelector('link[rel="manifest"]')) {
+      const link = document.createElement('link');
+      link.rel = 'manifest';
+      link.href = manifestHref;
+      document.head.appendChild(link);
+    }
+    if (!document.querySelector('meta[name="apple-mobile-web-app-capable"]')) {
+      const meta = document.createElement('meta');
+      meta.name = 'apple-mobile-web-app-capable';
+      meta.content = 'yes';
+      document.head.appendChild(meta);
+    }
+
+    const onBeforeInstall = (ev: Event) => {
+      ev.preventDefault();
+      setDeferredInstallPrompt(ev as BeforeInstallPromptEventLike);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+  }, []);
+
+  async function handleOpenAsApp() {
+    if (deferredInstallPrompt) {
+      try {
+        await deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        setDeferredInstallPrompt(null);
+        if (choice.outcome === 'accepted') {
+          notify('good', 'Taksal installed as a standalone desktop app!');
+          return;
+        }
+      } catch {
+        // Fall through to native Chrome/Brave/Edge --app= window launch
+      }
+    }
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    const targetUrl = typeof window !== 'undefined' ? window.location.href : 'http://localhost:4111/';
+    if (!repoId) {
+      notify('info', 'Run `npx taksal --app` (or Chrome ⋮ → Cast, save, and share → Install page as app) to open as a standalone window.');
+      return;
+    }
+    await runAction(() => cmdOpenDesktopApp.run({ id: repoId }, { url: targetUrl }));
+  }
 
   const notify = (tone: 'good' | 'bad' | 'info', text: string) => setToast({ tone, text });
 
@@ -1298,14 +1374,17 @@ function TaksalIDE() {
     }));
   }, [messageList]);
 
-  const threadMessages = useMemo(
-    () =>
-      mergeStreamingTurn(persistedThreadMessages, stream, {
-        id: activeSession ? `stream-${activeSession.id}` : 'stream',
-        model: activeSession?.model_override || undefined,
-      }),
-    [persistedThreadMessages, stream, activeSession?.id, activeSession?.model_override],
-  );
+  const threadMessages = useMemo(() => {
+    const hasLiveTurn =
+      activeSession?.status === 'running' ||
+      (stream.status === 'streaming' &&
+        (Boolean(stream.text) || Boolean(stream.reasoning) || stream.toolCalls.length > 0));
+    if (!hasLiveTurn) return persistedThreadMessages;
+    return mergeStreamingTurn(persistedThreadMessages, stream, {
+      id: activeSession ? `stream-${activeSession.id}` : 'stream',
+      model: activeSession?.model_override || undefined,
+    });
+  }, [persistedThreadMessages, stream, activeSession?.id, activeSession?.status, activeSession?.model_override]);
 
   const planViewSteps = useMemo<PlanStep[]>(
     () =>
@@ -2390,6 +2469,11 @@ function TaksalIDE() {
         shortcut: '⌘⇧F',
         group: 'Navigation',
       },
+      {
+        id: 'open-as-app',
+        label: 'Open Taksal as Standalone Desktop App Window (Chrome/Edge/Brave --app)',
+        group: 'Layout',
+      },
       { id: 'open-overview', label: 'Open Mistri Overview Dashboard', group: 'Navigation' },
     ],
     [activeSession, focusedWorkspace, isMultiRepoSession, activeAttached.length, diffStyle, bottomCollapsed, sidebarMode, filesRailOpen, showDiffPane, showChatPane, chatPosition, raceCandidates.length, routineList.length, githubPrList.length, connectorList.length],
@@ -2398,6 +2482,9 @@ function TaksalIDE() {
   function handlePaletteSelect(item: CommandPaletteItem) {
     setPaletteOpen(false);
     switch (item.id) {
+      case 'open-as-app':
+        void handleOpenAsApp();
+        break;
       case 'open-context':
         void handleOpenContextSkills('context');
         break;
@@ -3137,7 +3224,7 @@ function TaksalIDE() {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
             {[
               {
                 key: 'spec',
@@ -3442,8 +3529,10 @@ function TaksalIDE() {
       <div
         className="tk-shell"
         style={{
-          height: '100vh',
-          width: '100vw',
+          position: 'fixed',
+          inset: 0,
+          height: '100dvh',
+          width: '100%',
           overflow: 'hidden',
           background: 'var(--surface)',
           color: 'var(--ink)',
@@ -3459,10 +3548,12 @@ function TaksalIDE() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 12,
-            padding: '0 14px',
+            gap: 8,
+            padding: '0 10px',
             borderBottom: '1px solid var(--line)',
             height: 42,
+            minWidth: 0,
+            overflow: 'hidden',
             flexShrink: 0,
           }}
         >
@@ -3724,6 +3815,23 @@ function TaksalIDE() {
               onOpenGithub={() => setMainTab('github')}
               onOpenConnectors={() => setMainTab('connectors')}
             />
+            {!isStandaloneApp && (
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                style={{ fontSize: 11.5 }}
+                disabled={busy}
+                onClick={() => void handleOpenAsApp()}
+                title={
+                  deferredInstallPrompt
+                    ? 'Install Taksal as a standalone Desktop App (PWA)'
+                    : 'Open Taksal in a standalone frameless Chrome/Brave/Edge window (--app mode)'
+                }
+              >
+                <UiIcon name="external" size={11} />
+                <span>App</span>
+              </button>
+            )}
             <button
               type="button"
               className="tk-ghost"
@@ -6307,7 +6415,7 @@ function TaksalIDE() {
                 </div>
               </div>
             )}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
               <Select
                 label="Agent role"
                 value={sessRole}
@@ -6324,29 +6432,32 @@ function TaksalIDE() {
                 value={sessMode}
                 onValueChange={setSessMode}
                 options={[
-                  { value: 'auto', label: 'Sandbox (worktree auto · pause external)' },
+                  { value: 'auto', label: 'Sandbox (auto)' },
                   { value: 'plan', label: 'Plan (read-only)' },
-                  { value: 'ask', label: 'Supervised (pause all writes)' },
+                  { value: 'ask', label: 'Supervised (ask)' },
                 ]}
               />
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
               <Select
                 label="Runtime"
                 value={sessRuntime}
                 onValueChange={setSessRuntime}
                 options={[
                   { value: 'native', label: 'Native Mistri' },
-                  { value: 'acp_claude', label: 'ACP Claude' },
-                  { value: 'acp_codex', label: 'ACP Codex' },
-                  { value: 'acp_gemini', label: 'ACP Gemini' },
+                  { value: 'acp_claude', label: 'ACP Claude CLI' },
+                  { value: 'acp_codex', label: 'ACP Codex CLI' },
+                  { value: 'acp_gemini', label: 'ACP Gemini CLI' },
                 ]}
               />
               <Select
                 label="Provider account"
                 value={sessProviderId}
                 onValueChange={setSessProviderId}
-                options={providerList.map((p) => ({ value: String(p.id), label: `${p.name} (${p.model_id})` }))}
+                options={providerList.map((p) => ({
+                  value: String(p.id),
+                  label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
+                }))}
               />
             </div>
             <ModalFooter
@@ -6465,16 +6576,16 @@ function TaksalIDE() {
             {forkCreateWorktree && (
               <TextField label="Sibling branch name (optional)" value={forkBranch} onValueChange={setForkBranch} placeholder="fork/alt-approach" />
             )}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
               <Select
                 label="Runtime"
                 value={forkRuntime}
                 onValueChange={setForkRuntime}
                 options={[
                   { value: 'native', label: 'Native Mistri' },
-                  { value: 'acp_claude', label: 'ACP Claude' },
-                  { value: 'acp_codex', label: 'ACP Codex' },
-                  { value: 'acp_gemini', label: 'ACP Gemini' },
+                  { value: 'acp_claude', label: 'ACP Claude CLI' },
+                  { value: 'acp_codex', label: 'ACP Codex CLI' },
+                  { value: 'acp_gemini', label: 'ACP Gemini CLI' },
                 ]}
               />
               <Select
@@ -6482,9 +6593,9 @@ function TaksalIDE() {
                 value={forkMode}
                 onValueChange={setForkMode}
                 options={[
-                  { value: 'auto', label: 'Sandbox (worktree auto)' },
+                  { value: 'auto', label: 'Sandbox (auto)' },
                   { value: 'plan', label: 'Plan (read-only)' },
-                  { value: 'ask', label: 'Supervised (pause writes)' },
+                  { value: 'ask', label: 'Supervised (ask)' },
                 ]}
               />
             </div>
@@ -6492,7 +6603,10 @@ function TaksalIDE() {
               label="Provider account"
               value={forkProviderId}
               onValueChange={setForkProviderId}
-              options={providerList.map((p) => ({ value: String(p.id), label: `${p.name} (${p.model_id})` }))}
+              options={providerList.map((p) => ({
+                value: String(p.id),
+                label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
+              }))}
             />
             <ModalFooter
               busy={busy}

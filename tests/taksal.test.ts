@@ -17,8 +17,10 @@ import {
   createAcpRuntimeForKind,
   executeStandaloneApprovedTool,
   redactSecrets,
+  resolveAcpBinaryAvailability,
   resolveRepoTarget,
 } from '../server/agent.ts';
+import { launchDesktopAppWindow } from '../server/desktopApp.ts';
 import { runTaksalEvals } from '../server/evals.ts';
 import {
   buildLinkedPrBody,
@@ -1328,4 +1330,20 @@ test('Wave 4: Workspace service preset discovery and interactive Playwright prev
   } finally {
     await stopManagedService({ pid: srv.pid, pgid: srv.pgid, kind: srv.kind });
   }
+});
+
+test('ACP pre-flight guard detects missing CLI binaries cleanly and desktop app launcher enforces loopback-only URLs', () => {
+  // Missing ACP binary on empty PATH must report available=false with install hint (never throw/crash).
+  const missing = resolveAcpBinaryAvailability('acp_claude', '');
+  assert.equal(missing.available, false);
+  assert.equal(missing.binary, 'claude-agent-acp');
+  assert.match(missing.installHint, /claude-code-acp/);
+
+  // Desktop app launcher must reject non-loopback URLs (SSRF / command injection guard).
+  assert.throws(() => launchDesktopAppWindow('https://evil.example.com', { dryRun: true }), /loopback/i);
+
+  // Dry-run loopback URL returns structured result cleanly.
+  const dry = launchDesktopAppWindow('http://localhost:4111/', { dryRun: true, fallbackToTab: true });
+  assert.equal(dry.ok, true);
+  assert.equal(dry.url, 'http://localhost:4111/');
 });

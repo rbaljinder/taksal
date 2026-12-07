@@ -86,6 +86,7 @@ const operatorCommands = [
   'searchSymbolsAndFiles',
   'discoverSessionServices',
   'interactPreviewApp',
+  'openDesktopAppWindow',
 ] as const;
 
 const operatorFields = {

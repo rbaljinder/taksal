@@ -36,6 +36,7 @@ export type Commands = {
   listGithubActionsRuns: { target: "repository"; targets: "one"; input: "repo_slug" | "branch" | "limit"; output: CommandOutput<CommandModule["listGithubActionsRuns"]> };
   mergeGithubPullRequest: { target: "github_pr"; targets: "one"; input: "method"; output: CommandOutput<CommandModule["mergeGithubPullRequest"]> };
   mergeWorkspace: { target: "workspace"; targets: "one"; input: "target_branch" | "commit_message"; output: CommandOutput<CommandModule["mergeWorkspace"]> };
+  openDesktopAppWindow: { target: "repository"; targets: "one"; input: "url"; output: CommandOutput<CommandModule["openDesktopAppWindow"]> };
   openPrInWorkbench: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["openPrInWorkbench"]> };
   pickRaceWinner: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["pickRaceWinner"]> };
   pinExternalItemToSession: { target: "external_item"; targets: "one"; input: "session_id"; output: CommandOutput<CommandModule["pinExternalItemToSession"]> };

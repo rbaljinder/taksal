@@ -500,6 +500,7 @@ export const resources = {
       inspectGithubActionJob: action('Inspect Actions job logs', { command: 'inspectGithubActionJob' }),
       cancelGithubActionRun: action('Cancel Actions run', { command: 'cancelGithubActionRun' }),
       upsertConnector: action('Configure connector', { command: 'upsertConnector' }),
+      openDesktopAppWindow: action('Open as Standalone App Window', { command: 'openDesktopAppWindow' }),
     },
   },
 

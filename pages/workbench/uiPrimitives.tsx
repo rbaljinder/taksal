@@ -418,11 +418,36 @@ export function estimateSessionCost(tokens: number | null | undefined, modelId: 
 // - Subtle second neutral chrome layer for architectural depth
 // - @starting-style modal/toast/approval entrances + prefers-reduced-motion support
 export const TAKSAL_CSS = `
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    width: 100% !important;
+    height: 100% !important;
+  }
   .tk-shell {
     --tk-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     --tk-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
     --tk-chrome-bg: color-mix(in srgb, var(--raised) 52%, var(--surface));
     --tk-canvas-bg: color-mix(in srgb, var(--raised) 28%, var(--surface));
+    box-sizing: border-box;
+  }
+  .tk-shell *, .tk-shell *::before, .tk-shell *::after {
+    box-sizing: border-box;
+  }
+  .tk-modal-card select,
+  .tk-modal-card button[aria-haspopup="listbox"] {
+    min-height: 36px;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tk-modal-card button[aria-haspopup="listbox"] > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
   }
   .tk-num {
     font-variant-numeric: tabular-nums;

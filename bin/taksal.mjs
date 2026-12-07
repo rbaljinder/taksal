@@ -612,6 +612,10 @@ if (cmd === 'start' || cmd === 'dev' || cmd === 'up') {
     process.env.TAKSAL_NO_OPEN === '1' ||
     Boolean(process.env.CI) ||
     !process.stdout.isTTY;
+  const appWindowMode =
+    rawArgs.includes('--app') ||
+    process.env.TAKSAL_APP_MODE === '1' ||
+    process.env.TAKSAL_APP_MODE === 'true';
 
   const child = spawn(mistriBin, mistriArgs, {
     cwd: taksalRoot,
@@ -628,18 +632,26 @@ if (cmd === 'start' || cmd === 'dev' || cmd === 'up') {
         try {
           const res = await fetch(`http://127.0.0.1:${port}/`);
           if (res.ok) {
-            const opener =
-              process.platform === 'darwin'
-                ? { cmd: 'open', args: [launchUrl] }
-                : process.platform === 'win32'
-                  ? { cmd: 'cmd', args: ['/c', 'start', '', launchUrl] }
-                  : { cmd: 'xdg-open', args: [launchUrl] };
-            try {
-              const p = spawn(opener.cmd, opener.args, { stdio: 'ignore', detached: true });
-              p.unref();
-              console.log(`Opening Taksal IDE in your browser: ${launchUrl} (use --no-open to disable)`);
-            } catch {
-              // ignore headless systems without a browser opener
+            if (appWindowMode) {
+              const { launchDesktopAppWindow } = await import('../server/desktopApp.ts');
+              const launched = launchDesktopAppWindow(launchUrl, { fallbackToTab: true });
+              console.log(launched.message);
+            } else {
+              const opener =
+                process.platform === 'darwin'
+                  ? { cmd: 'open', args: [launchUrl] }
+                  : process.platform === 'win32'
+                    ? { cmd: 'cmd', args: ['/c', 'start', '', launchUrl] }
+                    : { cmd: 'xdg-open', args: [launchUrl] };
+              try {
+                const p = spawn(opener.cmd, opener.args, { stdio: 'ignore', detached: true });
+                p.unref();
+                console.log(
+                  `Opening Taksal IDE in your browser: ${launchUrl} (tip: use --app for frameless desktop window, or --no-open to disable)`,
+                );
+              } catch {
+                // ignore headless systems without a browser opener
+              }
             }
             return;
           }
