@@ -182,19 +182,19 @@ export function createLocalCodingModel(label = 'taksal-local'): AssistantModel {
       const summaryParts: string[] = [];
       if (blockedByPlan) {
         summaryParts.push(
-          `**Plan mode active (read-only)** — Inspected the worktree without modifying files. Switch permission mode to \`ask\` or \`auto\` when ready to apply edits.`,
+          'Plan mode active (read-only) — Inspected the worktree without modifying files. Switch permission mode to Sandbox or Full Access when ready to apply edits.',
         );
       } else if (deniedByOperator) {
         summaryParts.push(
-          `**Resumed after operator denial** — Skipped the denied action and kept the worktree clean.`,
+          'Resumed after operator denial — Skipped the denied action and kept the worktree clean.',
         );
       } else {
         summaryParts.push(
-          `**Offline Demo Mode (\`taksal-local\`)** — No live API key was found for \`${request.model || label}\`, so Taksal ran its local workspace demo runner for: _${userPrompt.trim()}_.`,
+          `Offline Demo Mode (taksal-local) — No live API key was found for ${request.model || label}, so Taksal ran its local workspace demo runner for: "${userPrompt.trim()}".`,
           '',
-          '**To run real AI turns:**',
-          '- **No API key needed:** Switch the model picker below to **Claude Code (ACP)**, **OpenAI Codex (ACP)**, or **Gemini CLI (ACP)** — all 3 harnesses are bundled with Taksal and use your existing CLI login.',
-          '- **Direct API:** Export `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `GEMINI_API_KEY` and restart Taksal (or type `/doctor` to inspect setup).',
+          'To run live AI turns:',
+          '• No API key needed: Switch the model picker below to Claude Code (ACP v1), OpenAI Codex (ACP v1), or Gemini CLI (ACP v1) — all 3 harnesses are bundled with Taksal and use your CLI login.',
+          '• Direct API: Export ANTHROPIC_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY and restart Taksal (or type /doctor to check setup).',
         );
       }
 
@@ -203,13 +203,13 @@ export function createLocalCodingModel(label = 'taksal-local'): AssistantModel {
           try {
             const parsed = JSON.parse(raw) as Record<string, unknown>;
             if (Array.isArray(parsed.files) && typeof parsed.count === 'number') {
-              return `Indexed **${parsed.count} files** in \`${String(parsed.repo ?? 'workspace')}\``;
+              return `Indexed ${parsed.count} files in ${String(parsed.repo ?? 'workspace')}`;
             }
             if (typeof parsed.filesChanged === 'number') {
-              return `Checked git diff on \`${String(parsed.branch ?? 'worktree')}\`: **${parsed.filesChanged} file(s)** (+${Number(parsed.insertions ?? 0)} / -${Number(parsed.deletions ?? 0)})`;
+              return `Checked git diff on ${String(parsed.branch ?? 'worktree')}: ${parsed.filesChanged} file(s) (+${Number(parsed.insertions ?? 0)} / -${Number(parsed.deletions ?? 0)})`;
             }
             if (typeof parsed.path === 'string' && typeof parsed.bytes === 'number') {
-              return `Updated \`${parsed.path}\` (${parsed.bytes} bytes)`;
+              return `Updated ${parsed.path} (${parsed.bytes} bytes)`;
             }
             if (typeof parsed.exitCode === 'number') {
               return `Ran command (exit ${parsed.exitCode}): ${String(parsed.stdout ?? parsed.stderr ?? '').replace(/\s+/g, ' ').trim().slice(0, 110)}`;
@@ -221,9 +221,9 @@ export function createLocalCodingModel(label = 'taksal-local'): AssistantModel {
         };
         const snippet = lastToolResults
           .slice(0, 4)
-          .map((item) => `- ${formatObservation(item)}`)
+          .map((item) => `• ${formatObservation(item)}`)
           .join('\n');
-        summaryParts.push('', '**Workspace snapshot:**', snippet);
+        summaryParts.push('', 'Workspace snapshot:', snippet);
       }
 
       const finalText = summaryParts.join('\n');

@@ -1041,6 +1041,9 @@ export const TAKSAL_CSS = `
   .tk-modal-backdrop {
     backdrop-filter: blur(4px);
   }
+  .tk-shell [data-slot='button']:is([data-pending], [data-busy]) {
+    color: transparent !important;
+  }
   @keyframes tk-pulse {
     0%, 100% { opacity: 0.35; transform: scale(0.92); }
     50% { opacity: 1; transform: scale(1.08); }

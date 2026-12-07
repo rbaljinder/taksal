@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import {
   claudeCodeAcp,
   codexAcp,
+  createAcpAgentRuntime,
   createCliAgentAdapter,
   geminiAcp,
   type AcpAgentRuntime,
@@ -1037,10 +1038,14 @@ function createEventCollector(
 
 const BUNDLED_BIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../node_modules/.bin');
 
+const MACOS_KEYCHAIN_ENV = ['SECURITYSESSIONID', '__CF_USER_TEXT_ENCODING'] as const;
+
 const ACP_BINARY_BY_KIND: Record<
   Exclude<RuntimeKind, 'native'>,
   {
     readonly bin: string;
+    readonly label: string;
+    readonly loginHint: string;
     readonly installHint: string;
     readonly passThroughEnv: readonly string[];
     readonly fallbackCli?: 'claude' | 'codex';
@@ -1048,25 +1053,49 @@ const ACP_BINARY_BY_KIND: Record<
 > = {
   acp_claude: {
     bin: 'claude-agent-acp',
+    label: 'Claude Code ACP',
+    loginHint: 'Run "claude login" once in your terminal (or export ANTHROPIC_API_KEY and restart Taksal), then send your message again.',
     installHint: 'npm install -g @agentclientprotocol/claude-agent-acp',
-    passThroughEnv: ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX'],
+    passThroughEnv: [
+      'ANTHROPIC_API_KEY',
+      'ANTHROPIC_AUTH_TOKEN',
+      'CLAUDE_CODE_OAUTH_TOKEN',
+      'CLAUDE_CONFIG_DIR',
+      'CLAUDE_CODE_USE_BEDROCK',
+      'CLAUDE_CODE_USE_VERTEX',
+      'CLAUDE_CODE_USE_FOUNDRY',
+      ...MACOS_KEYCHAIN_ENV,
+    ],
     fallbackCli: 'claude',
   },
   acp_codex: {
     bin: 'codex-acp',
+    label: 'OpenAI Codex ACP',
+    loginHint: 'Run "codex login" once in your terminal (or export OPENAI_API_KEY and restart Taksal), then send your message again.',
     installHint: 'npm install -g @agentclientprotocol/codex-acp',
-    passThroughEnv: ['OPENAI_API_KEY'],
+    passThroughEnv: ['OPENAI_API_KEY', 'CODEX_HOME', ...MACOS_KEYCHAIN_ENV],
     fallbackCli: 'codex',
   },
   acp_gemini: {
     bin: 'gemini',
+    label: 'Gemini CLI ACP',
+    loginHint: 'Run "npx gemini" once in your terminal to sign in with Google (or export GEMINI_API_KEY and restart Taksal), then send your message again.',
     installHint: 'npm install -g @google/gemini-cli',
-    passThroughEnv: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+    passThroughEnv: [
+      'GEMINI_API_KEY',
+      'GOOGLE_API_KEY',
+      'GOOGLE_CLOUD_PROJECT',
+      'GOOGLE_CLOUD_LOCATION',
+      'GOOGLE_GENAI_USE_VERTEXAI',
+      ...MACOS_KEYCHAIN_ENV,
+    ],
   },
   acp_custom: {
     bin: 'claude-agent-acp',
+    label: 'Custom ACP Harness',
+    loginHint: 'Sign in to your ACP CLI or export its API key and restart Taksal.',
     installHint: 'npm install -g @agentclientprotocol/claude-agent-acp',
-    passThroughEnv: ['ANTHROPIC_API_KEY'],
+    passThroughEnv: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CONFIG_DIR', ...MACOS_KEYCHAIN_ENV],
     fallbackCli: 'claude',
   },
 };
@@ -1176,8 +1205,23 @@ export function createAcpRuntimeForKind(
       return claudeCodeAcp(shared);
     case 'acp_codex':
       return codexAcp(shared);
-    case 'acp_gemini':
+    case 'acp_gemini': {
+      // Explicitly pick oauth-personal when GEMINI_API_KEY is absent so Gemini CLI uses
+      // the user's Google CLI login instead of failing with "Gemini API key is missing".
+      const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim());
+      if (!hasGeminiKey) {
+        return createAcpAgentRuntime({
+          id: 'gemini',
+          command: check.resolvedPath ?? 'gemini',
+          args: ['--acp'],
+          defaultCwd: worktreePath,
+          authMethodId: 'oauth-personal',
+          passThroughEnv: [...spec.passThroughEnv],
+          ...(selfMcp ? { mcpServers: selfMcp.mcpServers, extraEnv: selfMcp.extraEnv } : {}),
+        });
+      }
       return geminiAcp(shared);
+    }
     case 'acp_custom':
       return claudeCodeAcp({ id: 'taksal-custom-acp', ...shared });
   }
@@ -1203,6 +1247,7 @@ export async function executeCodingTurn(options: {
   });
 
   let fallbackNotice = '';
+  let acpAuthError: string | null = null;
   if (options.context.runtimeKind && options.context.runtimeKind !== 'native') {
     const spec = ACP_BINARY_BY_KIND[options.context.runtimeKind];
     const check = resolveAcpBinaryAvailability(options.context.runtimeKind);
@@ -1221,12 +1266,16 @@ export async function executeCodingTurn(options: {
         return acpResult;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        fallbackNotice = `[Bundled ACP harness \`${check.binary}\` could not complete turn (${msg.slice(0, 160)}) — ensure you are signed in to the CLI or have exported its API key; fell back to Native harness.]\n\n`;
+        if (/auth|api key|login|sign in|unauthorized|401|not configured/i.test(msg)) {
+          acpAuthError = msg.slice(0, 180);
+        } else {
+          fallbackNotice = `${spec.label} (${check.binary}) could not complete turn: ${msg.slice(0, 160)}\n\n`;
+        }
       } finally {
         await Promise.resolve(runtime.close?.()).catch(() => undefined);
       }
     } else {
-      fallbackNotice = `[ACP harness \`${check.binary}\` not found — run \`npm install\` in Taksal or \`${check.installHint}\`.]\n\n`;
+      fallbackNotice = `ACP harness ${check.binary} not found — run "npm install" in Taksal or "${check.installHint}".\n\n`;
     }
 
     // Secondary fallback: try standard `claude` or `codex` CLI on PATH if installed & logged in.
@@ -1252,9 +1301,31 @@ export async function executeCodingTurn(options: {
             } as unknown as AgentTurnResult;
           }
         } catch {
-          // continue to native harness fallback
+          // continue to auth notice or native harness fallback
         }
       }
+    }
+
+    // If the user explicitly selected an ACP harness and it requires sign-in, return a crisp
+    // actionable Sign-In message instead of dumping the Offline Demo Mode workspace stub below it.
+    if (acpAuthError) {
+      const text = [
+        `${spec.label} needs sign-in before it can answer (${acpAuthError}).`,
+        '',
+        spec.loginHint,
+      ].join('\n');
+      return {
+        agentId: options.context.runtimeKind,
+        text,
+        reasoning: [],
+        steps: [],
+        blocks: [],
+        artifacts: [],
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        totalTokens: 0,
+        modelSteps: 0,
+        stopReason: 'end_turn',
+      } as unknown as AgentTurnResult;
     }
   }
 
