@@ -607,11 +607,50 @@ if (cmd === 'start' || cmd === 'dev' || cmd === 'up') {
   console.log(
     `Starting Taksal 0.0.1 on http://127.0.0.1:${port} (${boot.mode === 'demo' ? 'demo showcase' : `repo: ${boot.repoSlug}`}${enableScheduler ? ', scheduler ON' : ''})...`,
   );
+  const noOpen =
+    rawArgs.includes('--no-open') ||
+    process.env.TAKSAL_NO_OPEN === '1' ||
+    Boolean(process.env.CI) ||
+    !process.stdout.isTTY;
+
   const child = spawn(mistriBin, mistriArgs, {
     cwd: taksalRoot,
     env: { ...process.env, TAKSAL_DB: dbPath },
     stdio: 'inherit',
   });
+
+  let stopBrowserPoll = false;
+  if (!noOpen) {
+    const launchUrl = `http://localhost:${port}/`;
+    void (async () => {
+      const deadline = Date.now() + 30_000;
+      while (!stopBrowserPoll && Date.now() < deadline) {
+        try {
+          const res = await fetch(`http://127.0.0.1:${port}/`);
+          if (res.ok) {
+            const opener =
+              process.platform === 'darwin'
+                ? { cmd: 'open', args: [launchUrl] }
+                : process.platform === 'win32'
+                  ? { cmd: 'cmd', args: ['/c', 'start', '', launchUrl] }
+                  : { cmd: 'xdg-open', args: [launchUrl] };
+            try {
+              const p = spawn(opener.cmd, opener.args, { stdio: 'ignore', detached: true });
+              p.unref();
+              console.log(`Opening Taksal IDE in your browser: ${launchUrl} (use --no-open to disable)`);
+            } catch {
+              // ignore headless systems without a browser opener
+            }
+            return;
+          }
+        } catch {
+          // wait until server listens
+        }
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    })();
+  }
+
   let schedulerHandle = null;
   if (enableScheduler) {
     const { startBackgroundScheduler } = await import('../server/scheduler.ts');
@@ -623,6 +662,7 @@ if (cmd === 'start' || cmd === 'dev' || cmd === 'up') {
     });
   }
   const forward = (sig) => {
+    stopBrowserPoll = true;
     schedulerHandle?.stop();
     try {
       child.kill(sig);
@@ -633,6 +673,7 @@ if (cmd === 'start' || cmd === 'dev' || cmd === 'up') {
   process.on('SIGINT', () => forward('SIGINT'));
   process.on('SIGTERM', () => forward('SIGTERM'));
   child.on('exit', (code) => {
+    stopBrowserPoll = true;
     schedulerHandle?.stop();
     process.exit(code ?? 0);
   });
