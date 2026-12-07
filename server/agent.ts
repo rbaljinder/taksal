@@ -12,7 +12,8 @@
  * - Structured plan updates (`update_plan`) and terminal log capture for `@mistriwork/agent-ui`.
  */
 import { accessSync, constants as fsConstants } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   claudeCodeAcp,
   codexAcp,
@@ -1034,10 +1035,115 @@ function createEventCollector(
   };
 }
 
+const BUNDLED_BIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../node_modules/.bin');
+
+const ACP_BINARY_BY_KIND: Record<
+  Exclude<RuntimeKind, 'native'>,
+  {
+    readonly bin: string;
+    readonly installHint: string;
+    readonly passThroughEnv: readonly string[];
+    readonly fallbackCli?: 'claude' | 'codex';
+  }
+> = {
+  acp_claude: {
+    bin: 'claude-agent-acp',
+    installHint: 'npm install -g @agentclientprotocol/claude-agent-acp',
+    passThroughEnv: ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX'],
+    fallbackCli: 'claude',
+  },
+  acp_codex: {
+    bin: 'codex-acp',
+    installHint: 'npm install -g @agentclientprotocol/codex-acp',
+    passThroughEnv: ['OPENAI_API_KEY'],
+    fallbackCli: 'codex',
+  },
+  acp_gemini: {
+    bin: 'gemini',
+    installHint: 'npm install -g @google/gemini-cli',
+    passThroughEnv: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+  },
+  acp_custom: {
+    bin: 'claude-agent-acp',
+    installHint: 'npm install -g @agentclientprotocol/claude-agent-acp',
+    passThroughEnv: ['ANTHROPIC_API_KEY'],
+    fallbackCli: 'claude',
+  },
+};
+
+function findExecutableInDirs(binName: string, dirs: readonly string[]): string | null {
+  const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
+  for (const dir of dirs) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      const candidate = join(dir, `${binName}${ext}`);
+      try {
+        accessSync(candidate, fsConstants.X_OK);
+        return candidate;
+      } catch {
+        // continue searching
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Pre-flight check whether the ACP CLI binary exists in Taksal's bundled `node_modules/.bin`
+ * or on `PATH`. Prevents `@mistriwork/acp` from emitting an unhandled `ChildProcess` `ENOENT`
+ * error event when an ACP CLI is missing, and ensures bundled harnesses work even when
+ * `node_modules/.bin` is not on the user's global `PATH`.
+ */
+export function resolveAcpBinaryAvailability(
+  runtimeKind: Exclude<RuntimeKind, 'native'>,
+  envPath?: string,
+): {
+  readonly available: boolean;
+  readonly bundled: boolean;
+  readonly binary: string;
+  readonly resolvedPath: string | null;
+  readonly installHint: string;
+} {
+  const spec = ACP_BINARY_BY_KIND[runtimeKind];
+  // When caller passes an explicit envPath (e.g. '' in tests), check ONLY that path.
+  if (envPath !== undefined) {
+    const dirs = envPath.split(delimiter).filter(Boolean);
+    const found = findExecutableInDirs(spec.bin, dirs);
+    return {
+      available: Boolean(found),
+      bundled: false,
+      binary: spec.bin,
+      resolvedPath: found,
+      installHint: spec.installHint,
+    };
+  }
+
+  // Prefer Taksal's bundled harness binary first, then fall back to global PATH.
+  const bundledHit = findExecutableInDirs(spec.bin, [BUNDLED_BIN_DIR]);
+  if (bundledHit) {
+    return {
+      available: true,
+      bundled: true,
+      binary: spec.bin,
+      resolvedPath: bundledHit,
+      installHint: spec.installHint,
+    };
+  }
+
+  const globalHit = findExecutableInDirs(spec.bin, (process.env.PATH ?? '').split(delimiter).filter(Boolean));
+  return {
+    available: Boolean(globalHit),
+    bundled: false,
+    binary: spec.bin,
+    resolvedPath: globalHit,
+    installHint: spec.installHint,
+  };
+}
+
 /**
  * Instantiate an ACP v1 external coding-agent runtime from `@mistriwork/acp`
- * (`claudeCodeAcp`, `codexAcp`, `geminiAcp`) with Taksal Self-MCP automatically injected
- * via loopback `mcpServers` (Streamable HTTP + stdio bridge) and `extraEnv`.
+ * (`claudeCodeAcp`, `codexAcp`, `geminiAcp`) using Taksal's bundled harness binary when
+ * available, with Taksal Self-MCP automatically injected via loopback `mcpServers` + `extraEnv`.
  */
 export function createAcpRuntimeForKind(
   runtimeKind: Exclude<RuntimeKind, 'native'>,
@@ -1048,6 +1154,8 @@ export function createAcpRuntimeForKind(
     readonly injectSelfMcp?: boolean;
   },
 ): AcpAgentRuntime {
+  const spec = ACP_BINARY_BY_KIND[runtimeKind];
+  const check = resolveAcpBinaryAvailability(runtimeKind);
   const selfMcp =
     options?.injectSelfMcp === false
       ? null
@@ -1058,6 +1166,8 @@ export function createAcpRuntimeForKind(
 
   const shared = {
     cwd: worktreePath,
+    ...(check.resolvedPath ? { command: check.resolvedPath } : {}),
+    passThroughEnv: [...spec.passThroughEnv],
     ...(selfMcp ? { mcpServers: selfMcp.mcpServers, extraEnv: selfMcp.extraEnv } : {}),
   };
 
@@ -1073,42 +1183,9 @@ export function createAcpRuntimeForKind(
   }
 }
 
-const ACP_BINARY_BY_KIND: Record<Exclude<RuntimeKind, 'native'>, { readonly bin: string; readonly installHint: string }> = {
-  acp_claude: { bin: 'claude-agent-acp', installHint: 'npm install -g @zed-industries/claude-code-acp' },
-  acp_codex: { bin: 'codex-acp', installHint: 'npm install -g @zed-industries/codex-acp' },
-  acp_gemini: { bin: 'gemini', installHint: 'npm install -g @google/gemini-cli' },
-  acp_custom: { bin: 'claude-agent-acp', installHint: 'npm install -g @zed-industries/claude-code-acp' },
-};
-
 /**
- * Pre-flight check whether the external ACP CLI binary exists and is executable on PATH.
- * Prevents `@mistriwork/acp` from emitting an unhandled `ChildProcess` `ENOENT` error event
- * that would crash the Mistri server when an ACP CLI is not installed locally.
- */
-export function resolveAcpBinaryAvailability(
-  runtimeKind: Exclude<RuntimeKind, 'native'>,
-  envPath: string = process.env.PATH ?? '',
-): { readonly available: boolean; readonly binary: string; readonly resolvedPath: string | null; readonly installHint: string } {
-  const spec = ACP_BINARY_BY_KIND[runtimeKind];
-  const dirs = envPath.split(delimiter).filter(Boolean);
-  const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
-  for (const dir of dirs) {
-    for (const ext of exts) {
-      const candidate = join(dir, `${spec.bin}${ext}`);
-      try {
-        accessSync(candidate, fsConstants.X_OK);
-        return { available: true, binary: spec.bin, resolvedPath: candidate, installHint: spec.installHint };
-      } catch {
-        // continue searching PATH
-      }
-    }
-  }
-  return { available: false, binary: spec.bin, resolvedPath: null, installHint: spec.installHint };
-}
-
-/**
- * Execute one coding-agent turn via Mistri 1.4.0 `runAgentTurn` (or live ACP v1 runtime
- * when `runtimeKind !== 'native'`), streaming live `AgentEvent`s to `createAgentStreamBridge`.
+ * Execute one coding-agent turn via Mistri 1.5.2 `runAgentTurn` (or bundled/global ACP v1
+ * runtime when `runtimeKind !== 'native'`), streaming live `AgentEvent`s to `createAgentStreamBridge`.
  */
 export async function executeCodingTurn(options: {
   readonly context: CodingAgentRunContext;
@@ -1127,6 +1204,7 @@ export async function executeCodingTurn(options: {
 
   let fallbackNotice = '';
   if (options.context.runtimeKind && options.context.runtimeKind !== 'native') {
+    const spec = ACP_BINARY_BY_KIND[options.context.runtimeKind];
     const check = resolveAcpBinaryAvailability(options.context.runtimeKind);
     if (check.available) {
       const runtime = createAcpRuntimeForKind(options.context.runtimeKind, options.context.worktreePath, {
@@ -1143,12 +1221,40 @@ export async function executeCodingTurn(options: {
         return acpResult;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        fallbackNotice = `[ACP runtime \`${check.binary}\` failed (${msg.slice(0, 120)}); fell back to Native Mistri harness.]\n\n`;
+        fallbackNotice = `[Bundled ACP harness \`${check.binary}\` could not complete turn (${msg.slice(0, 160)}) — ensure you are signed in to the CLI or have exported its API key; fell back to Native harness.]\n\n`;
       } finally {
         await Promise.resolve(runtime.close?.()).catch(() => undefined);
       }
     } else {
-      fallbackNotice = `[Local ACP CLI \`${check.binary}\` is not installed on PATH — ran turn on Native Mistri harness instead. To enable external ACP CLI mode, install with \`${check.installHint}\`.]\n\n`;
+      fallbackNotice = `[ACP harness \`${check.binary}\` not found — run \`npm install\` in Taksal or \`${check.installHint}\`.]\n\n`;
+    }
+
+    // Secondary fallback: try standard `claude` or `codex` CLI on PATH if installed & logged in.
+    if (spec.fallbackCli) {
+      const cli = createCliAgentAdapter({
+        kind: spec.fallbackCli,
+        cwd: options.context.worktreePath,
+        passThroughEnv: [...spec.passThroughEnv],
+      });
+      if (await cli.isAvailable()) {
+        try {
+          const cliRes = await cli.run(options.prompt);
+          if (cliRes.exitCode === 0 && cliRes.stdout.trim()) {
+            const text = cliRes.stdout.trim();
+            return {
+              status: 'completed',
+              text,
+              steps: [],
+              usage: { input: 0, output: Math.max(20, Math.round(text.length / 4)), cacheRead: 0, cacheWrite: 0 },
+              durationMs: cliRes.durationMs,
+              messages: [],
+              artifacts: [],
+            } as unknown as AgentTurnResult;
+          }
+        } catch {
+          // continue to native harness fallback
+        }
+      }
     }
   }
 

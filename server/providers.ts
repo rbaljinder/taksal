@@ -190,7 +190,11 @@ export function createLocalCodingModel(label = 'taksal-local'): AssistantModel {
         );
       } else {
         summaryParts.push(
-          `**Completed turn on \`${request.model || label}\`** — Processed: _${userPrompt.trim()}_.`,
+          `**Offline Demo Mode (\`taksal-local\`)** — No live API key was found for \`${request.model || label}\`, so Taksal ran its local workspace demo runner for: _${userPrompt.trim()}_.`,
+          '',
+          '**To run real AI turns:**',
+          '- **No API key needed:** Switch the model picker below to **Claude Code (ACP)**, **OpenAI Codex (ACP)**, or **Gemini CLI (ACP)** — all 3 harnesses are bundled with Taksal and use your existing CLI login.',
+          '- **Direct API:** Export `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `GEMINI_API_KEY` and restart Taksal (or type `/doctor` to inspect setup).',
         );
       }
 
@@ -273,13 +277,17 @@ function buildLiveAdapter(account: ProviderAccountRecord, worktreePath?: string)
         apiKey,
       });
     case 'cli_claude':
-      return apiKey
-        ? createCliAgentAdapter({ kind: 'claude', cwd: worktreePath, model: account.model_id }).asModel()
-        : null;
+      return createCliAgentAdapter({
+        kind: 'claude',
+        cwd: worktreePath,
+        passThroughEnv: ['ANTHROPIC_API_KEY'],
+      }).asModel();
     case 'cli_codex':
-      return apiKey
-        ? createCliAgentAdapter({ kind: 'codex', cwd: worktreePath, model: account.model_id }).asModel()
-        : null;
+      return createCliAgentAdapter({
+        kind: 'codex',
+        cwd: worktreePath,
+        passThroughEnv: ['OPENAI_API_KEY'],
+      }).asModel();
     default:
       return null;
   }

@@ -85,7 +85,7 @@ export async function runTaksalEvals(): Promise<{
                     name: 'auto-mode-lists-and-delegates',
                     prompt: 'Explore the repo and summarize its structure',
                     expect: {
-                      answerMatches: /Completed turn/i,
+                      answerMatches: /Offline Demo Mode|Completed turn/i,
                       expectedTools: ['list_files', 'git_diff', 'delegate'],
                       expectReasoning: true,
                     },

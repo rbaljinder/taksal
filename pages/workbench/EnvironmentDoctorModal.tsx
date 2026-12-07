@@ -50,8 +50,8 @@ const SECTION_META: readonly {
   },
   {
     id: 'acp_workers',
-    title: 'External ACP CLI Workers',
-    subtitle: 'Optional local coding agents (`claude-agent-acp`, `codex-acp`, `gemini`) managed over ACP.',
+    title: 'Bundled Leading ACP Harnesses',
+    subtitle: 'Claude Code (`claude-agent-acp`), OpenAI Codex (`codex-acp`), and Gemini CLI (`gemini`) — bundled with Taksal.',
   },
   {
     id: 'toolchain',

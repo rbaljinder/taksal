@@ -133,11 +133,31 @@ export async function runEnvironmentDoctor(opts?: {
     });
   }
 
-  // 2. External ACP CLI workers (via PATH pre-flight guard)
-  const acpWorkers: Array<{ id: string; name: string; kind: 'acp_claude' | 'acp_codex' | 'acp_gemini' }> = [
-    { id: 'acp_claude', name: 'Claude Code ACP CLI', kind: 'acp_claude' },
-    { id: 'acp_codex', name: 'Codex ACP CLI', kind: 'acp_codex' },
-    { id: 'acp_gemini', name: 'Gemini CLI (ACP)', kind: 'acp_gemini' },
+  // 2. External / Bundled ACP CLI workers (via bundled node_modules/.bin + PATH guard)
+  const acpWorkers: Array<{
+    id: string;
+    name: string;
+    kind: 'acp_claude' | 'acp_codex' | 'acp_gemini';
+    authHint: string;
+  }> = [
+    {
+      id: 'acp_claude',
+      name: 'Claude Code ACP Harness',
+      kind: 'acp_claude',
+      authHint: 'uses your Claude login or ANTHROPIC_API_KEY',
+    },
+    {
+      id: 'acp_codex',
+      name: 'OpenAI Codex ACP Harness',
+      kind: 'acp_codex',
+      authHint: 'uses your Codex login or OPENAI_API_KEY',
+    },
+    {
+      id: 'acp_gemini',
+      name: 'Gemini CLI ACP Harness',
+      kind: 'acp_gemini',
+      authHint: 'uses your Gemini login or GEMINI_API_KEY',
+    },
   ];
   let anyAcpReady = false;
   for (const w of acpWorkers) {
@@ -149,8 +169,10 @@ export async function runEnvironmentDoctor(opts?: {
       category: 'acp_workers',
       status: check.available ? 'ready' : 'missing',
       detail: check.available
-        ? `Found \`${check.binary}\` on PATH`
-        : `\`${check.binary}\` not found on PATH (native harness fallback active)`,
+        ? check.bundled
+          ? `Bundled with Taksal (\`${check.binary}\`) — ${w.authHint}`
+          : `Found \`${check.binary}\` on PATH — ${w.authHint}`
+        : `\`${check.binary}\` not found (native harness fallback active)`,
       ...(check.available ? {} : { setupCommand: check.installHint }),
     });
   }

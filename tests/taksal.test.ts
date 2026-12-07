@@ -1358,12 +1358,21 @@ test('Wave 4: Workspace service preset discovery and interactive Playwright prev
   }
 });
 
-test('ACP pre-flight guard detects missing CLI binaries cleanly and desktop app launcher enforces loopback-only URLs', () => {
-  // Missing ACP binary on empty PATH must report available=false with install hint (never throw/crash).
+test('ACP pre-flight guard detects missing CLI binaries cleanly, discovers bundled harnesses, and desktop launcher enforces loopback', () => {
+  // Missing ACP binary on empty PATH must report available=false with updated install hint (never throw/crash).
   const missing = resolveAcpBinaryAvailability('acp_claude', '');
   assert.equal(missing.available, false);
+  assert.equal(missing.bundled, false);
   assert.equal(missing.binary, 'claude-agent-acp');
-  assert.match(missing.installHint, /claude-code-acp/);
+  assert.match(missing.installHint, /@agentclientprotocol\/claude-agent-acp/);
+
+  // Bundled leading ACP harnesses (`claude-agent-acp`, `codex-acp`, `gemini`) must resolve automatically from node_modules/.bin.
+  for (const kind of ['acp_claude', 'acp_codex', 'acp_gemini'] as const) {
+    const bundled = resolveAcpBinaryAvailability(kind);
+    assert.equal(bundled.available, true, `Expected bundled ${kind} binary to be available`);
+    assert.equal(bundled.bundled, true, `Expected ${kind} to resolve from Taksal bundled node_modules/.bin`);
+    assert.ok(bundled.resolvedPath, `Expected resolvedPath for ${kind}`);
+  }
 
   // Desktop app launcher must reject non-loopback URLs (SSRF / command injection guard).
   assert.throws(() => launchDesktopAppWindow('https://evil.example.com', { dryRun: true }), /loopback/i);

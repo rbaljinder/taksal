@@ -617,9 +617,11 @@ if (cmd === 'start' || cmd === 'dev' || cmd === 'up') {
     process.env.TAKSAL_APP_MODE === '1' ||
     process.env.TAKSAL_APP_MODE === 'true';
 
+  const bundledBinDir = resolve(taksalRoot, 'node_modules/.bin');
+  const childPath = [bundledBinDir, process.env.PATH ?? ''].filter(Boolean).join(process.platform === 'win32' ? ';' : ':');
   const child = spawn(mistriBin, mistriArgs, {
     cwd: taksalRoot,
-    env: { ...process.env, TAKSAL_DB: dbPath },
+    env: { ...process.env, PATH: childPath, TAKSAL_DB: dbPath },
     stdio: 'inherit',
   });
 

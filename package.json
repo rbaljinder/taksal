@@ -20,6 +20,9 @@
     "format:check": "oxfmt --check \"**/*.ts\""
   },
   "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "^0.115.0",
+    "@agentclientprotocol/codex-acp": "^2.13.0",
+    "@google/gemini-cli": "^0.72.1",
     "@mistriwork/acp": "^1.5.2",
     "@mistriwork/agent-ui": "^1.5.2",
     "@mistriwork/mistri": "^1.5.2",

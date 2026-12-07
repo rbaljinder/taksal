@@ -42,11 +42,17 @@ npx taksal --demo --app
 
 Taksal starts in local zero-sign-in mode (`auth: { mode: 'local', defaultRole: 'owner' }`) on `http://127.0.0.1:4111` (override with `--port`), auto-migrates SQLite on first run, registers your current Git repository automatically, and displays 1-click **Fresh-Repo Quickstart** cards (*Scan Repo & Generate `SPEC.md`*, *Sync GitHub PRs*, *Start from Jira/Slack*, *Spawn Researcher*, and *Write `.mcp.json`*). You can also launch against any repo on disk with `npx taksal /path/to/your-repo`.
 
-### Live LLM, GitHub & Connector Credentials (Optional)
+### Bundled Leading ACP Harnesses & Credentials
 
-Taksal includes an offline deterministic coding-agent runner (`taksal-local`) and graceful dry-run fallbacks so every workflow runs with zero API keys. Export any of these environment variables to enable live integrations (never persisted in SQLite):
+Taksal bundles the 3 leading ACP coding harnesses directly in `package.json` — so after `npm install`, they work out of the box with your existing CLI login (zero API keys required):
 
-- **Models / ACP:** `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`
+- **Claude Code ACP (`@agentclientprotocol/claude-agent-acp`):** Pick **Claude Code (ACP v1)** in the composer model picker (uses your Claude login or `ANTHROPIC_API_KEY`).
+- **OpenAI Codex ACP (`@agentclientprotocol/codex-acp`):** Pick **OpenAI Codex (ACP v1)** (uses your Codex login or `OPENAI_API_KEY`).
+- **Gemini CLI ACP (`@google/gemini-cli`):** Pick **Gemini CLI (ACP v1)** (uses your Gemini login or `GEMINI_API_KEY`).
+
+Export any of these optional environment variables for direct native API models or integrations (never persisted in SQLite; inspect anytime via **Env & Keys** or `/doctor`):
+
+- **Direct API Models:** `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`
 - **GitHub:** authenticated `gh` CLI (`gh auth status`) or `GITHUB_TOKEN`
 - **Connectors:** `JIRA_API_TOKEN` (+ optional `JIRA_EMAIL`), `CONFLUENCE_API_TOKEN`, `SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL`
 
