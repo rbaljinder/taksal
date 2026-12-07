@@ -138,6 +138,7 @@ export const SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
   { name: 'routines', description: 'Open Scheduled & Event-Driven Worktree Routines', insertText: '/routines' },
   { name: 'github', description: 'Open GitHub PR Cockpit (My PRs, Review Queue, Watched Repos & Notifications)', insertText: '/github' },
   { name: 'connectors', description: 'Open Jira, Confluence, Slack & Microsoft Teams Connectors Hub', insertText: '/connectors' },
+  { name: 'cluster', description: 'Open Live Cluster Studio (Isometric Taksal Forge + Multi-Track Execution Stream)', insertText: '/cluster' },
 ];
 
 export const TERMINAL_PRESETS = ['git status --short', 'git log -n 5 --oneline', 'npm run check:design', 'npm test'] as const;

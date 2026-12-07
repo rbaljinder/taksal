@@ -78,6 +78,11 @@ import {
   type ExternalItemRow,
 } from './workbench/ConnectorsView.tsx';
 import {
+  FleetClusterView,
+  type FleetClusterMode,
+  type FleetSessionNode,
+} from './workbench/FleetClusterView.tsx';
+import {
   GithubCockpitView,
   type DiscoveredGithubRepoEntry,
   type GithubPrRow,
@@ -528,7 +533,9 @@ function TaksalIDE() {
   const connectorsQuery = page.useRows('connector', { sort: 'provider asc', limit: 30 });
   const externalItemsQuery = page.useRows('external_item', { sort: 'updated_at desc', limit: 80 });
   const fleetMessages = page.useRows('message', { sort: 'created_at desc', limit: 200 });
-  const fleetTools = page.useRows('tool_call', { sort: 'created_at desc', limit: 80 });
+  const fleetTools = page.useRows('tool_call', { sort: 'created_at desc', limit: 120 });
+  const fleetProcesses = page.useRows('session_process', { limit: 60 });
+  const [observeViewMode, setObserveViewMode] = useState<'split' | 'forge' | 'stream' | 'cards'>('split');
 
   const messageList = messages.data ?? [];
   const planStepList = planSteps.data ?? [];
@@ -655,6 +662,26 @@ function TaksalIDE() {
     }
     return map;
   }, [fleetTools.data]);
+
+  const toolsBySession = useMemo(() => {
+    const map = new Map<number, (typeof toolCallList)[number][]>();
+    for (const t of fleetTools.data ?? []) {
+      const arr = map.get(t.session_id) ?? [];
+      arr.push(t);
+      map.set(t.session_id, arr);
+    }
+    return map;
+  }, [fleetTools.data]);
+
+  const processesBySession = useMemo(() => {
+    const map = new Map<number, NonNullable<typeof fleetProcesses.data>[number][]>();
+    for (const p of fleetProcesses.data ?? []) {
+      const arr = map.get(p.session_id) ?? [];
+      arr.push(p);
+      map.set(p.session_id, arr);
+    }
+    return map;
+  }, [fleetProcesses.data]);
 
   // Live SSE agent stream for the active session (Mistri 1.5.1 rAF-batched + bounded event ring buffer).
   const stream = page.useAgentStream(activeSession ? String(activeSession.id) : null, { maxEvents: 500 });
@@ -1818,6 +1845,11 @@ function TaksalIDE() {
     if (text === '/connectors') {
       setComposerText('');
       setMainTab('connectors');
+      return;
+    }
+    if (text === '/cluster' || text === '/observe') {
+      setComposerText('');
+      setMainTab('observe');
       return;
     }
     if (text.startsWith('/spawn ') || text.startsWith('/review ')) {
@@ -3039,7 +3071,7 @@ function TaksalIDE() {
                 </button>
                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink)' }}>
                   {mainTab === 'observe'
-                    ? 'Live Observer'
+                    ? 'Cluster Studio'
                     : mainTab === 'search'
                       ? 'Code Search'
                       : mainTab === 'routines'
@@ -3055,6 +3087,27 @@ function TaksalIDE() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm tk-num"
+              data-active={mainTab === 'observe' ? 'true' : undefined}
+              onClick={() => setMainTab((t) => (t === 'observe' ? 'workspace' : 'observe'))}
+              title="Open Live Cluster Studio: Isometric Taksal Forge + Multi-Track Execution Stream (⌘⇧O / /cluster)"
+            >
+              <span
+                className="tk-dot"
+                style={{
+                  background:
+                    pendingApprovalList.length > 0
+                      ? 'var(--status-warning)'
+                      : runningCount > 0
+                        ? 'var(--status-good)'
+                        : 'var(--ink-muted)',
+                }}
+              />
+              <span>Cluster</span>
+            </button>
+
             <button
               type="button"
               className="tk-ghost tk-ghost-sm tk-num"
@@ -3928,76 +3981,179 @@ function TaksalIDE() {
               </div>
             )}
 
-            {/* === TAB 2: LIVE MULTI-SESSION OBSERVER FLEET === */}
+            {/* === TAB 2: LIVE CLUSTER STUDIO (ISOMETRIC FORGE + MULTI-TRACK STREAM + OBSERVER CARDS) === */}
             {mainTab === 'observe' && (
-              <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', flexShrink: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <strong style={{ fontSize: 14 }}>Live Multi-Session Observer</strong>
-                    <span className="tk-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                      Multiplexed SSE ({observedStreamIds.length} streams · {observedStreams.status}) · approve, steer, or rename in place
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                    {sessionList
-                      .filter((s) => !s.archived && !observedSessions.some((o) => o.id === s.id))
-                      .slice(0, 4)
-                      .map((s) => (
-                        <button key={s.id} type="button" className="tk-ghost tk-ghost-sm" onClick={() => toggleWatchSession(s.id)}>
-                          <UiIcon name="plus" size={11} />
-                          <span>Watch {s.title.slice(0, 22)}</span>
+                    <strong style={{ fontSize: 14 }}>Live Cluster Studio</strong>
+                    <div className="tk-seg-track">
+                      {(
+                        [
+                          ['split', 'Forge + Stream'],
+                          ['forge', 'Isometric Forge'],
+                          ['stream', 'Execution Stream'],
+                          ['cards', `Cards (${observedSessions.length})`],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className="tk-seg"
+                          data-active={observeViewMode === id ? 'true' : undefined}
+                          onClick={() => setObserveViewMode(id)}
+                        >
+                          {label}
                         </button>
                       ))}
+                    </div>
+                    <span className="tk-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                      {sessionList.filter((s) => !s.archived).length} active · {observedStreams.status}
+                    </span>
                   </div>
+                  {observeViewMode === 'cards' && (
+                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                      {sessionList
+                        .filter((s) => !s.archived && !observedSessions.some((o) => o.id === s.id))
+                        .slice(0, 4)
+                        .map((s) => (
+                          <button key={s.id} type="button" className="tk-ghost tk-ghost-sm" onClick={() => toggleWatchSession(s.id)}>
+                            <UiIcon name="plus" size={11} />
+                            <span>Watch {s.title.slice(0, 22)}</span>
+                          </button>
+                        ))}
+                    </div>
+                  )}
                 </div>
 
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns:
-                      observedSessions.length <= 1 ? 'minmax(0, 1fr)' : 'repeat(2, minmax(0, 1fr))',
-                    gap: 14,
-                  }}
-                >
-                  {observedSessions.map((obs) => {
-                    const att = attachedBySession.get(obs.id) ?? [];
-                    const primary = att[0];
-                    return (
-                      <ObservedSessionCard
-                        key={obs.id}
-                        session={obs}
-                        stream={observedStreams.streams[String(obs.id)] ?? EMPTY_LIVE_STREAM_SNAPSHOT}
-                        attachedRepos={att.map((a) => a.shortLabel)}
-                        workspaceBranch={primary?.branch ?? 'main'}
-                        diffStats={{
-                          files: att.reduce((acc, a) => acc + a.filesChanged, 0),
+                {observeViewMode !== 'cards' ? (
+                  <FleetClusterView
+                    mode={observeViewMode as FleetClusterMode}
+                    themeMode={look.mode === 'dark' ? 'dark' : 'light'}
+                    busy={busy}
+                    sessions={sessionList
+                      .filter((s) => !s.archived)
+                      .map((s): FleetSessionNode => {
+                        const att = attachedBySession.get(s.id) ?? [];
+                        const primary = att[0];
+                        const msgs = messagesBySession.get(s.id) ?? [];
+                        const lastMsg = msgs[msgs.length - 1];
+                        return {
+                          id: s.id,
+                          parent_session_id: s.parent_session_id,
+                          title: s.title,
+                          agent_role: s.agent_role,
+                          model_override: s.model_override,
+                          status: s.status,
+                          tokens_used: s.tokens_used,
+                          estimated_cost_usd: s.estimated_cost_usd,
+                          branch: primary?.branch ?? 'main',
+                          repos: att.map((a) => a.shortLabel),
+                          filesChanged: att.reduce((acc, a) => acc + a.filesChanged, 0),
                           insertions: att.reduce((acc, a) => acc + a.insertions, 0),
                           deletions: att.reduce((acc, a) => acc + a.deletions, 0),
-                        }}
-                        recentMessages={messagesBySession.get(obs.id) ?? []}
-                        latestTool={latestToolBySession.get(obs.id)}
-                        pendingApprovals={pendingApprovalList.filter((a) => a.session_id === obs.id)}
-                        busy={busy}
-                        onFocus={() => {
-                          setSessionParam(obs.id);
-                          setMainTab('workspace');
-                        }}
-                        onUnwatch={() => toggleWatchSession(obs.id)}
-                        onRename={() => openRenameModal(obs)}
-                        onStop={() => void runAction(() => cmdStopSession.run({ id: obs.id }, {}))}
-                        onApprove={(id) =>
-                          void runAction(() => cmdApprove.run({ id }, { decision_note: 'Approved in Live Fleet' }))
-                        }
-                        onDeny={(id) =>
-                          void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied in Live Fleet' }))
-                        }
-                        onSteer={async (directive) => {
-                          await runAction(() => cmdSteerSession.run({ id: obs.id }, { directive }));
-                        }}
-                      />
-                    );
-                  })}
-                </div>
+                          stream: observedStreams.streams[String(s.id)] ?? EMPTY_LIVE_STREAM_SNAPSHOT,
+                          tools: (toolsBySession.get(s.id) ?? []).map((t) => ({
+                            id: t.id,
+                            session_id: t.session_id,
+                            tool_name: t.tool_name,
+                            label: t.label,
+                            status: t.status,
+                            duration_ms: t.duration_ms,
+                            created_at: String(t.created_at),
+                          })),
+                          pendingApprovals: pendingApprovalList
+                            .filter((a) => a.session_id === s.id)
+                            .map((a) => ({
+                              id: a.id,
+                              session_id: a.session_id,
+                              tool_name: a.tool_name,
+                              command_preview: a.command_preview,
+                              risk_level: a.risk_level,
+                            })),
+                          processes: (processesBySession.get(s.id) ?? []).map((p) => ({
+                            id: p.id,
+                            session_id: p.session_id,
+                            kind: p.kind,
+                            name: p.name,
+                            port: p.port,
+                            status: p.status,
+                          })),
+                          lastMessagePreview: lastMsg
+                            ? `${lastMsg.role}: ${lastMsg.content.replace(/\s+/g, ' ').slice(0, 120)}`
+                            : null,
+                        };
+                      })}
+                    onApprove={(id) =>
+                      void runAction(() => cmdApprove.run({ id }, { decision_note: 'Approved in Cluster Studio' }))
+                    }
+                    onDeny={(id) =>
+                      void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied in Cluster Studio' }))
+                    }
+                    onSteer={(sessionId, directive) =>
+                      void runAction(() => cmdSteerSession.run({ id: sessionId }, { directive }))
+                    }
+                    onOpenDiff={(sessionId) => {
+                      setSessionParam(sessionId);
+                      setMainTab('workspace');
+                      setShowDiffPane(true);
+                      setReviewPane('diff');
+                    }}
+                    onOpenChat={(sessionId) => {
+                      setSessionParam(sessionId);
+                      setMainTab('workspace');
+                      setShowChatPane(true);
+                    }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns:
+                        observedSessions.length <= 1 ? 'minmax(0, 1fr)' : 'repeat(2, minmax(0, 1fr))',
+                      gap: 14,
+                    }}
+                  >
+                    {observedSessions.map((obs) => {
+                      const att = attachedBySession.get(obs.id) ?? [];
+                      const primary = att[0];
+                      return (
+                        <ObservedSessionCard
+                          key={obs.id}
+                          session={obs}
+                          stream={observedStreams.streams[String(obs.id)] ?? EMPTY_LIVE_STREAM_SNAPSHOT}
+                          attachedRepos={att.map((a) => a.shortLabel)}
+                          workspaceBranch={primary?.branch ?? 'main'}
+                          diffStats={{
+                            files: att.reduce((acc, a) => acc + a.filesChanged, 0),
+                            insertions: att.reduce((acc, a) => acc + a.insertions, 0),
+                            deletions: att.reduce((acc, a) => acc + a.deletions, 0),
+                          }}
+                          recentMessages={messagesBySession.get(obs.id) ?? []}
+                          latestTool={latestToolBySession.get(obs.id)}
+                          pendingApprovals={pendingApprovalList.filter((a) => a.session_id === obs.id)}
+                          busy={busy}
+                          onFocus={() => {
+                            setSessionParam(obs.id);
+                            setMainTab('workspace');
+                          }}
+                          onUnwatch={() => toggleWatchSession(obs.id)}
+                          onRename={() => openRenameModal(obs)}
+                          onStop={() => void runAction(() => cmdStopSession.run({ id: obs.id }, {}))}
+                          onApprove={(id) =>
+                            void runAction(() => cmdApprove.run({ id }, { decision_note: 'Approved in Live Fleet' }))
+                          }
+                          onDeny={(id) =>
+                            void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied in Live Fleet' }))
+                          }
+                          onSteer={async (directive) => {
+                            await runAction(() => cmdSteerSession.run({ id: obs.id }, { directive }));
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
