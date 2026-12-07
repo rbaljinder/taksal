@@ -87,6 +87,12 @@ const operatorCommands = [
   'discoverSessionServices',
   'interactPreviewApp',
   'openDesktopAppWindow',
+  'submitBatchedPrReview',
+  'resolveGithubThread',
+  'updatePrBranchFromBase',
+  'fixAllPrThreads',
+  'inspectSessionPrompt',
+  'searchUnifiedHistory',
 ] as const;
 
 const operatorFields = {

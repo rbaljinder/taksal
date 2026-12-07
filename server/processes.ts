@@ -168,14 +168,68 @@ export function extractPortFromLogs(text: string): number | null {
   return null;
 }
 
+export interface SiblingServiceInfo {
+  readonly alias: string;
+  readonly name: string;
+  readonly port: number | null;
+  readonly previewUrl?: string | null;
+}
+
+/**
+ * Convert running sibling worktree services in a multi-repo session into deterministic
+ * `TAKSAL_SVC_<ALIAS>_URL` / `TAKSAL_SVC_<ALIAS>_PORT` env vars so frontend worktrees
+ * automatically connect to their sibling backend worktree's isolated port.
+ */
+export function buildSiblingServiceEnv(siblings: readonly SiblingServiceInfo[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const s of siblings) {
+    if (!s.port && !s.previewUrl) continue;
+    const rawKey = (s.alias || s.name || 'svc')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 28);
+    if (!rawKey) continue;
+    const url = s.previewUrl?.trim() || (s.port ? `http://127.0.0.1:${s.port}` : '');
+    if (url) out[`TAKSAL_SVC_${rawKey}_URL`] = url;
+    if (s.port) out[`TAKSAL_SVC_${rawKey}_PORT`] = String(s.port);
+  }
+  return out;
+}
+
+export interface PortCollisionEntry {
+  readonly port: number;
+  readonly processes: readonly { readonly id: number; readonly sessionId: number; readonly name: string; readonly status: string }[];
+}
+
+/** Detect duplicate active listening ports across all sessions/worktrees in the fleet. */
+export function detectPortCollisions(
+  rows: readonly { readonly id: number; readonly session_id: number; readonly name: string; readonly port: number | null; readonly status: string }[],
+): PortCollisionEntry[] {
+  const byPort = new Map<number, Array<{ id: number; sessionId: number; name: string; status: string }>>();
+  for (const r of rows) {
+    if (!r.port || !['healthy', 'running', 'starting'].includes(r.status)) continue;
+    const arr = byPort.get(r.port) ?? [];
+    arr.push({ id: r.id, sessionId: r.session_id, name: r.name, status: r.status });
+    byPort.set(r.port, arr);
+  }
+  const collisions: PortCollisionEntry[] = [];
+  for (const [port, list] of byPort.entries()) {
+    if (list.length >= 2) collisions.push({ port, processes: list });
+  }
+  return collisions.sort((a, b) => a.port - b.port);
+}
+
 /** Build scoped environment variables injected into every managed service and agent shell command. */
 export function buildSessionProcessEnv(
   sessionId: number,
   workspaceId: number,
   port?: number | null,
+  siblingServices?: readonly SiblingServiceInfo[],
 ): Record<string, string> {
   const basePort = allocateWorkspacePort(workspaceId, 0);
   const assignedPort = port ?? basePort;
+  const siblingEnv = siblingServices ? buildSiblingServiceEnv(siblingServices) : {};
   return buildSafeChildEnv({
     passThroughEnv: ['DOCKER_HOST', 'NVM_DIR'],
     extraEnv: {
@@ -185,6 +239,7 @@ export function buildSessionProcessEnv(
       TAKSAL_SESSION_ID: String(sessionId),
       TAKSAL_WORKSPACE_ID: String(workspaceId),
       COMPOSE_PROJECT_NAME: composeProjectName(sessionId, workspaceId),
+      ...siblingEnv,
     },
   });
 }
@@ -256,6 +311,7 @@ export async function startManagedService(opts: {
   readonly command: string;
   readonly port?: number | null;
   readonly slot?: number;
+  readonly siblingServices?: readonly SiblingServiceInfo[];
 }): Promise<ManagedProcessSnapshot> {
   const effectiveCwd = existsSync(opts.cwd) ? opts.cwd : process.cwd();
   const rawCommand =
@@ -272,6 +328,7 @@ export async function startManagedService(opts: {
     kind === 'docker' ? injectDockerLabels(rawCommand, opts.sessionId, opts.workspaceId) : rawCommand;
 
   const basePort = allocateWorkspacePort(opts.workspaceId, 0);
+  const siblingEnv = opts.siblingServices ? buildSiblingServiceEnv(opts.siblingServices) : {};
   const child = spawnManagedSubprocess({
     command: '/bin/sh',
     args: ['-c', preparedCommand],
@@ -284,6 +341,7 @@ export async function startManagedService(opts: {
       TAKSAL_SESSION_ID: String(opts.sessionId),
       TAKSAL_WORKSPACE_ID: String(opts.workspaceId),
       COMPOSE_PROJECT_NAME: composeProject,
+      ...siblingEnv,
     },
   });
 

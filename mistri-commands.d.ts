@@ -27,10 +27,12 @@ export type Commands = {
   discoverGithubRepos: { target: "repository"; targets: "one"; input: "owner"; output: CommandOutput<CommandModule["discoverGithubRepos"]> };
   discoverSessionServices: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["discoverSessionServices"]> };
   fetchFailedCi: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["fetchFailedCi"]> };
+  fixAllPrThreads: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["fixAllPrThreads"]> };
   forkSession: { target: "session"; targets: "one"; input: "title" | "create_worktree" | "branch_name" | "provider_account_id" | "model_override" | "runtime_kind" | "permission_mode"; output: CommandOutput<CommandModule["forkSession"]> };
   inspectGithubActionJob: { target: "repository"; targets: "one"; input: "repo_slug" | "run_id" | "job_id"; output: CommandOutput<CommandModule["inspectGithubActionJob"]> };
   inspectGithubPr: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectGithubPr"]> };
   inspectPreviewApp: { target: "session"; targets: "one"; input: "url" | "path" | "capture_screenshot" | "viewport_width"; output: CommandOutput<CommandModule["inspectPreviewApp"]> };
+  inspectSessionPrompt: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectSessionPrompt"]> };
   interactPreviewApp: { target: "session"; targets: "one"; input: "url" | "path" | "action" | "x" | "y" | "selector" | "value" | "viewport_width" | "viewport_height"; output: CommandOutput<CommandModule["interactPreviewApp"]> };
   launchRace: { target: "repository"; targets: "one"; input: "title" | "prompt" | "permission_mode"; output: CommandOutput<CommandModule["launchRace"]> };
   listGithubActionsRuns: { target: "repository"; targets: "one"; input: "repo_slug" | "branch" | "limit"; output: CommandOutput<CommandModule["listGithubActionsRuns"]> };
@@ -47,6 +49,7 @@ export type Commands = {
   replyGithubPr: { target: "github_pr"; targets: "one"; input: "body" | "file" | "line"; output: CommandOutput<CommandModule["replyGithubPr"]> };
   rerunGithubChecks: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["rerunGithubChecks"]> };
   resetCooldown: { target: "provider_account"; targets: "one"; input: never; output: CommandOutput<CommandModule["resetCooldown"]> };
+  resolveGithubThread: { target: "github_pr"; targets: "one"; input: "thread_id" | "resolve"; output: CommandOutput<CommandModule["resolveGithubThread"]> };
   revertWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path"; output: CommandOutput<CommandModule["revertWorktreeFile"]> };
   runRoutineNow: { target: "routine"; targets: "one"; input: "trigger_source"; output: CommandOutput<CommandModule["runRoutineNow"]> };
   runSessionVerification: { target: "session"; targets: "one"; input: "spec_path" | "seed_plan" | "color_scheme"; output: CommandOutput<CommandModule["runSessionVerification"]> };
@@ -55,6 +58,7 @@ export type Commands = {
   searchSessionWorkspaces: { target: "session"; targets: "one"; input: "query" | "max_hits" | "regex" | "case_sensitive" | "glob" | "scope"; output: CommandOutput<CommandModule["searchSessionWorkspaces"]> };
   searchSessions: { target: "session"; targets: "one"; input: "query" | "status" | "repository_id" | "include_archived"; output: CommandOutput<CommandModule["searchSessions"]> };
   searchSymbolsAndFiles: { target: "session"; targets: "one"; input: "query"; output: CommandOutput<CommandModule["searchSymbolsAndFiles"]> };
+  searchUnifiedHistory: { target: "session"; targets: "one"; input: "query" | "limit"; output: CommandOutput<CommandModule["searchUnifiedHistory"]> };
   searchWorktree: { target: "workspace"; targets: "one"; input: "query" | "max_hits"; output: CommandOutput<CommandModule["searchWorktree"]> };
   sendCommentToAgent: { target: "diff_comment"; targets: "one"; input: never; output: CommandOutput<CommandModule["sendCommentToAgent"]> };
   sendConnectorTestAlert: { target: "connector"; targets: "one"; input: "event_kind" | "title" | "body"; output: CommandOutput<CommandModule["sendConnectorTestAlert"]> };
@@ -66,6 +70,7 @@ export type Commands = {
   steerSession: { target: "session"; targets: "one"; input: "directive"; output: CommandOutput<CommandModule["steerSession"]> };
   stopSession: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["stopSession"]> };
   stopSessionService: { target: "session_process"; targets: "one"; input: never; output: CommandOutput<CommandModule["stopSessionService"]> };
+  submitBatchedPrReview: { target: "github_pr"; targets: "one"; input: "event" | "body" | "comments_json"; output: CommandOutput<CommandModule["submitBatchedPrReview"]> };
   submitPrReview: { target: "github_pr"; targets: "one"; input: "event" | "body"; output: CommandOutput<CommandModule["submitPrReview"]> };
   switchModel: { target: "session"; targets: "one"; input: "provider_account_id" | "model_override" | "runtime_kind" | "permission_mode" | "full_access"; output: CommandOutput<CommandModule["switchModel"]> };
   syncConnector: { target: "connector"; targets: "one"; input: never; output: CommandOutput<CommandModule["syncConnector"]> };
@@ -77,6 +82,7 @@ export type Commands = {
   togglePrDraft: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["togglePrDraft"]> };
   toggleRoutine: { target: "routine"; targets: "one"; input: never; output: CommandOutput<CommandModule["toggleRoutine"]> };
   toggleWatchRepository: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["toggleWatchRepository"]> };
+  updatePrBranchFromBase: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["updatePrBranchFromBase"]> };
   updateSessionBudget: { target: "session"; targets: "one"; input: "token_budget" | "auto_compact_pct"; output: CommandOutput<CommandModule["updateSessionBudget"]> };
   upsertConnector: { target: "repository"; targets: "one"; input: "provider" | "name" | "base_url" | "credential_env" | "channel_or_project" | "notify_approvals" | "notify_routines" | "notify_prs" | "enabled"; output: CommandOutput<CommandModule["upsertConnector"]> };
   upsertSessionContext: { target: "session"; targets: "one"; input: "kind" | "ref" | "title" | "content" | "enabled" | "remove"; output: CommandOutput<CommandModule["upsertSessionContext"]> };

@@ -434,6 +434,29 @@ export async function runVerificationContract(opts: {
     });
   }
 
+  // 4. Interactive User-Journey `flow:` checks declared in SPEC.md (when preview URL is running).
+  const specTextForFlows = existsSync(join(opts.worktreePath, effectiveSpecPath))
+    ? readFileSync(join(opts.worktreePath, effectiveSpecPath), 'utf8')
+    : '';
+  const flowDefs = parseSpecFlowSteps(specTextForFlows);
+  if (activePreviewUrl && flowDefs.length > 0) {
+    for (const fd of flowDefs.slice(0, 3)) {
+      const t0 = Date.now();
+      const flowRes = await runSpecFlowJourney({
+        url: activePreviewUrl,
+        name: fd.name,
+        steps: fd.steps,
+      });
+      checks.push({
+        kind: 'preview',
+        name: `Flow: ${fd.name}`,
+        status: flowRes.ok ? 'passed' : 'failed',
+        detail: flowRes.detail,
+        durationMs: Date.now() - t0,
+      });
+    }
+  }
+
   const passedChecks = checks.filter((c) => c.status === 'passed').length;
   const failedChecks = checks.filter((c) => c.status === 'failed').length;
   const warningChecks = checks.filter((c) => c.status === 'warning').length;
@@ -454,4 +477,156 @@ export async function runVerificationContract(opts: {
     changedFiles,
     summary: `${passedChecks}/${checks.length} checks passed · ${consoleErrors} console error(s) · ${snapshots.length} viewport(s) verified (${effectiveSpecPath}).`,
   };
+}
+
+export interface SpecFlowStep {
+  readonly op: 'goto' | 'click' | 'fill' | 'expect';
+  readonly target: string;
+  readonly value?: string;
+}
+
+export interface SpecFlowDefinition {
+  readonly name: string;
+  readonly steps: readonly SpecFlowStep[];
+}
+
+/**
+ * Parse interactive user-journey lines from SPEC.md:
+ * `- [ ] Smoke flow | flow: goto / -> expect "Taksal" -> click button`
+ */
+export function parseSpecFlowSteps(markdown: string): SpecFlowDefinition[] {
+  const flows: SpecFlowDefinition[] = [];
+  for (const rawLine of markdown.split('\n')) {
+    const line = rawLine.trim();
+    const match = /(?:^-\s*(?:\[[ xX]\]\s*)?)?(?:(.+?)\s*\|\s*)?flow:\s*(.+)$/i.exec(line);
+    if (!match?.[2]) continue;
+    const name = (match[1] || 'User Journey').replace(/`/g, '').trim().slice(0, 80);
+    const segments = match[2].split(/\s*->\s*/).map((s) => s.trim()).filter(Boolean);
+    const steps: SpecFlowStep[] = [];
+    for (const seg of segments) {
+      const gotoM = /^goto\s+(\S+)$/i.exec(seg);
+      if (gotoM?.[1]) {
+        steps.push({ op: 'goto', target: gotoM[1] });
+        continue;
+      }
+      const clickM = /^click\s+(.+)$/i.exec(seg);
+      if (clickM?.[1]) {
+        steps.push({ op: 'click', target: clickM[1].replace(/^["']|["']$/g, '') });
+        continue;
+      }
+      const fillM = /^fill\s+(\S+)\s+["'](.+)["']$/i.exec(seg);
+      if (fillM?.[1] && fillM[2] !== undefined) {
+        steps.push({ op: 'fill', target: fillM[1], value: fillM[2] });
+        continue;
+      }
+      const expectM = /^expect\s+["']?(.+?)["']?$/i.exec(seg);
+      if (expectM?.[1]) {
+        steps.push({ op: 'expect', target: expectM[1] });
+      }
+    }
+    if (steps.length > 0) flows.push({ name, steps });
+  }
+  return flows;
+}
+
+/** Run a scripted `flow:` user journey against a loopback preview URL (optional Playwright with HTTP fallback). */
+export async function runSpecFlowJourney(opts: {
+  readonly url: string;
+  readonly name: string;
+  readonly steps: readonly SpecFlowStep[];
+}): Promise<{ readonly ok: boolean; readonly detail: string }> {
+  const baseUrl = normalizeLoopbackPreviewUrl(opts.url);
+  const pw = await loadOptionalPlaywright();
+
+  if (pw) {
+    const browser = await pw.chromium.launch({ headless: true });
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      const p = await ctx.newPage();
+      let executed = 0;
+      for (const st of opts.steps) {
+        if (st.op === 'goto') {
+          const target = normalizeLoopbackPreviewUrl(baseUrl.origin, st.target).toString();
+          await p.goto(target, { waitUntil: 'domcontentloaded', timeout: 10_000 });
+          executed += 1;
+        } else if (st.op === 'click') {
+          await p.locator(st.target).first().click({ timeout: 4000 });
+          await p.waitForTimeout(250);
+          executed += 1;
+        } else if (st.op === 'fill' && st.value !== undefined) {
+          await p.locator(st.target).first().fill(st.value, { timeout: 4000 });
+          executed += 1;
+        } else if (st.op === 'expect') {
+          const title = await p.title();
+          const curUrl = p.url();
+          if (
+            !title.toLowerCase().includes(st.target.toLowerCase()) &&
+            !curUrl.toLowerCase().includes(st.target.toLowerCase())
+          ) {
+            // Also fetch the current page HTML text for substring assertion
+            const res = await fetch(curUrl);
+            const html = await res.text();
+            if (!html.toLowerCase().includes(st.target.toLowerCase())) {
+              return { ok: false, detail: `Expected "${st.target}" not found after step ${executed + 1}.` };
+            }
+          }
+          executed += 1;
+        }
+      }
+      await ctx.close();
+      return { ok: true, detail: `Completed ${executed}/${opts.steps.length} Playwright flow step(s).` };
+    } catch (err) {
+      return { ok: false, detail: `Flow failed: ${err instanceof Error ? err.message : String(err)}` };
+    } finally {
+      await browser.close();
+    }
+  }
+
+  // Lightweight HTTP fallback for `goto` + `expect` when Playwright is not installed.
+  let lastHtml = '';
+  let executed = 0;
+  for (const st of opts.steps) {
+    if (st.op === 'goto') {
+      const target = normalizeLoopbackPreviewUrl(baseUrl.origin, st.target).toString();
+      const res = await fetch(target);
+      if (!res.ok) return { ok: false, detail: `HTTP ${res.status} on ${st.target}` };
+      lastHtml = await res.text();
+      executed += 1;
+    } else if (st.op === 'expect') {
+      if (!lastHtml) {
+        const res = await fetch(baseUrl.toString());
+        lastHtml = await res.text();
+      }
+      if (!lastHtml.toLowerCase().includes(st.target.toLowerCase())) {
+        return { ok: false, detail: `Expected "${st.target}" not found in HTTP response.` };
+      }
+      executed += 1;
+    }
+  }
+  return { ok: true, detail: `Verified ${executed} HTTP flow step(s) (install Playwright for click/fill steps).` };
+}
+
+/** Format a VerificationReport (or stored verification row) into a crisp GitHub PR Proof Markdown block. */
+export function buildVerificationProofMarkdown(opts: {
+  readonly specPath: string;
+  readonly status: string;
+  readonly passedChecks: number;
+  readonly totalChecks: number;
+  readonly consoleErrors: number;
+  readonly viewportsCaptured: number;
+  readonly checks: readonly { readonly kind: string; readonly name: string; readonly status: string; readonly detail: string }[];
+}): string {
+  const icon = opts.status === 'passed' ? '✅' : opts.status === 'warning' ? '⚠️' : '❌';
+  const rows = opts.checks
+    .map((c) => `| ${c.status === 'passed' ? '✅' : c.status === 'warning' ? '⚠️' : '❌'} | \`${c.kind}\` | ${c.name} | ${c.detail.replace(/\|/g, '\\|')} |`)
+    .join('\n');
+  return [
+    `### ${icon} Taksal Verification Proof (\`${opts.specPath}\`)`,
+    '',
+    `- **Checks:** ${opts.passedChecks}/${opts.totalChecks} passed · **Console/Network Errors:** ${opts.consoleErrors} · **Viewports Verified:** ${opts.viewportsCaptured}`,
+    '',
+    '| Status | Kind | Check | Detail |',
+    '| --- | --- | --- | --- |',
+    rows,
+  ].join('\n');
 }

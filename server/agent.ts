@@ -48,7 +48,7 @@ import {
   openWorktreeSandbox,
   searchWorktreeFiles,
 } from './worktree.ts';
-import { discoverRepoRules, discoverRepoSkills } from './skills.ts';
+import { buildCompactRepoMap, discoverRepoRules, discoverRepoSkills } from './skills.ts';
 import {
   captureViewportMatrix,
   runVerificationContract,
@@ -906,6 +906,10 @@ export function buildCodingAgent(ctx: CodingAgentRunContext): AgentDefinition {
           extra.push(
             `Active session preview server: ${ctx.previewUrl} — call \`capture_preview\` to verify desktop/tablet/mobile rendering and zero console errors.`,
           );
+        }
+        const repoMap = buildCompactRepoMap(ctx.worktreePath, { maxFiles: 36, maxChars: 4800 });
+        if (repoMap.text) {
+          extra.push(repoMap.text);
         }
         const repoRules = discoverRepoRules(ctx.worktreePath);
         if (repoRules.length > 0) {

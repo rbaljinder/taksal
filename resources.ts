@@ -363,6 +363,10 @@ export const resources = {
       rerunGithubChecks: action('Re-run failed CI', { command: 'rerunGithubChecks' }),
       togglePrDraft: action('Toggle Draft / Ready', { command: 'togglePrDraft' }),
       replyGithubPr: action('Reply to PR thread', { command: 'replyGithubPr' }),
+      submitBatchedPrReview: action('Submit batched inline review', { command: 'submitBatchedPrReview' }),
+      resolveGithubThread: action('Resolve / reopen PR thread', { command: 'resolveGithubThread' }),
+      updatePrBranchFromBase: action('Update PR branch from base', { command: 'updatePrBranchFromBase' }),
+      fixAllPrThreads: action('Fix all unresolved PR threads', { command: 'fixAllPrThreads' }),
     },
   },
 
@@ -678,6 +682,8 @@ export const resources = {
       searchSymbolsAndFiles: action('Quick-open files & symbols', { command: 'searchSymbolsAndFiles' }),
       discoverSessionServices: action('Discover repo services', { command: 'discoverSessionServices' }),
       interactPreviewApp: action('Interact with live preview', { command: 'interactPreviewApp' }),
+      inspectSessionPrompt: action('Inspect assembled prompt & repo map', { command: 'inspectSessionPrompt' }),
+      searchUnifiedHistory: action('Search unified session & tool history', { command: 'searchUnifiedHistory' }),
     },
   },
 

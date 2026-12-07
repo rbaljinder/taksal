@@ -162,6 +162,16 @@ export interface GithubCockpitViewProps {
   readonly onRerunChecks: (prId: number) => void;
   readonly onTogglePrDraft?: (prId: number) => void;
   readonly onReplyPrThread?: (prId: number, body: string, file?: string, line?: number) => void;
+  readonly onSubmitBatchedReview?: (
+    prId: number,
+    event: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT',
+    body: string,
+    comments: readonly { path: string; line: number; body: string; suggestion?: string }[],
+  ) => void;
+  readonly onResolvePrThread?: (prId: number, resolve: boolean, threadId?: string) => void;
+  readonly onUpdatePrBranch?: (prId: number) => void;
+  readonly onFixAllPrThreads?: (prId: number) => void;
+  readonly latestVerifyStatus?: string | null;
   readonly onListActionsRuns?: (repoId: number, repoSlug?: string, branch?: string) => void;
   readonly onInspectActionJob?: (repoId: number, repoSlug: string, runId: number, jobId?: number) => void;
   readonly onCancelActionRun?: (repoId: number, repoSlug: string, runId: number) => void;
@@ -259,6 +269,11 @@ export function GithubCockpitView({
   onRerunChecks,
   onTogglePrDraft,
   onReplyPrThread,
+  onSubmitBatchedReview,
+  onResolvePrThread,
+  onUpdatePrBranch,
+  onFixAllPrThreads,
+  latestVerifyStatus = null,
   onListActionsRuns,
   onInspectActionJob,
   onCancelActionRun,
@@ -275,6 +290,13 @@ export function GithubCockpitView({
   const [inspectedPrId, setInspectedPrId] = useState<number | null>(null);
   const [inspectorSubTab, setInspectorSubTab] = useState<'overview' | 'diff' | 'threads'>('overview');
   const [replyText, setReplyText] = useState('');
+  const [draftCommentsByPr, setDraftCommentsByPr] = useState<
+    Record<number, Array<{ id: string; path: string; line: number; body: string; suggestion?: string }>>
+  >({});
+  const [draftFile, setDraftFile] = useState('server/worktree.ts');
+  const [draftLine, setDraftLine] = useState('42');
+  const [draftBody, setDraftBody] = useState('');
+  const [draftSuggestion, setDraftSuggestion] = useState('');
   const [logSearch, setLogSearch] = useState('');
   const [actionsRepoSlug, setActionsRepoSlug] = useState<string>('');
   const [reviewEvent, setReviewEvent] = useState<'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT'>('APPROVE');
@@ -668,6 +690,31 @@ export function GithubCockpitView({
                             </button>
                           )}
 
+                          {onFixAllPrThreads && (pr.unresolved_comments ?? 0) > 0 && (
+                            <button
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              style={{ color: 'var(--accent)', fontWeight: 600 }}
+                              disabled={busy}
+                              onClick={() => onFixAllPrThreads(pr.id)}
+                              title="Send all unresolved review threads on this PR to the active agent"
+                            >
+                              Fix All Threads ({pr.unresolved_comments})
+                            </button>
+                          )}
+
+                          {onUpdatePrBranch && (
+                            <button
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              disabled={busy}
+                              onClick={() => onUpdatePrBranch(pr.id)}
+                              title="Update PR head branch from base branch on GitHub"
+                            >
+                              Update Branch
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             className="tk-ghost tk-ghost-sm"
@@ -705,6 +752,62 @@ export function GithubCockpitView({
                       )}
                     </div>
                   </div>
+
+                  {/* Pre-Merge Gate Strip (GitHub CI + Review Decision + Unresolved Threads + Taksal SPEC Verify) */}
+                  {!isMerged && (() => {
+                    const ciOk = pr.ci_status === 'passing' || pr.ci_status === 'none';
+                    const revOk = pr.review_decision === 'approved' || pr.review_decision === 'none';
+                    const thOk = (pr.unresolved_comments ?? 0) === 0;
+                    const readyOk = pr.state !== 'draft';
+                    const gateItems = [
+                      { label: 'CI', ok: ciOk, detail: pr.ci_status || 'none' },
+                      { label: 'Review', ok: revOk, detail: pr.review_decision.replace(/_/g, ' ') },
+                      { label: 'Threads', ok: thOk, detail: thOk ? '0 open' : `${pr.unresolved_comments} open` },
+                      { label: 'Ready', ok: readyOk, detail: readyOk ? 'ready' : 'draft' },
+                      ...(latestVerifyStatus
+                        ? [{ label: 'Taksal Verify', ok: latestVerifyStatus === 'passed', detail: latestVerifyStatus }]
+                        : []),
+                    ];
+                    const allGreen = gateItems.every((g) => g.ok);
+                    return (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          flexWrap: 'wrap',
+                          fontSize: 11,
+                          padding: '5px 9px',
+                          borderRadius: 'var(--radius)',
+                          border: '1px solid var(--line)',
+                          background: 'var(--raised)',
+                        }}
+                      >
+                        <strong
+                          style={{
+                            color: allGreen ? 'var(--status-good)' : 'var(--status-warning)',
+                            fontSize: 10.5,
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.03em',
+                          }}
+                        >
+                          {allGreen ? 'Pre-Merge Gate: Ready' : 'Pre-Merge Gate'}
+                        </strong>
+                        {gateItems.map((g) => (
+                          <span
+                            key={g.label}
+                            style={{
+                              fontFamily: 'var(--mono)',
+                              fontSize: 10.5,
+                              color: g.ok ? 'var(--status-good)' : 'var(--status-warning)',
+                            }}
+                          >
+                            {g.ok ? '✓' : '·'} {g.label}: {g.detail}
+                          </span>
+                        ))}
+                      </div>
+                    );
+                  })()}
 
                   {/* Zero-Worktree PR Inspector Drawer (Overview & Commits | Unified Diff | Threads & Reply) */}
                   {inspectedPrId === pr.id && (() => {
@@ -841,16 +944,30 @@ export function GithubCockpitView({
                               >
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontFamily: 'var(--mono)', fontSize: 10.5 }}>
                                   <span style={{ color: 'var(--accent)' }}>{th.file}:{th.line} · @{th.author}</span>
-                                  {onJumpToCodeFile && (
-                                    <button
-                                      type="button"
-                                      className="tk-ghost tk-ghost-sm"
-                                      style={{ fontSize: 10.5 }}
-                                      onClick={() => onJumpToCodeFile(th.file, th.line)}
-                                    >
-                                      Jump to File
-                                    </button>
-                                  )}
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                    {onResolvePrThread && (
+                                      <button
+                                        type="button"
+                                        className="tk-ghost tk-ghost-sm"
+                                        style={{ fontSize: 10.5, color: 'var(--status-good)' }}
+                                        disabled={busy}
+                                        onClick={() => onResolvePrThread(pr.id, true)}
+                                        title="Resolve this review thread on GitHub"
+                                      >
+                                        Resolve
+                                      </button>
+                                    )}
+                                    {onJumpToCodeFile && (
+                                      <button
+                                        type="button"
+                                        className="tk-ghost tk-ghost-sm"
+                                        style={{ fontSize: 10.5 }}
+                                        onClick={() => onJumpToCodeFile(th.file, th.line)}
+                                      >
+                                        Jump to File
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
                                 <div style={{ marginTop: 3, color: 'var(--ink)' }}>{th.body}</div>
                               </div>
@@ -880,6 +997,136 @@ export function GithubCockpitView({
                                 </button>
                               </form>
                             )}
+
+                            {onSubmitBatchedReview && (() => {
+                              const queued = draftCommentsByPr[pr.id] ?? [];
+                              return (
+                                <div
+                                  style={{
+                                    borderTop: '1px solid var(--line)',
+                                    paddingTop: 8,
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: 6,
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5 }}>
+                                    <strong>Batched Inline Review Composer ({queued.length} drafted)</strong>
+                                    {queued.length > 0 && (
+                                      <button
+                                        type="button"
+                                        className="tk-primary-cta"
+                                        disabled={busy}
+                                        onClick={() => {
+                                          onSubmitBatchedReview(
+                                            pr.id,
+                                            reviewEvent,
+                                            reviewBody.trim() || `Submitted ${queued.length} inline comment(s) from Taksal.`,
+                                            queued,
+                                          );
+                                          setDraftCommentsByPr((prev) => ({ ...prev, [pr.id]: [] }));
+                                        }}
+                                      >
+                                        Submit Atomic Review ({queued.length})
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.6fr) 76px minmax(0, 2fr) auto', gap: 6, alignItems: 'center' }}>
+                                    <TextField
+                                      label="File path"
+                                      labelHidden
+                                      value={draftFile}
+                                      onValueChange={setDraftFile}
+                                      placeholder="server/github.ts"
+                                    />
+                                    <TextField
+                                      label="Line"
+                                      labelHidden
+                                      value={draftLine}
+                                      onValueChange={setDraftLine}
+                                      placeholder="42"
+                                    />
+                                    <TextField
+                                      label="Inline comment"
+                                      labelHidden
+                                      value={draftBody}
+                                      onValueChange={setDraftBody}
+                                      placeholder="Inline review comment…"
+                                    />
+                                    <button
+                                      type="button"
+                                      className="tk-btn-secondary"
+                                      disabled={!draftFile.trim() || !draftBody.trim()}
+                                      onClick={() => {
+                                        const lineNum = Math.max(1, Number.parseInt(draftLine, 10) || 1);
+                                        setDraftCommentsByPr((prev) => ({
+                                          ...prev,
+                                          [pr.id]: [
+                                            ...(prev[pr.id] ?? []),
+                                            {
+                                              id: `${Date.now()}-${Math.random()}`,
+                                              path: draftFile.trim(),
+                                              line: lineNum,
+                                              body: draftBody.trim(),
+                                              ...(draftSuggestion.trim() ? { suggestion: draftSuggestion.trim() } : {}),
+                                            },
+                                          ],
+                                        }));
+                                        setDraftBody('');
+                                        setDraftSuggestion('');
+                                      }}
+                                    >
+                                      + Queue Draft
+                                    </button>
+                                  </div>
+                                  <TextField
+                                    label="Optional GitHub suggestion block"
+                                    labelHidden
+                                    value={draftSuggestion}
+                                    onValueChange={setDraftSuggestion}
+                                    placeholder="Optional replacement code for GitHub ```suggestion``` block…"
+                                  />
+                                  {queued.length > 0 && (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                      {queued.map((dc) => (
+                                        <div
+                                          key={dc.id}
+                                          style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: 8,
+                                            padding: '4px 8px',
+                                            borderRadius: 'var(--radius)',
+                                            border: '1px solid var(--line)',
+                                            background: 'var(--surface)',
+                                            fontSize: 11,
+                                            fontFamily: 'var(--mono)',
+                                          }}
+                                        >
+                                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            {dc.path}:{dc.line} — {dc.body}
+                                            {dc.suggestion ? ' [+suggestion]' : ''}
+                                          </span>
+                                          <button
+                                            type="button"
+                                            className="tk-ghost tk-ghost-sm"
+                                            onClick={() =>
+                                              setDraftCommentsByPr((prev) => ({
+                                                ...prev,
+                                                [pr.id]: (prev[pr.id] ?? []).filter((x) => x.id !== dc.id),
+                                              }))
+                                            }
+                                          >
+                                            Remove
+                                          </button>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </div>
                         )}
                       </div>

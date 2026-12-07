@@ -127,6 +127,7 @@ export function AppPreviewPane({
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [lightboxSnap, setLightboxSnap] = useState<VisualSnapshotRow | null>(null);
   const [inspectorTab, setInspectorTab] = useState<'none' | 'console' | 'network'>('none');
+  const [curtainPct, setCurtainPct] = useState(50);
 
   const webCandidates = processes.filter((p) => Boolean(p.preview_url || p.port));
   const activeProc =
@@ -466,49 +467,155 @@ export function AppPreviewPane({
                 No multi-viewport captures yet. Start a session app and click <strong>Capture 3 Viewports</strong> (or let the agent call <code>capture_preview</code>).
               </div>
             ) : compareBeforeAfter && filteredGallery.length >= 2 ? (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                {[
-                  { tag: 'Before (Earlier)', item: filteredGallery[filteredGallery.length - 1]! },
-                  { tag: 'After (Latest)', item: filteredGallery[0]! },
-                ].map(({ tag, item }) => (
-                  <div
-                    key={`${tag}-${item.id}`}
-                    style={{
-                      border: '1px solid var(--line)',
-                      borderRadius: 'var(--radius)',
-                      background: 'var(--surface)',
-                      overflow: 'hidden',
-                      display: 'flex',
-                      flexDirection: 'column',
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '6px 10px',
-                        borderBottom: '1px solid var(--line)',
-                        fontSize: 11,
-                      }}
-                    >
-                      <strong>{tag} · {item.viewport} ({item.width}×{item.height})</strong>
-                      <span className="tk-badge">{item.created_by}</span>
-                    </div>
-                    {item.image_data_url ? (
-                      <img
-                        src={item.image_data_url}
-                        alt={item.label}
-                        style={{ width: '100%', height: 'auto', display: 'block' }}
-                      />
-                    ) : (
-                      <div style={{ padding: 16, fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                        HTTP {item.http_status ?? 200} (no image captured)
+              (() => {
+                const beforeItem = filteredGallery[filteredGallery.length - 1]!;
+                const afterItem = filteredGallery[0]!;
+                const canCurtain = Boolean(beforeItem.image_data_url && afterItem.image_data_url);
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {canCurtain && (
+                      <div
+                        style={{
+                          border: '1px solid var(--line)',
+                          borderRadius: 'var(--radius)',
+                          background: 'var(--surface)',
+                          overflow: 'hidden',
+                          display: 'flex',
+                          flexDirection: 'column',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            padding: '6px 10px',
+                            borderBottom: '1px solid var(--line)',
+                            background: 'var(--raised)',
+                            fontSize: 11,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <strong>
+                            Visual Curtain Diff ({curtainPct}% After · {100 - curtainPct}% Before)
+                          </strong>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            {[0, 25, 50, 75, 100].map((pct) => (
+                              <button
+                                key={pct}
+                                type="button"
+                                className="tk-ghost tk-ghost-sm tk-num"
+                                data-active={curtainPct === pct ? 'true' : undefined}
+                                onClick={() => setCurtainPct(pct)}
+                              >
+                                {pct}%
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div
+                          style={{
+                            position: 'relative',
+                            width: '100%',
+                            cursor: 'ew-resize',
+                            userSelect: 'none',
+                            background: 'var(--ground)',
+                          }}
+                          onPointerDown={(ev) => {
+                            const pt = layoutPoint(ev, ev.currentTarget);
+                            if (!pt) return;
+                            const w = Math.max(1, ev.currentTarget.clientWidth);
+                            setCurtainPct(Math.max(0, Math.min(100, Math.round((pt.x / w) * 100))));
+                          }}
+                          onPointerMove={(ev) => {
+                            if (ev.buttons !== 1) return;
+                            const pt = layoutPoint(ev, ev.currentTarget);
+                            if (!pt) return;
+                            const w = Math.max(1, ev.currentTarget.clientWidth);
+                            setCurtainPct(Math.max(0, Math.min(100, Math.round((pt.x / w) * 100))));
+                          }}
+                          title="Click or drag horizontally to wipe between Before and After screenshots"
+                        >
+                          <img
+                            src={beforeItem.image_data_url!}
+                            alt={`Before: ${beforeItem.label}`}
+                            style={{ width: '100%', height: 'auto', display: 'block', pointerEvents: 'none' }}
+                          />
+                          <img
+                            src={afterItem.image_data_url!}
+                            alt={`After: ${afterItem.label}`}
+                            style={{
+                              position: 'absolute',
+                              inset: 0,
+                              width: '100%',
+                              height: '100%',
+                              objectFit: 'cover',
+                              objectPosition: 'top',
+                              clipPath: `inset(0 ${100 - curtainPct}% 0 0)`,
+                              pointerEvents: 'none',
+                            }}
+                          />
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: 0,
+                              bottom: 0,
+                              left: `${curtainPct}%`,
+                              width: 2,
+                              background: 'var(--accent)',
+                              pointerEvents: 'none',
+                            }}
+                          />
+                        </div>
                       </div>
                     )}
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
+                      {[
+                        { tag: 'Before (Earlier)', item: beforeItem },
+                        { tag: 'After (Latest)', item: afterItem },
+                      ].map(({ tag, item }) => (
+                        <div
+                          key={`${tag}-${item.id}`}
+                          style={{
+                            border: '1px solid var(--line)',
+                            borderRadius: 'var(--radius)',
+                            background: 'var(--surface)',
+                            overflow: 'hidden',
+                            display: 'flex',
+                            flexDirection: 'column',
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              padding: '6px 10px',
+                              borderBottom: '1px solid var(--line)',
+                              fontSize: 11,
+                            }}
+                          >
+                            <strong>{tag} · {item.viewport} ({item.width}×{item.height})</strong>
+                            <span className="tk-badge">{item.created_by}</span>
+                          </div>
+                          {item.image_data_url ? (
+                            <img
+                              src={item.image_data_url}
+                              alt={item.label}
+                              style={{ width: '100%', height: 'auto', display: 'block' }}
+                            />
+                          ) : (
+                            <div style={{ padding: 16, fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                              HTTP {item.http_status ?? 200} (no image captured)
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                ))}
-              </div>
+                );
+              })()
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
                 {filteredGallery.slice(0, 9).map((snap) => {

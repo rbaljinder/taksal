@@ -23,17 +23,23 @@ import {
 import { launchDesktopAppWindow } from '../server/desktopApp.ts';
 import { runTaksalEvals } from '../server/evals.ts';
 import {
+  buildFixAllThreadsPrompt,
   buildLinkedPrBody,
+  evaluatePreMergeGate,
   extractLogFileLocations,
   fetchGithubPrDetail,
   fetchGithubPrSnapshot,
   fetchWorkflowRunJobsAndLogs,
+  formatInlineReviewCommentBody,
   inspectBranchTracking,
   listGithubWorkflowRuns,
   parseGithubSlug,
+  resolveGithubPrThread,
   stripAnsiCodes,
+  submitBatchedGithubPrReview,
   summarizeStatusChecks,
   syncWatchedGithubPrs,
+  updateGithubPrBranch,
 } from '../server/github.ts';
 import {
   buildSlackAlertPayload,
@@ -72,7 +78,9 @@ import {
 } from '../server/worktree.ts';
 import {
   allocateWorkspacePort,
+  buildSiblingServiceEnv,
   composeProjectName,
+  detectPortCollisions,
   detectServiceKind,
   discoverWorkspaceServices,
   extractPortFromLogs,
@@ -84,7 +92,9 @@ import {
   stopManagedService,
 } from '../server/processes.ts';
 import {
+  buildCompactRepoMap,
   buildCompactionSummary,
+  buildPromptInspectorBreakdown,
   discoverRepoPlugins,
   discoverRepoRules,
   discoverRepoSkills,
@@ -100,7 +110,14 @@ import {
   selectAccountForRole,
 } from '../server/efficiency.ts';
 import { executeRoutineRun } from '../server/routines.ts';
-import { captureViewportMatrix, parseSpecContract, runVerificationContract } from '../server/verify.ts';
+import {
+  buildVerificationProofMarkdown,
+  captureViewportMatrix,
+  parseSpecContract,
+  parseSpecFlowSteps,
+  runSpecFlowJourney,
+  runVerificationContract,
+} from '../server/verify.ts';
 import {
   buildCompactReviewTree,
   detectRichPreviewKind,
@@ -1346,4 +1363,150 @@ test('ACP pre-flight guard detects missing CLI binaries cleanly and desktop app 
   const dry = launchDesktopAppWindow('http://localhost:4111/', { dryRun: true, fallbackToTab: true });
   assert.equal(dry.ok, true);
   assert.equal(dry.url, 'http://localhost:4111/');
+});
+
+test('Wave 5: Batched inline PR review + suggestion blocks, thread resolve, branch update, Pre-Merge Gate, and Fix All Threads prompt', async () => {
+  const formatted = formatInlineReviewCommentBody('Avoid mutating input array', 'const copy = [...items];');
+  assert.match(formatted, /```suggestion\nconst copy = \[\.\.\.items\];\n```/);
+
+  const batched = await submitBatchedGithubPrReview({
+    repoSlug: 'offline-fixture',
+    prNumber: 77,
+    event: 'REQUEST_CHANGES',
+    body: 'Two small polish items.',
+    comments: [
+      { path: 'server/github.ts', line: 44, body: 'Guard empty slug', suggestion: 'if (!slug) return null;' },
+      { path: 'commands.ts', line: 120, body: 'Add max length check' },
+    ],
+  });
+  assert.equal(batched.ok, true);
+  assert.equal(batched.count, 2);
+
+  const resolved = await resolveGithubPrThread({ repoSlug: 'offline-fixture', prNumber: 77, resolve: true });
+  assert.equal(resolved.ok, true);
+  assert.equal(resolved.resolved, true);
+
+  const updated = await updateGithubPrBranch({ repoSlug: 'offline-fixture', prNumber: 77 });
+  assert.equal(updated.ok, true);
+
+  const blockedGate = evaluatePreMergeGate({
+    state: 'open',
+    ciStatus: 'failing',
+    reviewDecision: 'changes_requested',
+    unresolvedComments: 2,
+    taksalVerifyStatus: 'failed',
+  });
+  assert.equal(blockedGate.readyToMerge, false);
+  assert.ok(blockedGate.blockers.length >= 3);
+
+  const readyGate = evaluatePreMergeGate({
+    state: 'open',
+    ciStatus: 'passing',
+    reviewDecision: 'approved',
+    unresolvedComments: 0,
+    taksalVerifyStatus: 'passed',
+  });
+  assert.equal(readyGate.readyToMerge, true);
+  assert.equal(readyGate.blockers.length, 0);
+
+  const fixPrompt = buildFixAllThreadsPrompt({
+    repoSlug: 'rbaljinder/taksal',
+    prNumber: 12,
+    title: 'Add inline diff review',
+    headBranch: 'feat/diff-review',
+    threads: [{ file: 'server/worktree.ts', line: 148, author: 'maya', body: 'Cap untracked lines at 80.' }],
+  });
+  assert.match(fixPrompt, /server\/worktree\.ts:148/);
+  assert.match(fixPrompt, /Cap untracked lines at 80/);
+});
+
+test('Wave 6: Compact Repo Map prioritizes modified files and Live Prompt Inspector calculates cacheable prefix ratio', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-repomap-'));
+  try {
+    await mkdir(join(dir, 'server'), { recursive: true });
+    await writeFile(join(dir, 'AGENTS.md'), '# Rules\nKeep commands two-phase.\n');
+    await writeFile(
+      join(dir, 'server', 'billing.ts'),
+      'export interface Invoice { id: number; }\nexport async function chargeInvoice(id: number) { return id; }\n',
+    );
+    await writeFile(join(dir, 'commands.ts'), 'export const runBilling = defineCommand({ target: "session" });\n');
+
+    const map = buildCompactRepoMap(dir, { modifiedFiles: ['server/billing.ts'] });
+    assert.ok(map.filesIndexed >= 2);
+    assert.ok(map.symbolsIndexed >= 2);
+    assert.match(map.text, /server\/billing\.ts \[MODIFIED\]:.*chargeInvoice/);
+    assert.match(map.text, /runBilling/);
+
+    const report = buildPromptInspectorBreakdown({
+      worktreePath: dir,
+      modelId: 'claude-sonnet-4-6',
+      modifiedFiles: ['server/billing.ts'],
+      contextItems: [{ kind: 'file', ref: 'server/billing.ts', title: 'billing.ts', content: 'code', tokens_est: 200, enabled: 1 }],
+      discoveredSkills: [],
+      messages: [{ role: 'user', content: 'Add invoice retry logic' }],
+    });
+    assert.ok(report.totalTokens > 1800);
+    assert.ok(report.cacheablePct >= 80);
+    assert.ok(report.blocks.some((b) => b.kind === 'repo_map' && b.cacheable));
+    assert.ok(report.blocks.some((b) => b.kind === 'rules' && b.cacheable));
+    assert.ok(report.blocks.some((b) => b.kind === 'history' && !b.cacheable));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 7: Cross-repo sibling service env injection, port collision detector, SPEC flow journeys, and PR proof Markdown', async () => {
+  const sibEnv = buildSiblingServiceEnv([
+    { alias: 'api-core', name: 'api', port: 4210, previewUrl: 'http://127.0.0.1:4210' },
+    { alias: 'web-ui', name: 'web', port: 4220 },
+  ]);
+  assert.equal(sibEnv.TAKSAL_SVC_API_CORE_URL, 'http://127.0.0.1:4210');
+  assert.equal(sibEnv.TAKSAL_SVC_API_CORE_PORT, '4210');
+  assert.equal(sibEnv.TAKSAL_SVC_WEB_UI_URL, 'http://127.0.0.1:4220');
+
+  const collisions = detectPortCollisions([
+    { id: 1, session_id: 1, name: 'api', port: 4200, status: 'healthy' },
+    { id: 2, session_id: 2, name: 'web', port: 4200, status: 'running' },
+    { id: 3, session_id: 3, name: 'db', port: 4210, status: 'healthy' },
+    { id: 4, session_id: 4, name: 'old', port: 4210, status: 'stopped' },
+  ]);
+  assert.equal(collisions.length, 1);
+  assert.equal(collisions[0]?.port, 4200);
+  assert.equal(collisions[0]?.processes.length, 2);
+
+  const flows = parseSpecFlowSteps(
+    '- [ ] Smoke flow | flow: goto / -> expect "Taksal Isolated Test App"\n',
+  );
+  assert.equal(flows.length, 1);
+  assert.equal(flows[0]?.steps.length, 2);
+
+  const srv = await startManagedService({
+    sessionId: 101,
+    workspaceId: 101,
+    cwd: process.cwd(),
+    name: 'flow-test-app',
+    command: 'taksal:demo-http',
+  });
+  try {
+    const flowRes = await runSpecFlowJourney({
+      url: srv.previewUrl!,
+      name: flows[0]!.name,
+      steps: flows[0]!.steps,
+    });
+    assert.equal(flowRes.ok, true);
+  } finally {
+    await stopManagedService({ pid: srv.pid, pgid: srv.pgid, kind: srv.kind });
+  }
+
+  const proofMd = buildVerificationProofMarkdown({
+    specPath: 'SPEC.md',
+    status: 'passed',
+    passedChecks: 4,
+    totalChecks: 4,
+    consoleErrors: 0,
+    viewportsCaptured: 3,
+    checks: [{ kind: 'preview', name: 'Flow: Smoke flow', status: 'passed', detail: 'Completed 2/2 steps' }],
+  });
+  assert.match(proofMd, /Taksal Verification Proof/);
+  assert.match(proofMd, /Flow: Smoke flow/);
 });

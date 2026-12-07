@@ -44,6 +44,7 @@ import {
 } from './server/agent.ts';
 import { launchDesktopAppWindow } from './server/desktopApp.ts';
 import {
+  buildFixAllThreadsPrompt,
   buildLinkedPrBody,
   cancelGithubWorkflowRun,
   checkoutPrRefIntoWorktree,
@@ -58,9 +59,13 @@ import {
   pushAndCreatePullRequest,
   replyGithubPrComment,
   rerunFailedGithubActions,
+  resolveGithubPrThread,
+  submitBatchedGithubPrReview,
   submitGithubPrReview,
   syncWatchedGithubPrs,
   toggleGithubPrDraft,
+  updateGithubPrBranch,
+  type InlineReviewDraftComment,
   type LinkedPrReference,
 } from './server/github.ts';
 import {
@@ -85,6 +90,7 @@ import {
 } from './server/processes.ts';
 import {
   buildCompactionSummary,
+  buildPromptInspectorBreakdown,
   discoverRepoPlugins,
   discoverRepoSkills,
   estimateContextBudget,
@@ -3832,7 +3838,7 @@ export const startSessionService = defineCommand({
   source: home,
   target: 'session',
   read: ['workspace'],
-  sources: { taksal: ['workspace', 'session_process'] } as const,
+  sources: { taksal: ['workspace', 'session_process', 'session_workspace'] } as const,
   write: ['session_process'],
   input: {
     workspace_id: field.int({ label: 'Workspace ID', optional: true }),
@@ -3864,6 +3870,16 @@ export const startSessionService = defineCommand({
         kind: prevRow.kind,
       });
     }
+    const siblingBindings = await sources.taksal.session_workspace.where({ session_id: record.id });
+    const aliasByWs = new Map(siblingBindings.map((b) => [b.workspace_id, b.alias]));
+    const siblingServices = existing
+      .filter((p) => p.id !== prevRow?.id && ['healthy', 'running', 'starting'].includes(p.status) && (p.port || p.preview_url))
+      .map((p) => ({
+        alias: aliasByWs.get(p.workspace_id) || p.name,
+        name: p.name,
+        port: p.port,
+        previewUrl: p.preview_url,
+      }));
     const snap = await startManagedService({
       sessionId: record.id,
       workspaceId: ws.id,
@@ -3872,6 +3888,7 @@ export const startSessionService = defineCommand({
       command: input.command.trim(),
       port: input.port ?? prevRow?.port ?? null,
       slot,
+      siblingServices,
     });
     return { workspaceId: ws.id, prevRow: prevRow ?? null, snap };
   },
@@ -6077,6 +6094,342 @@ export const openDesktopAppWindow = defineCommand({
   },
 });
 
+/** 72. Submit an atomic batched GitHub PR review with multiple drafted inline comments and optional suggestion blocks. */
+export const submitBatchedPrReview = defineCommand({
+  source: home,
+  target: 'github_pr',
+  write: ['github_pr'],
+  input: {
+    event: field.text({ max: 24 }),
+    body: field.text({ optional: true, max: 2000 }),
+    comments_json: field.text({ max: 24000 }),
+  },
+  output: shape({
+    ok: bool(),
+    count: int(),
+    message: text({ max: 260 }),
+  }),
+  async prepare({ record }, input) {
+    const rawEvent = input.event.trim().toUpperCase();
+    const event: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT' =
+      rawEvent === 'APPROVE' || rawEvent === 'REQUEST_CHANGES' ? rawEvent : 'COMMENT';
+    let comments: InlineReviewDraftComment[] = [];
+    try {
+      const parsed = JSON.parse(input.comments_json) as unknown;
+      if (Array.isArray(parsed)) {
+        comments = parsed
+          .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          .map((c) => ({
+            path: String(c.path ?? ''),
+            line: Number(c.line ?? 1) || 1,
+            body: String(c.body ?? ''),
+            ...(c.suggestion ? { suggestion: String(c.suggestion) } : {}),
+          }));
+      }
+    } catch {
+      comments = [];
+    }
+    const res = await submitBatchedGithubPrReview({
+      repoSlug: record.repo_slug,
+      prNumber: record.pr_number,
+      event,
+      ...(input.body ? { body: input.body } : {}),
+      comments,
+    });
+    return { event, res };
+  },
+  async handle({ db, record, prepared, now }) {
+    const nextDecision =
+      prepared.event === 'APPROVE'
+        ? 'approved'
+        : prepared.event === 'REQUEST_CHANGES'
+          ? 'changes_requested'
+          : record.review_decision;
+    await db.github_pr.update(
+      record,
+      { review_decision: nextDecision, updated_at: isoNow(now) },
+    );
+    return {
+      ok: prepared.res.ok,
+      count: prepared.res.count,
+      message: prepared.res.summary.slice(0, 260),
+    };
+  },
+});
+
+/** 73. Resolve or reopen a GitHub PR review thread via GraphQL and keep unresolved count synced. */
+export const resolveGithubThread = defineCommand({
+  source: home,
+  target: 'github_pr',
+  write: ['github_pr'],
+  input: {
+    thread_id: field.text({ optional: true, max: 120 }),
+    resolve: field.bool({ optional: true }),
+  },
+  output: shape({
+    ok: bool(),
+    unresolved_comments: int(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record }, input) {
+    const shouldResolve = input.resolve !== false;
+    const res = await resolveGithubPrThread({
+      repoSlug: record.repo_slug,
+      prNumber: record.pr_number,
+      ...(input.thread_id ? { threadId: input.thread_id } : {}),
+      resolve: shouldResolve,
+    });
+    return { shouldResolve, res };
+  },
+  async handle({ db, record, prepared, now }) {
+    const current = record.unresolved_comments ?? 0;
+    const nextCount = prepared.shouldResolve ? Math.max(0, current - 1) : current + 1;
+    await db.github_pr.update(
+      record,
+      { unresolved_comments: nextCount, updated_at: isoNow(now) },
+    );
+    return {
+      ok: prepared.res.ok,
+      unresolved_comments: nextCount,
+      message: prepared.res.summary.slice(0, 240),
+    };
+  },
+});
+
+/** 74. Update a PR head branch from its base branch on GitHub. */
+export const updatePrBranchFromBase = defineCommand({
+  source: home,
+  target: 'github_pr',
+  write: ['github_pr'],
+  output: shape({
+    ok: bool(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record }) {
+    const res = await updateGithubPrBranch({
+      repoSlug: record.repo_slug,
+      prNumber: record.pr_number,
+    });
+    return { res };
+  },
+  async handle({ db, record, prepared, now }) {
+    await db.github_pr.update(record, { updated_at: isoNow(now) });
+    return { ok: prepared.res.ok, message: prepared.res.summary.slice(0, 240) };
+  },
+});
+
+/** 75. Format all unresolved PR review threads into a ready-to-send agent prompt. */
+export const fixAllPrThreads = defineCommand({
+  source: home,
+  target: 'github_pr',
+  output: shape({
+    prompt: text({ max: 8000 }),
+    thread_count: int(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record }) {
+    let threads: Array<{ file: string; line: number; author: string; body: string }> = [];
+    if (record.threads_json) {
+      try {
+        const raw = JSON.parse(record.threads_json) as unknown;
+        if (Array.isArray(raw)) {
+          threads = raw
+            .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+            .map((t) => ({
+              file: String(t.file ?? t.path ?? 'diff'),
+              line: Number(t.line ?? 1) || 1,
+              author: String(t.author ?? 'reviewer'),
+              body: String(t.body ?? ''),
+            }))
+            .filter((t) => Boolean(t.body));
+        }
+      } catch {
+        threads = [];
+      }
+    }
+    const prompt = buildFixAllThreadsPrompt({
+      repoSlug: record.repo_slug,
+      prNumber: record.pr_number,
+      title: record.title,
+      headBranch: record.head_branch,
+      threads,
+    });
+    return { prompt, threadCount: threads.length };
+  },
+  async handle({ prepared }) {
+    return {
+      prompt: prepared.prompt.slice(0, 8000),
+      thread_count: prepared.threadCount,
+      message: `Prepared fix prompt for ${prepared.threadCount} unresolved PR review thread(s).`,
+    };
+  },
+});
+
+/** 76. Live Prompt & Cache Inspector: assemble exact system, Compact Repo Map, rules, skills, pinned context, and history token breakdown. */
+export const inspectSessionPrompt = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['workspace', 'repository', 'session_context_item', 'message'] } as const,
+  output: shape({
+    report_json: text({ max: 32000 }),
+    total_tokens: int(),
+    cacheable_pct: int(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }) {
+    const ws = await sources.taksal.workspace.find({ id: record.workspace_id });
+    const repo = ws ? await sources.taksal.repository.find({ id: ws.repository_id }) : null;
+    const rootPath = ws && existsSync(ws.worktree_path) ? ws.worktree_path : (repo?.local_path ?? process.cwd());
+    const [contextItems, messages] = await Promise.all([
+      sources.taksal.session_context_item.where({ session_id: record.id }),
+      sources.taksal.message.where({ session_id: record.id }),
+    ]);
+    const discoveredSkills = discoverRepoSkills(rootPath);
+    const modifiedFiles = ws?.diff_summary
+      ? Array.from(ws.diff_summary.matchAll(/^diff --git a\/(.+?) b\//gm), (m) => m[1]!).slice(0, 24)
+      : [];
+    const report = buildPromptInspectorBreakdown({
+      worktreePath: rootPath,
+      modelId: record.model_override,
+      modifiedFiles,
+      contextItems,
+      discoveredSkills,
+      messages,
+    });
+    return { report };
+  },
+  async handle({ prepared }) {
+    return {
+      report_json: JSON.stringify(prepared.report).slice(0, 32_000),
+      total_tokens: prepared.report.totalTokens,
+      cacheable_pct: prepared.report.cacheablePct,
+      message: `Assembled prompt breakdown: ${prepared.report.totalTokens.toLocaleString()} tok (${prepared.report.cacheablePct}% cacheable prefix, ${prepared.report.repoMapFiles} repo-map files).`,
+    };
+  },
+});
+
+/** 77. Unified ranked history search across sessions, messages, diff comments, terminal logs, and external items. */
+export const searchUnifiedHistory = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['session', 'message', 'diff_comment', 'terminal_log', 'external_item'] } as const,
+  input: {
+    query: field.text({ min: 1, max: 160 }),
+    limit: field.number({ optional: true, integer: true }),
+  },
+  output: shape({
+    hits_json: text({ max: 32000 }),
+    total: int(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ sources }, input) {
+    const q = input.query.trim().toLowerCase();
+    const limit = Math.min(60, Math.max(5, input.limit ?? 30));
+    const [sessions, messages, comments, terminals, externalItems] = await Promise.all([
+      sources.taksal.session.where(),
+      sources.taksal.message.where(),
+      sources.taksal.diff_comment.where(),
+      sources.taksal.terminal_log.where(),
+      sources.taksal.external_item.where(),
+    ]);
+    const titleBySession = new Map(sessions.map((s) => [s.id, s.title]));
+    const hits: Array<{
+      kind: 'session' | 'message' | 'comment' | 'terminal' | 'external';
+      id: number;
+      sessionId: number | null;
+      title: string;
+      snippet: string;
+      createdAt: string;
+      score: number;
+    }> = [];
+
+    const makeSnippet = (raw: string): string => {
+      const clean = raw.replace(/\s+/g, ' ').trim();
+      const idx = clean.toLowerCase().indexOf(q);
+      if (idx < 0) return clean.slice(0, 160);
+      const start = Math.max(0, idx - 48);
+      return `${start > 0 ? '…' : ''}${clean.slice(start, idx + q.length + 96)}${idx + q.length + 96 < clean.length ? '…' : ''}`;
+    };
+
+    for (const s of sessions) {
+      if (s.title.toLowerCase().includes(q) || (s.model_override ?? '').toLowerCase().includes(q)) {
+        hits.push({
+          kind: 'session',
+          id: s.id,
+          sessionId: s.id,
+          title: s.title,
+          snippet: `${s.agent_role} · ${s.status}${s.model_override ? ` · ${s.model_override}` : ''}`,
+          createdAt: String(s.updated_at),
+          score: 100,
+        });
+      }
+    }
+    for (const m of messages) {
+      if (m.content.toLowerCase().includes(q) || (m.tool_name ?? '').toLowerCase().includes(q)) {
+        hits.push({
+          kind: 'message',
+          id: m.id,
+          sessionId: m.session_id,
+          title: `${titleBySession.get(m.session_id) ?? `Session #${m.session_id}`} (${m.role})`,
+          snippet: makeSnippet(m.content),
+          createdAt: String(m.created_at),
+          score: 80,
+        });
+      }
+    }
+    for (const c of comments) {
+      if (c.body.toLowerCase().includes(q) || c.file_path.toLowerCase().includes(q)) {
+        hits.push({
+          kind: 'comment',
+          id: c.id,
+          sessionId: c.session_id,
+          title: `${c.file_path}:${c.line_number} (${c.status})`,
+          snippet: makeSnippet(c.body),
+          createdAt: String(c.created_at),
+          score: 75,
+        });
+      }
+    }
+    for (const t of terminals) {
+      if (t.command.toLowerCase().includes(q) || t.output.toLowerCase().includes(q)) {
+        hits.push({
+          kind: 'terminal',
+          id: t.id,
+          sessionId: t.session_id,
+          title: `$ ${t.command.slice(0, 72)}`,
+          snippet: makeSnippet(t.output || t.command),
+          createdAt: String(t.created_at),
+          score: 65,
+        });
+      }
+    }
+    for (const e of externalItems) {
+      const hay = `${e.external_key} ${e.title} ${e.subtitle ?? ''} ${e.body_markdown ?? ''}`.toLowerCase();
+      if (hay.includes(q)) {
+        hits.push({
+          kind: 'external',
+          id: e.id,
+          sessionId: e.session_id,
+          title: `[${e.provider}] ${e.external_key}: ${e.title}`,
+          snippet: makeSnippet(e.body_markdown || e.subtitle || e.title),
+          createdAt: String(e.updated_at),
+          score: 70,
+        });
+      }
+    }
+
+    hits.sort((a, b) => b.score - a.score || b.createdAt.localeCompare(a.createdAt));
+    return { hits: hits.slice(0, limit), total: hits.length };
+  },
+  async handle({ prepared }) {
+    return {
+      hits_json: JSON.stringify(prepared.hits).slice(0, 32_000),
+      total: prepared.total,
+      message: `Found ${prepared.total} unified history match(es) across sessions, transcripts, comments, terminals, and connectors.`,
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -6150,4 +6503,10 @@ export default defineCommands({
   discoverSessionServices,
   interactPreviewApp,
   openDesktopAppWindow,
+  submitBatchedPrReview,
+  resolveGithubThread,
+  updatePrBranchFromBase,
+  fixAllPrThreads,
+  inspectSessionPrompt,
+  searchUnifiedHistory,
 });

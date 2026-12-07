@@ -543,3 +543,254 @@ export function buildCompactionSummary(
     tokensSaved: Math.max(0, beforeTokens - afterTokens),
   };
 }
+
+export interface CompactRepoMapResult {
+  readonly text: string;
+  readonly filesIndexed: number;
+  readonly symbolsIndexed: number;
+  readonly tokensEst: number;
+}
+
+const REPO_MAP_IGNORE = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'build',
+  '.next',
+  '.nuxt',
+  '.mistri',
+  'coverage',
+  '.cache',
+  '__pycache__',
+]);
+
+const REPO_MAP_SYMBOL_RE =
+  /^(?:export\s+)?(?:async\s+)?(?:function|class|interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)|^export\s+const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*defineCommand\b|^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)/;
+
+/**
+ * Deterministically build a cacheable ~1.2k-2.5k token architectural skeleton of a worktree
+ * (key files + exported symbols/commands/tables), ranked by modified-file proximity & entrypoints.
+ */
+export function buildCompactRepoMap(
+  worktreePath: string,
+  opts?: {
+    readonly modifiedFiles?: readonly string[];
+    readonly maxFiles?: number;
+    readonly maxChars?: number;
+  },
+): CompactRepoMapResult {
+  if (!worktreePath || !existsSync(worktreePath)) {
+    return { text: '', filesIndexed: 0, symbolsIndexed: 0, tokensEst: 0 };
+  }
+  const maxFiles = Math.min(80, Math.max(10, opts?.maxFiles ?? 42));
+  const maxChars = Math.min(10_000, Math.max(1500, opts?.maxChars ?? 6400));
+  const modifiedSet = new Set((opts?.modifiedFiles ?? []).map((f) => f.replace(/^\/+/, '')));
+
+  const candidates: Array<{ rel: string; abs: string; score: number }> = [];
+  const walk = (dir: string, depth: number) => {
+    if (depth > 3 || candidates.length >= 260) return;
+    let entries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (REPO_MAP_IGNORE.has(ent.name)) continue;
+      if (ent.name.startsWith('.') && ent.name !== '.taksal') continue;
+      const abs = join(dir, ent.name);
+      if (ent.isDirectory()) {
+        walk(abs, depth + 1);
+      } else if (ent.isFile()) {
+        if (ent.name.endsWith('.d.ts') || ent.name.endsWith('.map') || ent.name.endsWith('.lock')) continue;
+        if (!/\.(ts|tsx|js|jsx|mjs|sql|py|go|rs|md|json)$/i.test(ent.name)) continue;
+        const rel = relative(worktreePath, abs).replace(/\\/g, '/');
+        let score = 10 - depth * 2;
+        if (modifiedSet.has(rel)) score += 100;
+        if (/^(app|commands|resources|index|main|server|schema)\./i.test(ent.name)) score += 30;
+        if (/^(server|pages|src|db|api|lib)\//.test(rel)) score += 15;
+        if (/^(README|SPEC|AGENTS|CLAUDE)\.md$/i.test(ent.name)) score += 20;
+        if (/test|spec\./i.test(rel)) score -= 6;
+        candidates.push({ rel, abs, score });
+      }
+    }
+  };
+  walk(worktreePath, 0);
+
+  candidates.sort((a, b) => b.score - a.score || a.rel.localeCompare(b.rel));
+  const chosen = candidates.slice(0, maxFiles);
+  const lines: string[] = ['Compact Repo Map (ranked by diff proximity & entrypoints):'];
+  let symbolsIndexed = 0;
+
+  for (const item of chosen) {
+    const syms: string[] = [];
+    try {
+      const st = statSync(item.abs);
+      if (st.size <= 160_000 && /\.(ts|tsx|js|jsx|mjs|sql)$/i.test(item.rel)) {
+        const raw = readFileSync(item.abs, 'utf8');
+        for (const line of raw.split('\n')) {
+          const m = REPO_MAP_SYMBOL_RE.exec(line.trim());
+          if (!m) continue;
+          const sym = m[1] || m[2] || m[3];
+          if (sym && !syms.includes(sym)) {
+            syms.push(sym);
+            symbolsIndexed += 1;
+            if (syms.length >= 10) break;
+          }
+        }
+      }
+    } catch {
+      // skip unreadable file
+    }
+    const modTag = modifiedSet.has(item.rel) ? ' [MODIFIED]' : '';
+    const lineText = syms.length > 0 ? `- ${item.rel}${modTag}: ${syms.join(', ')}` : `- ${item.rel}${modTag}`;
+    if (lines.join('\n').length + lineText.length + 2 > maxChars) break;
+    lines.push(lineText);
+  }
+
+  const text = lines.join('\n');
+  return {
+    text,
+    filesIndexed: Math.max(0, lines.length - 1),
+    symbolsIndexed,
+    tokensEst: estimateTokens(text),
+  };
+}
+
+export interface PromptInspectorBlock {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: 'system' | 'repo_map' | 'rules' | 'skills' | 'pinned' | 'compaction' | 'history';
+  readonly cacheable: boolean;
+  readonly tokensEst: number;
+  readonly preview: string;
+}
+
+export interface PromptInspectorReport {
+  readonly totalTokens: number;
+  readonly cacheableTokens: number;
+  readonly cacheablePct: number;
+  readonly repoMapFiles: number;
+  readonly repoMapSymbols: number;
+  readonly blocks: readonly PromptInspectorBlock[];
+}
+
+/** Assemble a transparent block-by-block Live Prompt & Cache Inspector breakdown for a coding session. */
+export function buildPromptInspectorBreakdown(opts: {
+  readonly worktreePath: string;
+  readonly modelId?: string | null;
+  readonly modifiedFiles?: readonly string[];
+  readonly contextItems: readonly ContextItemLike[];
+  readonly discoveredSkills: readonly SkillCatalogEntry[];
+  readonly messages: readonly ContextMessageLike[];
+}): PromptInspectorReport {
+  const blocks: PromptInspectorBlock[] = [];
+
+  const sysPreview = `Taksal Coding Agent system instructions + tool declarations (model: ${opts.modelId || 'default'}).`;
+  blocks.push({
+    id: 'system',
+    label: 'System & Tool Schemas',
+    kind: 'system',
+    cacheable: true,
+    tokensEst: 1850,
+    preview: sysPreview,
+  });
+
+  const repoMap = buildCompactRepoMap(opts.worktreePath, { modifiedFiles: opts.modifiedFiles });
+  if (repoMap.text) {
+    blocks.push({
+      id: 'repo_map',
+      label: `Compact Repo Map (${repoMap.filesIndexed} files, ${repoMap.symbolsIndexed} symbols)`,
+      kind: 'repo_map',
+      cacheable: true,
+      tokensEst: repoMap.tokensEst,
+      preview: repoMap.text.slice(0, 1400),
+    });
+  }
+
+  const rules = discoverRepoRules(opts.worktreePath);
+  if (rules.length > 0) {
+    const rulesTokens = rules.reduce((sum, r) => sum + r.tokensEst, 0);
+    blocks.push({
+      id: 'rules',
+      label: `Repo Rules (${rules.map((r) => r.path).join(', ')})`,
+      kind: 'rules',
+      cacheable: true,
+      tokensEst: rulesTokens,
+      preview: rules.map((r) => `## ${r.path}\n${r.content.slice(0, 320)}`).join('\n\n'),
+    });
+  }
+
+  const disabledSkillRefs = new Set(
+    opts.contextItems.filter((c) => c.kind === 'skill' && !c.enabled).map((c) => c.ref.toLowerCase()),
+  );
+  const activeSkills = opts.discoveredSkills.filter((s) => !disabledSkillRefs.has(s.id.toLowerCase()));
+  if (activeSkills.length > 0) {
+    const skillTokens = activeSkills.reduce((sum, s) => sum + s.tokensEst, 0);
+    blocks.push({
+      id: 'skills',
+      label: `Active Skills (${activeSkills.length})`,
+      kind: 'skills',
+      cacheable: true,
+      tokensEst: skillTokens,
+      preview: activeSkills.map((s) => `- ${s.name}: ${s.description.slice(0, 100)}`).join('\n'),
+    });
+  }
+
+  const pinned = opts.contextItems.filter(
+    (c) => Boolean(c.enabled) && c.kind !== 'skill' && c.kind !== 'plugin' && c.kind !== 'compaction',
+  );
+  if (pinned.length > 0) {
+    const pinnedTokens = pinned.reduce((sum, c) => sum + Math.max(0, c.tokens_est ?? estimateTokens(c.content)), 0);
+    blocks.push({
+      id: 'pinned',
+      label: `Live-Synced Pinned Context (${pinned.length})`,
+      kind: 'pinned',
+      cacheable: true,
+      tokensEst: pinnedTokens,
+      preview: pinned.map((p) => `- [${p.kind}] ${p.title} (${p.ref})`).join('\n'),
+    });
+  }
+
+  const compactions = opts.contextItems.filter((c) => Boolean(c.enabled) && c.kind === 'compaction');
+  if (compactions.length > 0) {
+    const compTokens = compactions.reduce((sum, c) => sum + Math.max(0, c.tokens_est ?? estimateTokens(c.content)), 0);
+    blocks.push({
+      id: 'compaction',
+      label: `Structured Compaction Checkpoints (${compactions.length})`,
+      kind: 'compaction',
+      cacheable: true,
+      tokensEst: compTokens,
+      preview: (compactions[compactions.length - 1]?.content ?? '').slice(0, 700),
+    });
+  }
+
+  const historyTokens = opts.messages.reduce(
+    (sum, m) => sum + estimateTokens(m.content) + estimateTokens(m.reasoning),
+    0,
+  );
+  blocks.push({
+    id: 'history',
+    label: `Recent Conversation History (${opts.messages.length} turns)`,
+    kind: 'history',
+    cacheable: false,
+    tokensEst: historyTokens,
+    preview: opts.messages
+      .slice(-4)
+      .map((m) => `[${m.role}] ${m.content.replace(/\s+/g, ' ').slice(0, 140)}`)
+      .join('\n') || '(No messages yet)',
+  });
+
+  const totalTokens = blocks.reduce((sum, b) => sum + b.tokensEst, 0);
+  const cacheableTokens = blocks.filter((b) => b.cacheable).reduce((sum, b) => sum + b.tokensEst, 0);
+  const cacheablePct = totalTokens > 0 ? Math.round((cacheableTokens / totalTokens) * 100) : 0;
+
+  return {
+    totalTokens,
+    cacheableTokens,
+    cacheablePct,
+    repoMapFiles: repoMap.filesIndexed,
+    repoMapSymbols: repoMap.symbolsIndexed,
+    blocks,
+  };
+}

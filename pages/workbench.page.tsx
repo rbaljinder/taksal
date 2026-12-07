@@ -70,6 +70,7 @@ import {
   type ContextBudgetView,
   type DiscoveredPluginEntry,
   type DiscoveredSkillEntry,
+  type PromptInspectorViewData,
   type SessionContextItemRow,
 } from './workbench/ContextSkillsModal.tsx';
 import {
@@ -231,6 +232,12 @@ const page = definePage({
     'discoverSessionServices',
     'interactPreviewApp',
     'openDesktopAppWindow',
+    'submitBatchedPrReview',
+    'resolveGithubThread',
+    'updatePrBranchFromBase',
+    'fixAllPrThreads',
+    'inspectSessionPrompt',
+    'searchUnifiedHistory',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -350,9 +357,12 @@ function TaksalIDE() {
   const [searchRegex, setSearchRegex] = useState(false);
   const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
   const [searchGlob, setSearchGlob] = useState('');
-  const [searchScope, setSearchScope] = useState<'attached' | 'all_registered'>('attached');
+  const [searchScope, setSearchScope] = useState<'attached' | 'all_registered' | 'history'>('attached');
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchHits, setSearchHits] = useState<readonly SearchHit[]>([]);
+  const [historyHits, setHistoryHits] = useState<
+    readonly { kind: string; id: number; sessionId: number | null; title: string; snippet: string; createdAt: string }[]
+  >([]);
   const [searchMeta, setSearchMeta] = useState<{ total: number; truncated: boolean; label: string } | null>(null);
 
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
@@ -361,6 +371,9 @@ function TaksalIDE() {
   const [quickOpenSymbols, setQuickOpenSymbols] = useState<
     readonly { workspaceId: number; repoAlias: string; name: string; kind: string; path: string; line: number; signature: string }[]
   >([]);
+
+  // Live Prompt & Cache Inspector state (Wave 6).
+  const [promptInspector, setPromptInspector] = useState<PromptInspectorViewData | null>(null);
 
   // GitHub PR Inspector & Actions/Logs viewer state.
   const [prDetailById, setPrDetailById] = useState<Record<number, PrDetailViewData>>({});
@@ -371,6 +384,7 @@ function TaksalIDE() {
   const [servicePresets, setServicePresets] = useState<
     readonly { workspaceId: number; repoAlias: string; name: string; command: string; kind: string; source: string; defaultPort?: number; port?: number }[]
   >([]);
+  const [processScope, setProcessScope] = useState<'session' | 'fleet'>('session');
 
   // Terminal, session processes & built-in browser preview state.
   const [termCommand, setTermCommand] = useState('');
@@ -814,6 +828,12 @@ function TaksalIDE() {
   const cmdDiscoverSessionServices = page.useCommand('discoverSessionServices');
   const cmdInteractPreviewApp = page.useCommand('interactPreviewApp');
   const cmdOpenDesktopApp = page.useCommand('openDesktopAppWindow');
+  const cmdSubmitBatchedPrReview = page.useCommand('submitBatchedPrReview');
+  const cmdResolveGithubThread = page.useCommand('resolveGithubThread');
+  const cmdUpdatePrBranchFromBase = page.useCommand('updatePrBranchFromBase');
+  const cmdFixAllPrThreads = page.useCommand('fixAllPrThreads');
+  const cmdInspectSessionPrompt = page.useCommand('inspectSessionPrompt');
+  const cmdSearchUnifiedHistory = page.useCommand('searchUnifiedHistory');
 
   // Inject installable Web App Manifest + SVG icon and detect standalone app window / PWA install prompt.
   useEffect(() => {
@@ -1793,11 +1813,31 @@ function TaksalIDE() {
     notify('info', `Attached ${label} to chat composer.`);
   }
 
-  async function handleSearchCode(rawQuery: string) {
+  async function handleSearchCode(rawQuery: string, overrideScope?: 'attached' | 'all_registered' | 'history') {
     const q = rawQuery.trim();
     if (!q || !activeSession) return;
+    const effectiveScope = overrideScope ?? searchScope;
     setSearchLoading(true);
     try {
+      if (effectiveScope === 'history') {
+        const outcome = await cmdSearchUnifiedHistory.run({ id: activeSession.id }, { query: q, limit: 40 });
+        if (outcome.status === 'applied' && outcome.output) {
+          try {
+            setHistoryHits(JSON.parse(outcome.output.hits_json) as typeof historyHits);
+          } catch {
+            setHistoryHits([]);
+          }
+          setSearchMeta({
+            total: outcome.output.total,
+            truncated: outcome.output.total > 40,
+            label: 'unified history (sessions, transcripts, comments, terminals, connectors)',
+          });
+        } else if (outcome.status === 'refused') {
+          notify('bad', outcome.message);
+        }
+        return;
+      }
+
       const inputPayload: {
         query: string;
         max_hits: number;
@@ -1808,7 +1848,7 @@ function TaksalIDE() {
       } = {
         query: q,
         max_hits: 90,
-        scope: searchScope,
+        scope: effectiveScope,
       };
       if (searchRegex) inputPayload.regex = true;
       if (searchCaseSensitive) inputPayload.case_sensitive = true;
@@ -1831,7 +1871,7 @@ function TaksalIDE() {
         setSearchMeta({
           total: outcome.output.total_matches,
           truncated: outcome.output.truncated,
-          label: `${outcome.output.repos_searched} ${searchScope === 'all_registered' ? 'registered' : 'attached'} repo(s) via ${outcome.output.engine}`,
+          label: `${outcome.output.repos_searched} ${effectiveScope === 'all_registered' ? 'registered' : 'attached'} repo(s) via ${outcome.output.engine}`,
         });
       } else if (outcome.status === 'refused') {
         notify('bad', outcome.message);
@@ -1841,6 +1881,21 @@ function TaksalIDE() {
     } finally {
       setSearchLoading(false);
     }
+  }
+
+  async function handleInspectPrompt() {
+    if (!activeSession) return;
+    await runAction(async () => {
+      const out = await cmdInspectSessionPrompt.run({ id: activeSession.id }, {});
+      if (out.status === 'applied' && out.output?.report_json) {
+        try {
+          setPromptInspector(JSON.parse(out.output.report_json) as PromptInspectorViewData);
+        } catch {
+          // ignore malformed json
+        }
+      }
+      return out;
+    });
   }
 
   async function handleOpenQuickOpen(queryText: string) {
@@ -4801,6 +4856,17 @@ function TaksalIDE() {
                     >
                       All Repos ({repoList.length})
                     </button>
+                    <button
+                      type="button"
+                      className="tk-seg"
+                      data-active={searchScope === 'history' ? 'true' : undefined}
+                      onClick={() => {
+                        setSearchScope('history');
+                        if (searchQuery.trim()) void handleSearchCode(searchQuery, 'history');
+                      }}
+                    >
+                      History
+                    </button>
                   </div>
                   <button type="submit" className="tk-primary-cta" disabled={searchLoading || !searchQuery.trim() || !activeSession}>
                     {searchLoading ? 'Searching…' : 'Search'}
@@ -4811,7 +4877,7 @@ function TaksalIDE() {
                   <span>
                     {searchMeta
                       ? `${searchMeta.total} match(es) across ${searchMeta.label}${searchMeta.truncated ? ' (truncated)' : ''}`
-                      : 'Ripgrep-powered search across attached worktrees or all registered repositories.'}
+                      : 'Ripgrep-powered code search across attached/all repos, or unified history across sessions, transcripts, comments & terminals.'}
                   </span>
                   <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                     {['createWorktreeSandbox', 'defineCommand', 'session_workspace'].map((q) => (
@@ -4832,7 +4898,60 @@ function TaksalIDE() {
                 </div>
 
                 <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {searchHits.map((hit, idx) => (
+                  {searchScope === 'history'
+                    ? historyHits.map((hh, idx) => (
+                        <div
+                          key={`${hh.kind}:${hh.id}:${idx}`}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            padding: '8px 12px',
+                            border: '1px solid var(--line)',
+                            borderRadius: 'var(--radius)',
+                            background: 'var(--surface)',
+                          }}
+                        >
+                          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <span
+                                style={{
+                                  fontSize: 10,
+                                  fontFamily: 'var(--mono)',
+                                  padding: '1px 5px',
+                                  borderRadius: 'var(--radius)',
+                                  border: '1px solid var(--line)',
+                                  color: 'var(--accent)',
+                                  textTransform: 'uppercase',
+                                }}
+                              >
+                                {hh.kind}
+                              </span>
+                              <strong style={{ fontSize: 12, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {hh.title}
+                              </strong>
+                            </div>
+                            <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {hh.snippet}
+                            </span>
+                          </div>
+                          {hh.sessionId && (
+                            <button
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              onClick={() => {
+                                setSessionParam(hh.sessionId!);
+                                setMainTab('workspace');
+                                setShowChatPane(true);
+                              }}
+                            >
+                              Open Session
+                            </button>
+                          )}
+                        </div>
+                      ))
+                    : searchHits.map((hit, idx) => (
                     <div
                       key={`${hit.workspaceId}:${hit.path}:${hit.line}:${idx}`}
                       style={{
@@ -5230,6 +5349,40 @@ function TaksalIDE() {
                     return out;
                   });
                 }}
+                latestVerifyStatus={latestVerification?.status ?? null}
+                onSubmitBatchedReview={(prId, event, body, comments) =>
+                  void runAction(async () => {
+                    const out = await cmdSubmitBatchedPrReview.run(
+                      { id: prId },
+                      { event, ...(body ? { body } : {}), comments_json: JSON.stringify(comments) },
+                    );
+                    if (out.status === 'applied') void handleInspectPr(prId);
+                    return out;
+                  })
+                }
+                onResolvePrThread={(prId, resolve, threadId) =>
+                  void runAction(async () => {
+                    const payload: { resolve: boolean; thread_id?: string } = { resolve };
+                    if (threadId) payload.thread_id = threadId;
+                    const out = await cmdResolveGithubThread.run({ id: prId }, payload);
+                    if (out.status === 'applied') void handleInspectPr(prId);
+                    return out;
+                  })
+                }
+                onUpdatePrBranch={(prId) =>
+                  void runAction(() => cmdUpdatePrBranchFromBase.run({ id: prId }, {}))
+                }
+                onFixAllPrThreads={(prId) => {
+                  void runAction(async () => {
+                    const out = await cmdFixAllPrThreads.run({ id: prId }, {});
+                    if (out.status === 'applied' && out.output?.prompt) {
+                      setComposerText(out.output.prompt);
+                      setMainTab('workspace');
+                      setShowChatPane(true);
+                    }
+                    return out;
+                  });
+                }}
                 onListActionsRuns={(repoId, slug, branch) =>
                   void handleListActionsRuns(repoId, slug, branch)
                 }
@@ -5442,6 +5595,24 @@ function TaksalIDE() {
                   )}
                   {bottomTab === 'processes' && activeSession && (
                     <>
+                      <div className="tk-seg-track">
+                        <button
+                          type="button"
+                          className="tk-seg"
+                          data-active={processScope === 'session' ? 'true' : undefined}
+                          onClick={() => setProcessScope('session')}
+                        >
+                          Session ({sessionProcessList.length})
+                        </button>
+                        <button
+                          type="button"
+                          className="tk-seg"
+                          data-active={processScope === 'fleet' ? 'true' : undefined}
+                          onClick={() => setProcessScope('fleet')}
+                        >
+                          All Worktrees ({(fleetProcesses.data ?? []).length})
+                        </button>
+                      </div>
                       <button
                         type="button"
                         className="tk-ghost tk-ghost-sm"
@@ -5498,6 +5669,38 @@ function TaksalIDE() {
                       >
                         Capture 3 Viewports
                       </button>
+                      {latestVerification && (
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          onClick={() => {
+                            let rows: Array<{ kind: string; name: string; status: string; detail: string }> = [];
+                            try {
+                              rows = JSON.parse(latestVerification.checks_json || '[]') as typeof rows;
+                            } catch {
+                              rows = [];
+                            }
+                            const statusGlyph = latestVerification.status === 'passed' ? '✅' : latestVerification.status === 'warning' ? '⚠️' : '❌';
+                            const md = [
+                              `### ${statusGlyph} Taksal Verification Proof (\`${latestVerification.spec_path}\`)`,
+                              '',
+                              `- **Checks:** ${latestVerification.passed_checks ?? 0}/${latestVerification.total_checks ?? 0} passed · **Console Errors:** ${latestVerification.console_errors ?? 0} · **Viewports:** ${latestVerification.viewports_captured ?? 0}`,
+                              '',
+                              '| Status | Kind | Check | Detail |',
+                              '| --- | --- | --- | --- |',
+                              ...rows.map(
+                                (r) =>
+                                  `| ${r.status === 'passed' ? '✅' : r.status === 'warning' ? '⚠️' : '❌'} | \`${r.kind}\` | ${r.name} | ${r.detail.replace(/\|/g, '\\|')} |`,
+                              ),
+                            ].join('\n');
+                            void navigator.clipboard?.writeText(md);
+                            notify('good', 'Copied Verification Proof Markdown table for your GitHub PR!');
+                          }}
+                          title="Copy formatted Verification Proof Markdown table to paste into your GitHub PR"
+                        >
+                          Copy PR Proof
+                        </button>
+                      )}
                     </>
                   )}
                   {bottomTab === 'terminal' && focusedWorkspace && (
@@ -5749,14 +5952,45 @@ function TaksalIDE() {
                       </div>
                     )}
 
-                    {sessionProcessList.length === 0 ? (
+                    {(() => {
+                      const allFleetProcs = (fleetProcesses.data ?? []) as typeof sessionProcessList;
+                      const visibleProcesses = processScope === 'fleet' ? allFleetProcs : sessionProcessList;
+                      const activeByPort = new Map<number, Array<(typeof allFleetProcs)[number]>>();
+                      for (const fp of allFleetProcs) {
+                        if (!fp.port || !['healthy', 'running', 'starting'].includes(fp.status)) continue;
+                        const arr = activeByPort.get(fp.port) ?? [];
+                        arr.push(fp);
+                        activeByPort.set(fp.port, arr);
+                      }
+                      const portCollisions = Array.from(activeByPort.entries()).filter(([, arr]) => arr.length >= 2);
+                      return (
+                        <>
+                          {portCollisions.length > 0 && (
+                            <div
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: 'var(--radius)',
+                                border: '1px solid var(--status-warning)',
+                                background: 'color-mix(in srgb, var(--status-warning) 10%, var(--surface))',
+                                fontSize: 11.5,
+                                color: 'var(--status-warning)',
+                                fontFamily: 'var(--mono)',
+                              }}
+                            >
+                              Port collision detected:{' '}
+                              {portCollisions
+                                .map(([port, arr]) => `:${port} (${arr.map((x) => `${x.name} #S${x.session_id}`).join(' vs ')})`)
+                                .join(' · ')}
+                            </div>
+                          )}
+                          {visibleProcesses.length === 0 ? (
                       <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '8px 4px' }}>
-                        No tracked processes or Docker containers in this session yet. Click <strong>Discover Presets</strong> or start a dev server / Compose stack above (auto-injected with isolated <code>PORT</code> &amp; <code>COMPOSE_PROJECT_NAME</code>).
+                        No tracked processes or Docker containers {processScope === 'fleet' ? 'across any worktree' : 'in this session'} yet. Click <strong>Discover Presets</strong> or start a dev server / Compose stack above (auto-injected with isolated <code>PORT</code>, <code>TAKSAL_SVC_*_URL</code> &amp; <code>COMPOSE_PROJECT_NAME</code>).
                       </div>
                     ) : (
                       <div style={{ display: 'grid', gridTemplateColumns: selectedLogProcId ? 'minmax(0, 1.15fr) minmax(0, 1fr)' : 'minmax(0, 1fr)', gap: 8, flex: 1, minHeight: 0 }}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflow: 'auto' }}>
-                          {sessionProcessList.map((proc) => {
+                          {visibleProcesses.map((proc) => {
                             const active = proc.status === 'healthy' || proc.status === 'running' || proc.status === 'starting';
                             const isLogOpen = selectedLogProcId === proc.id;
                             return (
@@ -5870,7 +6104,7 @@ function TaksalIDE() {
                           })}
                         </div>
                         {selectedLogProcId && (() => {
-                          const targetProc = sessionProcessList.find((p) => p.id === selectedLogProcId);
+                          const targetProc = visibleProcesses.find((p) => p.id === selectedLogProcId);
                           if (!targetProc) return null;
                           const isErrorState =
                             targetProc.status === 'failed' ||
@@ -5915,6 +6149,9 @@ function TaksalIDE() {
                         })()}
                       </div>
                     )}
+                        </>
+                      );
+                    })()}
                   </div>
                 ) : (
                   <>
@@ -6165,10 +6402,12 @@ function TaksalIDE() {
             contextItems={sessionContextList}
             skills={discoveredSkills}
             plugins={discoveredPlugins}
+            promptInspector={promptInspector}
             busy={busy}
             initialTab={contextModalTab}
             onClose={() => setModal(null)}
             onSyncCatalog={() => void handleSyncSkills()}
+            onInspectPrompt={() => void handleInspectPrompt()}
             onUpsertContext={(payload) => void handleUpsertContext(payload)}
             onCompactHistory={() => void handleCompactHistory()}
             onUpdateBudget={(tokenBudget, autoCompactPct) =>

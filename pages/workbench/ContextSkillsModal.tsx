@@ -66,19 +66,39 @@ export interface SessionEfficiencyMetrics {
   readonly autoCompactPct: number;
 }
 
+export interface PromptInspectorBlockView {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: 'system' | 'repo_map' | 'rules' | 'skills' | 'pinned' | 'compaction' | 'history';
+  readonly cacheable: boolean;
+  readonly tokensEst: number;
+  readonly preview: string;
+}
+
+export interface PromptInspectorViewData {
+  readonly totalTokens: number;
+  readonly cacheableTokens: number;
+  readonly cacheablePct: number;
+  readonly repoMapFiles: number;
+  readonly repoMapSymbols: number;
+  readonly blocks: readonly PromptInspectorBlockView[];
+}
+
 export interface ContextSkillsModalProps {
   readonly sessionTitle: string;
   readonly modelLabel: string;
   readonly activeFilePath?: string | null;
   readonly budget: ContextBudgetView;
   readonly efficiency?: SessionEfficiencyMetrics;
+  readonly promptInspector?: PromptInspectorViewData | null;
   readonly contextItems: readonly SessionContextItemRow[];
   readonly skills: readonly DiscoveredSkillEntry[];
   readonly plugins: readonly DiscoveredPluginEntry[];
   readonly busy: boolean;
-  readonly initialTab?: 'context' | 'skills' | 'plugins';
+  readonly initialTab?: 'context' | 'prompt' | 'skills' | 'plugins';
   readonly onClose: () => void;
   readonly onSyncCatalog: () => void;
+  readonly onInspectPrompt?: () => void;
   readonly onUpsertContext: (input: {
     kind: string;
     ref: string;
@@ -99,6 +119,7 @@ export function ContextSkillsModal({
   activeFilePath,
   budget,
   efficiency,
+  promptInspector = null,
   contextItems,
   skills,
   plugins,
@@ -106,13 +127,14 @@ export function ContextSkillsModal({
   initialTab = 'context',
   onClose,
   onSyncCatalog,
+  onInspectPrompt,
   onUpsertContext,
   onCompactHistory,
   onUpdateBudget,
   onWriteMcpJson,
   onOpenFile,
 }: ContextSkillsModalProps) {
-  const [tab, setTab] = useState<'context' | 'skills' | 'plugins'>(initialTab);
+  const [tab, setTab] = useState<'context' | 'prompt' | 'skills' | 'plugins'>(initialTab);
   const [pinPath, setPinPath] = useState(activeFilePath || 'SPEC.md');
   const [noteText, setNoteText] = useState('');
   const [budgetCapInput, setBudgetCapInput] = useState(String(efficiency?.tokenBudget ?? 250000));
@@ -212,6 +234,17 @@ export function ContextSkillsModal({
           <button
             type="button"
             className="tk-seg"
+            data-active={tab === 'prompt' ? 'true' : undefined}
+            onClick={() => {
+              setTab('prompt');
+              if (!promptInspector && onInspectPrompt) onInspectPrompt();
+            }}
+          >
+            Prompt Inspector
+          </button>
+          <button
+            type="button"
+            className="tk-seg"
             data-active={tab === 'skills' ? 'true' : undefined}
             onClick={() => setTab('skills')}
           >
@@ -228,6 +261,85 @@ export function ContextSkillsModal({
         </div>
 
         <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {tab === 'prompt' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                  {promptInspector
+                    ? `${formatTokens(promptInspector.totalTokens)} assembled · ${promptInspector.cacheablePct}% cacheable prefix · Repo Map (${promptInspector.repoMapFiles} files, ${promptInspector.repoMapSymbols} symbols)`
+                    : 'Inspect the exact system prompt, Compact Repo Map, repo rules, live pinned context, and cacheable prefix ratio.'}
+                </div>
+                {onInspectPrompt && (
+                  <button type="button" className="tk-btn-secondary" disabled={busy} onClick={onInspectPrompt}>
+                    Refresh Breakdown
+                  </button>
+                )}
+              </div>
+              {!promptInspector ? (
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '12px 0' }}>
+                  Click <strong>Refresh Breakdown</strong> to assemble the live prompt &amp; Compact Repo Map for this session.
+                </div>
+              ) : (
+                promptInspector.blocks.map((blk) => (
+                  <div
+                    key={blk.id}
+                    style={{
+                      border: '1px solid var(--line)',
+                      borderLeft: `3px solid ${blk.cacheable ? 'var(--status-good)' : 'var(--accent)'}`,
+                      borderRadius: 'var(--radius)',
+                      background: 'var(--raised)',
+                      padding: '8px 10px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 5,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <strong>{blk.label}</strong>
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontFamily: 'var(--mono)',
+                            padding: '1px 6px',
+                            borderRadius: 'var(--radius)',
+                            border: '1px solid var(--line)',
+                            background: 'var(--surface)',
+                            color: blk.cacheable ? 'var(--status-good)' : 'var(--accent)',
+                          }}
+                        >
+                          {blk.cacheable ? 'Cacheable Prefix' : 'Dynamic Turn'}
+                        </span>
+                      </div>
+                      <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
+                        {formatTokens(blk.tokensEst)}
+                      </span>
+                    </div>
+                    <pre
+                      style={{
+                        margin: 0,
+                        padding: '6px 8px',
+                        borderRadius: 'var(--radius)',
+                        border: '1px solid var(--line)',
+                        background: 'var(--ground)',
+                        fontFamily: 'var(--mono)',
+                        fontSize: 10.5,
+                        lineHeight: 1.4,
+                        maxHeight: 150,
+                        overflow: 'auto',
+                        whiteSpace: 'pre-wrap',
+                        wordBreak: 'break-word',
+                        color: 'var(--ink-muted)',
+                      }}
+                    >
+                      {blk.preview}
+                    </pre>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
           {tab === 'context' && (
             <>
               {/* Split Token Efficiency & Cache Telemetry */}

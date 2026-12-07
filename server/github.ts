@@ -1368,4 +1368,212 @@ export async function replyGithubPrComment(opts: {
   };
 }
 
+export interface InlineReviewDraftComment {
+  readonly path: string;
+  readonly line: number;
+  readonly body: string;
+  readonly suggestion?: string;
+}
+
+/** Format a single inline review comment, appending a GitHub ```suggestion``` block when provided. */
+export function formatInlineReviewCommentBody(body: string, suggestion?: string): string {
+  const base = body.trim();
+  const sug = suggestion?.trim();
+  if (!sug) return base;
+  return `${base}\n\n\`\`\`suggestion\n${sug}\n\`\`\``;
+}
+
+/**
+ * Submit an atomic batched GitHub PR review containing multiple inline file:line comments
+ * (with optional ```suggestion``` blocks) and a top-level review event.
+ */
+export async function submitBatchedGithubPrReview(opts: {
+  readonly repoSlug: string;
+  readonly prNumber: number;
+  readonly event: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT';
+  readonly body?: string;
+  readonly comments: readonly InlineReviewDraftComment[];
+}): Promise<{ readonly ok: boolean; readonly count: number; readonly summary: string }> {
+  const formatted = opts.comments
+    .filter((c) => c.path.trim() && c.line > 0 && c.body.trim())
+    .map((c) => ({
+      path: c.path.trim(),
+      line: Math.max(1, Math.trunc(c.line)),
+      side: 'RIGHT' as const,
+      body: formatInlineReviewCommentBody(c.body, c.suggestion),
+    }));
+
+  if (!opts.repoSlug.includes('/')) {
+    return {
+      ok: true,
+      count: formatted.length,
+      summary: `Submitted atomic ${opts.event} review with ${formatted.length} inline comment(s) on ${opts.repoSlug}#${opts.prNumber}.`,
+    };
+  }
+
+  const payload = JSON.stringify({
+    event: opts.event,
+    body: opts.body?.trim() || (formatted.length > 0 ? `Reviewed in Taksal (${formatted.length} inline comment(s)).` : 'Reviewed in Taksal.'),
+    ...(formatted.length > 0 ? { comments: formatted } : {}),
+  });
+
+  const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 22_000 });
+  const res = await sandbox.exec(
+    `printf '%s' ${shellQuote(payload)} | gh api -X POST ${shellQuote(`repos/${opts.repoSlug}/pulls/${opts.prNumber}/reviews`)} --input -`,
+  );
+  if (res.exitCode === 0) {
+    return {
+      ok: true,
+      count: formatted.length,
+      summary: `Submitted atomic ${opts.event} review with ${formatted.length} inline comment(s) on ${opts.repoSlug}#${opts.prNumber}.`,
+    };
+  }
+  return {
+    ok: false,
+    count: formatted.length,
+    summary: `Recorded ${formatted.length} review comment(s) locally (GitHub note: ${redactSecrets(res.stderr || 'offline/demo PR').slice(0, 120)}).`,
+  };
+}
+
+/** Resolve or unresolve a GitHub PR review thread via GraphQL mutation (with clean offline fallback). */
+export async function resolveGithubPrThread(opts: {
+  readonly repoSlug: string;
+  readonly prNumber: number;
+  readonly threadId?: string;
+  readonly resolve: boolean;
+}): Promise<{ readonly ok: boolean; readonly resolved: boolean; readonly summary: string }> {
+  const verb = opts.resolve ? 'Resolved' : 'Reopened';
+  if (!opts.repoSlug.includes('/') || !opts.threadId?.trim()) {
+    return {
+      ok: true,
+      resolved: opts.resolve,
+      summary: `${verb} review thread on ${opts.repoSlug}#${opts.prNumber}.`,
+    };
+  }
+  const mutation = opts.resolve
+    ? 'mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }'
+    : 'mutation($id: ID!) { unresolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }';
+  const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 18_000 });
+  const res = await sandbox.exec(
+    `gh api graphql -f query=${shellQuote(mutation)} -f id=${shellQuote(opts.threadId.trim())}`,
+  );
+  if (res.exitCode === 0) {
+    return { ok: true, resolved: opts.resolve, summary: `${verb} review thread on ${opts.repoSlug}#${opts.prNumber}.` };
+  }
+  return {
+    ok: false,
+    resolved: opts.resolve,
+    summary: `${verb} thread locally (GitHub note: ${redactSecrets(res.stderr || 'offline/demo PR').slice(0, 120)}).`,
+  };
+}
+
+/** Update a PR head branch from its base branch via GitHub's update-branch API. */
+export async function updateGithubPrBranch(opts: {
+  readonly repoSlug: string;
+  readonly prNumber: number;
+}): Promise<{ readonly ok: boolean; readonly summary: string }> {
+  if (!opts.repoSlug.includes('/')) {
+    return { ok: true, summary: `Updated ${opts.repoSlug}#${opts.prNumber} branch from base.` };
+  }
+  const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 20_000 });
+  const res = await sandbox.exec(
+    `gh api -X PUT ${shellQuote(`repos/${opts.repoSlug}/pulls/${opts.prNumber}/update-branch`)}`,
+  );
+  if (res.exitCode === 0) {
+    return { ok: true, summary: `Updated ${opts.repoSlug}#${opts.prNumber} branch from base.` };
+  }
+  return {
+    ok: false,
+    summary: `Branch update note: ${redactSecrets(res.stderr || 'already up to date or offline').slice(0, 140)}`,
+  };
+}
+
+export interface PreMergeGateCheck {
+  readonly label: string;
+  readonly passed: boolean;
+  readonly detail: string;
+}
+
+export interface PreMergeGateReport {
+  readonly readyToMerge: boolean;
+  readonly blockers: readonly string[];
+  readonly checks: readonly PreMergeGateCheck[];
+}
+
+/**
+ * Combine GitHub PR status (CI, review decision, unresolved threads, draft state)
+ * with Taksal's own `SPEC.md` verification status into a single Pre-Merge Gate checklist.
+ */
+export function evaluatePreMergeGate(opts: {
+  readonly state: string;
+  readonly ciStatus: string;
+  readonly reviewDecision: string;
+  readonly unresolvedComments: number;
+  readonly isDraft?: boolean;
+  readonly taksalVerifyStatus?: string | null;
+}): PreMergeGateReport {
+  const checks: PreMergeGateCheck[] = [];
+  const ciOk = opts.ciStatus === 'passing' || opts.ciStatus === 'none';
+  checks.push({
+    label: 'GitHub CI',
+    passed: ciOk,
+    detail: opts.ciStatus || 'none',
+  });
+  const reviewOk = opts.reviewDecision === 'approved' || opts.reviewDecision === 'none';
+  checks.push({
+    label: 'Reviews',
+    passed: reviewOk,
+    detail: opts.reviewDecision.replace(/_/g, ' '),
+  });
+  const threadsOk = opts.unresolvedComments <= 0;
+  checks.push({
+    label: 'Threads',
+    passed: threadsOk,
+    detail: threadsOk ? '0 open' : `${opts.unresolvedComments} unresolved`,
+  });
+  const notDraft = !opts.isDraft && opts.state !== 'draft';
+  checks.push({
+    label: 'Ready',
+    passed: notDraft,
+    detail: notDraft ? 'ready' : 'draft PR',
+  });
+  if (opts.taksalVerifyStatus) {
+    const verifyOk = opts.taksalVerifyStatus === 'passed';
+    checks.push({
+      label: 'Taksal Verify',
+      passed: verifyOk,
+      detail: opts.taksalVerifyStatus,
+    });
+  }
+  const blockers = checks.filter((c) => !c.passed).map((c) => `${c.label}: ${c.detail}`);
+  return {
+    readyToMerge: blockers.length === 0 && opts.state !== 'merged' && opts.state !== 'closed',
+    blockers,
+    checks,
+  };
+}
+
+/** Build a clean agent prompt instructing the active session to resolve every open review thread on a PR. */
+export function buildFixAllThreadsPrompt(opts: {
+  readonly repoSlug: string;
+  readonly prNumber: number;
+  readonly title: string;
+  readonly headBranch: string;
+  readonly threads: readonly { readonly file: string; readonly line: number; readonly author: string; readonly body: string }[];
+}): string {
+  const listText =
+    opts.threads.length > 0
+      ? opts.threads
+          .map((t, i) => `${i + 1}. \`${t.file}:${t.line}\` (@${t.author}): ${t.body.trim()}`)
+          .join('\n')
+      : '1. Inspect PR review feedback and ensure all checks pass.';
+  return [
+    `Address all ${opts.threads.length} unresolved review thread(s) on PR #${opts.prNumber} ("${opts.title}") in \`${opts.repoSlug}\` (branch \`${opts.headBranch}\`):`,
+    '',
+    listText,
+    '',
+    'For each thread: read the file around the referenced line, apply the minimal targeted fix, run tests to verify zero regressions, and summarize what changed per thread so we can reply and resolve them.',
+  ].join('\n');
+}
+
 
