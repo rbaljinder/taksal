@@ -50,11 +50,13 @@ import {
 } from '@mistriwork/mistri/page';
 import {
   buildCompactReviewTree,
+  buildSessionMarkdownExport,
   detectRichPreviewKind,
   extractGitStatusMap,
   extractPatchFromDiffSummary,
   extractPrNumber,
   shortRepoLabel,
+  splitFilePatchIntoHunks,
   splitUnifiedPatchByFile,
   summarizeApprovalPreview,
 } from './workbenchHelpers.ts';
@@ -269,6 +271,8 @@ const page = definePage({
     'listSessionCheckpoints',
     'rewindWorktreeCheckpoint',
     'runAiDiffReview',
+    'runGitHunkOp',
+    'cancelTerminalCommand',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -881,6 +885,12 @@ function TaksalIDE() {
   const cmdListCheckpoints = page.useCommand('listSessionCheckpoints');
   const cmdRewindCheckpoint = page.useCommand('rewindWorktreeCheckpoint');
   const cmdRunAiDiffReview = page.useCommand('runAiDiffReview');
+  const cmdGitHunkOp = page.useCommand('runGitHunkOp');
+  const cmdCancelTerminal = page.useCommand('cancelTerminalCommand');
+  const [terminalRunning, setTerminalRunning] = useState(false);
+  const [expandedHunksByFile, setExpandedHunksByFile] = useState<Record<string, boolean>>({});
+  const [patchPasteText, setPatchPasteText] = useState('');
+  const [patchCheckNote, setPatchCheckNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [aiReviewByWs, setAiReviewByWs] = useState<
     Record<
       number,
@@ -2626,23 +2636,184 @@ function TaksalIDE() {
     const wsId = focusedWorkspace.id;
     const currentCwd = termCwdByWs[wsId] ?? '';
     setTermCommand('');
+    setTerminalRunning(true);
+    try {
+      await runAction(async () => {
+        const outcome = await cmdRunTerminal.run(
+          { id: wsId },
+          { command: commandText.trim(), session_id: activeSession?.id, cwd_rel: currentCwd || undefined },
+        );
+        if (outcome.status === 'applied' && outcome.output) {
+          setTermCwdByWs((prev) => ({ ...prev, [wsId]: outcome.output!.cwd_rel ?? '' }));
+          try {
+            const locs = JSON.parse(outcome.output.locations_json || '[]') as ParsedTerminalLocation[];
+            setTermLocationsByWs((prev) => ({ ...prev, [wsId]: Array.isArray(locs) ? locs : [] }));
+          } catch {
+            setTermLocationsByWs((prev) => ({ ...prev, [wsId]: [] }));
+          }
+        }
+        return outcome;
+      });
+    } finally {
+      setTerminalRunning(false);
+    }
+  }
+
+  async function handleStopTerminal() {
+    if (!focusedWorkspace) return;
+    const res = await cmdCancelTerminal.run({ id: focusedWorkspace.id }, {});
+    if (res.status === 'applied' && res.output) {
+      notify(res.output.cancelled ? 'info' : 'bad', res.output.message);
+    }
+  }
+
+  async function handleGitHunkOp(
+    workspaceId: number,
+    op: 'stage_hunk' | 'unstage_hunk' | 'revert_hunk' | 'check_patch' | 'apply_patch',
+    patchText: string,
+  ) {
+    if (!patchText.trim()) return null;
+    let output: { ok: boolean; op: string; message: string; staged_files_json: string } | null = null;
     await runAction(async () => {
-      const outcome = await cmdRunTerminal.run(
-        { id: wsId },
-        { command: commandText.trim(), session_id: activeSession?.id, cwd_rel: currentCwd || undefined },
-      );
+      const outcome = await cmdGitHunkOp.run({ id: workspaceId }, { op, patch_text: patchText });
       if (outcome.status === 'applied' && outcome.output) {
-        setTermCwdByWs((prev) => ({ ...prev, [wsId]: outcome.output!.cwd_rel ?? '' }));
+        output = outcome.output;
         try {
-          const locs = JSON.parse(outcome.output.locations_json || '[]') as ParsedTerminalLocation[];
-          setTermLocationsByWs((prev) => ({ ...prev, [wsId]: Array.isArray(locs) ? locs : [] }));
+          const staged = JSON.parse(outcome.output.staged_files_json || '[]') as string[];
+          if (Array.isArray(staged)) {
+            setStagedFilesByWs((prev) => ({ ...prev, [workspaceId]: staged }));
+          }
         } catch {
-          setTermLocationsByWs((prev) => ({ ...prev, [wsId]: [] }));
+          // ignore parse error
         }
       }
       return outcome;
     });
+    return output as { ok: boolean; op: string; message: string; staged_files_json: string } | null;
   }
+
+  function triggerTextDownload(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
+    if (typeof window === 'undefined') return;
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function handleExportSessionMarkdown() {
+    if (!activeSession) return;
+    const md = buildSessionMarkdownExport({
+      title: activeSession.title,
+      branch: focusedWorkspace?.branch ?? 'main',
+      model: activeSession.model_override || 'taksal-local',
+      tokensUsed: activeSession.tokens_used ?? 0,
+      messages: messageList.map((m) => ({
+        role: m.role,
+        content: m.content,
+        model_used: m.model_used,
+        created_at: String(m.created_at ?? ''),
+      })),
+    });
+    const slug = activeSession.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `session-${activeSession.id}`;
+    triggerTextDownload(`${slug}.md`, md, 'text/markdown;charset=utf-8');
+    notify('good', `Exported ${slug}.md (${messageList.length} message(s)).`);
+  }
+
+  function handleDownloadPatch() {
+    if (!focusedWorkspace) return;
+    const rawPatch = multiRepoFilePatches.map((f) => f.patch).join('\n');
+    if (!rawPatch.trim()) {
+      notify('info', 'No changed hunks to export.');
+      return;
+    }
+    const slug = (focusedWorkspace.branch || 'worktree').replace(/[^a-zA-Z0-9._-]+/g, '-');
+    triggerTextDownload(`${slug}.patch`, rawPatch, 'text/x-diff;charset=utf-8');
+    notify('good', `Downloaded ${slug}.patch (${multiRepoFilePatches.length} file(s)).`);
+  }
+
+  // Wave 14: Keyboard-first Diff Review navigation (j/k cycle files, v toggle Viewed, s Stage/Unstage, r Pre-PR Review).
+  useEffect(() => {
+    const onDiffKey = (ev: KeyboardEvent) => {
+      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      if (mainTab !== 'workspace' || !showDiffPane || reviewPane !== 'diff') return;
+      if (paletteOpen || modal || doctorOpen || quickOpenOpen || shortcutsOpen || inboxOpen) return;
+      const el = ev.target as HTMLElement | null;
+      if (
+        el &&
+        (el.tagName === 'INPUT' ||
+          el.tagName === 'TEXTAREA' ||
+          el.tagName === 'SELECT' ||
+          el.isContentEditable)
+      ) {
+        return;
+      }
+      const key = ev.key.toLowerCase();
+      if (key === 'j' || key === 'k') {
+        if (multiRepoFilePatches.length === 0) return;
+        ev.preventDefault();
+        const curIdx = multiRepoFilePatches.findIndex(
+          (f) => f.key === selectedDiffFile || f.path === selectedDiffFile,
+        );
+        const nextIdx =
+          key === 'j'
+            ? curIdx < 0 || curIdx >= multiRepoFilePatches.length - 1
+              ? 0
+              : curIdx + 1
+            : curIdx <= 0
+              ? multiRepoFilePatches.length - 1
+              : curIdx - 1;
+        const target = multiRepoFilePatches[nextIdx];
+        if (target) {
+          setSelectedDiffFile(target.key);
+          const cardEl = document.getElementById(`tk-diff-file-${target.key.replace(/[^a-zA-Z0-9_-]/g, '_')}`);
+          cardEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      } else if (key === 'v') {
+        const cur =
+          multiRepoFilePatches.find((f) => f.key === selectedDiffFile || f.path === selectedDiffFile) ??
+          multiRepoFilePatches[0];
+        if (cur) {
+          ev.preventDefault();
+          toggleViewedFile(cur.key);
+        }
+      } else if (key === 's' && !busy) {
+        const cur =
+          multiRepoFilePatches.find((f) => f.key === selectedDiffFile || f.path === selectedDiffFile) ??
+          multiRepoFilePatches[0];
+        if (cur) {
+          ev.preventDefault();
+          const isStaged = (stagedFilesByWs[cur.workspaceId] ?? []).includes(cur.path);
+          void handleGitWorktreeOp(cur.workspaceId, isStaged ? 'unstage' : 'stage', { filePath: cur.path });
+        }
+      } else if (key === 'r' && !busy && !runningAiReview && focusedWorkspace) {
+        ev.preventDefault();
+        void handleRunAiDiffReview();
+      }
+    };
+    window.addEventListener('keydown', onDiffKey);
+    return () => window.removeEventListener('keydown', onDiffKey);
+  }, [
+    mainTab,
+    showDiffPane,
+    reviewPane,
+    paletteOpen,
+    modal,
+    doctorOpen,
+    quickOpenOpen,
+    shortcutsOpen,
+    inboxOpen,
+    multiRepoFilePatches,
+    selectedDiffFile,
+    stagedFilesByWs,
+    busy,
+    runningAiReview,
+    focusedWorkspace?.id,
+  ]);
 
   async function handleOpenCheckpoints() {
     if (!activeSession) return;
@@ -3710,6 +3881,31 @@ function TaksalIDE() {
                     <button
                       type="button"
                       className="tk-popover-item"
+                      disabled={multiRepoFilePatches.length === 0}
+                      onClick={() => {
+                        setDiffMoreOpen(false);
+                        handleDownloadPatch();
+                      }}
+                    >
+                      <span>Download .patch</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="tk-popover-item"
+                      disabled={busy}
+                      onClick={() => {
+                        setDiffMoreOpen(false);
+                        setPatchPasteText('');
+                        setPatchCheckNote(null);
+                        setModal('apply_patch');
+                      }}
+                    >
+                      <span>Apply Pasted Patch…</span>
+                    </button>
+                    <div className="tk-popover-sep" />
+                    <button
+                      type="button"
+                      className="tk-popover-item"
                       onClick={() => {
                         const next = !autoWatchDiff;
                         setAutoWatchDiff(next);
@@ -4016,12 +4212,16 @@ function TaksalIDE() {
         (diffShowAllStacked ? multiRepoFilePatches : activeDiffSelection ? [activeDiffSelection] : []).map((fileItem) => {
           const isViewed = Boolean(viewedFiles[fileItem.key]);
           const isCollapsed = Boolean(collapsedDiffFiles[fileItem.key]);
+          const isFocusedFile = selectedDiffFile === fileItem.key || selectedDiffFile === fileItem.path;
+          const fileHunks = splitFilePatchIntoHunks(fileItem.patch);
+          const hunksExpanded = Boolean(expandedHunksByFile[fileItem.key]);
           return (
             <div
               key={fileItem.key}
+              id={`tk-diff-file-${fileItem.key.replace(/[^a-zA-Z0-9_-]/g, '_')}`}
               className="tk-diff-card"
               style={{
-                border: '1px solid var(--line)',
+                border: `1px solid ${isFocusedFile ? 'color-mix(in srgb, var(--accent) 55%, var(--line))' : 'var(--line)'}`,
                 borderRadius: 'var(--radius)',
                 overflow: 'hidden',
                 background: 'var(--surface)',
@@ -4073,6 +4273,22 @@ function TaksalIDE() {
                   </span>
                 </div>
                 <div className="tk-diff-card-actions" style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+                  {fileHunks.length > 0 && (
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-xs tk-num"
+                      data-active={hunksExpanded ? 'true' : undefined}
+                      onClick={() =>
+                        setExpandedHunksByFile((prev) => ({
+                          ...prev,
+                          [fileItem.key]: !prev[fileItem.key],
+                        }))
+                      }
+                      title="Toggle per-hunk Stage / Revert controls"
+                    >
+                      Hunks ({fileHunks.length})
+                    </button>
+                  )}
                   {(() => {
                     const isStaged = (stagedFilesByWs[fileItem.workspaceId] ?? []).includes(fileItem.path);
                     return (
@@ -4147,6 +4363,71 @@ function TaksalIDE() {
                   </button>
                 </div>
               </div>
+              {!isCollapsed && hunksExpanded && fileHunks.length > 0 && (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                    padding: '6px 10px',
+                    borderBottom: '1px solid var(--line)',
+                    background: 'var(--ground)',
+                  }}
+                >
+                  {fileHunks.map((hk) => (
+                    <div
+                      key={`${fileItem.key}:hunk:${hk.index}`}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        fontSize: 11,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
+                        <span className="tk-badge tk-num" style={{ fontFamily: 'var(--mono)' }}>
+                          Hunk {hk.index + 1} · L{hk.newStart}
+                        </span>
+                        <code
+                          style={{
+                            fontFamily: 'var(--mono)',
+                            fontSize: 10.5,
+                            color: 'var(--ink-muted)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {hk.header}
+                        </code>
+                        <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, flexShrink: 0 }}>
+                          <span style={{ color: 'var(--status-good)' }}>+{hk.additions}</span>{' '}
+                          <span style={{ color: 'var(--status-critical)' }}>-{hk.deletions}</span>
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-xs"
+                          disabled={busy}
+                          onClick={() => void handleGitHunkOp(fileItem.workspaceId, 'stage_hunk', hk.patch)}
+                        >
+                          Stage Hunk
+                        </button>
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-xs"
+                          disabled={busy}
+                          onClick={() => void handleGitHunkOp(fileItem.workspaceId, 'revert_hunk', hk.patch)}
+                        >
+                          Revert Hunk
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
               {!isCollapsed && (
                 <DiffSurface
                   patch={fileItem.patch}
@@ -5282,6 +5563,16 @@ function TaksalIDE() {
                                     }}
                                   >
                                     <span>Fork Thread…</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="tk-popover-item"
+                                    onClick={() => {
+                                      setChatMoreOpen(false);
+                                      handleExportSessionMarkdown();
+                                    }}
+                                  >
+                                    <span>Export Session (.md)</span>
                                   </button>
                                   {showDiffPane && (
                                     <>
@@ -7243,9 +7534,11 @@ function TaksalIDE() {
                     parsedLocations={focusedWorkspace ? (termLocationsByWs[focusedWorkspace.id] ?? []) : []}
                     commandText={termCommand}
                     busy={busy}
+                    running={terminalRunning}
                     disabled={!focusedWorkspace}
                     onCommandTextChange={setTermCommand}
                     onRunCommand={(cmd) => void handleRunTerminal(cmd)}
+                    onStopCommand={() => void handleStopTerminal()}
                     onJumpToFileLine={(file, line) => {
                       if (!focusedWorkspace) return;
                       setMainTab('workspace');
@@ -7971,6 +8264,78 @@ function TaksalIDE() {
                 });
               }}
             />
+          </ModalShell>
+        )}
+
+        {/* === MODAL: APPLY PASTED UNIFIED PATCH === */}
+        {modal === 'apply_patch' && focusedWorkspace && (
+          <ModalShell title={`Apply Unified Patch to ${focusedWorkspace.branch}`} onClose={() => setModal(null)}>
+            <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+              Paste a unified diff (<code>diff --git ...</code> / <code>@@ ... @@</code>). Taksal runs{' '}
+              <code>git apply --check</code> first so broken patches never leave partial edits.
+            </div>
+            <TextArea
+              label="Unified patch text"
+              value={patchPasteText}
+              onValueChange={(val) => {
+                setPatchPasteText(val);
+                setPatchCheckNote(null);
+              }}
+              rows={8}
+              placeholder="diff --git a/src/app.ts b/src/app.ts&#10;--- a/src/app.ts&#10;+++ b/src/app.ts&#10;@@ -1,3 +1,3 @@"
+            />
+            {patchCheckNote && (
+              <div
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: 6,
+                  border: `1px solid ${patchCheckNote.ok ? 'var(--status-good)' : 'var(--status-critical)'}`,
+                  background: 'var(--raised)',
+                  color: patchCheckNote.ok ? 'var(--status-good)' : 'var(--status-critical)',
+                  fontSize: 11.5,
+                  fontFamily: 'var(--mono)',
+                }}
+              >
+                {patchCheckNote.text}
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 4 }}>
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                disabled={busy || patchPasteText.trim().length < 8}
+                onClick={() => {
+                  void handleGitHunkOp(focusedWorkspace.id, 'check_patch', patchPasteText).then((out) => {
+                    if (out) setPatchCheckNote({ ok: out.ok, text: out.message });
+                  });
+                }}
+              >
+                Dry-Run (--check)
+              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="tk-btn-secondary" onClick={() => setModal(null)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="tk-primary-cta"
+                  disabled={busy || patchPasteText.trim().length < 8}
+                  onClick={() => {
+                    void handleGitHunkOp(focusedWorkspace.id, 'apply_patch', patchPasteText).then((out) => {
+                      if (out) {
+                        setPatchCheckNote({ ok: out.ok, text: out.message });
+                        if (out.ok) {
+                          setPatchPasteText('');
+                          setModal(null);
+                        }
+                      }
+                    });
+                  }}
+                >
+                  Apply Patch
+                </button>
+              </div>
+            </div>
           </ModalShell>
         )}
       </div>

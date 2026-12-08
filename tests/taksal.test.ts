@@ -81,8 +81,16 @@ import {
   writeTaksalMcpJsonToRepo,
 } from '../server/selfMcp.ts';
 import { evaluateDueRoutines, matchesCronExpression } from '../server/scheduler.ts';
-import { detectFleetFileOverlaps } from '../pages/workbenchHelpers.ts';
+import {
+  buildSessionMarkdownExport,
+  detectFleetFileOverlaps,
+  splitFilePatchIntoHunks,
+} from '../pages/workbenchHelpers.ts';
 import { createLocalCodingModel, resolveProviderChain, type ProviderAccountRecord } from '../server/providers.ts';
+import {
+  cancelWorkspaceTerminalCommand,
+  runCancellableTerminalCommand,
+} from '../server/terminalRunner.ts';
 import {
   commitWorktree,
   indexWorktreeSymbols,
@@ -92,9 +100,11 @@ import {
   provisionWorktree,
   removeWorktree,
   revertWorktreeFile,
+  runWorktreeHunkOp,
   searchMultiWorktreeFiles,
   searchWorktreeFiles,
   shellQuote,
+  splitPatchIntoHunks,
 } from '../server/worktree.ts';
 import {
   allocateWorkspacePort,
@@ -1972,4 +1982,102 @@ test('Wave 10B: AI Pre-PR Diff Review parses exact hunk lines, flags security/hy
   const cleanReport = analyzeUnifiedDiffForReview(cleanDiff);
   assert.equal(cleanReport.findings.length, 0);
   assert.match(cleanReport.summary, /clean/i);
+});
+
+test('Wave 14: single-hunk Git stage/unstage/revert, patch check/apply, cancellable terminal stop, and Markdown export', async () => {
+  const execFileAsync = promisify(execFile);
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-wave14-'));
+  try {
+    await execFileAsync('git', ['init', '-b', 'main'], { cwd: dir });
+    await execFileAsync('git', ['config', 'user.name', 'Taksal'], { cwd: dir });
+    await execFileAsync('git', ['config', 'user.email', 'taksal@local'], { cwd: dir });
+
+    // Create a file with enough spacing so 2 edits form 2 distinct unified diff hunks.
+    const baseLines = Array.from({ length: 24 }, (_, idx) => `line-${idx + 1}`).join('\n') + '\n';
+    await writeFile(join(dir, 'multi.txt'), baseLines, 'utf8');
+    await execFileAsync('git', ['add', 'multi.txt'], { cwd: dir });
+    await execFileAsync('git', ['commit', '-m', 'init'], { cwd: dir });
+
+    const editedLines = baseLines
+      .replace('line-2\n', 'line-2-UPDATED-HUNK-1\n')
+      .replace('line-22\n', 'line-22-UPDATED-HUNK-2\n');
+    await writeFile(join(dir, 'multi.txt'), editedLines, 'utf8');
+
+    const diffRes = await execFileAsync('git', ['diff', '--', 'multi.txt'], { cwd: dir });
+    const hunks = splitPatchIntoHunks(diffRes.stdout);
+    assert.equal(hunks.length, 2, 'Expected 2 separate hunks');
+    assert.equal(splitFilePatchIntoHunks(diffRes.stdout).length, 2, 'Client hunk splitter should match server');
+
+    // Stage ONLY hunk 1 — hunk 2 must remain unstaged!
+    const staged = await runWorktreeHunkOp(dir, { op: 'stage_hunk', patchText: hunks[0]!.patch });
+    assert.equal(staged.ok, true, staged.message);
+    const cachedDiff = await execFileAsync('git', ['diff', '--cached', '--', 'multi.txt'], { cwd: dir });
+    assert.match(cachedDiff.stdout, /line-2-UPDATED-HUNK-1/);
+    assert.doesNotMatch(cachedDiff.stdout, /line-22-UPDATED-HUNK-2/);
+
+    // Unstage hunk 1 cleanly
+    const unstaged = await runWorktreeHunkOp(dir, { op: 'unstage_hunk', patchText: hunks[0]!.patch });
+    assert.equal(unstaged.ok, true, unstaged.message);
+    const cachedAfterUnstage = await execFileAsync('git', ['diff', '--cached', '--', 'multi.txt'], { cwd: dir });
+    assert.equal(cachedAfterUnstage.stdout.trim(), '');
+
+    // Revert ONLY hunk 2 — hunk 1 must remain intact in working tree!
+    const reverted = await runWorktreeHunkOp(dir, { op: 'revert_hunk', patchText: hunks[1]!.patch });
+    assert.equal(reverted.ok, true, reverted.message);
+    const contentAfterRevert = await readFile(join(dir, 'multi.txt'), 'utf8');
+    assert.match(contentAfterRevert, /line-2-UPDATED-HUNK-1/);
+    assert.match(contentAfterRevert, /line-22\n/);
+    assert.doesNotMatch(contentAfterRevert, /line-22-UPDATED-HUNK-2/);
+
+    // Dry-run check & re-apply hunk 2 via check_patch + apply_patch
+    const checked = await runWorktreeHunkOp(dir, { op: 'check_patch', patchText: hunks[1]!.patch });
+    assert.equal(checked.ok, true, checked.message);
+    const applied = await runWorktreeHunkOp(dir, { op: 'apply_patch', patchText: hunks[1]!.patch });
+    assert.equal(applied.ok, true, applied.message);
+    assert.match(await readFile(join(dir, 'multi.txt'), 'utf8'), /line-22-UPDATED-HUNK-2/);
+
+    // Traversal patch must be blocked
+    await assert.rejects(
+      () =>
+        runWorktreeHunkOp(dir, {
+          op: 'apply_patch',
+          patchText: '--- a/../escape.txt\n+++ b/../escape.txt\n@@ -1 +1 @@\n-a\n+b\n',
+        }),
+      /traversal/i,
+    );
+
+    // Cancellable terminal execution kills long-running process group cleanly
+    const runPromise = runCancellableTerminalCommand({
+      workspaceId: 9091,
+      cwd: dir,
+      command: 'echo started && sleep 10',
+      timeoutMs: 15_000,
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    const stopRes = cancelWorkspaceTerminalCommand(9091);
+    assert.equal(stopRes.cancelled, true);
+    const termOut = await runPromise;
+    assert.equal(termOut.cancelled, true);
+    assert.equal(termOut.exitCode, 130);
+    assert.match(termOut.stdout, /started/);
+    assert.ok(termOut.durationMs < 3_000, 'Cancelled command should exit promptly');
+
+    // Session Markdown export formatting
+    const md = buildSessionMarkdownExport({
+      title: 'Fix Hunk Staging',
+      branch: 'feat/hunk-stage',
+      model: 'claude-sonnet-4-6',
+      tokensUsed: 4200,
+      messages: [
+        { role: 'user', content: 'Add hunk staging' },
+        { role: 'assistant', content: 'Implemented git apply --cached.', model_used: 'claude-sonnet-4-6' },
+      ],
+    });
+    assert.match(md, /# Fix Hunk Staging/);
+    assert.match(md, /feat\/hunk-stage/);
+    assert.match(md, /## Operator/);
+    assert.match(md, /## Agent \(claude-sonnet-4-6\)/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

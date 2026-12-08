@@ -2,7 +2,7 @@
  * Taksal Git worktree & sandbox helpers built directly on `@mistriwork/acp`
  * (`createWorktreeSandbox`, `createWorkspaceSandbox`).
  */
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
@@ -909,6 +909,211 @@ export async function runWorktreeGitOp(
     op: 'rebase',
     message: `Rebased cleanly onto ${target} (${state.headShortSha}).`,
     conflicts: [],
+    state,
+  };
+}
+
+export interface ParsedPatchHunk {
+  readonly index: number;
+  readonly header: string;
+  readonly oldStart: number;
+  readonly newStart: number;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly patch: string;
+}
+
+/**
+ * Splits a single-file unified diff patch into standalone single-hunk patches suitable
+ * for `git apply --cached` (hunk stage/unstage) or `git apply -R` (hunk revert).
+ */
+export function splitPatchIntoHunks(filePatch: string): readonly ParsedPatchHunk[] {
+  const normalized = filePatch.replace(/\r\n/g, '\n');
+  const lines = normalized.split('\n');
+  const headerLines: string[] = [];
+  const hunkRanges: Array<{ start: number; header: string }> = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (line.startsWith('@@ ')) {
+      hunkRanges.push({ start: i, header: line });
+    } else if (hunkRanges.length === 0) {
+      headerLines.push(line);
+    }
+  }
+
+  if (hunkRanges.length === 0) return [];
+  const prefix = headerLines.join('\n').trimEnd();
+  if (!prefix) return [];
+
+  return hunkRanges.map((h, idx) => {
+    const end = idx + 1 < hunkRanges.length ? hunkRanges[idx + 1]!.start : lines.length;
+    const bodyLines = lines.slice(h.start, end);
+    while (bodyLines.length > 0 && bodyLines[bodyLines.length - 1] === '') {
+      bodyLines.pop();
+    }
+    let additions = 0;
+    let deletions = 0;
+    for (let j = 1; j < bodyLines.length; j += 1) {
+      const l = bodyLines[j]!;
+      if (l.startsWith('+') && !l.startsWith('+++')) additions += 1;
+      else if (l.startsWith('-') && !l.startsWith('---')) deletions += 1;
+    }
+    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(h.header);
+    const oldStart = m ? Number(m[1]) : 1;
+    const newStart = m ? Number(m[2]) : 1;
+    const patch = `${prefix}\n${bodyLines.join('\n')}\n`;
+    return {
+      index: idx,
+      header: h.header,
+      oldStart,
+      newStart,
+      additions,
+      deletions,
+      patch,
+    };
+  });
+}
+
+export type WorktreeHunkOpKind =
+  | 'stage_hunk'
+  | 'unstage_hunk'
+  | 'revert_hunk'
+  | 'check_patch'
+  | 'apply_patch';
+
+export interface WorktreeHunkOpResult {
+  readonly ok: boolean;
+  readonly op: WorktreeHunkOpKind;
+  readonly message: string;
+  readonly state: WorktreeGitState;
+}
+
+async function execGitWithStdin(
+  cwd: string,
+  args: readonly string[],
+  stdinText: string,
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  return await new Promise((resolvePromise) => {
+    const child = spawn('git', [...args], {
+      cwd,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, GIT_PAGER: 'cat' },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.on('data', (c: Buffer | string) => {
+      stdout += String(c);
+    });
+    child.stderr?.on('data', (c: Buffer | string) => {
+      stderr += String(c);
+    });
+    child.on('error', (err) => {
+      resolvePromise({ exitCode: 1, stdout, stderr: `${stderr}\n${err.message}`.trim() });
+    });
+    child.on('close', (code) => {
+      resolvePromise({ exitCode: typeof code === 'number' ? code : 1, stdout: stdout.trim(), stderr: stderr.trim() });
+    });
+    const payload = stdinText.endsWith('\n') ? stdinText : `${stdinText}\n`;
+    child.stdin?.end(payload, 'utf8');
+  });
+}
+
+/**
+ * Safely applies a single-hunk or full unified diff patch inside an isolated Git worktree
+ * using `git apply` over stdin (zero shell interpolation, path-traversal paths rejected).
+ */
+export async function runWorktreeHunkOp(
+  worktreePath: string,
+  input: {
+    readonly op: WorktreeHunkOpKind;
+    readonly patchText: string;
+  },
+): Promise<WorktreeHunkOpResult> {
+  const root = resolve(worktreePath);
+  if (!existsSync(root)) {
+    throw new Error(`Worktree path does not exist: ${root}`);
+  }
+  const patchText = input.patchText.replace(/\r\n/g, '\n');
+  if (!patchText.trim() || !patchText.includes('@@ ')) {
+    const state = await inspectWorktreeGitState(root);
+    return {
+      ok: false,
+      op: input.op,
+      message: 'Patch text must contain at least one unified diff hunk (@@ ... @@).',
+      state,
+    };
+  }
+
+  // Reject any path traversal in diff headers before invoking git apply.
+  for (const line of patchText.split('\n')) {
+    if (line.startsWith('--- ') || line.startsWith('+++ ') || line.startsWith('diff --git ')) {
+      if (/(?:^|[\s/])\.\.(?:\/|$)/.test(line)) {
+        throw new Error('Patch header contains parent-directory traversal (..), blocked by worktree policy.');
+      }
+    }
+  }
+
+  if (input.op === 'check_patch') {
+    const chk = await execGitWithStdin(root, ['apply', '--check', '--whitespace=nowarn', '-'], patchText);
+    const state = await inspectWorktreeGitState(root);
+    return {
+      ok: chk.exitCode === 0,
+      op: 'check_patch',
+      message:
+        chk.exitCode === 0
+          ? 'Patch passed `git apply --check` cleanly and is ready to apply.'
+          : `Patch dry-run failed: ${(chk.stderr || chk.stdout || 'unknown error').slice(0, 220)}`,
+      state,
+    };
+  }
+
+  if (input.op === 'apply_patch') {
+    const chk = await execGitWithStdin(root, ['apply', '--check', '--whitespace=nowarn', '-'], patchText);
+    if (chk.exitCode !== 0) {
+      const state = await inspectWorktreeGitState(root);
+      return {
+        ok: false,
+        op: 'apply_patch',
+        message: `Patch dry-run failed (nothing modified): ${(chk.stderr || chk.stdout || 'conflict').slice(0, 220)}`,
+        state,
+      };
+    }
+    const res = await execGitWithStdin(root, ['apply', '--whitespace=nowarn', '-'], patchText);
+    const state = await inspectWorktreeGitState(root);
+    return {
+      ok: res.exitCode === 0,
+      op: 'apply_patch',
+      message:
+        res.exitCode === 0
+          ? 'Applied unified patch cleanly to worktree.'
+          : `Patch apply failed: ${(res.stderr || res.stdout).slice(0, 220)}`,
+      state,
+    };
+  }
+
+  const gitArgs =
+    input.op === 'stage_hunk'
+      ? ['apply', '--cached', '--unidiff-zero', '--whitespace=nowarn', '-']
+      : input.op === 'unstage_hunk'
+        ? ['apply', '--cached', '-R', '--unidiff-zero', '--whitespace=nowarn', '-']
+        : ['apply', '-R', '--unidiff-zero', '--whitespace=nowarn', '-'];
+
+  const res = await execGitWithStdin(root, gitArgs, patchText);
+  const state = await inspectWorktreeGitState(root);
+  const verb =
+    input.op === 'stage_hunk'
+      ? 'Staged hunk'
+      : input.op === 'unstage_hunk'
+        ? 'Unstaged hunk'
+        : 'Reverted hunk';
+  return {
+    ok: res.exitCode === 0,
+    op: input.op,
+    message:
+      res.exitCode === 0
+        ? `${verb} cleanly (${state.stagedFiles.length} staged file(s)).`
+        : `${verb} failed: ${(res.stderr || res.stdout || 'patch mismatch').slice(0, 220)}`,
     state,
   };
 }

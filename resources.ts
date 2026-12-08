@@ -807,6 +807,8 @@ export const resources = {
       writeMcpConfigToRepo: action('Write .mcp.json to repo', { command: 'writeMcpConfigToRepo' }),
       runGitWorktreeOp: action('Run worktree Git op (stage/unstage/stash/amend/rebase)', { command: 'runGitWorktreeOp' }),
       runAiDiffReview: action('Run pre-PR diff review', { command: 'runAiDiffReview' }),
+      runGitHunkOp: action('Stage/revert diff hunk or apply patch', { command: 'runGitHunkOp' }),
+      cancelTerminalCommand: action('Stop running terminal command', { command: 'cancelTerminalCommand' }),
     },
   },
 } satisfies Resources;

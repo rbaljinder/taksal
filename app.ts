@@ -108,6 +108,8 @@ const operatorCommands = [
   'listSessionCheckpoints',
   'rewindWorktreeCheckpoint',
   'runAiDiffReview',
+  'runGitHunkOp',
+  'cancelTerminalCommand',
 ] as const;
 
 const operatorFields = {

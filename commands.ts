@@ -140,6 +140,10 @@ import {
   type ViewportName,
 } from './server/verify.ts';
 import {
+  cancelWorkspaceTerminalCommand,
+  runCancellableTerminalCommand,
+} from './server/terminalRunner.ts';
+import {
   commitWorktree,
   defaultWorktreePath,
   indexWorktreeSymbols,
@@ -151,8 +155,10 @@ import {
   removeWorktree,
   revertWorktreeFile as revertWorktreeFileOnDisk,
   runWorktreeGitOp,
+  runWorktreeHunkOp,
   searchMultiWorktreeFiles,
   searchWorktreeFiles,
+  type WorktreeHunkOpKind,
 } from './server/worktree.ts';
 
 const home = defineSource<Rows>('taksal');
@@ -2467,8 +2473,12 @@ export const runTerminalCommand = defineCommand({
     }
 
     const activeRel = relative(rootDir, activeDir).replace(/\\/g, '/');
-    const sandbox = openWorktreeSandbox(activeDir);
-    const res = await sandbox.exec(cmd, { timeoutMs: 25_000 });
+    const res = await runCancellableTerminalCommand({
+      workspaceId: record.id,
+      cwd: activeDir,
+      command: cmd,
+      timeoutMs: 60_000,
+    });
     const rawOut = [res.stdout, res.stderr].filter(Boolean).join('\n').trim() || '(no output)';
     const output = redactSecrets(rawOut).slice(0, 8000);
     const locations = extractLogFileLocations(output).slice(0, 12);
@@ -7286,6 +7296,96 @@ export const runAiDiffReview = defineCommand({
   },
 });
 
+export const runGitHunkOp = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  sources: { taksal: ['repository'] } as const,
+  read: ['workspace'],
+  write: ['workspace'],
+  input: {
+    op: field.choice(['stage_hunk', 'unstage_hunk', 'revert_hunk', 'check_patch', 'apply_patch'] as const),
+    patch_text: field.text({ min: 8, max: 65_536 }),
+  },
+  output: shape({
+    ok: bool(),
+    op: text({ max: 32 }),
+    message: text({ max: 320 }),
+    staged_files_json: text({ max: 12_000 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const rootDir = existsSync(record.worktree_path) ? record.worktree_path : repo.local_path;
+    if (!existsSync(rootDir)) {
+      refuse('Worktree path is not materialized on disk yet.');
+    }
+    const op = input.op as WorktreeHunkOpKind;
+    const result = await runWorktreeHunkOp(rootDir, {
+      op,
+      patchText: input.patch_text,
+    });
+    const refreshedDiff =
+      result.ok && (op === 'revert_hunk' || op === 'apply_patch') && existsSync(record.worktree_path)
+        ? await inspectWorktreeDiff(record.worktree_path)
+        : null;
+    return {
+      ok: result.ok,
+      op: result.op,
+      message: result.message,
+      stagedFiles: [...result.state.stagedFiles],
+      diff: refreshedDiff
+        ? {
+            filesChanged: refreshedDiff.filesChanged,
+            insertions: refreshedDiff.insertions,
+            deletions: refreshedDiff.deletions,
+            diffSummary: refreshedDiff.diffSummary,
+          }
+        : null,
+    };
+  },
+  async handle({ db, record, prepared }) {
+    if (prepared.diff) {
+      await db.workspace.update(record, {
+        files_changed: prepared.diff.filesChanged,
+        insertions: prepared.diff.insertions,
+        deletions: prepared.diff.deletions,
+        diff_summary: prepared.diff.diffSummary,
+      });
+    }
+    return {
+      ok: prepared.ok,
+      op: prepared.op,
+      message: prepared.message.slice(0, 320),
+      staged_files_json: JSON.stringify(prepared.stagedFiles).slice(0, 12_000),
+    };
+  },
+});
+
+export const cancelTerminalCommand = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  read: ['workspace'],
+  write: [],
+  input: {},
+  output: shape({
+    cancelled: bool(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record }) {
+    const res = cancelWorkspaceTerminalCommand(record.id);
+    return {
+      cancelled: res.cancelled,
+      message: res.cancelled
+        ? `Stopped "${(res.command ?? 'command').slice(0, 80)}" after ${(res.elapsedMs / 1000).toFixed(1)}s.`
+        : 'No active terminal command is currently running in this worktree.',
+    };
+  },
+  async handle({ prepared }) {
+    return prepared;
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -7380,4 +7480,6 @@ export default defineCommands({
   listSessionCheckpoints,
   rewindWorktreeCheckpoint,
   runAiDiffReview,
+  runGitHunkOp,
+  cancelTerminalCommand,
 });

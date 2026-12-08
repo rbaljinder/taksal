@@ -25,7 +25,8 @@ export type ModalKind =
   | 'pr'
   | 'rename'
   | 'attach_repo'
-  | 'context';
+  | 'context'
+  | 'apply_patch';
 
 export interface PendingLineComment {
   readonly workspaceId: number;

@@ -454,3 +454,98 @@ export function detectFleetFileOverlaps(
     sameWorktree: v.sameWorktree,
   }));
 }
+
+export interface ClientPatchHunk {
+  readonly index: number;
+  readonly header: string;
+  readonly newStart: number;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly patch: string;
+}
+
+/**
+ * Pure-browser helper splitting a single-file unified diff patch into standalone hunk patches
+ * for inline per-hunk `Stage Hunk` / `Revert Hunk` actions.
+ */
+export function splitFilePatchIntoHunks(filePatch: string): readonly ClientPatchHunk[] {
+  const normalized = filePatch.replace(/\r\n/g, '\n');
+  const lines = normalized.split('\n');
+  const headerLines: string[] = [];
+  const hunks: Array<{ start: number; header: string }> = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (line.startsWith('@@ ')) {
+      hunks.push({ start: i, header: line });
+    } else if (hunks.length === 0) {
+      headerLines.push(line);
+    }
+  }
+  if (hunks.length === 0) return [];
+  const prefix = headerLines.join('\n').trimEnd();
+  if (!prefix) return [];
+
+  return hunks.map((h, idx) => {
+    const end = idx + 1 < hunks.length ? hunks[idx + 1]!.start : lines.length;
+    const bodyLines = lines.slice(h.start, end);
+    while (bodyLines.length > 0 && bodyLines[bodyLines.length - 1] === '') {
+      bodyLines.pop();
+    }
+    let additions = 0;
+    let deletions = 0;
+    for (let j = 1; j < bodyLines.length; j += 1) {
+      const l = bodyLines[j]!;
+      if (l.startsWith('+') && !l.startsWith('+++')) additions += 1;
+      else if (l.startsWith('-') && !l.startsWith('---')) deletions += 1;
+    }
+    const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(h.header);
+    const newStart = m ? Number(m[1]) : 1;
+    return {
+      index: idx,
+      header: h.header,
+      newStart,
+      additions,
+      deletions,
+      patch: `${prefix}\n${bodyLines.join('\n')}\n`,
+    };
+  });
+}
+
+/**
+ * Formats a session transcript as a clean shareable Markdown document.
+ */
+export function buildSessionMarkdownExport(input: {
+  readonly title: string;
+  readonly branch: string;
+  readonly model: string;
+  readonly tokensUsed: number;
+  readonly messages: readonly {
+    readonly role: string;
+    readonly content: string;
+    readonly model_used?: string | null;
+    readonly created_at?: string | null;
+  }[];
+}): string {
+  const lines: string[] = [
+    `# ${input.title}`,
+    '',
+    `- **Branch:** \`${input.branch}\``,
+    `- **Model:** \`${input.model}\``,
+    `- **Tokens Used:** ${formatTokens(input.tokensUsed)}`,
+    `- **Exported:** ${new Date().toISOString()}`,
+    '',
+    '---',
+    '',
+  ];
+  for (const m of input.messages) {
+    const speaker =
+      m.role === 'user' ? '## Operator' : m.role === 'assistant' ? `## Agent (${m.model_used || input.model})` : '## System';
+    lines.push(speaker);
+    if (m.created_at) {
+      lines.push(`_${m.created_at}_`);
+    }
+    lines.push('', m.content.trim(), '', '---', '');
+  }
+  return lines.join('\n');
+}

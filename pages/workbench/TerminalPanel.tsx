@@ -1,13 +1,15 @@
 /**
  * Interactive Worktree Terminal Panel (`pages/workbench/TerminalPanel.tsx`).
  *
- * Upgrades the bottom Terminal drawer with:
+ * Features:
  * - Persistent worktree-contained `cwd` (`cd subdir`, `cd ..`, `cd /`)
  * - Up/Down arrow (`↑` / `↓`) command history navigation
+ * - Cancellable long-running command execution with Stop (`Ctrl+C`) & live elapsed timer
  * - Clickable `file:line` stack-trace jump chips parsed from command output
  * - 1-click "Send Failure to Agent" when the latest command exited non-zero
+ * - Clear View toggle (hides old logs locally without deleting SQLite audit history)
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { TerminalOutput } from '@mistriwork/agent-ui';
 import { TextField } from '@mistriwork/mistri/page';
 
@@ -33,9 +35,11 @@ export interface TerminalPanelProps {
   readonly parsedLocations: readonly ParsedTerminalLocation[];
   readonly commandText: string;
   readonly busy: boolean;
+  readonly running?: boolean;
   readonly disabled: boolean;
   readonly onCommandTextChange: (val: string) => void;
   readonly onRunCommand: (cmd: string) => void;
+  readonly onStopCommand?: () => void;
   readonly onJumpToFileLine: (file: string, line: number) => void;
   readonly onSendFailureToAgent: (summaryPrompt: string) => void;
 }
@@ -48,23 +52,45 @@ export function TerminalPanel({
   parsedLocations,
   commandText,
   busy,
+  running = false,
   disabled,
   onCommandTextChange,
   onRunCommand,
+  onStopCommand,
   onJumpToFileLine,
   onSendFailureToAgent,
 }: TerminalPanelProps) {
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
   const [draftBeforeHistory, setDraftBeforeHistory] = useState<string>('');
+  const [clearedAfterId, setClearedAfterId] = useState<number>(0);
+  const [elapsedSec, setElapsedSec] = useState<number>(0);
 
+  useEffect(() => {
+    if (!running) {
+      setElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.round((Date.now() - started) / 100) / 10);
+    }, 200);
+    return () => window.clearInterval(id);
+  }, [running]);
+
+  const visibleLogs = clearedAfterId > 0 ? logs.filter((l) => l.id > clearedAfterId) : logs;
   const commandHistory = logs
     .map((l) => l.command.replace(/^\[\/[^\]]+\]\s+/, '').trim())
     .filter(Boolean);
 
-  const latestLog = logs.length > 0 ? logs[logs.length - 1] : null;
+  const latestLog = visibleLogs.length > 0 ? visibleLogs[visibleLogs.length - 1] : null;
   const latestFailed = Boolean(latestLog && (latestLog.exit_code ?? 0) !== 0);
 
   const handleKeyDown = (ev: React.KeyboardEvent<HTMLDivElement>) => {
+    if (running && ev.ctrlKey && ev.key.toLowerCase() === 'c' && onStopCommand) {
+      ev.preventDefault();
+      onStopCommand();
+      return;
+    }
     if (commandHistory.length === 0) return;
     if (ev.key === 'ArrowUp') {
       ev.preventDefault();
@@ -93,7 +119,7 @@ export function TerminalPanel({
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-      {(parsedLocations.length > 0 || latestFailed) && (
+      {(parsedLocations.length > 0 || latestFailed || running) && (
         <div
           style={{
             display: 'flex',
@@ -101,15 +127,27 @@ export function TerminalPanel({
             justifyContent: 'space-between',
             gap: 8,
             flexWrap: 'wrap',
-            padding: '5px 8px',
+            padding: '4px 8px',
             borderRadius: 'var(--radius)',
-            border: `1px solid ${latestFailed ? 'color-mix(in srgb, var(--status-critical) 40%, var(--line))' : 'var(--line)'}`,
+            border: `1px solid ${latestFailed ? 'color-mix(in srgb, var(--status-critical) 40%, var(--line))' : running ? 'color-mix(in srgb, var(--accent) 40%, var(--line))' : 'var(--line)'}`,
             background: 'var(--raised)',
             fontSize: 11,
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', minWidth: 0 }}>
-            {latestFailed && (
+            {running && (
+              <span
+                className="tk-badge tk-num"
+                style={{
+                  borderColor: 'var(--accent)',
+                  color: 'var(--accent)',
+                  fontFamily: 'var(--mono)',
+                }}
+              >
+                running · {elapsedSec.toFixed(1)}s
+              </span>
+            )}
+            {!running && latestFailed && (
               <span
                 className="tk-badge"
                 style={{
@@ -134,26 +172,38 @@ export function TerminalPanel({
               </button>
             ))}
           </div>
-          {latestFailed && latestLog && (
-            <button
-              type="button"
-              className="tk-btn-secondary"
-              style={{ fontSize: 11, padding: '2px 8px' }}
-              onClick={() => {
-                const snippet = [
-                  `Fix this terminal failure in branch \`${branchLabel}\`:`,
-                  '',
-                  `Command: \`${latestLog.command}\` (exit ${latestLog.exit_code})`,
-                  '```',
-                  latestLog.output.slice(0, 2800),
-                  '```',
-                ].join('\n');
-                onSendFailureToAgent(snippet);
-              }}
-            >
-              Send Failure to Agent
-            </button>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {running && onStopCommand && (
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                style={{ borderColor: 'var(--status-critical)', color: 'var(--status-critical)' }}
+                onClick={onStopCommand}
+                title="Terminate running command process group (Ctrl+C)"
+              >
+                Stop (Ctrl+C)
+              </button>
+            )}
+            {!running && latestFailed && latestLog && (
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                onClick={() => {
+                  const snippet = [
+                    `Fix this terminal failure in branch \`${branchLabel}\`:`,
+                    '',
+                    `Command: \`${latestLog.command}\` (exit ${latestLog.exit_code})`,
+                    '```',
+                    latestLog.output.slice(0, 2800),
+                    '```',
+                  ].join('\n');
+                  onSendFailureToAgent(snippet);
+                }}
+              >
+                Send Failure to Agent
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -161,9 +211,9 @@ export function TerminalPanel({
         <TerminalOutput
           title={cwdRel ? `${title} · /${cwdRel}` : title}
           text={
-            logs.length > 0
-              ? logs.map((l) => `$ ${l.command}\n${l.output}\n[exit ${l.exit_code ?? 0}]`).join('\n\n')
-              : 'Run a command inside the isolated Git worktree (supports cd, ↑/↓ history, clickable file:line traces)…'
+            visibleLogs.length > 0
+              ? visibleLogs.map((l) => `$ ${l.command}\n${l.output}\n[exit ${l.exit_code ?? 0}]`).join('\n\n')
+              : 'Run a command inside the isolated Git worktree (supports cd, ↑/↓ history, Stop Ctrl+C, clickable file:line traces)…'
           }
           searchable
           autoFollow
@@ -209,8 +259,34 @@ export function TerminalPanel({
             placeholder={`Run in ${branchLabel} (↑/↓ history, cd <dir>)…`}
           />
         </div>
-        <button type="submit" className="tk-primary-cta" disabled={busy || disabled || !commandText.trim()}>
-          Run
+        {running && onStopCommand ? (
+          <button
+            type="button"
+            className="tk-btn-secondary"
+            style={{ borderColor: 'var(--status-critical)', color: 'var(--status-critical)' }}
+            onClick={onStopCommand}
+          >
+            Stop
+          </button>
+        ) : (
+          <button type="submit" className="tk-primary-cta" disabled={busy || disabled || !commandText.trim()}>
+            Run
+          </button>
+        )}
+        <button
+          type="button"
+          className="tk-ghost tk-ghost-sm"
+          disabled={visibleLogs.length === 0 && clearedAfterId === 0}
+          onClick={() => {
+            if (visibleLogs.length > 0) {
+              setClearedAfterId(visibleLogs[visibleLogs.length - 1]!.id);
+            } else {
+              setClearedAfterId(0);
+            }
+          }}
+          title={visibleLogs.length > 0 ? 'Clear terminal view (history stays saved)' : 'Restore cleared terminal history'}
+        >
+          {visibleLogs.length > 0 ? 'Clear' : 'Restore'}
         </button>
       </form>
     </div>
