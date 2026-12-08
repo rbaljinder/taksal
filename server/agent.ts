@@ -59,6 +59,7 @@ import {
   type ViewportName,
 } from './verify.ts';
 import { buildAcpSelfMcpConfig, callTaksalMcpTool, listTaksalMcpTools } from './selfMcp.ts';
+import { callExternalMcpTool, loadExternalMcpConfigs } from './mcpClient.ts';
 
 export type { AgentTurnCheckpoint, AgentTurnResult, PermissionMode, ViewportCaptureResult };
 export type AgentRoleKind = 'lead' | 'coder' | 'researcher' | 'reviewer' | 'cli_worker';
@@ -137,6 +138,10 @@ export interface CodingAgentRunContext {
   readonly planSteps?: CapturedPlanStep[];
   readonly toolCalls?: CapturedToolCall[];
   readonly visualSnapshots?: ViewportCaptureResult[];
+  /** Optional Mistri 1.6.0 per-turn USD spend cap (stops with `stopReason: 'budget_exceeded'`). */
+  readonly maxCostUsd?: number;
+  /** Optional Mistri 1.6.0 crash-recovery step checkpoint hook. */
+  readonly onStepCheckpoint?: (checkpoint: AgentTurnCheckpoint) => Promise<void> | void;
 }
 
 const MUTATING_TOOLS = new Set([
@@ -146,6 +151,7 @@ const MUTATING_TOOLS = new Set([
   'acp_delegate',
   'attach_repository',
   'taksal_mcp_run',
+  'external_mcp_call',
 ]);
 const EXTERNAL_OR_DESTRUCTIVE_SHELL_PATTERN =
   /\b(rm\s+-rf|git\s+push\b|gh\s+pr\b|gh\s+release\b|npm\s+publish\b|git\s+reset\s+--hard|drop\s+table|sudo\b|mkfs\b)/i;
@@ -771,6 +777,43 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
     },
   });
 
+  const externalMcpCallTool = defineTool({
+    name: 'external_mcp_call',
+    description:
+      'Call a tool exposed by an external MCP server configured in the worktree `.mcp.json` / `.taksal/mcp.json` (approval-gated in Sandbox mode).',
+    authority: 'proposal',
+    input: {
+      server: { type: 'string', required: true, description: 'External MCP server name from .mcp.json' },
+      tool: { type: 'string', required: true, description: 'Tool name exposed by that MCP server' },
+      arguments_json: { type: 'string', description: 'Optional JSON-encoded arguments object' },
+    },
+    async run(input: Record<string, unknown>) {
+      const serverName = String(input.server ?? '').trim();
+      const toolName = String(input.tool ?? '').trim();
+      let parsedArgs: Record<string, unknown> = {};
+      if (typeof input.arguments_json === 'string' && input.arguments_json.trim()) {
+        try {
+          parsedArgs = JSON.parse(input.arguments_json) as Record<string, unknown>;
+        } catch {
+          return {
+            label: `External MCP ${serverName}.${toolName}`,
+            summary: { ok: false, error: 'arguments_json must be valid JSON.' },
+          };
+        }
+      }
+      const res = await callExternalMcpTool({
+        worktreePath: ctx.worktreePath,
+        serverName,
+        toolName,
+        args: parsedArgs,
+      });
+      return {
+        label: `External MCP ${serverName}.${toolName}`,
+        summary: { ok: res.ok, server: serverName, tool: toolName, output: res.output },
+      };
+    },
+  });
+
   return {
     readOnly: [
       listFilesTool,
@@ -799,6 +842,7 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       taksalMcpListTool,
       taksalMcpReadTool,
       taksalMcpRunTool,
+      externalMcpCallTool,
       writeFileTool,
       editFileTool,
       runShellTool,
@@ -905,6 +949,12 @@ export function buildCodingAgent(ctx: CodingAgentRunContext): AgentDefinition {
           `Workspace: ${ctx.workspaceName} (branch: ${ctx.branch}, mode: ${ctx.permissionMode}).`,
           'Self-MCP Control Plane: You can inspect Taksal state with `taksal_mcp_list` and `taksal_mcp_read`, or orchestrate Taksal itself (spawn sub-agents, launch races, sync GitHub PRs, run routines, start sessions from Jira/Slack) with `taksal_mcp_run` (approval-gated; self-approval is forbidden).',
         ];
+        const extMcps = loadExternalMcpConfigs(ctx.worktreePath);
+        if (extMcps.length > 0) {
+          extra.push(
+            `External MCP servers configured in worktree (.mcp.json): ${extMcps.map((m) => `${m.name} (${m.transport})`).join(', ')} — invoke tools via \`external_mcp_call\` (approval-gated).`,
+          );
+        }
         if (ctx.previewUrl) {
           extra.push(
             `Active session preview server: ${ctx.previewUrl} — call \`capture_preview\` to verify desktop/tablet/mobile rendering and zero console errors.`,
@@ -1508,7 +1558,20 @@ export async function executeCodingTurn(options: {
         signal: controller.signal,
         effort: 'medium',
         emit: collector.emit,
+        ...(options.context.maxCostUsd && options.context.maxCostUsd > 0
+          ? { budget: { maxCostUsd: options.context.maxCostUsd } }
+          : {}),
+        ...(options.context.onStepCheckpoint
+          ? { onStepCheckpoint: options.context.onStepCheckpoint }
+          : {}),
       });
+      if ('stopReason' in nativeTurn && nativeTurn.stopReason === 'budget_exceeded') {
+        const cap = options.context.maxCostUsd ? `$${options.context.maxCostUsd.toFixed(2)}` : 'configured USD cap';
+        return {
+          ...nativeTurn,
+          text: `${nativeTurn.text ? `${nativeTurn.text}\n\n` : ''}Turn paused: reached the session spend ceiling (${cap}). Increase the session budget in Context & Budget to continue.`,
+        };
+      }
       if (fallbackNotice && 'text' in nativeTurn && typeof nativeTurn.text === 'string') {
         return {
           ...nativeTurn,

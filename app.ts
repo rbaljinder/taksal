@@ -103,6 +103,8 @@ const operatorCommands = [
   'cancelActiveSessionTurn',
   'launchCliSignIn',
   'runGitWorktreeOp',
+  'probeExternalMcpServers',
+  'runSessionEvalBenchmark',
 ] as const;
 
 const operatorFields = {

@@ -49,6 +49,7 @@ export type Commands = {
   openPrInWorkbench: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["openPrInWorkbench"]> };
   pickRaceWinner: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["pickRaceWinner"]> };
   pinExternalItemToSession: { target: "external_item"; targets: "one"; input: "session_id"; output: CommandOutput<CommandModule["pinExternalItemToSession"]> };
+  probeExternalMcpServers: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["probeExternalMcpServers"]> };
   readWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path"; output: CommandOutput<CommandModule["readWorktreeFile"]> };
   refreshDiff: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["refreshDiff"]> };
   registerGithubRepo: { target: "repository"; targets: "one"; input: "slug" | "name" | "default_branch" | "remote_url"; output: CommandOutput<CommandModule["registerGithubRepo"]> };
@@ -60,6 +61,7 @@ export type Commands = {
   revertWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path"; output: CommandOutput<CommandModule["revertWorktreeFile"]> };
   runGitWorktreeOp: { target: "workspace"; targets: "one"; input: "op" | "file_path" | "message" | "base_branch"; output: CommandOutput<CommandModule["runGitWorktreeOp"]> };
   runRoutineNow: { target: "routine"; targets: "one"; input: "trigger_source"; output: CommandOutput<CommandModule["runRoutineNow"]> };
+  runSessionEvalBenchmark: { target: "session"; targets: "one"; input: "trials" | "max_cost_usd"; output: CommandOutput<CommandModule["runSessionEvalBenchmark"]> };
   runSessionVerification: { target: "session"; targets: "one"; input: "spec_path" | "seed_plan" | "color_scheme"; output: CommandOutput<CommandModule["runSessionVerification"]> };
   runTerminalCommand: { target: "workspace"; targets: "one"; input: "command" | "session_id"; output: CommandOutput<CommandModule["runTerminalCommand"]> };
   runWorktreeDbHook: { target: "session"; targets: "one"; input: "command" | "name"; output: CommandOutput<CommandModule["runWorktreeDbHook"]> };

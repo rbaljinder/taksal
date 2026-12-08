@@ -27,7 +27,12 @@ import {
 } from '../server/agent.ts';
 import { launchDesktopAppWindow } from '../server/desktopApp.ts';
 import { detectLocalCliAuth, launchCliSignInFlow, runEnvironmentDoctor } from '../server/doctor.ts';
-import { runTaksalEvals } from '../server/evals.ts';
+import { runSessionEvalSuite, runTaksalEvals } from '../server/evals.ts';
+import {
+  callExternalMcpTool,
+  loadExternalMcpConfigs,
+  probeWorktreeMcpServers,
+} from '../server/mcpClient.ts';
 import {
   buildFixAllThreadsPrompt,
   buildLinkedPrBody,
@@ -1771,6 +1776,85 @@ test('Wave 9A: mid-turn cancel registry, allowlisted CLI sign-in flow, and granu
     const amended = await runWorktreeGitOp(dir, { op: 'amend', message: 'init amended' });
     assert.equal(amended.ok, true);
     assert.equal(amended.state.lastCommitSubject, 'init amended');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 9B: zero-secret external .mcp.json loader/probe/call bridge & Mistri 1.6.0 pass@k eval benchmark', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w9b-'));
+  try {
+    // 1. Write .mcp.json with Taksal self-MCP entries (must be skipped) + external stdio & http entries with env secrets
+    await writeFile(
+      join(dir, '.mcp.json'),
+      JSON.stringify(
+        {
+          mcpServers: {
+            taksal: { type: 'http', url: 'http://127.0.0.1:4111/api/apps/taksal/v1/$mcp' },
+            'taksal-stdio': { command: 'npx', args: ['taksal', 'mcp'] },
+            linear: {
+              command: 'nonexistent-linear-mcp-binary-xyz',
+              args: ['--stdio'],
+              env: { LINEAR_API_KEY: 'lin_api_secret_must_never_leak' },
+            },
+            docs: {
+              url: 'http://127.0.0.1:1/mcp',
+            },
+          },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+
+    const configs = loadExternalMcpConfigs(dir);
+    assert.equal(configs.length, 2, 'Self-MCP entries must be skipped to prevent recursion');
+    assert.deepEqual(
+      configs.map((c) => c.name).sort(),
+      ['docs', 'linear'],
+    );
+    const linearCfg = configs.find((c) => c.name === 'linear');
+    assert.ok(linearCfg);
+    assert.deepEqual(linearCfg.envKeys, ['LINEAR_API_KEY']);
+    assert.equal(
+      JSON.stringify(configs).includes('lin_api_secret_must_never_leak'),
+      false,
+      'Zero-secret invariant: raw env secret value must never be returned',
+    );
+
+    // 2. Probing unreachable servers must return structured unreachable results cleanly without throwing
+    const probes = await probeWorktreeMcpServers(dir, 1000);
+    assert.equal(probes.length, 2);
+    assert.ok(probes.every((p) => p.status === 'unreachable' && typeof p.latencyMs === 'number'));
+
+    // 3. Calling a missing or unreachable external MCP server must fail safely without throwing
+    const missingCall = await callExternalMcpTool({
+      worktreePath: dir,
+      serverName: 'unknown-server',
+      toolName: 'list_issues',
+    });
+    assert.equal(missingCall.ok, false);
+    assert.match(missingCall.output, /not configured/);
+
+    const unreachableCall = await callExternalMcpTool({
+      worktreePath: dir,
+      serverName: 'docs',
+      toolName: 'search',
+      timeoutMs: 1000,
+    });
+    assert.equal(unreachableCall.ok, false);
+
+    // 4. Mistri 1.6.0 sandboxed multi-trial pass@k + USD cost ceiling benchmark
+    const summary = await runSessionEvalSuite({ trials: 1, maxCostUsd: 1.0 });
+    assert.equal(summary.trials, 1);
+    assert.equal(summary.maxCostUsd, 1.0);
+    assert.equal(summary.failed, 0);
+    assert.equal(summary.passed, summary.total);
+    assert.equal(summary.passAtK, 1);
+    assert.equal(summary.pausedAndResumed, true);
+    assert.ok(summary.meanCostUsd >= 0);
+    assert.ok(summary.cases.length >= 3);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

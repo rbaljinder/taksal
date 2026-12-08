@@ -70,8 +70,10 @@ import {
   type ContextBudgetView,
   type DiscoveredPluginEntry,
   type DiscoveredSkillEntry,
+  type ExternalMcpProbeView,
   type PromptInspectorViewData,
   type SessionContextItemRow,
+  type SessionEvalReportView,
 } from './workbench/ContextSkillsModal.tsx';
 import {
   ConnectorsView,
@@ -252,6 +254,8 @@ const page = definePage({
     'cancelActiveSessionTurn',
     'launchCliSignIn',
     'runGitWorktreeOp',
+    'probeExternalMcpServers',
+    'runSessionEvalBenchmark',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -859,6 +863,12 @@ function TaksalIDE() {
   const cmdCancelTurn = page.useCommand('cancelActiveSessionTurn');
   const cmdLaunchSignIn = page.useCommand('launchCliSignIn');
   const cmdRunGitOp = page.useCommand('runGitWorktreeOp');
+  const cmdProbeExternalMcp = page.useCommand('probeExternalMcpServers');
+  const cmdRunEvalBenchmark = page.useCommand('runSessionEvalBenchmark');
+  const [externalMcpProbes, setExternalMcpProbes] = useState<readonly ExternalMcpProbeView[] | null>(null);
+  const [probingMcp, setProbingMcp] = useState(false);
+  const [evalReport, setEvalReport] = useState<SessionEvalReportView | null>(null);
+  const [runningEval, setRunningEval] = useState(false);
   const [doctorOpen, setDoctorOpen] = useState(false);
   const [doctorLoading, setDoctorLoading] = useState(false);
   const [signingInTarget, setSigningInTarget] = useState<string | null>(null);
@@ -2665,6 +2675,52 @@ function TaksalIDE() {
     }
   }
 
+  async function handleProbeExternalMcp() {
+    if (!activeSession || probingMcp) return;
+    setProbingMcp(true);
+    try {
+      const res = await cmdProbeExternalMcp.run({ id: activeSession.id }, {});
+      if (res.status === 'applied' && res.output) {
+        try {
+          const parsed = JSON.parse(res.output.probes_json) as ExternalMcpProbeView[];
+          setExternalMcpProbes(Array.isArray(parsed) ? parsed : []);
+        } catch {
+          setExternalMcpProbes([]);
+        }
+        notify('good', res.output.message);
+      } else if (res.status === 'refused') {
+        notify('bad', res.message || 'Could not probe external MCP servers.');
+      }
+    } finally {
+      setProbingMcp(false);
+    }
+  }
+
+  async function handleRunEvalBenchmark(trials = 1) {
+    if (!activeSession || runningEval) return;
+    setRunningEval(true);
+    try {
+      const maxCostUsd = Math.max(0.5, Number(((activeSession.token_budget ?? 250_000) / 100_000).toFixed(2)));
+      const res = await cmdRunEvalBenchmark.run(
+        { id: activeSession.id },
+        { trials, max_cost_usd: maxCostUsd },
+      );
+      if (res.status === 'applied' && res.output) {
+        try {
+          const parsed = JSON.parse(res.output.report_json) as SessionEvalReportView;
+          setEvalReport(parsed);
+        } catch {
+          // ignore parse issue
+        }
+        notify(res.output.passed === res.output.total ? 'good' : 'bad', res.output.message);
+      } else if (res.status === 'refused') {
+        notify('bad', res.message || 'Eval benchmark failed.');
+      }
+    } finally {
+      setRunningEval(false);
+    }
+  }
+
   async function handleOpenContextSkills(tab: 'context' | 'skills' | 'plugins' = 'context') {
     setContextModalTab(tab);
     setModal('context');
@@ -2792,6 +2848,8 @@ function TaksalIDE() {
           ]
         : []),
       { id: 'open-context', label: 'Open Context Budget, Efficiency, Skills & Plugins', group: 'Context' },
+      { id: 'probe-external-mcp', label: 'Probe External .mcp.json Servers & Tools', group: 'Context' },
+      { id: 'run-eval-benchmark', label: 'Run Agent Eval Benchmark (pass@k & USD Cost)', group: 'Verify' },
       { id: 'capture-viewports', label: 'Capture 3 Viewports (Desktop / Tablet / Mobile)', group: 'Verify' },
       { id: 'verify-spec', label: 'Run Spec & Code Verification (SPEC.md)', group: 'Verify' },
       { id: 'open-routines', label: `Open Worktree Routines (${routineList.length})`, group: 'Routines' },
@@ -2840,6 +2898,14 @@ function TaksalIDE() {
         break;
       case 'open-context':
         void handleOpenContextSkills('context');
+        break;
+      case 'probe-external-mcp':
+        void handleOpenContextSkills('plugins');
+        void handleProbeExternalMcp();
+        break;
+      case 'run-eval-benchmark':
+        void handleOpenContextSkills('context');
+        void handleRunEvalBenchmark(1);
         break;
       case 'capture-viewports':
         setMainTab('workspace');
@@ -6986,6 +7052,12 @@ function TaksalIDE() {
             plugins={discoveredPlugins}
             contextPacks={discoveredContextPacks}
             promptInspector={promptInspector}
+            externalMcpProbes={externalMcpProbes}
+            probingMcp={probingMcp}
+            onProbeExternalMcp={() => void handleProbeExternalMcp()}
+            evalReport={evalReport}
+            runningEval={runningEval}
+            onRunEvalBenchmark={(trials) => void handleRunEvalBenchmark(trials)}
             busy={busy}
             initialTab={contextModalTab}
             onClose={() => setModal(null)}

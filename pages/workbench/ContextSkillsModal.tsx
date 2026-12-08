@@ -84,6 +84,39 @@ export interface PromptInspectorViewData {
   readonly blocks: readonly PromptInspectorBlockView[];
 }
 
+export interface ExternalMcpProbeView {
+  readonly name: string;
+  readonly transport: 'stdio' | 'http';
+  readonly status: 'connected' | 'unreachable';
+  readonly latencyMs: number;
+  readonly tools: readonly { readonly name: string; readonly description: string }[];
+  readonly sourceFile: string;
+  readonly error?: string;
+}
+
+export interface SessionEvalReportView {
+  readonly suite: string;
+  readonly trials: number;
+  readonly maxCostUsd: number;
+  readonly total: number;
+  readonly passed: number;
+  readonly failed: number;
+  readonly passRate: number;
+  readonly passAtK: number;
+  readonly meanTokens: number;
+  readonly meanSteps: number;
+  readonly meanCostUsd: number;
+  readonly pausedAndResumed: boolean;
+  readonly cases: readonly {
+    readonly name: string;
+    readonly passed: boolean;
+    readonly totalTokens: number;
+    readonly modelSteps: number;
+    readonly estimatedCostUsd: number;
+    readonly failures: readonly string[];
+  }[];
+}
+
 export interface ContextSkillsModalProps {
   readonly sessionTitle: string;
   readonly modelLabel: string;
@@ -101,6 +134,12 @@ export interface ContextSkillsModalProps {
     readonly files: readonly string[];
     readonly filePath: string;
   }[];
+  readonly externalMcpProbes?: readonly ExternalMcpProbeView[] | null;
+  readonly probingMcp?: boolean;
+  readonly onProbeExternalMcp?: () => void;
+  readonly evalReport?: SessionEvalReportView | null;
+  readonly runningEval?: boolean;
+  readonly onRunEvalBenchmark?: (trials: number) => void;
   readonly busy: boolean;
   readonly initialTab?: 'context' | 'prompt' | 'skills' | 'plugins';
   readonly onClose: () => void;
@@ -133,6 +172,12 @@ export function ContextSkillsModal({
   skills,
   plugins,
   contextPacks = [],
+  externalMcpProbes = null,
+  probingMcp = false,
+  onProbeExternalMcp,
+  evalReport = null,
+  runningEval = false,
+  onRunEvalBenchmark,
   busy,
   initialTab = 'context',
   onClose,
@@ -673,6 +718,79 @@ export function ContextSkillsModal({
                   )}
                 </div>
               )}
+
+              {/* Mistri 1.6.0 Eval Benchmark (pass@k & USD Spend Ceiling) */}
+              {onRunEvalBenchmark && (
+                <div
+                  style={{
+                    border: '1px solid var(--line)',
+                    borderLeft: '3px solid var(--status-good)',
+                    borderRadius: 'var(--radius)',
+                    background: 'var(--raised)',
+                    padding: '10px 12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <strong style={{ fontSize: 12 }}>Agent Eval &amp; USD Spend Guardrail (Mistri 1.6.0)</strong>
+                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                        Hard USD turn cap derived from session budget (<code>${Math.max(0.5, Number(((efficiency?.tokenBudget ?? 250000) / 100000).toFixed(2))).toFixed(2)}</code>/turn) + sandboxed <code>pass@k</code> benchmark.
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="tk-btn-secondary"
+                        disabled={busy || runningEval}
+                        onClick={() => onRunEvalBenchmark(1)}
+                      >
+                        {runningEval ? 'Running Eval…' : 'Run pass@1 Eval'}
+                      </button>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy || runningEval}
+                        onClick={() => onRunEvalBenchmark(2)}
+                      >
+                        pass@2
+                      </button>
+                    </div>
+                  </div>
+                  {evalReport && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div className="tk-num" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 11, fontFamily: 'var(--mono)' }}>
+                        <span style={{ color: evalReport.failed === 0 ? 'var(--status-good)' : 'var(--status-critical)' }}>
+                          {evalReport.passed}/{evalReport.total} passed
+                        </span>
+                        <span>pass@{evalReport.trials}: {Math.round(evalReport.passAtK * 100)}%</span>
+                        <span>mean {evalReport.meanTokens} tok</span>
+                        <span>mean ${evalReport.meanCostUsd.toFixed(4)}</span>
+                        <span>checkpoint resume: {evalReport.pausedAndResumed ? 'OK' : 'FAIL'}</span>
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {evalReport.cases.map((c) => (
+                          <span
+                            key={c.name}
+                            className="tk-badge"
+                            style={{
+                              borderColor: c.passed ? 'var(--status-good)' : 'var(--status-critical)',
+                              color: c.passed ? 'var(--status-good)' : 'var(--status-critical)',
+                              fontFamily: 'var(--mono)',
+                              fontSize: 10.5,
+                            }}
+                            title={c.failures.length ? c.failures.join('; ') : `${c.modelSteps} step(s), ${c.totalTokens} tok`}
+                          >
+                            {c.passed ? '✓' : '✕'} {c.name}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
 
@@ -823,6 +941,103 @@ export function ContextSkillsModal({
                   </div>
                 );
               })()}
+
+              {/* Live External .mcp.json Server Probe & Mounted Tools */}
+              {onProbeExternalMcp && (
+                <div
+                  style={{
+                    border: '1px solid var(--line)',
+                    borderRadius: 'var(--radius)',
+                    background: 'var(--raised)',
+                    padding: '10px 12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <strong style={{ fontSize: 12 }}>External Workspace MCP Servers (<code>.mcp.json</code>)</strong>
+                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                        Probe live stdio/HTTP servers and expose their tools via approval-gated <code>external_mcp_call</code>.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="tk-btn-secondary"
+                      disabled={busy || probingMcp}
+                      onClick={onProbeExternalMcp}
+                    >
+                      {probingMcp ? 'Probing Servers…' : 'Probe Live Servers'}
+                    </button>
+                  </div>
+                  {externalMcpProbes && (
+                    externalMcpProbes.length === 0 ? (
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                        No external servers configured in <code>.mcp.json</code> or <code>.taksal/mcp.json</code> (Taksal self-MCP entries are skipped to avoid recursion).
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {externalMcpProbes.map((srv) => (
+                          <div
+                            key={srv.name}
+                            style={{
+                              border: '1px solid var(--line)',
+                              borderRadius: 'var(--radius)',
+                              background: 'var(--surface)',
+                              padding: '7px 10px',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 4,
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <span
+                                  className="tk-dot"
+                                  style={{ background: srv.status === 'connected' ? 'var(--status-good)' : 'var(--status-critical)' }}
+                                />
+                                <strong style={{ fontSize: 12 }}>{srv.name}</strong>
+                                <span className="tk-badge">{srv.transport}</span>
+                                <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                                  {srv.sourceFile}
+                                </span>
+                              </div>
+                              <span className="tk-num" style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                                {srv.status} · {srv.latencyMs}ms
+                              </span>
+                            </div>
+                            {srv.error && (
+                              <div style={{ fontSize: 11, color: 'var(--status-critical)', fontFamily: 'var(--mono)' }}>
+                                {srv.error}
+                              </div>
+                            )}
+                            {srv.tools.length > 0 && (
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                {srv.tools.slice(0, 12).map((t) => (
+                                  <span
+                                    key={t.name}
+                                    className="tk-badge"
+                                    style={{ fontFamily: 'var(--mono)', fontSize: 10 }}
+                                    title={t.description || t.name}
+                                  >
+                                    {t.name}
+                                  </span>
+                                ))}
+                                {srv.tools.length > 12 && (
+                                  <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
+                                    +{srv.tools.length - 12} more
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
 
               {plugins.map((pl) => {
                 const isEnabled = !disabledPluginRefs.has(pl.id.toLowerCase());

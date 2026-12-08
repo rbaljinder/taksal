@@ -20,6 +20,7 @@ import {
   field,
   int,
   list,
+  number as num,
   refuse,
   shape,
   text,
@@ -46,6 +47,8 @@ import {
 } from './server/agent.ts';
 import { launchDesktopAppWindow } from './server/desktopApp.ts';
 import { launchCliSignInFlow, runEnvironmentDoctor, type CliSignInTarget } from './server/doctor.ts';
+import { runSessionEvalSuite } from './server/evals.ts';
+import { probeWorktreeMcpServers } from './server/mcpClient.ts';
 import {
   buildFixAllThreadsPrompt,
   buildLinkedPrBody,
@@ -1054,6 +1057,7 @@ export const sendPrompt = defineCommand({
         permissionMode: record.permission_mode as PermissionMode,
         fullAccess: Boolean(record.full_access),
         modelId: chain.modelId,
+        maxCostUsd: Math.max(0.5, Number(((record.token_budget ?? 250_000) / 100_000).toFixed(2))),
         steeringNotes,
         previewUrl: activePreviewUrl,
         pinnedContext,
@@ -6989,6 +6993,76 @@ export const runGitWorktreeOp = defineCommand({
   },
 });
 
+/** 88. Probe live external `.mcp.json` / `.taksal/mcp.json` servers in the session worktree and return tool catalogs. */
+export const probeExternalMcpServers = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['workspace'] } as const,
+  output: shape({
+    probes_json: text({ max: 24000 }),
+    connected_count: int(),
+    total_count: int(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }) {
+    const ws = await sources.taksal.workspace.get(record.workspace_id);
+    const probes = await probeWorktreeMcpServers(ws.worktree_path, 4500);
+    return { probes, wsName: ws.name };
+  },
+  async handle({ prepared }) {
+    const connectedCount = prepared.probes.filter((p) => p.status === 'connected').length;
+    const totalCount = prepared.probes.length;
+    const totalTools = prepared.probes.reduce((sum, p) => sum + p.tools.length, 0);
+    const msg =
+      totalCount === 0
+        ? `No external MCP servers configured in .mcp.json for ${prepared.wsName}.`
+        : `Probed ${totalCount} external MCP server(s): ${connectedCount} connected (${totalTools} tool(s) discovered).`;
+    return {
+      probes_json: JSON.stringify(prepared.probes).slice(0, 24_000),
+      connected_count: connectedCount,
+      total_count: totalCount,
+      message: msg.slice(0, 240),
+    };
+  },
+});
+
+/** 89. Run Mistri 1.6.0 sandboxed multi-trial pass@k & USD spend-cap evaluation benchmark for Taksal's coding harness. */
+export const runSessionEvalBenchmark = defineCommand({
+  source: home,
+  target: 'session',
+  input: {
+    trials: field.number({ optional: true, integer: true, min: 1, max: 3 }),
+    max_cost_usd: field.number({ optional: true, min: 0.05, max: 25 }),
+  },
+  output: shape({
+    report_json: text({ max: 24000 }),
+    passed: int(),
+    total: int(),
+    pass_at_k: num(),
+    mean_cost_usd: num(),
+    message: text({ max: 240 }),
+  }),
+  async prepare(_ctx, input) {
+    const summary = await runSessionEvalSuite({
+      trials: input.trials ?? 1,
+      maxCostUsd: input.max_cost_usd ?? 1.0,
+    });
+    return { summary };
+  },
+  async handle({ prepared }) {
+    const s = prepared.summary;
+    const msg = `Eval benchmark: ${s.passed}/${s.total} passed · pass@${s.trials}=${Math.round(s.passAtK * 100)}% · mean $${s.meanCostUsd.toFixed(4)} (${s.meanTokens} tok, pause/resume ${s.pausedAndResumed ? 'OK' : 'FAIL'}).`;
+    return {
+      report_json: JSON.stringify(s).slice(0, 24_000),
+      passed: s.passed,
+      total: s.total,
+      pass_at_k: s.passAtK,
+      mean_cost_usd: s.meanCostUsd,
+      message: msg.slice(0, 240),
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -7078,4 +7152,6 @@ export default defineCommands({
   cancelActiveSessionTurn,
   launchCliSignIn,
   runGitWorktreeOp,
+  probeExternalMcpServers,
+  runSessionEvalBenchmark,
 });

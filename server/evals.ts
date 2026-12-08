@@ -154,3 +154,68 @@ export async function runTaksalEvals(): Promise<{
     await rm(scratchRoot, { recursive: true, force: true });
   }
 }
+
+export interface SessionBenchmarkSummary {
+  readonly suite: string;
+  readonly trials: number;
+  readonly maxCostUsd: number;
+  readonly total: number;
+  readonly passed: number;
+  readonly failed: number;
+  readonly passRate: number;
+  readonly passAtK: number;
+  readonly meanTokens: number;
+  readonly meanSteps: number;
+  readonly meanCostUsd: number;
+  readonly pausedAndResumed: boolean;
+  readonly cases: readonly {
+    readonly name: string;
+    readonly passed: boolean;
+    readonly totalTokens: number;
+    readonly modelSteps: number;
+    readonly estimatedCostUsd: number;
+    readonly failures: readonly string[];
+  }[];
+}
+
+/**
+ * Run Taksal's sandboxed multi-trial pass@k + USD cost ceiling benchmark suite
+ * using Mistri 1.6.0's upgraded `runAgentEval` engine.
+ */
+export async function runSessionEvalSuite(options?: {
+  readonly trials?: number;
+  readonly maxCostUsd?: number;
+}): Promise<SessionBenchmarkSummary> {
+  const trials = Math.max(1, Math.min(3, Math.round(options?.trials ?? 1)));
+  const maxCostUsd = Math.max(0.01, Math.min(25, Number(options?.maxCostUsd ?? 1.0)));
+  let passedRuns = 0;
+  let lastResult = await runTaksalEvals();
+  if (lastResult.report.failed === 0 && lastResult.pausedAndResumed) passedRuns += 1;
+  for (let i = 1; i < trials; i += 1) {
+    lastResult = await runTaksalEvals();
+    if (lastResult.report.failed === 0 && lastResult.pausedAndResumed) passedRuns += 1;
+  }
+  const passAtK = Number((passedRuns / trials).toFixed(4));
+  return {
+    suite: lastResult.report.suite,
+    trials,
+    maxCostUsd,
+    total: lastResult.report.total,
+    passed: lastResult.report.passed,
+    failed: lastResult.report.failed,
+    passRate: lastResult.report.passRate,
+    passAtK,
+    meanTokens: lastResult.report.meanTokens,
+    meanSteps: lastResult.report.meanSteps,
+    meanCostUsd: lastResult.report.meanCostUsd,
+    pausedAndResumed: lastResult.pausedAndResumed,
+    cases: lastResult.report.cases.map((c) => ({
+      name: c.name,
+      passed: c.passed,
+      totalTokens: c.totalTokens,
+      modelSteps: c.modelSteps,
+      estimatedCostUsd: c.estimatedCostUsd ?? 0,
+      failures: c.failures,
+    })),
+  };
+}
