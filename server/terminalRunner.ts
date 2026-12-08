@@ -2,10 +2,13 @@
  * Cancellable Worktree Terminal Runner (`server/terminalRunner.ts`).
  *
  * Tracks active terminal child processes per workspace ID in a detached process group
- * so long-running dev/test commands can be stopped cleanly via `cancelTerminalCommand`
- * (`SIGTERM` -> `SIGKILL` fallback) without leaving orphan child processes.
+ * using Mistri 1.7.0's `@mistriwork/acp` `buildSafeChildEnv` (zero-secret child env)
+ * and `killProcessTree` (`SIGTERM` -> `SIGKILL` cross-platform subtree teardown) so
+ * long-running dev/test commands can be stopped cleanly via `cancelTerminalCommand`
+ * without leaking server secrets or leaving orphan child processes.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
+import { buildSafeChildEnv, killProcessTree } from '@mistriwork/acp';
 
 interface ActiveTerminalRun {
   readonly workspaceId: number;
@@ -25,20 +28,6 @@ export interface TerminalExecResult {
   readonly durationMs: number;
 }
 
-function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals): void {
-  const pid = child.pid;
-  if (!pid) return;
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    try {
-      child.kill(signal);
-    } catch {
-      // already exited
-    }
-  }
-}
-
 export function isWorkspaceTerminalRunning(workspaceId: number): boolean {
   return activeRuns.has(workspaceId);
 }
@@ -54,12 +43,7 @@ export function cancelWorkspaceTerminalCommand(workspaceId: number): {
   }
   active.cancelled = true;
   const elapsedMs = Math.max(0, Date.now() - active.startedAt);
-  killProcessGroup(active.child, 'SIGTERM');
-  setTimeout(() => {
-    if (activeRuns.get(workspaceId) === active) {
-      killProcessGroup(active.child, 'SIGKILL');
-    }
-  }, 800).unref();
+  void killProcessTree(active.child, 800);
   return { cancelled: true, command: active.command, elapsedMs };
 }
 
@@ -80,14 +64,15 @@ export async function runCancellableTerminalCommand(input: {
   return await new Promise<TerminalExecResult>((resolvePromise) => {
     const child = spawn('bash', ['-lc', input.command], {
       cwd: input.cwd,
-      detached: true,
+      detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        PAGER: 'cat',
-        GIT_PAGER: 'cat',
-        CI: process.env.CI ?? '1',
-      },
+      env: buildSafeChildEnv({
+        extraEnv: {
+          PAGER: 'cat',
+          GIT_PAGER: 'cat',
+          CI: process.env.CI ?? '1',
+        },
+      }),
     });
 
     const entry: ActiveTerminalRun = {
@@ -117,8 +102,7 @@ export async function runCancellableTerminalCommand(input: {
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      killProcessGroup(child, 'SIGTERM');
-      setTimeout(() => killProcessGroup(child, 'SIGKILL'), 800).unref();
+      void killProcessTree(child, 800);
     }, timeoutMs);
     timer.unref();
 

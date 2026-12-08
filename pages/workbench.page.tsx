@@ -1,7 +1,7 @@
 /**
  * Taksal — Focused Code/Diff, GitHub PR & Multi-Repo Multi-Agent Coding IDE (`pages/workbench.page.tsx`).
  *
- * Built natively on Mistri 1.5.1 (`layout: 'bare'`, `useLook`, `page.useRows`, `page.useCommand`,
+ * Built natively on Mistri 1.7.0 (`layout: 'bare'`, `useLook`, `useBlocker`, `page.useRows`, `page.useCommand`,
  * `page.useAgentStream`, `page.useAgentStreams`), `@mistriwork/agent-ui`, and `@mistriwork/agent-ui/pierre`
  * backed by `@pierre/diffs@1.7.2` + `@pierre/diffs/edit`.
  */
@@ -45,6 +45,7 @@ import {
   Select,
   TextArea,
   TextField,
+  useBlocker,
   useLook,
   useNavigate,
 } from '@mistriwork/mistri/page';
@@ -400,6 +401,10 @@ function TaksalIDE() {
   const [editingFile, setEditingFile] = useState(false);
   const [codeViewMode, setCodeViewMode] = useState<'preview' | 'split' | 'source'>('preview');
   const [draftFileContent, setDraftFileContent] = useState('');
+  const hasUnsavedEditorChanges = editingFile && loadedFile != null && draftFileContent !== loadedFile.content;
+  useBlocker(hasUnsavedEditorChanges, {
+    message: 'You have unsaved edits in the code editor. Leave without saving?',
+  });
 
   // GitHub PR & CI state keyed by workspaceId.
   const [prByWorkspace, setPrByWorkspace] = useState<Record<number, GithubPrUiState>>({});
@@ -3751,7 +3756,7 @@ function TaksalIDE() {
             <a
               href={focusedPrUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               style={{
                 color: 'var(--accent)',
                 fontWeight: 600,
@@ -3901,7 +3906,7 @@ function TaksalIDE() {
                       <a
                         href={focusedPrUrl}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="tk-popover-item"
                         style={{ textDecoration: 'none', color: 'var(--accent)' }}
                         onClick={() => setDiffMoreOpen(false)}

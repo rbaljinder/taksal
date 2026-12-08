@@ -847,7 +847,7 @@ export function GithubCockpitView({
                         <a
                           href={pr.pr_url}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="tk-ghost tk-ghost-sm"
                           title="Open on GitHub"
                           style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 3 }}
@@ -1935,7 +1935,7 @@ export function GithubCockpitView({
                           key={art.id}
                           href={art.downloadUrl}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="tk-ghost tk-ghost-sm"
                           style={{
                             fontFamily: 'var(--mono)',

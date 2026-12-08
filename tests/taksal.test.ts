@@ -10,7 +10,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { createCliAgentAdapter } from '@mistriwork/acp';
-import { withModelFallback, type ModelFallbackEvent } from '@mistriwork/mistri/agents';
+import {
+  recordAiUsage,
+  withAiUsageTracking,
+  withModelFallback,
+  type ModelFallbackEvent,
+} from '@mistriwork/mistri/agents';
 import {
   assessRisk,
   buildAcpPromptWithHistory,
@@ -44,7 +49,7 @@ import {
   reviewWorktreeDiff,
 } from '../server/diffReview.ts';
 import { detectLocalCliAuth, launchCliSignInFlow, runEnvironmentDoctor } from '../server/doctor.ts';
-import { runSessionEvalSuite, runTaksalEvals } from '../server/evals.ts';
+import { compareSessionEvalRuns, runSessionEvalSuite, runTaksalEvals } from '../server/evals.ts';
 import {
   callExternalMcpTool,
   loadExternalMcpConfigs,
@@ -2177,6 +2182,93 @@ test('Wave 15: hybrid LLM + static diff review, smart auto-titling, and mid-turn
     await clearInterruptedStepSnapshot(dir, 55);
     assert.equal(await loadInterruptedStepSnapshot(dir, 55), null);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Mistri 1.7.0 adoption: zero-secret terminal child env, estimateModelCost, refusal-safe AI metering, and eval regression gating', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-m17-'));
+  const prevSecret = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'sk-ant-test-should-not-leak';
+  try {
+    // 1. Terminal runner uses @mistriwork/acp buildSafeChildEnv — secrets never leak into child env.
+    const termRes = await runCancellableTerminalCommand({
+      workspaceId: 9170,
+      cwd: dir,
+      command: 'printf "KEY=%s|PAGER=%s" "${ANTHROPIC_API_KEY:-}" "${PAGER:-}"',
+      timeoutMs: 10_000,
+    });
+    assert.equal(termRes.exitCode, 0);
+    assert.equal(termRes.stdout, 'KEY=|PAGER=cat');
+
+    // 2. estimateSplitTokenCost delegates cleanly to Mistri 1.7.0 estimateModelCost.
+    const sonnetCost = estimateSplitTokenCost({
+      inputTokens: 1_000_000,
+      cachedTokens: 500_000,
+      outputTokens: 100_000,
+      modelId: 'claude-sonnet-4-6',
+    });
+    // 500k uncached * $3/M ($1.50) + 500k cached * $0.30/M ($0.15) + 100k out * $15/M ($1.50) = $3.15
+    assert.equal(sonnetCost, 3.15);
+
+    // 3. Refusal-safe AI usage metering survives thrown errors / transaction rollbacks.
+    let capturedCalls = 0;
+    let capturedTokens = 0;
+    await assert.rejects(
+      withAiUsageTracking(
+        async () => {
+          recordAiUsage({
+            provider: 'anthropic',
+            model: 'claude-sonnet-4-6',
+            operation: 'pre-pr-review',
+            inputTokens: 4000,
+            cachedInputTokens: 2000,
+            outputTokens: 600,
+            status: 'refused',
+          });
+          throw new Error('simulated_refusal_rollback');
+        },
+        {
+          onFinish(summary) {
+            capturedCalls = summary.calls;
+            capturedTokens = summary.totalTokens;
+          },
+        },
+      ),
+      /simulated_refusal_rollback/,
+    );
+    assert.equal(capturedCalls, 1);
+    assert.equal(capturedTokens, 4600);
+
+    // 4. compareSessionEvalRuns flags pass-rate and per-case regressions deterministically.
+    const baseline = {
+      passRate: 1,
+      passAtK: 1,
+      meanTokens: 1200,
+      meanCostUsd: 0.004,
+      cases: [
+        { name: 'plan-mode-blocks-writes', passed: true },
+        { name: 'ask-mode-pauses-with-checkpoint', passed: true },
+      ] as never,
+    };
+    const regressed = {
+      passRate: 0.5,
+      passAtK: 0.5,
+      meanTokens: 1500,
+      meanCostUsd: 0.006,
+      cases: [
+        { name: 'plan-mode-blocks-writes', passed: true },
+        { name: 'ask-mode-pauses-with-checkpoint', passed: false },
+      ] as never,
+    };
+    const cmp = compareSessionEvalRuns(baseline, regressed);
+    assert.equal(cmp.ok, false);
+    assert.equal(cmp.passRateDelta, -0.5);
+    assert.deepEqual(cmp.regressedCases, ['ask-mode-pauses-with-checkpoint']);
+    assert.ok(cmp.meanCostDeltaUsd > 0);
+  } finally {
+    if (prevSecret === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = prevSecret;
     await rm(dir, { recursive: true, force: true });
   }
 });

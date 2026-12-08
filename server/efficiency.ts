@@ -11,6 +11,7 @@
  *   `lead` / `coder` prefer `flagship` / `balanced`).
  * - Auto-compaction threshold check and hard per-session token budget guard.
  */
+import { estimateModelCost } from '@mistriwork/mistri/agents';
 import { estimateTokens } from './skills.ts';
 
 export type ProviderTier = 'flagship' | 'balanced' | 'fast';
@@ -83,21 +84,30 @@ export function getModelPricing(modelId?: string | null): ModelPricingPerMillion
   return { input: 3, cachedInput: 0.3, output: 15 };
 }
 
-/** Calculate accurate USD cost from split input / cached / output tokens. */
+/** Calculate accurate USD cost from split input / cached / output tokens via Mistri 1.7.0 `estimateModelCost`. */
 export function estimateSplitTokenCost(opts: {
   readonly inputTokens: number;
   readonly cachedTokens: number;
   readonly outputTokens: number;
   readonly modelId?: string | null;
 }): number {
-  const pricing = getModelPricing(opts.modelId);
-  const uncachedIn = Math.max(0, opts.inputTokens - opts.cachedTokens);
-  const cachedIn = Math.max(0, opts.cachedTokens);
-  const out = Math.max(0, opts.outputTokens);
-  const usd =
-    (uncachedIn / 1_000_000) * pricing.input +
-    (cachedIn / 1_000_000) * pricing.cachedInput +
-    (out / 1_000_000) * pricing.output;
+  const modelKey = (opts.modelId ?? 'claude-sonnet-4-6').trim() || 'claude-sonnet-4-6';
+  const pricing = getModelPricing(modelKey);
+  const usd = estimateModelCost(
+    modelKey,
+    {
+      inputTokens: Math.max(0, opts.inputTokens),
+      cachedInputTokens: Math.max(0, opts.cachedTokens),
+      outputTokens: Math.max(0, opts.outputTokens),
+    },
+    {
+      [modelKey]: {
+        inputPerMillion: pricing.input,
+        cachedInputPerMillion: pricing.cachedInput,
+        outputPerMillion: pricing.output,
+      },
+    },
+  );
   return Math.round(usd * 10_000) / 10_000;
 }
 
