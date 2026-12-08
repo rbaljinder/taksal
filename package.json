@@ -31,6 +31,7 @@
     "migrate": "mistri migrate up --app .",
     "seed:domain": "node scripts/seed-domain.mjs",
     "test": "node --test --test-concurrency=1 'tests/*.test.ts'",
+    "qa:e2e": "node scripts/qa-e2e.mjs",
     "cli": "node bin/taksal.mjs",
     "start": "node bin/taksal.mjs start",
     "app": "node bin/taksal.mjs start --app",

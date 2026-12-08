@@ -1,0 +1,300 @@
+/**
+ * Top Studio Navigation Bar (`pages/workbench/TopNavBar.tsx`).
+ *
+ * Calm 3-Zone Header:
+ * - Left: TAKSAL brand mark + active repository/branch context subtitle
+ * - Center: Segmented view switcher (Workspace, Cluster, GitHub, Connectors, Routines)
+ * - Right: Pane toggles, Unified Search, Notification Inbox slot, App window, ⌘P, ⌘K
+ */
+import type { ReactNode } from 'react';
+import { PaneIcon, UiIcon, type MainTab, type SidebarMode } from './uiPrimitives.tsx';
+
+export interface TopNavBarProps {
+  readonly mainTab: MainTab;
+  readonly activeContextLabel: string;
+  readonly runningCount: number;
+  readonly inboundOpenReviewCount: number;
+  readonly flaggedRoutineCount: number;
+  readonly backgroundWatchedCount: number;
+  readonly observerDrawerOpen: boolean;
+  readonly sidebarMode: SidebarMode;
+  readonly showDiffPane: boolean;
+  readonly showChatPane: boolean;
+  readonly filesRailOpen: boolean;
+  readonly bottomCollapsed: boolean;
+  readonly isStandaloneApp: boolean;
+  readonly hasDeferredInstallPrompt: boolean;
+  readonly busy: boolean;
+  readonly notificationInboxSlot: ReactNode;
+  readonly onSelectTab: (tab: MainTab) => void;
+  readonly onToggleTab: (tab: Exclude<MainTab, 'workspace'>) => void;
+  readonly onToggleObserverDrawer: () => void;
+  readonly onCycleSidebar: () => void;
+  readonly onToggleFileTree: () => void;
+  readonly onToggleDiffPane: () => void;
+  readonly onToggleChatPane: () => void;
+  readonly onToggleBottomDrawer: () => void;
+  readonly onOpenAsApp: () => void;
+  readonly onOpenQuickOpen: () => void;
+  readonly onOpenPalette: () => void;
+}
+
+export function TopNavBar({
+  mainTab,
+  activeContextLabel,
+  runningCount,
+  inboundOpenReviewCount,
+  flaggedRoutineCount,
+  backgroundWatchedCount,
+  observerDrawerOpen,
+  sidebarMode,
+  showDiffPane,
+  showChatPane,
+  filesRailOpen,
+  bottomCollapsed,
+  isStandaloneApp,
+  hasDeferredInstallPrompt,
+  busy,
+  notificationInboxSlot,
+  onSelectTab,
+  onToggleTab,
+  onToggleObserverDrawer,
+  onCycleSidebar,
+  onToggleFileTree,
+  onToggleDiffPane,
+  onToggleChatPane,
+  onToggleBottomDrawer,
+  onOpenAsApp,
+  onOpenQuickOpen,
+  onOpenPalette,
+}: TopNavBarProps) {
+  return (
+    <header
+      className="tk-chrome-rail tk-topbar"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        padding: '0 12px',
+        borderBottom: '1px solid var(--line)',
+        height: 44,
+        minWidth: 0,
+        overflow: 'hidden',
+        flexShrink: 0,
+      }}
+    >
+      {/* Left Zone: Brand + Active Repo/Branch Context */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 0' }}>
+        <button
+          type="button"
+          className="tk-ghost"
+          style={{ padding: '2px 4px', fontWeight: 700, fontSize: 12.5, letterSpacing: '0.07em', color: 'var(--ink)' }}
+          onClick={() => onSelectTab('workspace')}
+          title="Return to Workspace"
+        >
+          <strong>TAKSAL</strong>
+        </button>
+
+        {activeContextLabel && (
+          <>
+            <span className="tk-sep" />
+            <span
+              style={{
+                fontFamily: 'var(--mono)',
+                fontSize: 11.5,
+                color: 'var(--ink-muted)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              title={activeContextLabel}
+            >
+              {activeContextLabel}
+            </span>
+          </>
+        )}
+      </div>
+
+      {/* Center Zone: Calm Segmented Workspace Navigation */}
+      <nav
+        aria-label="Primary views"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 2,
+          padding: 2,
+          borderRadius: 9,
+          background: 'color-mix(in srgb, var(--raised) 80%, transparent)',
+          border: '1px solid color-mix(in srgb, var(--line) 75%, transparent)',
+          flexShrink: 0,
+        }}
+      >
+        <button
+          type="button"
+          className="tk-nav-tab"
+          data-active={mainTab === 'workspace' ? 'true' : undefined}
+          onClick={() => onSelectTab('workspace')}
+          title="Assistant & Code Workbench"
+        >
+          <span>Workspace</span>
+        </button>
+        <button
+          type="button"
+          className="tk-nav-tab tk-num"
+          data-active={mainTab === 'observe' ? 'true' : undefined}
+          onClick={() => onToggleTab('observe')}
+          title="Open Live Cluster Studio: Isometric Taksal Forge + Multi-Track Execution Stream (⌘⇧O / /cluster)"
+        >
+          <span>Cluster</span>
+          {runningCount > 0 && (
+            <span className="tk-dot" style={{ background: 'var(--status-good)' }} />
+          )}
+        </button>
+        <button
+          type="button"
+          className="tk-nav-tab tk-num"
+          data-active={mainTab === 'github' ? 'true' : undefined}
+          onClick={() => onToggleTab('github')}
+          title="Open GitHub PR & Review Cockpit (/github)"
+        >
+          <span>GitHub{inboundOpenReviewCount > 0 ? ` (${inboundOpenReviewCount})` : ''}</span>
+        </button>
+        <button
+          type="button"
+          className="tk-nav-tab"
+          data-active={mainTab === 'connectors' ? 'true' : undefined}
+          onClick={() => onToggleTab('connectors')}
+          title="Open Jira, Confluence, Slack & Teams Connectors (/connectors)"
+        >
+          <span>Connectors</span>
+        </button>
+        <button
+          type="button"
+          className="tk-nav-tab tk-num"
+          data-active={mainTab === 'routines' ? 'true' : undefined}
+          onClick={() => onToggleTab('routines')}
+          title="Open Scheduled & Event-Driven Worktree Routines (/routines)"
+        >
+          <span>Routines</span>
+          {flaggedRoutineCount > 0 && (
+            <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
+          )}
+        </button>
+      </nav>
+
+      {/* Right Zone: Clean Panel Toggles, Inbox & Palette */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 3, flex: '1 1 0', flexShrink: 0 }}>
+        {backgroundWatchedCount > 0 && mainTab !== 'observe' && (
+          <button
+            type="button"
+            className="tk-ghost tk-ghost-sm tk-num"
+            data-active={observerDrawerOpen ? 'true' : undefined}
+            onClick={onToggleObserverDrawer}
+          >
+            Watching ({backgroundWatchedCount})
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="tk-pane-btn"
+          data-active={sidebarMode !== 'hidden' ? 'true' : undefined}
+          onClick={onCycleSidebar}
+          title={`Sidebar: ${sidebarMode} — click or press ⌘B`}
+        >
+          <PaneIcon kind="sidebar" />
+        </button>
+        <button
+          type="button"
+          className="tk-pane-btn"
+          data-active={mainTab === 'workspace' && showDiffPane && filesRailOpen ? 'true' : undefined}
+          onClick={onToggleFileTree}
+          title="Toggle File Tree Browser (⌘⇧E)"
+          aria-label="Toggle File Tree Browser"
+        >
+          <PaneIcon kind="tree" />
+        </button>
+        <button
+          type="button"
+          className="tk-pane-btn"
+          data-active={mainTab === 'workspace' && showDiffPane ? 'true' : undefined}
+          onClick={onToggleDiffPane}
+          title="Toggle Code & Diff Inspector (⌘E)"
+        >
+          <PaneIcon kind="diff" />
+          <span>Diff</span>
+        </button>
+        {mainTab === 'workspace' && !showChatPane && (
+          <button
+            type="button"
+            className="tk-pane-btn"
+            onClick={onToggleChatPane}
+            title="Show Assistant Chat (⌘L)"
+          >
+            <PaneIcon kind="chat" />
+            <span>Chat</span>
+          </button>
+        )}
+        <button
+          type="button"
+          className="tk-pane-btn"
+          data-active={!bottomCollapsed ? 'true' : undefined}
+          onClick={onToggleBottomDrawer}
+          title="Toggle Needs You, Processes, Verify & Terminal drawer (⌘J)"
+        >
+          <PaneIcon kind="drawer" />
+        </button>
+
+        <span className="tk-sep" />
+
+        <button
+          type="button"
+          className="tk-pane-btn"
+          data-active={mainTab === 'search' ? 'true' : undefined}
+          onClick={() => onToggleTab('search')}
+          title="Search across attached repositories & history (⌘⇧F)"
+          aria-label="Search code"
+        >
+          <PaneIcon kind="search" />
+        </button>
+        {notificationInboxSlot}
+        {!isStandaloneApp && (
+          <button
+            type="button"
+            className="tk-ghost tk-ghost-sm"
+            style={{ fontSize: 11.5 }}
+            disabled={busy}
+            onClick={onOpenAsApp}
+            title={
+              hasDeferredInstallPrompt
+                ? 'Install Taksal as a standalone Desktop App (PWA)'
+                : 'Open Taksal in a standalone frameless Chrome/Brave/Edge window (--app mode)'
+            }
+          >
+            <UiIcon name="external" size={11} />
+            <span>App</span>
+          </button>
+        )}
+        <button
+          type="button"
+          className="tk-ghost"
+          style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}
+          onClick={onOpenQuickOpen}
+          title="Quick-Open File or Symbol (⌘P)"
+        >
+          ⌘P
+        </button>
+        <button
+          type="button"
+          className="tk-ghost"
+          style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}
+          onClick={onOpenPalette}
+          title="Command Palette (⌘K)"
+        >
+          ⌘K
+        </button>
+      </div>
+    </header>
+  );
+}

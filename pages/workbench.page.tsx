@@ -81,8 +81,26 @@ import {
   type SessionContextItemRow,
   type SessionEvalReportView,
 } from './workbench/ContextSkillsModal.tsx';
+import {
+  ApplyPatchModal,
+  CommitWorktreeModal,
+  LaunchRaceModal,
+  MergeWorktreeModal,
+} from './workbench/PatchAndMergeModals.tsx';
 import { QuickOpenModal } from './workbench/QuickOpenModal.tsx';
+import { RaceArenaView } from './workbench/RaceArenaView.tsx';
+import {
+  AttachRepoModal,
+  ForkSessionModal,
+  NewSessionModal,
+  NewWorktreeModal,
+  OpenPrModal,
+  RenameSessionModal,
+  SpawnSubagentModal,
+} from './workbench/SessionModals.tsx';
 import { ShortcutsModal } from './workbench/ShortcutsModal.tsx';
+import { TopNavBar } from './workbench/TopNavBar.tsx';
+import { UnifiedSearchView } from './workbench/UnifiedSearchView.tsx';
 import {
   TerminalPanel,
   type ParsedTerminalLocation,
@@ -4590,195 +4608,38 @@ function TaksalIDE() {
         }}
       >
         {/* === TOP BAR (Calm 3-Zone Studio Header: Context · Views · Panel & Palette Controls) === */}
-        <header
-          className="tk-chrome-rail"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            padding: '0 12px',
-            borderBottom: '1px solid var(--line)',
-            height: 44,
-            minWidth: 0,
-            overflow: 'hidden',
-            flexShrink: 0,
+        <TopNavBar
+          mainTab={mainTab}
+          activeContextLabel={activeContextLabel}
+          runningCount={runningCount}
+          inboundOpenReviewCount={inboundOpenReviewCount}
+          flaggedRoutineCount={flaggedRoutineCount}
+          backgroundWatchedCount={backgroundWatchedSessions.length}
+          observerDrawerOpen={observerDrawerOpen}
+          sidebarMode={sidebarMode}
+          showDiffPane={showDiffPane}
+          showChatPane={showChatPane}
+          filesRailOpen={filesRailOpen}
+          bottomCollapsed={bottomCollapsed}
+          isStandaloneApp={isStandaloneApp}
+          hasDeferredInstallPrompt={Boolean(deferredInstallPrompt)}
+          busy={busy}
+          onSelectTab={(tab) => setMainTab(tab)}
+          onToggleTab={(tab) => setMainTab((t) => (t === tab ? 'workspace' : tab))}
+          onToggleObserverDrawer={() => setObserverDrawerOpen((v) => !v)}
+          onCycleSidebar={cycleSidebarMode}
+          onToggleFileTree={toggleFileTreeBrowser}
+          onToggleDiffPane={toggleDiffPane}
+          onToggleChatPane={toggleChatPane}
+          onToggleBottomDrawer={() => setBottomCollapsed((v) => !v)}
+          onOpenAsApp={() => void handleOpenAsApp()}
+          onOpenQuickOpen={() => {
+            setQuickOpenOpen(true);
+            setQuickOpenQuery('');
+            void handleOpenQuickOpen('');
           }}
-        >
-          {/* Left Zone: Brand + Active Repo/Branch Context */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 0' }}>
-            <button
-              type="button"
-              className="tk-ghost"
-              style={{ padding: '2px 4px', fontWeight: 700, fontSize: 12.5, letterSpacing: '0.07em', color: 'var(--ink)' }}
-              onClick={() => setMainTab('workspace')}
-              title="Return to Workspace"
-            >
-              <strong>TAKSAL</strong>
-            </button>
-
-            {activeContextLabel && (
-              <>
-                <span className="tk-sep" />
-                <span
-                  style={{
-                    fontFamily: 'var(--mono)',
-                    fontSize: 11.5,
-                    color: 'var(--ink-muted)',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                  title={activeContextLabel}
-                >
-                  {activeContextLabel}
-                </span>
-              </>
-            )}
-          </div>
-
-          {/* Center Zone: Calm Segmented Workspace Navigation */}
-          <nav
-            aria-label="Primary views"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 2,
-              padding: 2,
-              borderRadius: 9,
-              background: 'color-mix(in srgb, var(--raised) 80%, transparent)',
-              border: '1px solid color-mix(in srgb, var(--line) 75%, transparent)',
-              flexShrink: 0,
-            }}
-          >
-            <button
-              type="button"
-              className="tk-nav-tab"
-              data-active={mainTab === 'workspace' ? 'true' : undefined}
-              onClick={() => setMainTab('workspace')}
-              title="Assistant & Code Workbench"
-            >
-              <span>Workspace</span>
-            </button>
-            <button
-              type="button"
-              className="tk-nav-tab tk-num"
-              data-active={mainTab === 'observe' ? 'true' : undefined}
-              onClick={() => setMainTab((t) => (t === 'observe' ? 'workspace' : 'observe'))}
-              title="Open Live Cluster Studio: Isometric Taksal Forge + Multi-Track Execution Stream (⌘⇧O / /cluster)"
-            >
-              <span>Cluster</span>
-              {runningCount > 0 && (
-                <span className="tk-dot" style={{ background: 'var(--status-good)' }} />
-              )}
-            </button>
-            <button
-              type="button"
-              className="tk-nav-tab tk-num"
-              data-active={mainTab === 'github' ? 'true' : undefined}
-              onClick={() => setMainTab((t) => (t === 'github' ? 'workspace' : 'github'))}
-              title="Open GitHub PR & Review Cockpit (/github)"
-            >
-              <span>GitHub{inboundOpenReviewCount > 0 ? ` (${inboundOpenReviewCount})` : ''}</span>
-            </button>
-            <button
-              type="button"
-              className="tk-nav-tab"
-              data-active={mainTab === 'connectors' ? 'true' : undefined}
-              onClick={() => setMainTab((t) => (t === 'connectors' ? 'workspace' : 'connectors'))}
-              title="Open Jira, Confluence, Slack & Teams Connectors (/connectors)"
-            >
-              <span>Connectors</span>
-            </button>
-            <button
-              type="button"
-              className="tk-nav-tab tk-num"
-              data-active={mainTab === 'routines' ? 'true' : undefined}
-              onClick={() => setMainTab((t) => (t === 'routines' ? 'workspace' : 'routines'))}
-              title="Open Scheduled & Event-Driven Worktree Routines (/routines)"
-            >
-              <span>Routines</span>
-              {flaggedRoutineCount > 0 && (
-                <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
-              )}
-            </button>
-          </nav>
-
-          {/* Right Zone: Clean Panel Toggles, Inbox & Palette */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 3, flex: '1 1 0', flexShrink: 0 }}>
-            {backgroundWatchedSessions.length > 0 && mainTab !== 'observe' && (
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm tk-num"
-                data-active={observerDrawerOpen ? 'true' : undefined}
-                onClick={() => setObserverDrawerOpen((v) => !v)}
-              >
-                Watching ({backgroundWatchedSessions.length})
-              </button>
-            )}
-
-            <button
-              type="button"
-              className="tk-pane-btn"
-              data-active={sidebarMode !== 'hidden' ? 'true' : undefined}
-              onClick={cycleSidebarMode}
-              title={`Sidebar: ${sidebarMode} — click or press ⌘B`}
-            >
-              <PaneIcon kind="sidebar" />
-            </button>
-            <button
-              type="button"
-              className="tk-pane-btn"
-              data-active={mainTab === 'workspace' && showDiffPane && filesRailOpen ? 'true' : undefined}
-              onClick={toggleFileTreeBrowser}
-              title="Toggle File Tree Browser (⌘⇧E)"
-              aria-label="Toggle File Tree Browser"
-            >
-              <PaneIcon kind="tree" />
-            </button>
-            <button
-              type="button"
-              className="tk-pane-btn"
-              data-active={mainTab === 'workspace' && showDiffPane ? 'true' : undefined}
-              onClick={toggleDiffPane}
-              title="Toggle Code & Diff Inspector (⌘E)"
-            >
-              <PaneIcon kind="diff" />
-              <span>Diff</span>
-            </button>
-            {mainTab === 'workspace' && !showChatPane && (
-              <button
-                type="button"
-                className="tk-pane-btn"
-                onClick={toggleChatPane}
-                title="Show Assistant Chat (⌘L)"
-              >
-                <PaneIcon kind="chat" />
-                <span>Chat</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className="tk-pane-btn"
-              data-active={!bottomCollapsed ? 'true' : undefined}
-              onClick={() => setBottomCollapsed((v) => !v)}
-              title="Toggle Needs You, Processes, Verify & Terminal drawer (⌘J)"
-            >
-              <PaneIcon kind="drawer" />
-            </button>
-
-            <span className="tk-sep" />
-
-            <button
-              type="button"
-              className="tk-pane-btn"
-              data-active={mainTab === 'search' ? 'true' : undefined}
-              onClick={() => setMainTab((t) => (t === 'search' ? 'workspace' : 'search'))}
-              title="Search across attached repositories & history (⌘⇧F)"
-              aria-label="Search code"
-            >
-              <PaneIcon kind="search" />
-            </button>
+          onOpenPalette={() => setPaletteOpen(true)}
+          notificationInboxSlot={
             <NotificationInbox
               open={inboxOpen}
               onOpenChange={setInboxOpen}
@@ -4824,47 +4685,8 @@ function TaksalIDE() {
               onOpenGithub={() => setMainTab('github')}
               onOpenConnectors={() => setMainTab('connectors')}
             />
-            {!isStandaloneApp && (
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                style={{ fontSize: 11.5 }}
-                disabled={busy}
-                onClick={() => void handleOpenAsApp()}
-                title={
-                  deferredInstallPrompt
-                    ? 'Install Taksal as a standalone Desktop App (PWA)'
-                    : 'Open Taksal in a standalone frameless Chrome/Brave/Edge window (--app mode)'
-                }
-              >
-                <UiIcon name="external" size={11} />
-                <span>App</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className="tk-ghost"
-              style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}
-              onClick={() => {
-                setQuickOpenOpen(true);
-                setQuickOpenQuery('');
-                void handleOpenQuickOpen('');
-              }}
-              title="Quick-Open File or Symbol (⌘P)"
-            >
-              ⌘P
-            </button>
-            <button
-              type="button"
-              className="tk-ghost"
-              style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}
-              onClick={() => setPaletteOpen(true)}
-              title="Command Palette (⌘K)"
-            >
-              ⌘K
-            </button>
-          </div>
-        </header>
+          }
+        />
 
         {/* === MIDDLE WORKSPACE BODY (Sidebar + Drag Resizer + Main Stage) === */}
         <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
@@ -6151,421 +5973,137 @@ function TaksalIDE() {
 
             {/* === TAB 3: CROSS-REPO RIPGREP SEARCH (⌘⇧F) === */}
             {mainTab === 'search' && (
-              <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, padding: '16px 20px', gap: 10 }}>
-                <form
-                  style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void handleSearchCode(searchQuery);
-                  }}
-                >
-                  <div className="tk-compact-field" style={{ flex: 1, minWidth: 240 }}>
-                    <TextField
-                      label="Search across repositories"
-                      labelHidden
-                      value={searchQuery}
-                      onValueChange={setSearchQuery}
-                      placeholder={
-                        searchScope === 'all_registered'
-                          ? `Ripgrep across all ${repoList.length} registered repos… (⌘⇧F)`
-                          : isMultiRepoSession && scopedWorkspaceId === 'all'
-                            ? `Ripgrep across all ${activeAttached.length} attached repos… (⌘⇧F)`
-                            : `Ripgrep across ${focusedWorkspace?.branch ?? 'worktree'}… (⌘⇧F)`
-                      }
-                    />
-                  </div>
-                  <div className="tk-compact-field" style={{ width: 132 }}>
-                    <TextField
-                      label="Glob filter"
-                      labelHidden
-                      value={searchGlob}
-                      onValueChange={setSearchGlob}
-                      placeholder="glob: *.ts"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    style={{ fontFamily: 'var(--mono)' }}
-                    data-active={searchRegex ? 'true' : undefined}
-                    onClick={() => setSearchRegex((v) => !v)}
-                    title="Toggle regular expression mode"
-                  >
-                    .*
-                  </button>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    style={{ fontFamily: 'var(--mono)' }}
-                    data-active={searchCaseSensitive ? 'true' : undefined}
-                    onClick={() => setSearchCaseSensitive((v) => !v)}
-                    title="Toggle case-sensitive search"
-                  >
-                    Aa
-                  </button>
-                  <div className="tk-seg-track">
-                    <button
-                      type="button"
-                      className="tk-seg"
-                      data-active={searchScope === 'attached' ? 'true' : undefined}
-                      onClick={() => setSearchScope('attached')}
-                    >
-                      Attached ({activeAttached.length})
-                    </button>
-                    <button
-                      type="button"
-                      className="tk-seg"
-                      data-active={searchScope === 'all_registered' ? 'true' : undefined}
-                      onClick={() => setSearchScope('all_registered')}
-                    >
-                      All Repos ({repoList.length})
-                    </button>
-                    <button
-                      type="button"
-                      className="tk-seg"
-                      data-active={searchScope === 'history' ? 'true' : undefined}
-                      onClick={() => {
-                        setSearchScope('history');
-                        if (searchQuery.trim()) void handleSearchCode(searchQuery, 'history');
-                      }}
-                    >
-                      History
-                    </button>
-                  </div>
-                  <button type="submit" className="tk-primary-cta" disabled={searchLoading || !searchQuery.trim() || !activeSession}>
-                    {searchLoading ? 'Searching…' : 'Search'}
-                  </button>
-                </form>
-
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: 12, color: 'var(--ink-muted)' }}>
-                  <span>
-                    {searchMeta
-                      ? `${searchMeta.total} match(es) across ${searchMeta.label}${searchMeta.truncated ? ' (truncated)' : ''}`
-                      : 'Ripgrep-powered code search across attached/all repos, or unified history across sessions, transcripts, comments & terminals.'}
-                  </span>
-                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                    {['createWorktreeSandbox', 'defineCommand', 'session_workspace'].map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        style={{ fontFamily: 'var(--mono)' }}
-                        onClick={() => {
-                          setSearchQuery(q);
-                          void handleSearchCode(q);
-                        }}
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {searchScope === 'history'
-                    ? historyHits.map((hh, idx) => (
-                        <div
-                          key={`${hh.kind}:${hh.id}:${idx}`}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 10,
-                            padding: '8px 12px',
-                            border: '1px solid var(--line)',
-                            borderRadius: 'var(--radius)',
-                            background: 'var(--surface)',
-                          }}
-                        >
-                          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <span
-                                style={{
-                                  fontSize: 10,
-                                  fontFamily: 'var(--mono)',
-                                  padding: '1px 5px',
-                                  borderRadius: 'var(--radius)',
-                                  border: '1px solid var(--line)',
-                                  color: 'var(--accent)',
-                                  textTransform: 'uppercase',
-                                }}
-                              >
-                                {hh.kind}
-                              </span>
-                              <strong style={{ fontSize: 12, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {hh.title}
-                              </strong>
-                            </div>
-                            <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {hh.snippet}
-                            </span>
-                          </div>
-                          {hh.sessionId && (
-                            <button
-                              type="button"
-                              className="tk-ghost tk-ghost-sm"
-                              onClick={() => {
-                                setSessionParam(hh.sessionId!);
-                                setMainTab('workspace');
-                                setShowChatPane(true);
-                              }}
-                            >
-                              Open Session
-                            </button>
-                          )}
-                        </div>
-                      ))
-                    : searchHits.map((hit, idx) => (
-                    <div
-                      key={`${hit.workspaceId}:${hit.path}:${hit.line}:${idx}`}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                        padding: '8px 12px',
-                        border: '1px solid var(--line)',
-                        borderRadius: 'var(--radius)',
-                        background: 'var(--surface)',
-                      }}
-                    >
-                      <button
-                        type="button"
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          border: 'none',
-                          background: 'transparent',
-                          textAlign: 'left',
-                          cursor: 'pointer',
-                          padding: 0,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 2,
-                        }}
-                        onClick={() => {
-                          if (hit.attached !== false && hit.workspaceId > 0) {
-                            setScopedWorkspaceId(hit.workspaceId);
-                            setMainTab('workspace');
-                            setShowDiffPane(true);
-                            setFilesRailOpen(true);
-                            setReviewPane('code');
-                            void loadWorkspaceFile(hit.workspaceId, hit.path);
-                          } else {
-                            notify('info', `Attach ${hit.repoAlias} first to open ${hit.path} in the editor.`);
-                          }
-                        }}
-                      >
-                        <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 600, color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span>[{hit.repoAlias}] {hit.path}:{hit.line}</span>
-                          {hit.attached === false && (
-                            <span style={{ fontSize: 10, padding: '0 5px', border: '1px solid var(--line)', borderRadius: 'var(--radius)', color: 'var(--ink-muted)' }}>
-                              unattached
-                            </span>
-                          )}
-                        </span>
-                        <code style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {hit.preview}
-                        </code>
-                      </button>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                        {hit.attached === false && hit.repositoryId && activeSession && (
-                          <button
-                            type="button"
-                            className="tk-ghost tk-ghost-sm"
-                            style={{ color: 'var(--accent)', fontWeight: 600 }}
-                            disabled={busy}
-                            onClick={() => {
-                              const repoId = hit.repositoryId;
-                              if (!repoId) return;
-                              void runAction(() =>
-                                cmdAttachWorkspace.run(
-                                  { id: activeSession.id },
-                                  { repository_id: repoId, added_by: 'user' },
-                                ),
-                              );
-                            }}
-                          >
-                            Attach Repo
-                          </button>
-                        )}
-                        {activeSession && (
-                          <button
-                            type="button"
-                            className="tk-ghost tk-ghost-sm"
-                            disabled={busy}
-                            onClick={() =>
-                              void handleUpsertContext({
-                                kind: hit.path.toLowerCase().endsWith('.md') ? 'spec' : 'file',
-                                ref: `${hit.path}:${Math.max(1, hit.line - 15)}-${hit.line + 35}`,
-                                title: `${hit.path}:L${hit.line}`,
-                                enabled: true,
-                              })
-                            }
-                            title="Pin live file slice around this match into session context"
-                          >
-                            Pin
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="tk-ghost tk-ghost-sm"
-                          onClick={() =>
-                            handleAddToChat({
-                              path: `${hit.repoAlias}/${hit.path}`,
-                              startLine: hit.line,
-                              endLine: hit.line,
-                              text: hit.preview,
-                            })
-                          }
-                        >
-                          + Chat
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <UnifiedSearchView
+                searchQuery={searchQuery}
+                searchGlob={searchGlob}
+                searchRegex={searchRegex}
+                searchCaseSensitive={searchCaseSensitive}
+                searchScope={searchScope}
+                searchLoading={searchLoading}
+                searchMeta={searchMeta}
+                searchHits={searchHits}
+                historyHits={historyHits}
+                repoCount={repoList.length}
+                attachedCount={activeAttached.length}
+                isMultiRepoAllScope={isMultiRepoSession && scopedWorkspaceId === 'all'}
+                focusedBranch={focusedWorkspace?.branch ?? 'worktree'}
+                hasActiveSession={Boolean(activeSession)}
+                busy={busy}
+                onSearchQueryChange={setSearchQuery}
+                onSearchGlobChange={setSearchGlob}
+                onToggleRegex={() => setSearchRegex((v) => !v)}
+                onToggleCaseSensitive={() => setSearchCaseSensitive((v) => !v)}
+                onSelectScope={setSearchScope}
+                onSubmitSearch={(q, scopeOverride) => void handleSearchCode(q, scopeOverride)}
+                onOpenSession={(sessionId) => {
+                  setSessionParam(sessionId);
+                  setMainTab('workspace');
+                  setShowChatPane(true);
+                }}
+                onOpenCodeHit={(hit) => {
+                  if (hit.attached !== false && hit.workspaceId > 0) {
+                    setScopedWorkspaceId(hit.workspaceId);
+                    setMainTab('workspace');
+                    setShowDiffPane(true);
+                    setFilesRailOpen(true);
+                    setReviewPane('code');
+                    void loadWorkspaceFile(hit.workspaceId, hit.path);
+                  } else {
+                    notify('info', `Attach ${hit.repoAlias} first to open ${hit.path} in the editor.`);
+                  }
+                }}
+                onAttachRepo={(repoId) => {
+                  if (!activeSession) return;
+                  void runAction(() =>
+                    cmdAttachWorkspace.run({ id: activeSession.id }, { repository_id: repoId, added_by: 'user' }),
+                  );
+                }}
+                onPinCodeHit={(hit) =>
+                  void handleUpsertContext({
+                    kind: hit.path.toLowerCase().endsWith('.md') ? 'spec' : 'file',
+                    ref: `${hit.path}:${Math.max(1, hit.line - 15)}-${hit.line + 35}`,
+                    title: `${hit.path}:L${hit.line}`,
+                    enabled: true,
+                  })
+                }
+                onAddHitToChat={(hit) =>
+                  handleAddToChat({
+                    path: `${hit.repoAlias}/${hit.path}`,
+                    startLine: hit.line,
+                    endLine: hit.line,
+                    text: hit.preview,
+                  })
+                }
+              />
             )}
 
             {/* === TAB 4: PARALLEL RACE COMPARE === */}
             {mainTab === 'race' && (
-              <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 8 }}>
-                  <div>
-                    <strong style={{ fontSize: 14 }}>Parallel Race Comparison</strong>
-                    {raceGroupName && <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--ink-muted)' }}>{raceGroupName}</span>}
-                  </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    {raceWinnerId && (
-                      <button
-                        type="button"
-                        className="tk-primary-cta"
-                        disabled={busy}
-                        onClick={() => {
-                          const winnerWs = workspaceList.find((w) => String(w.id) === raceWinnerId);
-                          openMergeModal(winnerWs ?? focusedWorkspace);
-                        }}
-                      >
-                        Merge Winner
-                      </button>
-                    )}
-                    <button type="button" className="tk-ghost" onClick={() => setModal('race')}>
-                      + Launch Race
-                    </button>
-                  </div>
-                </div>
-
-                {/* Verification Scorecards linked directly to each racer's code diff */}
-                {raceGroupName && (() => {
-                  const racers = sessionList.filter((s) => s.race_group === raceGroupName);
-                  if (racers.length === 0) return null;
-                  return (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10, marginBottom: 14 }}>
-                      {racers.map((racer) => {
-                        const vr = latestVerificationBySession.get(racer.id);
-                        const ws = workspaceById.get(racer.workspace_id);
-                        const toneColor =
-                          vr?.status === 'passed'
-                            ? 'var(--status-good)'
-                            : vr?.status === 'failed'
-                              ? 'var(--status-critical)'
-                              : 'var(--status-warning)';
-                        return (
-                          <div
-                            key={racer.id}
-                            style={{
-                              border: '1px solid var(--line)',
-                              borderLeft: `2px solid ${vr ? toneColor : 'var(--line)'}`,
-                              borderRadius: 'var(--radius)',
-                              background: 'var(--surface)',
-                              padding: '10px 12px',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: 6,
-                              fontSize: 12,
-                            }}
-                          >
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                              <strong style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {racer.title}
-                              </strong>
-                              <span
-                                className="tk-num"
-                                style={{
-                                  fontFamily: 'var(--mono)',
-                                  fontSize: 11,
-                                  fontWeight: 600,
-                                  color: vr ? toneColor : 'var(--ink-muted)',
-                                  flexShrink: 0,
-                                }}
-                              >
-                                {vr ? `${vr.passed_checks ?? 0}/${vr.total_checks ?? 0} checks` : 'Not verified'}
-                              </span>
-                            </div>
-                            <div className="tk-num" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 11, color: 'var(--ink-muted)', fontFamily: 'var(--mono)' }}>
-                              <span>+{ws?.insertions ?? 0}/-{ws?.deletions ?? 0} ({ws?.files_changed ?? 0} files)</span>
-                              <span>{vr?.console_errors ?? 0} console err</span>
-                              <span>{vr?.viewports_captured ?? 0} viewports</span>
-                              <span>
-                                ${(racer.estimated_cost_usd ?? 0).toFixed(4)} ·{' '}
-                                {racer.input_tokens && racer.input_tokens > 0
-                                  ? `${Math.min(100, Math.round(((racer.cached_tokens ?? 0) / racer.input_tokens) * 100))}% cache`
-                                  : '0% cache'}
-                              </span>
-                            </div>
-                            {vr?.summary && (
-                              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{vr.summary}</div>
-                            )}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                              <button
-                                type="button"
-                                className="tk-ghost tk-ghost-sm"
-                                onClick={() => {
-                                  setSessionParam(racer.id);
-                                  setMainTab('workspace');
-                                  setShowDiffPane(true);
-                                  setReviewPane('diff');
-                                }}
-                              >
-                                Inspect Diff
-                              </button>
-                              <button
-                                type="button"
-                                className="tk-ghost tk-ghost-sm"
-                                disabled={busy}
-                                onClick={() =>
-                                  void runAction(() =>
-                                    cmdRunVerification.run(
-                                      { id: racer.id },
-                                      { spec_path: 'SPEC.md', color_scheme: look.mode === 'light' ? 'light' : 'dark' },
-                                    ),
-                                  )
+              <RaceArenaView
+                raceGroupName={raceGroupName}
+                raceWinnerId={raceWinnerId}
+                candidates={raceCandidates}
+                scorecards={
+                  raceGroupName
+                    ? sessionList
+                        .filter((s) => s.race_group === raceGroupName)
+                        .map((racer) => {
+                          const vr = latestVerificationBySession.get(racer.id);
+                          const ws = workspaceById.get(racer.workspace_id);
+                          return {
+                            sessionId: racer.id,
+                            title: racer.title,
+                            insertions: ws?.insertions ?? 0,
+                            deletions: ws?.deletions ?? 0,
+                            filesChanged: ws?.files_changed ?? 0,
+                            estimatedCostUsd: racer.estimated_cost_usd ?? 0,
+                            cacheHitPct:
+                              racer.input_tokens && racer.input_tokens > 0
+                                ? Math.min(100, Math.round(((racer.cached_tokens ?? 0) / racer.input_tokens) * 100))
+                                : 0,
+                            verification: vr
+                              ? {
+                                  status: vr.status,
+                                  passedChecks: vr.passed_checks ?? 0,
+                                  totalChecks: vr.total_checks ?? 0,
+                                  consoleErrors: vr.console_errors ?? 0,
+                                  viewportsCaptured: vr.viewports_captured ?? 0,
+                                  summary: vr.summary ?? null,
                                 }
-                              >
-                                Re-verify
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
-
-                <RaceCompare
-                  candidates={raceCandidates}
-                  winnerId={raceWinnerId}
-                  onPickWinner={(wsId) => void runAction(() => cmdPickRaceWinner.run({ id: Number(wsId) }, {}))}
-                  onInspect={(wsId) => {
-                    const match = sessionList.find((s) => String(s.workspace_id) === wsId);
-                    if (match) {
-                      setSessionParam(match.id);
-                      setMainTab('workspace');
-                    }
-                  }}
-                />
-              </div>
+                              : undefined,
+                          };
+                        })
+                    : []
+                }
+                busy={busy}
+                onMergeWinner={() => {
+                  const winnerWs = workspaceList.find((w) => String(w.id) === raceWinnerId);
+                  openMergeModal(winnerWs ?? focusedWorkspace);
+                }}
+                onLaunchRace={() => setModal('race')}
+                onInspectSessionDiff={(sessionId) => {
+                  setSessionParam(sessionId);
+                  setMainTab('workspace');
+                  setShowDiffPane(true);
+                  setReviewPane('diff');
+                }}
+                onReverifySession={(sessionId) =>
+                  void runAction(() =>
+                    cmdRunVerification.run(
+                      { id: sessionId },
+                      { spec_path: 'SPEC.md', color_scheme: look.mode === 'light' ? 'light' : 'dark' },
+                    ),
+                  )
+                }
+                onPickWinner={(wsId) => void runAction(() => cmdPickRaceWinner.run({ id: Number(wsId) }, {}))}
+                onInspectCandidateWorkspace={(wsId) => {
+                  const match = sessionList.find((s) => String(s.workspace_id) === wsId);
+                  if (match) {
+                    setSessionParam(match.id);
+                    setMainTab('workspace');
+                  }
+                }}
+              />
             )}
 
             {/* === TAB 5: WORKTREE ROUTINES === */}
@@ -7788,734 +7326,401 @@ function TaksalIDE() {
 
         {/* === MODAL: RENAME SESSION / SUBAGENT === */}
         {modal === 'rename' && renameTargetId != null && (
-          <ModalShell title="Rename Session / Sub-Agent" onClose={() => setModal(null)}>
-            <TextField
-              label="Display name"
-              value={renameTitle}
-              onValueChange={setRenameTitle}
-              placeholder="e.g. Auth middleware reviewer"
-            />
-            <Select
-              label="Agent role"
-              value={renameRole}
-              onValueChange={setRenameRole}
-              options={[
-                { value: 'lead', label: 'Lead' },
-                { value: 'coder', label: 'Coder' },
-                { value: 'reviewer', label: 'Reviewer' },
-                { value: 'researcher', label: 'Researcher' },
-                { value: 'cli_worker', label: 'CLI Worker' },
-              ]}
-            />
-            <ModalFooter
-              busy={busy}
-              confirmLabel="Save Name"
-              disabled={!renameTitle.trim()}
-              onCancel={() => setModal(null)}
-              onConfirm={() => {
-                void runAction(async () => {
-                  const res = await cmdRenameSession.run(
-                    { id: renameTargetId },
-                    {
-                      title: renameTitle.trim(),
-                      agent_role: renameRole as 'lead' | 'coder' | 'researcher' | 'reviewer' | 'cli_worker',
-                    },
-                  );
-                  if (res.status === 'applied') setModal(null);
-                  return res;
-                });
-              }}
-            />
-          </ModalShell>
+          <RenameSessionModal
+            title={renameTitle}
+            role={renameRole}
+            busy={busy}
+            onTitleChange={setRenameTitle}
+            onRoleChange={setRenameRole}
+            onClose={() => setModal(null)}
+            onConfirm={() => {
+              void runAction(async () => {
+                const res = await cmdRenameSession.run(
+                  { id: renameTargetId },
+                  {
+                    title: renameTitle.trim(),
+                    agent_role: renameRole as 'lead' | 'coder' | 'researcher' | 'reviewer' | 'cli_worker',
+                  },
+                );
+                if (res.status === 'applied') setModal(null);
+                return res;
+              });
+            }}
+          />
         )}
 
         {/* === MODAL: ATTACH REPOSITORY MID-SESSION (MULTI-REPO) === */}
         {modal === 'attach_repo' && activeSession && (
-          <ModalShell title={`Attach Repository to "${activeSession.title}"`} onClose={() => setModal(null)}>
-            <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-              Add another repository to this session mid-flight. You can spin up a coordinated worktree on a registered repo or attach an existing worktree.
-            </div>
-            <Select
-              label="Registered repository (provisions coordinated worktree)"
-              value={attachRepoId}
-              onValueChange={(val) => {
-                setAttachRepoId(val);
-                setAttachWorkspaceId('');
-              }}
-              options={repoList.map((r) => ({ value: String(r.id), label: `${r.name} (${r.slug})` }))}
-            />
-            <Select
-              label="Or attach an existing workspace directly"
-              value={attachWorkspaceId}
-              onValueChange={setAttachWorkspaceId}
-              options={[
-                { value: '', label: '— Create / reuse coordinated worktree from repo above —' },
-                ...workspaceList
-                  .filter((w) => w.status !== 'archived' && !activeAttached.some((a) => a.workspaceId === w.id))
-                  .map((w) => ({ value: String(w.id), label: `${w.name} [${w.branch}]` })),
-              ]}
-            />
-            {!attachWorkspaceId && (
-              <TextField
-                label="Coordinated branch name (optional)"
-                value={attachBranch}
-                onValueChange={setAttachBranch}
-                placeholder="feat/shared-auth"
-              />
-            )}
-            <TextField
-              label="Short alias (optional)"
-              value={attachAlias}
-              onValueChange={setAttachAlias}
-              placeholder="e.g. api, web, sdk"
-            />
-            <ModalFooter
-              busy={busy}
-              confirmLabel="Attach Repository"
-              disabled={!attachRepoId && !attachWorkspaceId}
-              onCancel={() => setModal(null)}
-              onConfirm={() => {
-                void runAction(async () => {
-                  const res = await cmdAttachWorkspace.run(
-                    { id: activeSession.id },
-                    {
-                      ...(attachWorkspaceId
-                        ? { workspace_id: Number(attachWorkspaceId) }
-                        : { repository_id: Number(attachRepoId) }),
-                      ...(attachBranch.trim() ? { branch: attachBranch.trim() } : {}),
-                      ...(attachAlias.trim() ? { alias: attachAlias.trim() } : {}),
-                      added_by: 'user',
-                    },
-                  );
-                  if (res.status === 'applied') {
-                    setScopedWorkspaceId('all');
-                    setModal(null);
-                  }
-                  return res;
-                });
-              }}
-            />
-          </ModalShell>
+          <AttachRepoModal
+            sessionTitle={activeSession.title}
+            repoId={attachRepoId}
+            workspaceId={attachWorkspaceId}
+            branch={attachBranch}
+            alias={attachAlias}
+            repoOptions={repoList.map((r) => ({ value: String(r.id), label: `${r.name} (${r.slug})` }))}
+            workspaceOptions={workspaceList
+              .filter((w) => w.status !== 'archived' && !activeAttached.some((a) => a.workspaceId === w.id))
+              .map((w) => ({ value: String(w.id), label: `${w.name} [${w.branch}]` }))}
+            busy={busy}
+            onRepoIdChange={setAttachRepoId}
+            onWorkspaceIdChange={setAttachWorkspaceId}
+            onBranchChange={setAttachBranch}
+            onAliasChange={setAttachAlias}
+            onClose={() => setModal(null)}
+            onConfirm={() => {
+              void runAction(async () => {
+                const res = await cmdAttachWorkspace.run(
+                  { id: activeSession.id },
+                  {
+                    ...(attachWorkspaceId
+                      ? { workspace_id: Number(attachWorkspaceId) }
+                      : { repository_id: Number(attachRepoId) }),
+                    ...(attachBranch.trim() ? { branch: attachBranch.trim() } : {}),
+                    ...(attachAlias.trim() ? { alias: attachAlias.trim() } : {}),
+                    added_by: 'user',
+                  },
+                );
+                if (res.status === 'applied') {
+                  setScopedWorkspaceId('all');
+                  setModal(null);
+                }
+                return res;
+              });
+            }}
+          />
         )}
 
         {/* === MODAL: OPEN GITHUB PR (SINGLE OR LINKED MULTI-REPO) === */}
         {modal === 'pr' && focusedWorkspace && (
-          <ModalShell
-            title={prMultiRepo ? `Open Linked Multi-Repo PRs (${activeAttached.length} repos)` : `Open GitHub PR — ${focusedWorkspace.branch}`}
+          <OpenPrModal
+            branch={focusedWorkspace.branch}
+            isMultiRepoSession={isMultiRepoSession}
+            attachedCount={activeAttached.length}
+            prMultiRepo={prMultiRepo}
+            prTitle={prTitle}
+            prBaseBranch={prBaseBranch}
+            prBody={prBody}
+            prDraft={prDraft}
+            prAutoCommit={prAutoCommit}
+            busy={busy}
+            onPrMultiRepoChange={setPrMultiRepo}
+            onPrTitleChange={setPrTitle}
+            onPrBaseBranchChange={setPrBaseBranch}
+            onPrBodyChange={setPrBody}
+            onPrDraftChange={setPrDraft}
+            onPrAutoCommitChange={setPrAutoCommit}
             onClose={() => setModal(null)}
-          >
-            {isMultiRepoSession && (
-              <Checkbox
-                label={`Create cross-linked PRs across all ${activeAttached.length} attached repositories`}
-                checked={prMultiRepo}
-                onCheckedChange={setPrMultiRepo}
-              />
-            )}
-            <TextField label="Pull request title" value={prTitle} onValueChange={setPrTitle} />
-            {!prMultiRepo && (
-              <TextField label="Base branch" value={prBaseBranch} onValueChange={setPrBaseBranch} placeholder="main" />
-            )}
-            <TextArea label="Description (Markdown)" value={prBody} onValueChange={setPrBody} rows={5} />
-            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-              <Checkbox label="Open as Draft PR" checked={prDraft} onCheckedChange={setPrDraft} />
-              <Checkbox label="Auto-commit uncommitted changes before push" checked={prAutoCommit} onCheckedChange={setPrAutoCommit} />
-            </div>
-            <ModalFooter
-              busy={busy}
-              confirmLabel={prMultiRepo ? `Open ${activeAttached.length} Linked PRs` : 'Push & Open PR'}
-              disabled={prTitle.trim().length < 3}
-              onCancel={() => setModal(null)}
-              onConfirm={() => {
-                void runAction(async () => {
-                  if (prMultiRepo && activeSession) {
-                    const res = await cmdCreateMultiRepoPRs.run(
-                      { id: activeSession.id },
-                      {
-                        title: prTitle.trim(),
-                        ...(prBody.trim() ? { body: prBody.trim() } : {}),
-                        draft: prDraft,
-                        auto_commit: prAutoCommit,
-                      },
-                    );
-                    if (res.status === 'applied') setModal(null);
-                    return res;
-                  }
-                  const res = await cmdCreatePr.run(
-                    { id: focusedWorkspace.id },
+            onConfirm={() => {
+              void runAction(async () => {
+                if (prMultiRepo && activeSession) {
+                  const res = await cmdCreateMultiRepoPRs.run(
+                    { id: activeSession.id },
                     {
                       title: prTitle.trim(),
                       ...(prBody.trim() ? { body: prBody.trim() } : {}),
-                      ...(prBaseBranch.trim() ? { base_branch: prBaseBranch.trim() } : {}),
                       draft: prDraft,
                       auto_commit: prAutoCommit,
                     },
                   );
                   if (res.status === 'applied') setModal(null);
                   return res;
-                });
-              }}
-            />
-          </ModalShell>
+                }
+                const res = await cmdCreatePr.run(
+                  { id: focusedWorkspace.id },
+                  {
+                    title: prTitle.trim(),
+                    ...(prBody.trim() ? { body: prBody.trim() } : {}),
+                    ...(prBaseBranch.trim() ? { base_branch: prBaseBranch.trim() } : {}),
+                    draft: prDraft,
+                    auto_commit: prAutoCommit,
+                  },
+                );
+                if (res.status === 'applied') setModal(null);
+                return res;
+              });
+            }}
+          />
         )}
 
         {/* === MODAL: NEW SESSION (SINGLE OR MULTI-REPO UPFRONT) === */}
         {modal === 'session' && (
-          <ModalShell title="Start New Coding Session" onClose={() => setModal(null)}>
-            <TextField
-              label="Session title"
-              value={sessTitle}
-              onValueChange={setSessTitle}
-              placeholder="Implement OAuth refresh across API + Web"
-            />
-            <Select
-              label="Primary workspace"
-              value={sessWsId}
-              onValueChange={setSessWsId}
-              options={workspaceList
-                .filter((w) => w.status !== 'archived')
-                .map((w) => ({ value: String(w.id), label: `${w.name} [${w.branch}]` }))}
-            />
-            {repoList.length > 1 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span style={{ fontSize: 12, fontWeight: 600 }}>Attach additional repositories upfront (optional)</span>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                  {repoList.map((r) => {
-                    const checked = sessExtraRepoIds.includes(r.id);
-                    return (
-                      <Checkbox
-                        key={r.id}
-                        label={r.name}
-                        checked={checked}
-                        onCheckedChange={(next) => {
-                          setSessExtraRepoIds((prev) =>
-                            next ? [...prev, r.id] : prev.filter((id) => id !== r.id),
-                          );
-                        }}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-              <Select
-                label="Agent role"
-                value={sessRole}
-                onValueChange={setSessRole}
-                options={[
-                  { value: 'lead', label: 'Lead' },
-                  { value: 'coder', label: 'Coder' },
-                  { value: 'researcher', label: 'Researcher' },
-                  { value: 'reviewer', label: 'Reviewer' },
-                ]}
-              />
-              <Select
-                label="Permissions"
-                value={sessMode}
-                onValueChange={setSessMode}
-                options={[
-                  { value: 'auto', label: 'Sandbox (auto)' },
-                  { value: 'plan', label: 'Plan (read-only)' },
-                  { value: 'ask', label: 'Supervised (ask)' },
-                ]}
-              />
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-              <Select
-                label="Runtime"
-                value={sessRuntime}
-                onValueChange={setSessRuntime}
-                options={[
-                  { value: 'native', label: 'Native Mistri' },
-                  { value: 'acp_claude', label: 'ACP Claude CLI' },
-                  { value: 'acp_codex', label: 'ACP Codex CLI' },
-                  { value: 'acp_gemini', label: 'ACP Gemini CLI' },
-                ]}
-              />
-              <Select
-                label="Provider account"
-                value={sessProviderId}
-                onValueChange={setSessProviderId}
-                options={providerList.map((p) => ({
-                  value: String(p.id),
-                  label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
-                }))}
-              />
-            </div>
-            <ModalFooter
-              busy={busy}
-              confirmLabel="Start Session"
-              disabled={!sessTitle.trim() || !sessWsId}
-              onCancel={() => setModal(null)}
-              onConfirm={() => {
-                void runAction(async () => {
-                  const res = await cmdStartSession.run(
-                    { id: Number(sessWsId) },
-                    {
-                      title: sessTitle.trim(),
-                      agent_role: sessRole as 'lead' | 'coder' | 'researcher' | 'reviewer',
-                      runtime_kind: sessRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
-                      permission_mode: sessMode as 'plan' | 'ask' | 'auto',
-                      ...(sessProviderId ? { provider_account_id: Number(sessProviderId) } : {}),
-                      ...(sessExtraRepoIds.length > 0 ? { extra_repository_ids: sessExtraRepoIds.join(',') } : {}),
-                    },
-                  );
-                  if (res.status === 'applied' && res.output?.session_id) {
-                    setSessionParam(res.output.session_id);
-                    setSessTitle('');
-                    setSessExtraRepoIds([]);
-                    setModal(null);
-                  }
-                  return res;
-                });
-              }}
-            />
-          </ModalShell>
+          <NewSessionModal
+            title={sessTitle}
+            wsId={sessWsId}
+            extraRepoIds={sessExtraRepoIds}
+            role={sessRole}
+            mode={sessMode}
+            runtime={sessRuntime}
+            providerId={sessProviderId}
+            workspaceOptions={workspaceList
+              .filter((w) => w.status !== 'archived')
+              .map((w) => ({ value: String(w.id), label: `${w.name} [${w.branch}]` }))}
+            repoItems={repoList.map((r) => ({ id: r.id, name: r.name }))}
+            providerOptions={providerList.map((p) => ({
+              value: String(p.id),
+              label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
+            }))}
+            busy={busy}
+            onTitleChange={setSessTitle}
+            onWsIdChange={setSessWsId}
+            onToggleExtraRepo={(repoId, checked) =>
+              setSessExtraRepoIds((prev) => (checked ? [...prev, repoId] : prev.filter((id) => id !== repoId)))
+            }
+            onRoleChange={setSessRole}
+            onModeChange={setSessMode}
+            onRuntimeChange={setSessRuntime}
+            onProviderIdChange={setSessProviderId}
+            onClose={() => setModal(null)}
+            onConfirm={() => {
+              void runAction(async () => {
+                const res = await cmdStartSession.run(
+                  { id: Number(sessWsId) },
+                  {
+                    title: sessTitle.trim(),
+                    agent_role: sessRole as 'lead' | 'coder' | 'researcher' | 'reviewer',
+                    runtime_kind: sessRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
+                    permission_mode: sessMode as 'plan' | 'ask' | 'auto',
+                    ...(sessProviderId ? { provider_account_id: Number(sessProviderId) } : {}),
+                    ...(sessExtraRepoIds.length > 0 ? { extra_repository_ids: sessExtraRepoIds.join(',') } : {}),
+                  },
+                );
+                if (res.status === 'applied' && res.output?.session_id) {
+                  setSessionParam(res.output.session_id);
+                  setSessTitle('');
+                  setSessExtraRepoIds([]);
+                  setModal(null);
+                }
+                return res;
+              });
+            }}
+          />
         )}
 
         {/* === MODAL: NEW WORKTREE === */}
         {modal === 'worktree' && (
-          <ModalShell title="Provision Isolated Git Worktree" onClose={() => setModal(null)}>
-            <Select
-              label="Repository"
-              value={wtRepoId}
-              onValueChange={setWtRepoId}
-              options={repoList.map((r) => ({ value: String(r.id), label: `${r.name} (${r.slug})` }))}
-            />
-            <TextField label="Workspace name" value={wtName} onValueChange={setWtName} placeholder="Add rate limiter" />
-            <TextField label="Git branch" value={wtBranch} onValueChange={setWtBranch} placeholder="feat/rate-limiter" />
-            <ModalFooter
-              busy={busy}
-              confirmLabel="Provision Worktree"
-              disabled={!wtRepoId || !wtName.trim() || !wtBranch.trim()}
-              onCancel={() => setModal(null)}
-              onConfirm={() => {
-                void runAction(async () => {
-                  const res = await cmdCreateWorkspace.run(
-                    { id: Number(wtRepoId) },
-                    { name: wtName.trim(), branch: wtBranch.trim() },
-                  );
-                  if (res.status === 'applied') {
-                    setWtName('');
-                    setWtBranch('');
-                    setModal(null);
-                  }
-                  return res;
-                });
-              }}
-            />
-          </ModalShell>
+          <NewWorktreeModal
+            repoId={wtRepoId}
+            name={wtName}
+            branch={wtBranch}
+            repoOptions={repoList.map((r) => ({ value: String(r.id), label: `${r.name} (${r.slug})` }))}
+            busy={busy}
+            onRepoIdChange={setWtRepoId}
+            onNameChange={setWtName}
+            onBranchChange={setWtBranch}
+            onClose={() => setModal(null)}
+            onConfirm={() => {
+              void runAction(async () => {
+                const res = await cmdCreateWorkspace.run(
+                  { id: Number(wtRepoId) },
+                  { name: wtName.trim(), branch: wtBranch.trim() },
+                );
+                if (res.status === 'applied') {
+                  setWtName('');
+                  setWtBranch('');
+                  setModal(null);
+                }
+                return res;
+              });
+            }}
+          />
         )}
 
         {/* === MODAL: SPAWN SUBAGENT === */}
         {modal === 'subagent' && activeSession && (
-          <ModalShell title={`Spawn Sub-Agent under "${activeSession.title}"`} onClose={() => setModal(null)}>
-            <TextField label="Sub-agent name / task" value={subTitle} onValueChange={setSubTitle} placeholder="Audit auth middleware diff" />
-            <Select
-              label="Role"
-              value={subRole}
-              onValueChange={setSubRole}
-              options={[
-                { value: 'reviewer', label: 'Reviewer (read-only)' },
-                { value: 'researcher', label: 'Researcher (read-only)' },
-                { value: 'coder', label: 'Coder' },
-                { value: 'cli_worker', label: 'CLI Worker' },
-              ]}
-            />
-            <TextArea label="Delegated prompt" value={subPrompt} onValueChange={setSubPrompt} rows={4} />
-            <ModalFooter
-              busy={busy}
-              confirmLabel="Spawn Sub-Agent"
-              disabled={!subTitle.trim() || subPrompt.trim().length < 4}
-              onCancel={() => setModal(null)}
-              onConfirm={() => {
-                void runAction(async () => {
-                  const res = await cmdSpawnSubagent.run(
-                    { id: activeSession.id },
-                    {
-                      title: subTitle.trim(),
-                      agent_role: subRole as 'researcher' | 'reviewer' | 'coder' | 'cli_worker',
-                      prompt: subPrompt.trim(),
-                    },
-                  );
-                  if (res.status === 'applied') {
-                    setSubTitle('');
-                    setSubPrompt('');
-                    setModal(null);
-                  }
-                  return res;
-                });
-              }}
-            />
-          </ModalShell>
+          <SpawnSubagentModal
+            sessionTitle={activeSession.title}
+            title={subTitle}
+            role={subRole}
+            prompt={subPrompt}
+            busy={busy}
+            onTitleChange={setSubTitle}
+            onRoleChange={setSubRole}
+            onPromptChange={setSubPrompt}
+            onClose={() => setModal(null)}
+            onConfirm={() => {
+              void runAction(async () => {
+                const res = await cmdSpawnSubagent.run(
+                  { id: activeSession.id },
+                  {
+                    title: subTitle.trim(),
+                    agent_role: subRole as 'researcher' | 'reviewer' | 'coder' | 'cli_worker',
+                    prompt: subPrompt.trim(),
+                  },
+                );
+                if (res.status === 'applied') {
+                  setSubTitle('');
+                  setSubPrompt('');
+                  setModal(null);
+                }
+                return res;
+              });
+            }}
+          />
         )}
 
         {/* === MODAL: FORK SESSION === */}
         {modal === 'fork' && activeSession && (
-          <ModalShell title={`Fork Session — ${activeSession.title}`} onClose={() => setModal(null)}>
-            <TextField label="Fork title" value={forkTitle} onValueChange={setForkTitle} />
-            <Checkbox label="Create isolated sibling Git worktree branch" checked={forkCreateWorktree} onCheckedChange={setForkCreateWorktree} />
-            {forkCreateWorktree && (
-              <TextField label="Sibling branch name (optional)" value={forkBranch} onValueChange={setForkBranch} placeholder="fork/alt-approach" />
-            )}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-              <Select
-                label="Runtime"
-                value={forkRuntime}
-                onValueChange={setForkRuntime}
-                options={[
-                  { value: 'native', label: 'Native Mistri' },
-                  { value: 'acp_claude', label: 'ACP Claude CLI' },
-                  { value: 'acp_codex', label: 'ACP Codex CLI' },
-                  { value: 'acp_gemini', label: 'ACP Gemini CLI' },
-                ]}
-              />
-              <Select
-                label="Permissions"
-                value={forkMode}
-                onValueChange={setForkMode}
-                options={[
-                  { value: 'auto', label: 'Sandbox (auto)' },
-                  { value: 'plan', label: 'Plan (read-only)' },
-                  { value: 'ask', label: 'Supervised (ask)' },
-                ]}
-              />
-            </div>
-            <Select
-              label="Provider account"
-              value={forkProviderId}
-              onValueChange={setForkProviderId}
-              options={providerList.map((p) => ({
-                value: String(p.id),
-                label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
-              }))}
-            />
-            <ModalFooter
-              busy={busy}
-              confirmLabel="Fork Session"
-              onCancel={() => setModal(null)}
-              onConfirm={() => {
-                void runAction(async () => {
-                  const res = await cmdForkSession.run(
-                    { id: activeSession.id },
-                    {
-                      ...(forkTitle.trim() ? { title: forkTitle.trim() } : {}),
-                      create_worktree: forkCreateWorktree,
-                      ...(forkBranch.trim() ? { branch_name: forkBranch.trim() } : {}),
-                      ...(forkProviderId ? { provider_account_id: Number(forkProviderId) } : {}),
-                      runtime_kind: forkRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
-                      permission_mode: forkMode as 'plan' | 'ask' | 'auto',
-                    },
-                  );
-                  if (res.status === 'applied' && res.output?.session_id) {
-                    setSessionParam(res.output.session_id);
-                    setModal(null);
-                  }
-                  return res;
-                });
-              }}
-            />
-          </ModalShell>
+          <ForkSessionModal
+            sessionTitle={activeSession.title}
+            title={forkTitle}
+            createWorktree={forkCreateWorktree}
+            branch={forkBranch}
+            runtime={forkRuntime}
+            mode={forkMode}
+            providerId={forkProviderId}
+            providerOptions={providerList.map((p) => ({
+              value: String(p.id),
+              label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
+            }))}
+            busy={busy}
+            onTitleChange={setForkTitle}
+            onCreateWorktreeChange={setForkCreateWorktree}
+            onBranchChange={setForkBranch}
+            onRuntimeChange={setForkRuntime}
+            onModeChange={setForkMode}
+            onProviderIdChange={setForkProviderId}
+            onClose={() => setModal(null)}
+            onConfirm={() => {
+              void runAction(async () => {
+                const res = await cmdForkSession.run(
+                  { id: activeSession.id },
+                  {
+                    ...(forkTitle.trim() ? { title: forkTitle.trim() } : {}),
+                    create_worktree: forkCreateWorktree,
+                    ...(forkBranch.trim() ? { branch_name: forkBranch.trim() } : {}),
+                    ...(forkProviderId ? { provider_account_id: Number(forkProviderId) } : {}),
+                    runtime_kind: forkRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
+                    permission_mode: forkMode as 'plan' | 'ask' | 'auto',
+                  },
+                );
+                if (res.status === 'applied' && res.output?.session_id) {
+                  setSessionParam(res.output.session_id);
+                  setModal(null);
+                }
+                return res;
+              });
+            }}
+          />
         )}
 
         {/* === MODAL: COMMIT === */}
         {modal === 'commit' && focusedWorkspace && (
-          <ModalShell title={`Commit Worktree (${focusedWorkspace.branch})`} onClose={() => setModal(null)}>
-            <TextField
-              label="Commit message"
-              value={commitMsg}
-              onValueChange={setCommitMsg}
-              placeholder="feat: implement isolated worktree diff review"
-            />
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                disabled={busy}
-                onClick={() => void handleGitWorktreeOp(focusedWorkspace.id, 'stage')}
-              >
-                Stage All
-              </button>
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                disabled={busy}
-                onClick={() => void handleGitWorktreeOp(focusedWorkspace.id, 'unstage')}
-              >
-                Unstage All
-              </button>
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                disabled={busy}
-                onClick={() => void handleGitWorktreeOp(focusedWorkspace.id, 'stash', { message: commitMsg.trim() || undefined })}
-              >
-                Stash
-              </button>
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                disabled={busy}
-                onClick={() => void handleGitWorktreeOp(focusedWorkspace.id, 'stash_pop')}
-              >
-                Pop Stash{(stashCountByWs[focusedWorkspace.id] ?? 0) > 0 ? ` (${stashCountByWs[focusedWorkspace.id]})` : ''}
-              </button>
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                disabled={busy}
-                onClick={() => void handleGitWorktreeOp(focusedWorkspace.id, 'amend', { message: commitMsg.trim() || undefined })}
-              >
-                Amend Last
-              </button>
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                disabled={busy}
-                onClick={() =>
-                  void handleGitWorktreeOp(focusedWorkspace.id, 'rebase', {
-                    baseBranch: focusedWorkspace.base_branch || 'main',
-                  })
+          <CommitWorktreeModal
+            branch={focusedWorkspace.branch}
+            baseBranch={focusedWorkspace.base_branch || 'main'}
+            commitMsg={commitMsg}
+            stashCount={stashCountByWs[focusedWorkspace.id] ?? 0}
+            busy={busy}
+            onCommitMsgChange={setCommitMsg}
+            onClose={() => setModal(null)}
+            onGitOp={(op) =>
+              void handleGitWorktreeOp(
+                focusedWorkspace.id,
+                op,
+                op === 'stash' || op === 'amend'
+                  ? { message: commitMsg.trim() || undefined }
+                  : op === 'rebase'
+                    ? { baseBranch: focusedWorkspace.base_branch || 'main' }
+                    : undefined,
+              )
+            }
+            onConfirmCommit={() => {
+              void runAction(async () => {
+                const res = await cmdCommit.run({ id: focusedWorkspace.id }, { commit_message: commitMsg.trim() });
+                if (res.status === 'applied') {
+                  setCommitMsg('');
+                  setModal(null);
                 }
-              >
-                Rebase onto {focusedWorkspace.base_branch || 'main'}
-              </button>
-            </div>
-            <ModalFooter
-              busy={busy}
-              confirmLabel="Commit"
-              disabled={commitMsg.trim().length < 3}
-              onCancel={() => setModal(null)}
-              onConfirm={() => {
-                void runAction(async () => {
-                  const res = await cmdCommit.run({ id: focusedWorkspace.id }, { commit_message: commitMsg.trim() });
-                  if (res.status === 'applied') {
-                    setCommitMsg('');
-                    setModal(null);
-                  }
-                  return res;
-                });
-              }}
-            />
-          </ModalShell>
+                return res;
+              });
+            }}
+          />
         )}
 
         {/* === MODAL: MERGE === */}
         {modal === 'merge' && mergeWorkspaceId != null && (
-          <ModalShell title="Merge Worktree Branch" onClose={() => setModal(null)}>
-            <TextField label="Target base branch" value={mergeTargetBranch} onValueChange={setMergeTargetBranch} placeholder="main" />
-            <TextField label="Auto-commit message (if dirty)" value={mergeCommitMsg} onValueChange={setMergeCommitMsg} />
-            <ModalFooter
-              busy={busy}
-              confirmLabel="Merge Branch"
-              onCancel={() => setModal(null)}
-              onConfirm={() => {
-                void runAction(async () => {
-                  const res = await cmdMergeWorkspace.run(
-                    { id: mergeWorkspaceId },
-                    {
-                      ...(mergeTargetBranch.trim() ? { target_branch: mergeTargetBranch.trim() } : {}),
-                      ...(mergeCommitMsg.trim() ? { commit_message: mergeCommitMsg.trim() } : {}),
-                    },
-                  );
-                  if (res.status === 'applied') setModal(null);
-                  return res;
-                });
-              }}
-            />
-          </ModalShell>
+          <MergeWorktreeModal
+            targetBranch={mergeTargetBranch}
+            commitMsg={mergeCommitMsg}
+            busy={busy}
+            onTargetBranchChange={setMergeTargetBranch}
+            onCommitMsgChange={setMergeCommitMsg}
+            onClose={() => setModal(null)}
+            onConfirmMerge={() => {
+              void runAction(async () => {
+                const res = await cmdMergeWorkspace.run(
+                  { id: mergeWorkspaceId },
+                  {
+                    ...(mergeTargetBranch.trim() ? { target_branch: mergeTargetBranch.trim() } : {}),
+                    ...(mergeCommitMsg.trim() ? { commit_message: mergeCommitMsg.trim() } : {}),
+                  },
+                );
+                if (res.status === 'applied') setModal(null);
+                return res;
+              });
+            }}
+          />
         )}
 
         {/* === MODAL: LAUNCH RACE === */}
         {modal === 'race' && focusedRepo && (
-          <ModalShell title={`Launch Parallel Race on ${focusedRepo.name}`} onClose={() => setModal(null)}>
-            <TextField label="Task title" value={raceTitle} onValueChange={setRaceTitle} placeholder="Refactor auth middleware" />
-            <TextArea label="Shared prompt" value={racePrompt} onValueChange={setRacePrompt} rows={4} />
-            <ModalFooter
-              busy={busy}
-              confirmLabel="Launch Race"
-              disabled={raceTitle.trim().length < 3 || racePrompt.trim().length < 5}
-              onCancel={() => setModal(null)}
-              onConfirm={() => {
-                void runAction(async () => {
-                  const res = await cmdLaunchRace.run(
-                    { id: focusedRepo.id },
-                    { title: raceTitle.trim(), prompt: racePrompt.trim(), permission_mode: 'auto' },
-                  );
-                  if (res.status === 'applied') {
-                    setRaceTitle('');
-                    setRacePrompt('');
-                    setMainTab('race');
-                    setModal(null);
-                  }
-                  return res;
-                });
-              }}
-            />
-          </ModalShell>
+          <LaunchRaceModal
+            repoName={focusedRepo.name}
+            title={raceTitle}
+            prompt={racePrompt}
+            busy={busy}
+            onTitleChange={setRaceTitle}
+            onPromptChange={setRacePrompt}
+            onClose={() => setModal(null)}
+            onConfirmLaunch={() => {
+              void runAction(async () => {
+                const res = await cmdLaunchRace.run(
+                  { id: focusedRepo.id },
+                  { title: raceTitle.trim(), prompt: racePrompt.trim(), permission_mode: 'auto' },
+                );
+                if (res.status === 'applied') {
+                  setRaceTitle('');
+                  setRacePrompt('');
+                  setMainTab('race');
+                  setModal(null);
+                }
+                return res;
+              });
+            }}
+          />
         )}
 
         {/* === MODAL: APPLY PASTED UNIFIED PATCH === */}
         {modal === 'apply_patch' && focusedWorkspace && (
-          <ModalShell title={`Apply Unified Patch to ${focusedWorkspace.branch}`} onClose={() => setModal(null)}>
-            <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              Paste a unified diff (<code>diff --git ...</code> / <code>@@ ... @@</code>). Taksal runs{' '}
-              <code>git apply --check</code> first so broken patches never leave partial edits.
-            </div>
-            <TextArea
-              label="Unified patch text"
-              value={patchPasteText}
-              onValueChange={(val) => {
-                setPatchPasteText(val);
-                setPatchCheckNote(null);
-              }}
-              rows={8}
-              placeholder="diff --git a/src/app.ts b/src/app.ts&#10;--- a/src/app.ts&#10;+++ b/src/app.ts&#10;@@ -1,3 +1,3 @@"
-            />
-            {patchCheckNote && (
-              <div
-                style={{
-                  padding: '6px 10px',
-                  borderRadius: 6,
-                  border: `1px solid ${patchCheckNote.ok ? 'var(--status-good)' : 'var(--status-critical)'}`,
-                  background: 'var(--raised)',
-                  color: patchCheckNote.ok ? 'var(--status-good)' : 'var(--status-critical)',
-                  fontSize: 11.5,
-                  fontFamily: 'var(--mono)',
-                }}
-              >
-                {patchCheckNote.text}
-              </div>
-            )}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 4 }}>
-              <button
-                type="button"
-                className="tk-btn-secondary"
-                disabled={busy || patchPasteText.trim().length < 8}
-                onClick={() => {
-                  void handleGitHunkOp(focusedWorkspace.id, 'check_patch', patchPasteText).then((out) => {
-                    if (out) setPatchCheckNote({ ok: out.ok, text: out.message });
-                  });
-                }}
-              >
-                Dry-Run (--check)
-              </button>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="tk-btn-secondary" onClick={() => setModal(null)}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="tk-primary-cta"
-                  disabled={busy || patchPasteText.trim().length < 8}
-                  onClick={() => {
-                    void handleGitHunkOp(focusedWorkspace.id, 'apply_patch', patchPasteText).then((out) => {
-                      if (out) {
-                        setPatchCheckNote({ ok: out.ok, text: out.message });
-                        if (out.ok) {
-                          setPatchPasteText('');
-                          setModal(null);
-                        }
-                      }
-                    });
-                  }}
-                >
-                  Apply Patch
-                </button>
-              </div>
-            </div>
-          </ModalShell>
+          <ApplyPatchModal
+            branch={focusedWorkspace.branch}
+            patchText={patchPasteText}
+            checkNote={patchCheckNote}
+            busy={busy}
+            onPatchTextChange={(val) => {
+              setPatchPasteText(val);
+              setPatchCheckNote(null);
+            }}
+            onDryRunCheck={() => {
+              void handleGitHunkOp(focusedWorkspace.id, 'check_patch', patchPasteText).then((out) => {
+                if (out) setPatchCheckNote({ ok: out.ok, text: out.message });
+              });
+            }}
+            onApplyPatch={() => {
+              void handleGitHunkOp(focusedWorkspace.id, 'apply_patch', patchPasteText).then((out) => {
+                if (out) {
+                  setPatchCheckNote({ ok: out.ok, text: out.message });
+                  if (out.ok) {
+                    setPatchPasteText('');
+                    setModal(null);
+                  }
+                }
+              });
+            }}
+            onClose={() => setModal(null)}
+          />
         )}
       </div>
     </AgentUiProvider>
-  );
-}
-
-function ModalShell({
-  title,
-  onClose,
-  children,
-}: {
-  readonly title: string;
-  readonly onClose: () => void;
-  readonly children: ReactNode;
-}) {
-  return (
-    <div
-      className="tk-modal-backdrop"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 60,
-        background: 'color-mix(in srgb, var(--ink) 45%, transparent)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 16,
-      }}
-      onClick={onClose}
-    >
-      <div
-        className="tk-modal-card"
-        style={{
-          width: 'min(520px, 100%)',
-          maxHeight: '88vh',
-          overflow: 'auto',
-          borderRadius: 'var(--radius)',
-          border: '1px solid var(--line)',
-          background: 'var(--surface)',
-          color: 'var(--ink)',
-          padding: 16,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 12,
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <strong style={{ fontSize: 14 }}>{title}</strong>
-          <button
-            type="button"
-            className="tk-ghost tk-ghost-sm"
-            aria-label="Close modal"
-            onClick={onClose}
-          >
-            <UiIcon name="close" size={14} />
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function ModalFooter({
-  busy,
-  disabled,
-  confirmLabel,
-  onCancel,
-  onConfirm,
-}: {
-  readonly busy: boolean;
-  readonly disabled?: boolean;
-  readonly confirmLabel: string;
-  readonly onCancel: () => void;
-  readonly onConfirm: () => void;
-}) {
-  return (
-    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-      <button type="button" className="tk-btn-secondary" onClick={onCancel}>
-        Cancel
-      </button>
-      <button
-        type="button"
-        className="tk-primary-cta"
-        style={{ padding: '5px 12px', fontSize: 12 }}
-        disabled={busy || disabled}
-        onClick={onConfirm}
-      >
-        {busy ? 'Working…' : confirmLabel}
-      </button>
-    </div>
   );
 }
