@@ -567,7 +567,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
         </div>
 
         {/* Live Filter Input (Enter runs deep transcript search across entire tree) */}
-        <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)', flexShrink: 0 }}>
+        <div className="tk-sidebar-search" style={{ padding: '7px 8px', borderBottom: '1px solid var(--line)', flexShrink: 0 }}>
           <form
             onSubmit={(e) => {
               e.preventDefault();

@@ -3990,23 +3990,22 @@ function TaksalIDE() {
                 background: 'var(--surface)',
               }}
             >
-              {/* Single sleek GitHub-style file header (Pierre inner [data-diffs-header] is hidden) */}
+              {/* Crisp 32px single-row file header (Pierre inner [data-diffs-header] is hidden) */}
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  rowGap: 4,
-                  columnGap: 10,
-                  padding: '6px 12px',
-                  minHeight: 36,
+                  flexWrap: 'nowrap',
+                  gap: 8,
+                  padding: '0 10px',
+                  height: 32,
                   borderBottom: isCollapsed ? 'none' : '1px solid var(--line)',
                   background: 'var(--raised)',
-                  fontSize: 12,
+                  fontSize: 11.5,
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 160px', minWidth: 0, overflow: 'hidden' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 auto', minWidth: 0, overflow: 'hidden' }}>
                   <button
                     type="button"
                     className="tk-tree-caret"
@@ -4019,40 +4018,30 @@ function TaksalIDE() {
                   <code
                     style={{
                       fontFamily: 'var(--mono)',
-                      fontSize: 12,
-                      fontWeight: 600,
+                      fontSize: 11.5,
+                      fontWeight: 500,
+                      letterSpacing: '-0.01em',
                       color: isViewed ? 'var(--ink-muted)' : 'var(--ink)',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap',
                     }}
+                    title={isMultiRepoSession ? `${fileItem.shortRepo} · ${fileItem.path}` : fileItem.path}
                   >
                     {fileItem.path}
                   </code>
-                  {isMultiRepoSession && (
-                    <span
-                      style={{
-                        fontSize: 10.5,
-                        color: 'var(--ink-muted)',
-                        fontWeight: 500,
-                        flexShrink: 0,
-                      }}
-                    >
-                      {fileItem.shortRepo}
-                    </span>
-                  )}
-                  <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', flexShrink: 0 }}>
+                  <span className="tk-num" style={{ fontSize: 10.5, fontFamily: 'var(--mono)', flexShrink: 0, opacity: 0.9 }}>
                     <span style={{ color: 'var(--status-good)' }}>+{fileItem.additions}</span>{' '}
                     <span style={{ color: 'var(--status-critical)' }}>-{fileItem.deletions}</span>
                   </span>
                 </div>
-                <div className="tk-diff-card-actions" style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                <div className="tk-diff-card-actions" style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
                   {(() => {
                     const isStaged = (stagedFilesByWs[fileItem.workspaceId] ?? []).includes(fileItem.path);
                     return (
                       <button
                         type="button"
-                        className="tk-ghost tk-ghost-sm"
+                        className="tk-ghost tk-ghost-xs"
                         data-active={isStaged ? 'true' : undefined}
                         disabled={busy}
                         onClick={() =>
@@ -4072,29 +4061,31 @@ function TaksalIDE() {
                   })()}
                   <button
                     type="button"
-                    className="tk-ghost tk-ghost-sm"
+                    className="tk-ghost tk-ghost-xs"
                     data-active={isViewed ? 'true' : undefined}
                     onClick={() => toggleViewedFile(fileItem.key)}
                     title={isViewed ? 'Mark file unviewed and expand' : 'Mark file viewed and collapse'}
+                    aria-label={isViewed ? `Mark ${fileItem.path} unviewed` : `Mark ${fileItem.path} viewed`}
                   >
                     <span style={{ color: isViewed ? 'var(--status-good)' : 'var(--ink-muted)', display: 'inline-flex' }}>
                       <UiIcon name={isViewed ? 'check' : 'circle'} size={11} />
                     </span>
-                    <span>Viewed</span>
                   </button>
                   <button
                     type="button"
-                    className="tk-ghost tk-ghost-sm"
+                    className="tk-ghost tk-ghost-xs"
                     onClick={() => {
                       setPendingComment({ workspaceId: fileItem.workspaceId, file: fileItem.path, line: 1, code: '' });
                       setCommentBody('');
                     }}
+                    title={`Add review comment on ${fileItem.path}`}
+                    aria-label={`Comment on ${fileItem.path}`}
                   >
-                    Comment
+                    <UiIcon name="plus" size={11} />
                   </button>
                   <button
                     type="button"
-                    className="tk-ghost tk-ghost-sm"
+                    className="tk-ghost tk-ghost-xs"
                     onClick={() => {
                       setScopedWorkspaceId(fileItem.workspaceId);
                       setMainTab('workspace');
@@ -4103,16 +4094,19 @@ function TaksalIDE() {
                       setReviewPane('code');
                       void loadWorkspaceFile(fileItem.workspaceId, fileItem.path);
                     }}
+                    title={`Open ${fileItem.path} in code editor`}
                   >
                     Open
                   </button>
                   <button
                     type="button"
-                    className="tk-ghost tk-ghost-sm"
+                    className="tk-ghost tk-ghost-xs"
                     disabled={busy}
                     onClick={() => void handleRevertFile(fileItem.workspaceId, fileItem.path)}
+                    title={`Revert ${fileItem.path}`}
+                    aria-label={`Revert ${fileItem.path}`}
                   >
-                    Revert
+                    <UiIcon name="restore" size={11} />
                   </button>
                 </div>
               </div>
@@ -4807,6 +4801,7 @@ function TaksalIDE() {
                                             fontFamily: 'var(--mono)',
                                             fontSize: 10.5,
                                             maxWidth: '100%',
+                                            justifyContent: 'flex-start',
                                             overflow: 'hidden',
                                             textOverflow: 'ellipsis',
                                             borderColor:

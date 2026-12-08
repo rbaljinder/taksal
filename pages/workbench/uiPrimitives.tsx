@@ -442,6 +442,11 @@ export const TAKSAL_CSS = `
     --tk-chrome-bg: color-mix(in srgb, var(--raised) 52%, var(--surface));
     --tk-canvas-bg: color-mix(in srgb, var(--raised) 28%, var(--surface));
     box-sizing: border-box;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    letter-spacing: -0.004em;
   }
   .tk-shell *, .tk-shell *::before, .tk-shell *::after {
     box-sizing: border-box;
@@ -461,10 +466,46 @@ export const TAKSAL_CSS = `
   }
   .tk-modal-card select,
   .tk-modal-card button[aria-haspopup="listbox"] {
-    min-height: 36px;
+    min-height: 32px;
+    font-size: 12px;
+  }
+  .tk-toolbar-select > * {
+    margin: 0 !important;
+    gap: 0 !important;
+  }
+  .tk-toolbar-select button[aria-haspopup="listbox"],
+  .tk-toolbar-select select {
+    height: 26px !important;
+    min-height: 26px !important;
+    padding: 0 8px !important;
+    font-size: 11.5px !important;
+    font-weight: 500 !important;
+    border-radius: 6px !important;
+  }
+  .tk-sidebar-search input {
+    height: 28px !important;
+    min-height: 28px !important;
+    padding: 0 9px !important;
+    font-size: 11.5px !important;
+    border-radius: 6px !important;
+    background: color-mix(in srgb, var(--surface) 78%, transparent) !important;
   }
   .tk-num {
     font-variant-numeric: tabular-nums;
+  }
+  .tk-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+    background: var(--raised);
+    color: var(--ink-muted);
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 1.45;
+    white-space: nowrap;
   }
   .tk-chrome-rail {
     background: var(--tk-chrome-bg);
@@ -482,13 +523,17 @@ export const TAKSAL_CSS = `
     border: 1px solid transparent;
     background: transparent;
     color: var(--ink-muted);
-    border-radius: var(--radius);
-    padding: 4px 8px;
-    font-size: 12px;
+    border-radius: 6px;
+    height: 26px;
+    padding: 0 8px;
+    font-size: 11.5px;
     font-weight: 500;
+    letter-spacing: -0.005em;
+    line-height: 1;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
     white-space: nowrap;
     transition: background 140ms var(--tk-ease-out), color 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
@@ -506,17 +551,30 @@ export const TAKSAL_CSS = `
     cursor: not-allowed;
   }
   .tk-ghost-sm {
-    padding: 3px 6px;
-    font-size: 11.5px;
+    height: 24px;
+    padding: 0 6px;
+    font-size: 11px;
+    border-radius: 5px;
+    gap: 4px;
+  }
+  .tk-ghost-xs {
+    height: 22px;
+    padding: 0 5px;
+    font-size: 10.5px;
+    border-radius: 5px;
+    gap: 3px;
   }
   .tk-btn-secondary {
-    padding: 5px 11px;
-    border-radius: var(--radius);
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 6px;
     border: 1px solid var(--line);
     background: var(--surface);
     color: var(--ink);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 500;
+    letter-spacing: -0.005em;
+    line-height: 1;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
@@ -535,20 +593,24 @@ export const TAKSAL_CSS = `
   .tk-seg-track {
     display: inline-flex;
     align-items: center;
+    height: 26px;
     padding: 2px;
     gap: 1px;
     background: var(--raised);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
+    border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+    border-radius: 7px;
   }
   .tk-seg {
     border: none;
     background: transparent;
     color: var(--ink-muted);
-    border-radius: var(--radius);
-    padding: 3px 8px;
+    border-radius: 5px;
+    height: 20px;
+    padding: 0 7px;
     font-size: 11px;
     font-weight: 500;
+    letter-spacing: -0.005em;
+    line-height: 1;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
@@ -561,15 +623,15 @@ export const TAKSAL_CSS = `
     background: var(--surface);
     color: var(--ink);
     font-weight: 600;
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: 0 1px 2px color-mix(in srgb, #000 10%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--line) 90%, transparent);
   }
   .tk-seg:active:not(:disabled) {
     transform: scale(0.97);
   }
   .tk-sep {
     width: 1px;
-    height: 14px;
-    background: var(--line);
+    height: 13px;
+    background: color-mix(in srgb, var(--line) 80%, transparent);
     flex-shrink: 0;
     margin: 0 3px;
   }
@@ -577,16 +639,20 @@ export const TAKSAL_CSS = `
     background: var(--accent);
     color: var(--surface);
     border: 1px solid var(--accent);
-    border-radius: var(--radius);
-    padding: 4px 10px;
+    border-radius: 6px;
+    height: 26px;
+    padding: 0 10px;
     font-size: 11.5px;
     font-weight: 600;
+    letter-spacing: -0.005em;
+    line-height: 1;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 5px;
     white-space: nowrap;
+    box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 16%, transparent);
     transition: filter 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
   }
   .tk-primary-cta:active:not(:disabled) {
@@ -739,13 +805,17 @@ export const TAKSAL_CSS = `
     border: 1px solid transparent;
     background: transparent;
     color: var(--ink-muted);
-    border-radius: var(--radius);
-    padding: 4px 7px;
-    font-size: 11.5px;
+    border-radius: 6px;
+    height: 26px;
+    padding: 0 7px;
+    font-size: 11px;
     font-weight: 500;
+    letter-spacing: -0.005em;
+    line-height: 1;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
     white-space: nowrap;
     transition: background 140ms var(--tk-ease-out), color 140ms var(--tk-ease-out), border-color 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
@@ -908,55 +978,86 @@ export const TAKSAL_CSS = `
   .tk-thread-scroll {
     flex: 1 1 0%;
     min-height: 0;
-    padding: 16px 20px 12px;
+    padding: 14px 18px 10px;
   }
-  /* Editorial, calm thread hierarchy (replaces boxy card-on-card noise) */
+  /* Editorial, calm thread hierarchy (fine typography & quiet hairline chips) */
   .tk-thread-scroll .kit-agent-msg {
     border: none;
     background: transparent;
-    padding: 6px 2px 14px;
+    padding: 6px 2px 13px;
     border-radius: 0;
     box-shadow: none;
-    border-bottom: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
   }
   .tk-thread-scroll .kit-agent-msg:last-child {
     border-bottom: none;
   }
   .tk-thread-scroll .kit-agent-msg[data-role="user"] {
-    background: color-mix(in srgb, var(--accent) 8%, var(--raised));
-    border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));
-    border-radius: 12px;
-    padding: 10px 14px;
+    background: color-mix(in srgb, var(--accent) 6%, var(--raised));
+    border: 1px solid color-mix(in srgb, var(--accent) 14%, var(--line));
+    border-radius: 10px;
+    padding: 9px 13px;
     margin-bottom: 4px;
   }
   .tk-thread-scroll .kit-agent-msg[data-role="system"] {
-    background: color-mix(in srgb, var(--raised) 55%, transparent);
-    border: 1px dashed var(--line);
-    border-radius: 8px;
-    padding: 6px 11px;
-    font-size: 11.5px;
+    background: color-mix(in srgb, var(--raised) 50%, transparent);
+    border: 1px dashed color-mix(in srgb, var(--line) 80%, transparent);
+    border-radius: 7px;
+    padding: 5px 10px;
+    font-size: 11px;
     color: var(--ink-muted);
   }
   .tk-thread-scroll .kit-agent-msg-head {
     margin-bottom: 4px;
+    font-size: 11.5px;
+    gap: 6px;
+  }
+  .tk-thread-scroll .kit-agent-msg-head span:not(:first-child) {
+    font-size: 10.5px;
+    font-family: var(--mono);
+    background: transparent !important;
+    border: none !important;
+    padding: 0 !important;
+    color: var(--ink-muted);
+    opacity: 0.78;
   }
   .tk-thread-scroll .kit-agent-msg-body {
-    line-height: 1.62;
-    font-size: 13.5px;
+    line-height: 1.58;
+    font-size: 13px;
+    letter-spacing: -0.006em;
+  }
+  .tk-thread-scroll .kit-agent-msg-body code:not(pre code) {
+    font-size: 11.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--raised) 82%, transparent);
+    border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  }
+  .tk-thread-scroll .kit-agent-tools,
+  .tk-thread-scroll .kit-agent-msg-tools {
+    gap: 5px;
+    margin-top: 7px;
+  }
+  .tk-thread-scroll .kit-agent-tool-chip,
+  .tk-thread-scroll [data-slot="tool-call"] {
+    font-size: 11px !important;
+    padding: 2px 7px !important;
+    border-radius: 6px !important;
+    border-color: color-mix(in srgb, var(--line) 75%, transparent) !important;
   }
   /* Unified single-card Composer Dock */
   .tk-composer-shell {
-    padding: 8px 14px 12px;
+    padding: 7px 14px 11px;
     background: var(--surface);
     flex-shrink: 0;
     position: relative;
   }
   .tk-composer-card {
     border: 1px solid var(--line);
-    border-radius: 14px;
+    border-radius: 12px;
     background: var(--surface);
     box-shadow: 0 2px 10px color-mix(in srgb, var(--ink) 5%, transparent);
-    padding: 6px 10px 8px;
+    padding: 6px 10px 7px;
     transition: border-color 150ms var(--tk-ease-out), box-shadow 150ms var(--tk-ease-out);
   }
   .tk-composer-card:focus-within {
@@ -968,17 +1069,18 @@ export const TAKSAL_CSS = `
     background: transparent !important;
     padding: 0 !important;
     box-shadow: none !important;
-    gap: 6px !important;
+    gap: 5px !important;
   }
   .tk-composer-card .kit-agent-composer textarea {
     border: none !important;
     background: transparent !important;
     box-shadow: none !important;
-    padding: 4px 2px !important;
-    min-height: 44px !important;
+    padding: 3px 2px !important;
+    min-height: 40px !important;
     max-height: 140px !important;
-    font-size: 13.5px !important;
-    line-height: 1.5 !important;
+    font-size: 13px !important;
+    line-height: 1.48 !important;
+    letter-spacing: -0.005em !important;
     resize: none !important;
   }
   .tk-composer-card .kit-agent-composer textarea:focus {
@@ -987,7 +1089,7 @@ export const TAKSAL_CSS = `
   }
   .tk-composer-card .kit-agent-composer-foot {
     padding-top: 6px;
-    border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+    border-top: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
     gap: 6px;
   }
   .tk-composer-card .kit-agent-composer-slots {
@@ -997,19 +1099,28 @@ export const TAKSAL_CSS = `
   }
   .tk-composer-card .kit-agent-composer-slots button[aria-haspopup="listbox"],
   .tk-composer-card .kit-agent-composer-slots select {
-    min-height: 26px !important;
-    height: 26px !important;
-    padding: 2px 8px !important;
-    font-size: 11.5px !important;
-    border-radius: 7px !important;
+    min-height: 24px !important;
+    height: 24px !important;
+    padding: 0 7px !important;
+    font-size: 11px !important;
+    font-weight: 500 !important;
+    border-radius: 5px !important;
     border-color: transparent !important;
     background: var(--raised) !important;
+  }
+  .tk-composer-card .kit-agent-composer-foot > button[type="submit"],
+  .tk-composer-card [data-slot="button"] {
+    min-height: 26px !important;
+    height: 26px !important;
+    padding: 0 10px !important;
+    font-size: 11.5px !important;
+    border-radius: 6px !important;
   }
   .tk-welcome-chip {
     border: 1px solid var(--line);
     background: var(--surface);
     color: var(--ink);
-    border-radius: 10px;
+    border-radius: 9px;
     padding: 9px 12px;
     text-align: left;
     cursor: pointer;
@@ -1029,10 +1140,13 @@ export const TAKSAL_CSS = `
     border: none;
     background: transparent;
     color: var(--ink-muted);
-    padding: 5px 10px;
-    border-radius: 7px;
-    font-size: 12px;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 6px;
+    font-size: 11.5px;
     font-weight: 500;
+    letter-spacing: -0.006em;
+    line-height: 1;
     cursor: pointer;
     display: inline-flex;
     align-items: center;

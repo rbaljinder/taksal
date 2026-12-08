@@ -372,15 +372,15 @@ export function GithubCockpitView({
   return (
     <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-        <div>
-          <strong style={{ fontSize: 14 }}>GitHub PR &amp; Review Cockpit</strong>
-          <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--ink-muted)' }}>
-            Watched repositories, outbound PRs, inbound review queue, inline reviews, CI re-runs &amp; merges without leaving Taksal
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
+          <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>GitHub PR &amp; Review Cockpit</strong>
+          <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+            Watched repos, outbound PRs, inbound reviews, CI logs &amp; merges
           </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{ width: 200 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <div className="tk-toolbar-select" style={{ width: 184 }}>
             <Select
               label="Repository filter"
               labelHidden
@@ -398,14 +398,14 @@ export function GithubCockpitView({
             disabled={busy || syncing}
             onClick={onSyncCockpit}
           >
-            <UiIcon name="refresh" size={12} />
+            <UiIcon name="refresh" size={11} />
             <span>{syncing ? 'Syncing…' : 'Sync GitHub'}</span>
           </button>
         </div>
       </div>
 
       {/* Compact Metrics Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
         {[
           { label: 'My Open PRs', value: String(outboundPrs.filter((p) => p.state === 'open').length), tone: 'var(--ink)' },
           {
@@ -414,12 +414,12 @@ export function GithubCockpitView({
             tone: inboundPrs.some((p) => p.state === 'open') ? 'var(--accent)' : 'var(--ink)',
           },
           {
-            label: 'Needs Attention (CI / Threads)',
+            label: 'Needs Attention',
             value: String(failingCiCount),
             tone: failingCiCount > 0 ? 'var(--status-warning)' : 'var(--status-good)',
           },
           {
-            label: 'Watched Repos / Inbox',
+            label: 'Watched / Inbox',
             value: `${watchedRepos.length} · ${unreadNotifs.length} alerts`,
             tone: 'var(--status-good)',
           },
@@ -428,16 +428,18 @@ export function GithubCockpitView({
             key={stat.label}
             style={{
               border: '1px solid var(--line)',
-              borderRadius: 'var(--radius)',
+              borderRadius: 8,
               background: 'var(--surface)',
               padding: '9px 12px',
               display: 'flex',
               flexDirection: 'column',
-              gap: 2,
+              gap: 3,
             }}
           >
-            <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{stat.label}</span>
-            <strong className="tk-num" style={{ fontSize: 15, fontFamily: 'var(--mono)', color: stat.tone }}>
+            <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+              {stat.label}
+            </span>
+            <strong className="tk-num" style={{ fontSize: 16, fontWeight: 600, fontFamily: 'var(--mono)', letterSpacing: '-0.02em', color: stat.tone }}>
               {stat.value}
             </strong>
           </div>
@@ -729,7 +731,7 @@ export function GithubCockpitView({
                     </div>
 
                     {/* Action Cluster */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', flexShrink: 0 }}>
                       <button
                         type="button"
                         className="tk-primary-cta"
@@ -756,7 +758,7 @@ export function GithubCockpitView({
                           }}
                           title="Inspect PR description, commits, unified diff & review threads without creating a worktree"
                         >
-                          {inspectedPrId === pr.id ? 'Hide PR' : 'Inspect PR'}
+                          {inspectedPrId === pr.id ? 'Hide PR' : 'Inspect'}
                         </button>
                       )}
 
@@ -776,8 +778,10 @@ export function GithubCockpitView({
                               }
                             }}
                           >
-                            {isReviewOpen ? 'Close Review' : 'Submit Review'}
+                            {isReviewOpen ? 'Close Review' : 'Review'}
                           </button>
+
+                          <span className="tk-sep" />
 
                           {onTogglePrDraft && (
                             <button
@@ -787,7 +791,7 @@ export function GithubCockpitView({
                               onClick={() => onTogglePrDraft(pr.id)}
                               title="Flip PR between Draft and Ready for Review"
                             >
-                              {pr.state === 'draft' ? 'Mark Ready' : 'To Draft'}
+                              {pr.state === 'draft' ? 'Ready' : 'Draft'}
                             </button>
                           )}
 
@@ -800,7 +804,7 @@ export function GithubCockpitView({
                               onClick={() => onFixAllPrThreads(pr.id)}
                               title="Send all unresolved review threads on this PR to the active agent"
                             >
-                              Fix All Threads ({pr.unresolved_comments})
+                              Fix Threads ({pr.unresolved_comments})
                             </button>
                           )}
 
@@ -812,7 +816,7 @@ export function GithubCockpitView({
                               onClick={() => onUpdatePrBranch(pr.id)}
                               title="Update PR head branch from base branch on GitHub"
                             >
-                              Update Branch
+                              Update
                             </button>
                           )}
 
@@ -829,12 +833,12 @@ export function GithubCockpitView({
                           <button
                             type="button"
                             className="tk-ghost tk-ghost-sm"
-                            style={{ color: 'var(--status-good)' }}
+                            style={{ color: 'var(--status-good)', fontWeight: 600 }}
                             disabled={busy}
                             onClick={() => onMergePr(pr.id, mergeMethod)}
                             title={`Merge PR #${pr.pr_number} via ${mergeMethod}`}
                           >
-                            Merge ({mergeMethod})
+                            Merge
                           </button>
                         </>
                       )}
