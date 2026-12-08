@@ -21,6 +21,7 @@ export type Commands = {
   cancelGithubActionRun: { target: "repository"; targets: "one"; input: "repo_slug" | "run_id"; output: CommandOutput<CommandModule["cancelGithubActionRun"]> };
   cancelTerminalCommand: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["cancelTerminalCommand"]> };
   captureSessionViewports: { target: "session"; targets: "one"; input: "url" | "path" | "label" | "viewports" | "color_scheme" | "process_id"; output: CommandOutput<CommandModule["captureSessionViewports"]> };
+  cascadeRebasePrStack: { target: "repository"; targets: "one"; input: "pr_ids_json" | "dry_run"; output: CommandOutput<CommandModule["cascadeRebasePrStack"]> };
   commitWorkspace: { target: "workspace"; targets: "one"; input: "commit_message"; output: CommandOutput<CommandModule["commitWorkspace"]> };
   compactSessionContext: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["compactSessionContext"]> };
   createMultiRepoPRs: { target: "session"; targets: "one"; input: "title" | "body" | "draft" | "auto_commit"; output: CommandOutput<CommandModule["createMultiRepoPRs"]> };
@@ -32,6 +33,7 @@ export type Commands = {
   discoverGithubRepos: { target: "repository"; targets: "one"; input: "owner"; output: CommandOutput<CommandModule["discoverGithubRepos"]> };
   discoverSessionServices: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["discoverSessionServices"]> };
   dispatchGithubWorkflowCmd: { target: "repository"; targets: "one"; input: "repo_slug" | "workflow_file" | "ref" | "inputs_json"; output: CommandOutput<CommandModule["dispatchGithubWorkflowCmd"]> };
+  draftPrProofBody: { target: "workspace"; targets: "one"; input: "ticket_refs_json"; output: CommandOutput<CommandModule["draftPrProofBody"]> };
   fetchFailedCi: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["fetchFailedCi"]> };
   fixAllPrThreads: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["fixAllPrThreads"]> };
   forkSession: { target: "session"; targets: "one"; input: "title" | "create_worktree" | "branch_name" | "provider_account_id" | "model_override" | "runtime_kind" | "permission_mode"; output: CommandOutput<CommandModule["forkSession"]> };

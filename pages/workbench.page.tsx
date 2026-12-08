@@ -298,6 +298,8 @@ const page = definePage({
     'inspectCommitDiff',
     'runCommitOp',
     'blameWorkspaceFile',
+    'cascadeRebasePrStack',
+    'draftPrProofBody',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -944,6 +946,8 @@ function TaksalIDE() {
   const cmdInspectCommitDiff = page.useCommand('inspectCommitDiff');
   const cmdRunCommitOp = page.useCommand('runCommitOp');
   const cmdBlameFile = page.useCommand('blameWorkspaceFile');
+  const cmdCascadeRebasePrStack = page.useCommand('cascadeRebasePrStack');
+  const cmdDraftPrProofBody = page.useCommand('draftPrProofBody');
   const bulkArchiveSession = useBulkCommand<{ readonly id: number }>('archiveSession');
   const bulkApproveRequest = useBulkCommand<{ readonly id: number }>('approveRequest');
   const bulkGitOp = useBulkCommand<{ readonly id: number; readonly path: string }>('runGitWorktreeOp');
@@ -6615,6 +6619,18 @@ function TaksalIDE() {
                       { strategy: 'squash', pr_ids_csv: prIds.join(',') },
                     ),
                   )
+                }
+                onCascadeRebasePrStack={(repoId, prIds, dryRun) =>
+                  void runAction(async () => {
+                    const out = await cmdCascadeRebasePrStack.run(
+                      { id: repoId },
+                      { pr_ids_json: JSON.stringify(prIds), dry_run: dryRun },
+                    );
+                    if (out.status === 'applied' && out.output) {
+                      notify(out.output.ok ? 'good' : 'bad', out.output.summary);
+                    }
+                    return out;
+                  })
                 }
                 busy={busy}
                 syncing={syncingCockpit}

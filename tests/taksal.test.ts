@@ -65,11 +65,14 @@ import {
   probeWorktreeMcpServers,
 } from '../server/mcpClient.ts';
 import {
+  buildAutoPrProofBundle,
   buildFixAllThreadsPrompt,
   buildLinkedPrBody,
   buildPrDependencyGraph,
+  classifyGithubWebhookEvent,
   discoverRepoWorkflowDispatches,
   evaluatePreMergeGate,
+  executeLocalCascadeRebase,
   extractLogFileLocations,
   fetchGithubPrDetail,
   fetchGithubPrSnapshot,
@@ -79,6 +82,7 @@ import {
   listGithubRunArtifacts,
   listGithubWorkflowRuns,
   parseGithubSlug,
+  planStackedPrCascadeRebase,
   resolveGithubPrThread,
   stripAnsiCodes,
   submitBatchedGithubPrReview,
@@ -2440,6 +2444,114 @@ test('Wave 18: verbatim-grounded LLM diff review, review edit classification, ev
     const snap = getCommandTelemetrySnapshot();
     const entry = snap.commands.find((c) => c.commandId === 'w18_probe');
     assert.ok(entry && entry.calls === 2 && entry.refusals === 1 && entry.totalDurationMs === 42);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 19: stacked PR cascade rebase (dry-run & live), auto PR proof bundle, and GitHub webhook classifier', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w19-'));
+  const execFileAsync = promisify(execFile);
+  const git = (args: string[]) =>
+    execFileAsync('git', args, {
+      cwd: dir,
+      env: { ...process.env, GIT_AUTHOR_NAME: 'Taksal', GIT_AUTHOR_EMAIL: 'taksal@local.dev', GIT_COMMITTER_NAME: 'Taksal', GIT_COMMITTER_EMAIL: 'taksal@local.dev' },
+    });
+  try {
+    // Set up main -> feat/stack-1 -> feat/stack-2, then advance main cleanly.
+    await git(['init', '-b', 'main']);
+    await writeFile(join(dir, 'base.ts'), 'export const base = 1;\n', 'utf8');
+    await git(['add', '.']);
+    await git(['commit', '-m', 'chore: init main']);
+
+    await git(['checkout', '-b', 'feat/stack-1']);
+    await writeFile(join(dir, 'layer1.ts'), 'export const l1 = 1;\n', 'utf8');
+    await git(['add', '.']);
+    await git(['commit', '-m', 'feat: layer 1']);
+
+    await git(['checkout', '-b', 'feat/stack-2']);
+    await writeFile(join(dir, 'layer2.ts'), 'export const l2 = 2;\n', 'utf8');
+    await git(['add', '.']);
+    await git(['commit', '-m', 'feat: layer 2']);
+
+    await git(['checkout', 'main']);
+    await writeFile(join(dir, 'main-update.ts'), 'export const mainUpdate = true;\n', 'utf8');
+    await git(['add', '.']);
+    await git(['commit', '-m', 'chore: advance main']);
+
+    const plan = planStackedPrCascadeRebase([
+      {
+        id: 2,
+        pr_number: 202,
+        repo_slug: 'acme/app',
+        title: 'Stack 2',
+        head_branch: 'feat/stack-2',
+        base_branch: 'feat/stack-1',
+        state: 'open',
+        ci_status: 'passing',
+        review_decision: 'approved',
+        unresolved_comments: 0,
+      },
+      {
+        id: 1,
+        pr_number: 201,
+        repo_slug: 'acme/app',
+        title: 'Stack 1',
+        head_branch: 'feat/stack-1',
+        base_branch: 'main',
+        state: 'open',
+        ci_status: 'passing',
+        review_decision: 'approved',
+        unresolved_comments: 0,
+      },
+    ]);
+    assert.equal(plan.hasCycle, false);
+    assert.deepEqual(
+      plan.steps.map((s) => s.headBranch),
+      ['feat/stack-1', 'feat/stack-2'],
+    );
+
+    const dry = await executeLocalCascadeRebase({ repoPath: dir, steps: plan.steps, dryRun: true });
+    assert.equal(dry.ok, true);
+    assert.equal(dry.outcomes.every((o) => o.status === 'would_rebase'), true);
+
+    const live = await executeLocalCascadeRebase({ repoPath: dir, steps: plan.steps, dryRun: false });
+    assert.equal(live.ok, true);
+    assert.equal(live.outcomes.every((o) => o.status === 'rebased'), true);
+
+    // 2. Auto PR proof bundle synthesizes commits, stats, review verdict, verification, and tickets.
+    const md = buildAutoPrProofBundle({
+      branch: 'feat/stack-2',
+      baseBranch: 'feat/stack-1',
+      commits: [{ shortSha: 'abc1234', subject: 'feat: layer 2' }],
+      filesChanged: 2,
+      insertions: 48,
+      deletions: 3,
+      reviewVerdict: 'approve',
+      reviewSummary: '0 high findings',
+      verificationStatus: 'passed',
+      verificationSummary: '4/4 checks green',
+      ticketRefs: ['ENG-42'],
+    });
+    assert.match(md, /feat\/stack-2/);
+    assert.match(md, /ENG-42/);
+    assert.match(md, /abc1234/);
+    assert.match(md, /Pre-PR Grounded Review/);
+
+    // 3. GitHub webhook event classifier routes CI failure, PR comment, and PR sync cleanly.
+    const ciFail = classifyGithubWebhookEvent('workflow_run', {
+      action: 'completed',
+      repository: { full_name: 'acme/app' },
+      workflow_run: { conclusion: 'failure', name: 'CI' },
+    });
+    assert.equal(ciFail.action, 'ci_fail');
+    assert.equal(ciFail.repoSlug, 'acme/app');
+
+    const prComment = classifyGithubWebhookEvent('pull_request_review_comment', {
+      action: 'created',
+      repository: { full_name: 'acme/app' },
+    });
+    assert.equal(prComment.action, 'pr_comment');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

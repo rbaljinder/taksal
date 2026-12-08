@@ -61,6 +61,7 @@ import { launchCliSignInFlow, runEnvironmentDoctor, type CliSignInTarget } from 
 import { runSessionEvalSuite } from './server/evals.ts';
 import { probeWorktreeMcpServers } from './server/mcpClient.ts';
 import {
+  buildAutoPrProofBundle,
   buildFixAllThreadsPrompt,
   buildLinkedPrBody,
   buildPrDependencyGraph,
@@ -68,7 +69,9 @@ import {
   checkoutPrRefIntoWorktree,
   discoverRepoWorkflowDispatches,
   dispatchGithubWorkflow,
+  executeLocalCascadeRebase,
   extractLogFileLocations,
+  planStackedPrCascadeRebase,
   fetchFailedCiLogs,
   fetchGithubPrDetail,
   fetchGithubPrSnapshot,
@@ -7628,6 +7631,124 @@ export const blameWorkspaceFile = defineCommand({
   },
 });
 
+export const cascadeRebasePrStack = defineCommand({
+  source: home,
+  target: 'repository',
+  sources: { taksal: ['github_pr'] } as const,
+  read: ['repository'],
+  write: [],
+  input: {
+    pr_ids_json: field.text({ max: 4000, optional: true }),
+    dry_run: field.bool({ optional: true }),
+  },
+  output: shape({
+    ok: bool(),
+    dry_run: bool(),
+    summary: text({ max: 320 }),
+    outcomes_json: text({ max: 16_000 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const allPrs = await sources.taksal.github_pr.where({ repository_id: record.id });
+    let filterIds: Set<number> | null = null;
+    if (input.pr_ids_json) {
+      try {
+        const parsed = JSON.parse(input.pr_ids_json) as unknown;
+        if (Array.isArray(parsed)) {
+          filterIds = new Set(parsed.map((x) => Number(x)).filter((n) => Number.isFinite(n)));
+        }
+      } catch {
+        // ignore invalid json filter
+      }
+    }
+    const candidates = allPrs.filter((p) => !filterIds || filterIds.has(p.id));
+    const plan = planStackedPrCascadeRebase(candidates);
+    if (plan.hasCycle) {
+      return {
+        ok: false,
+        dryRun: input.dry_run !== false,
+        summary: 'Cannot cascade rebase: PR dependency cycle detected.',
+        outcomes: [],
+      };
+    }
+    if (!existsSync(record.local_path)) {
+      return {
+        ok: false,
+        dryRun: input.dry_run !== false,
+        summary: 'Repository local path is not materialized on disk.',
+        outcomes: [],
+      };
+    }
+    return await executeLocalCascadeRebase({
+      repoPath: record.local_path,
+      steps: plan.steps,
+      dryRun: input.dry_run !== false,
+    });
+  },
+  async handle({ prepared }) {
+    return {
+      ok: prepared.ok,
+      dry_run: prepared.dryRun,
+      summary: prepared.summary.slice(0, 320),
+      outcomes_json: JSON.stringify(prepared.outcomes).slice(0, 16_000),
+    };
+  },
+});
+
+export const draftPrProofBody = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  sources: { taksal: ['repository', 'verification_run'] } as const,
+  read: ['workspace'],
+  write: [],
+  input: {
+    ticket_refs_json: field.text({ max: 2000, optional: true }),
+  },
+  output: shape({
+    markdown: text({ max: 24_000 }),
+    summary: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const rootDir = existsSync(record.worktree_path) ? record.worktree_path : repo?.local_path ?? '';
+    const commits = rootDir && existsSync(rootDir) ? await listWorktreeCommits(rootDir, 10) : [];
+    const diffReview = rootDir && existsSync(rootDir)
+      ? await reviewWorktreeDiff(rootDir, record.diff_summary, { mode: 'fast' })
+      : null;
+    const verRuns = await sources.taksal.verification_run.where({ workspace_id: record.id });
+    const latestVer = [...verRuns].sort((a, b) => b.id - a.id)[0];
+    let ticketRefs: string[] = [];
+    if (input.ticket_refs_json) {
+      try {
+        const parsed = JSON.parse(input.ticket_refs_json) as unknown;
+        if (Array.isArray(parsed)) ticketRefs = parsed.map(String).filter(Boolean).slice(0, 8);
+      } catch {
+        // ignore
+      }
+    }
+    const markdown = buildAutoPrProofBundle({
+      branch: record.branch,
+      baseBranch: record.base_branch || 'main',
+      commits,
+      filesChanged: record.files_changed ?? 0,
+      insertions: record.insertions ?? 0,
+      deletions: record.deletions ?? 0,
+      reviewVerdict: diffReview?.verdict,
+      reviewSummary: diffReview?.summary,
+      verificationStatus: latestVer?.status,
+      verificationSummary: latestVer?.summary ?? undefined,
+      ticketRefs,
+    });
+    return { markdown, commitCount: commits.length };
+  },
+  async handle({ prepared }) {
+    return {
+      markdown: prepared.markdown.slice(0, 24_000),
+      summary: `Generated PR proof body (${prepared.commitCount} commit(s)).`,
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -7728,6 +7849,8 @@ export default defineCommands({
   inspectCommitDiff,
   runCommitOp,
   blameWorkspaceFile,
+  cascadeRebasePrStack,
+  draftPrProofBody,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {

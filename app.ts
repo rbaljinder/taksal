@@ -114,6 +114,8 @@ const operatorCommands = [
   'inspectCommitDiff',
   'runCommitOp',
   'blameWorkspaceFile',
+  'cascadeRebasePrStack',
+  'draftPrProofBody',
 ] as const;
 
 const operatorFields = {
@@ -264,6 +266,12 @@ export default defineApp({
       admin: {
         label: 'Administrator',
         extends: 'owner',
+      },
+      webhook_github: {
+        label: 'GitHub Webhook',
+        service: true,
+        read: ['repository', 'routine', 'github_pr', 'workspace', 'session', 'connector'],
+        commands: ['syncGithubCockpit', 'runRoutineNow'],
       },
     },
   },

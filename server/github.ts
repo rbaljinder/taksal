@@ -1910,3 +1910,286 @@ export async function listGithubRunArtifacts(opts: {
     ],
   };
 }
+
+export interface StackedRebaseStep {
+  readonly prId: number;
+  readonly prNumber: number;
+  readonly repoSlug: string;
+  readonly headBranch: string;
+  readonly baseBranch: string;
+  readonly depth: number;
+}
+
+/** Build a topological cascade rebase plan for open stacked PRs (parents before children). */
+export function planStackedPrCascadeRebase(prs: readonly PrDagInput[]): {
+  readonly steps: readonly StackedRebaseStep[];
+  readonly hasCycle: boolean;
+} {
+  const dag = buildPrDependencyGraph(prs);
+  const steps: StackedRebaseStep[] = dag.mergeOrder.map((node) => ({
+    prId: node.id,
+    prNumber: node.prNumber,
+    repoSlug: node.repoSlug,
+    headBranch: node.headBranch,
+    baseBranch: node.baseBranch,
+    depth: node.wave,
+  }));
+  const openCount = prs.filter((p) => p.state !== 'merged' && p.state !== 'closed').length;
+  return { steps, hasCycle: steps.length < openCount };
+}
+
+export interface CascadeRebaseStepOutcome {
+  readonly prNumber: number;
+  readonly headBranch: string;
+  readonly baseBranch: string;
+  readonly status: 'rebased' | 'would_rebase' | 'conflict' | 'skipped';
+  readonly message: string;
+  readonly conflictingFiles: readonly string[];
+}
+
+/**
+ * Execute (or dry-run) a local Git cascade rebase in topological order.
+ * Dry-run uses `git merge-tree --write-tree` without modifying the working tree;
+ * live mode rebases each branch cleanly and aborts immediately on the first conflict.
+ */
+export async function executeLocalCascadeRebase(options: {
+  readonly repoPath: string;
+  readonly steps: readonly StackedRebaseStep[];
+  readonly dryRun?: boolean;
+}): Promise<{
+  readonly ok: boolean;
+  readonly dryRun: boolean;
+  readonly outcomes: readonly CascadeRebaseStepOutcome[];
+  readonly summary: string;
+}> {
+  const dryRun = options.dryRun !== false;
+  const sandbox = createWorkspaceSandbox({ rootDir: options.repoPath, defaultTimeoutMs: 30_000 });
+  const outcomes: CascadeRebaseStepOutcome[] = [];
+
+  if (options.steps.length === 0) {
+    return { ok: true, dryRun, outcomes: [], summary: 'No open stacked PR branches to rebase.' };
+  }
+
+  const origBranchRes = await sandbox.exec('git rev-parse --abbrev-ref HEAD');
+  const originalBranch = origBranchRes.stdout.trim();
+  const statusRes = await sandbox.exec('git status --porcelain');
+  if (!dryRun && statusRes.stdout.trim().length > 0) {
+    return {
+      ok: false,
+      dryRun,
+      outcomes: [],
+      summary: 'Working tree has uncommitted changes; commit or stash before running live cascade rebase.',
+    };
+  }
+
+  let allOk = true;
+  try {
+    for (const step of options.steps) {
+      if (!/^[A-Za-z0-9._/-]+$/.test(step.headBranch) || !/^[A-Za-z0-9._/-]+$/.test(step.baseBranch)) {
+        outcomes.push({
+          prNumber: step.prNumber,
+          headBranch: step.headBranch,
+          baseBranch: step.baseBranch,
+          status: 'skipped',
+          message: 'Skipped unsafe branch name.',
+          conflictingFiles: [],
+        });
+        continue;
+      }
+
+      const verifyHead = await sandbox.exec(`git rev-parse --verify --quiet ${shellQuote(step.headBranch)}`);
+      const verifyBase = await sandbox.exec(`git rev-parse --verify --quiet ${shellQuote(step.baseBranch)}`);
+      if (verifyHead.exitCode !== 0 || verifyBase.exitCode !== 0) {
+        outcomes.push({
+          prNumber: step.prNumber,
+          headBranch: step.headBranch,
+          baseBranch: step.baseBranch,
+          status: 'skipped',
+          message: `Local branch ref missing (${step.headBranch} -> ${step.baseBranch}).`,
+          conflictingFiles: [],
+        });
+        continue;
+      }
+
+      if (dryRun) {
+        const mt = await sandbox.exec(
+          `git merge-tree --write-tree --name-only ${shellQuote(step.baseBranch)} ${shellQuote(step.headBranch)}`,
+        );
+        if (mt.exitCode === 0) {
+          outcomes.push({
+            prNumber: step.prNumber,
+            headBranch: step.headBranch,
+            baseBranch: step.baseBranch,
+            status: 'would_rebase',
+            message: `Clean dry-run: ${step.headBranch} rebases cleanly onto ${step.baseBranch}.`,
+            conflictingFiles: [],
+          });
+        } else {
+          const conflictingFiles = mt.stdout
+            .split('\n')
+            .slice(1)
+            .map((l) => l.trim())
+            .filter((l) => l && !l.startsWith('CONFLICT'));
+          allOk = false;
+          outcomes.push({
+            prNumber: step.prNumber,
+            headBranch: step.headBranch,
+            baseBranch: step.baseBranch,
+            status: 'conflict',
+            message: `Conflict detected rebasing ${step.headBranch} onto ${step.baseBranch}.`,
+            conflictingFiles,
+          });
+          break;
+        }
+      } else {
+        const co = await sandbox.exec(`git checkout ${shellQuote(step.headBranch)}`);
+        if (co.exitCode !== 0) {
+          allOk = false;
+          outcomes.push({
+            prNumber: step.prNumber,
+            headBranch: step.headBranch,
+            baseBranch: step.baseBranch,
+            status: 'conflict',
+            message: `Failed to checkout ${step.headBranch}: ${co.stderr.slice(0, 140)}`,
+            conflictingFiles: [],
+          });
+          break;
+        }
+        const rb = await sandbox.exec(`git rebase ${shellQuote(step.baseBranch)}`);
+        if (rb.exitCode === 0) {
+          outcomes.push({
+            prNumber: step.prNumber,
+            headBranch: step.headBranch,
+            baseBranch: step.baseBranch,
+            status: 'rebased',
+            message: `Rebased ${step.headBranch} cleanly onto ${step.baseBranch}.`,
+            conflictingFiles: [],
+          });
+        } else {
+          const diffNames = await sandbox.exec('git diff --name-only --diff-filter=U');
+          const conflictingFiles = diffNames.stdout.split('\n').map((l) => l.trim()).filter(Boolean);
+          await sandbox.exec('git rebase --abort');
+          allOk = false;
+          outcomes.push({
+            prNumber: step.prNumber,
+            headBranch: step.headBranch,
+            baseBranch: step.baseBranch,
+            status: 'conflict',
+            message: `Rebase conflict on ${step.headBranch} -> ${step.baseBranch} (aborted cleanly).`,
+            conflictingFiles,
+          });
+          break;
+        }
+      }
+    }
+  } finally {
+    if (!dryRun && originalBranch && originalBranch !== 'HEAD') {
+      await sandbox.exec(`git checkout ${shellQuote(originalBranch)}`);
+    }
+  }
+
+  const rebasedCount = outcomes.filter((o) => o.status === 'rebased' || o.status === 'would_rebase').length;
+  const conflictCount = outcomes.filter((o) => o.status === 'conflict').length;
+  const summary = dryRun
+    ? `Cascade rebase dry-run: ${rebasedCount}/${options.steps.length} clean, ${conflictCount} conflict(s).`
+    : `Cascade rebase: ${rebasedCount}/${options.steps.length} rebased, ${conflictCount} conflict(s).`;
+
+  return { ok: allOk, dryRun, outcomes, summary };
+}
+
+/** Synthesize a ready-to-paste GitHub PR description combining commits, diff stats, grounded review, verification, and linked tickets. */
+export function buildAutoPrProofBundle(input: {
+  readonly branch: string;
+  readonly baseBranch: string;
+  readonly commits: readonly { readonly shortSha: string; readonly subject: string }[];
+  readonly filesChanged: number;
+  readonly insertions: number;
+  readonly deletions: number;
+  readonly reviewVerdict?: string;
+  readonly reviewSummary?: string;
+  readonly verificationStatus?: string;
+  readonly verificationSummary?: string;
+  readonly ticketRefs?: readonly string[];
+}): string {
+  const lines: string[] = [
+    `## Summary`,
+    `- **Branch:** \`${input.branch}\` → \`${input.baseBranch}\``,
+    `- **Scope:** ${input.filesChanged} file(s) changed (\`+${input.insertions}\` / \`-${input.deletions}\`)`,
+  ];
+
+  if (input.ticketRefs && input.ticketRefs.length > 0) {
+    lines.push(`- **Linked Tickets:** ${input.ticketRefs.map((t) => `\`${t}\``).join(', ')}`);
+  }
+
+  if (input.commits.length > 0) {
+    lines.push('', '### Commits');
+    for (const c of input.commits.slice(0, 10)) {
+      lines.push(`- \`${c.shortSha}\` ${c.subject}`);
+    }
+  }
+
+  lines.push('', '## Verification & Quality Gates');
+  lines.push(
+    `- **Pre-PR Grounded Review:** ${input.reviewVerdict ? `\`${input.reviewVerdict}\`` : '`not-run`'}${input.reviewSummary ? ` — ${input.reviewSummary}` : ''}`,
+  );
+  lines.push(
+    `- **SPEC Verification:** ${input.verificationStatus ? `\`${input.verificationStatus}\`` : '`not-run`'}${input.verificationSummary ? ` — ${input.verificationSummary}` : ''}`,
+  );
+  lines.push('', '_Generated locally by Taksal._');
+  return lines.join('\n');
+}
+
+export interface NormalizedGithubWebhookEvent {
+  readonly action: 'ci_fail' | 'pr_comment' | 'pr_sync' | 'ignore';
+  readonly eventName: string;
+  readonly repoSlug: string;
+  readonly summary: string;
+}
+
+/** Normalize an incoming GitHub webhook payload into a Taksal routine/sync action. */
+export function classifyGithubWebhookEvent(
+  eventName: string,
+  payload: Record<string, unknown>,
+): NormalizedGithubWebhookEvent {
+  const evt = eventName.trim().toLowerCase();
+  const repoObj = payload.repository as { full_name?: unknown } | undefined;
+  const repoSlug = typeof repoObj?.full_name === 'string' ? repoObj.full_name.trim() : '';
+
+  if (evt === 'workflow_run' || evt === 'check_suite') {
+    const runObj = (payload.workflow_run ?? payload.check_suite) as { conclusion?: unknown; name?: unknown } | undefined;
+    const conclusion = typeof runObj?.conclusion === 'string' ? runObj.conclusion.toLowerCase() : '';
+    const actionStr = typeof payload.action === 'string' ? payload.action.toLowerCase() : '';
+    if (actionStr === 'completed' && (conclusion === 'failure' || conclusion === 'timed_out')) {
+      return {
+        action: 'ci_fail',
+        eventName: evt,
+        repoSlug,
+        summary: `CI failure (${String(runObj?.name ?? evt)}) on ${repoSlug || 'repo'}.`,
+      };
+    }
+    return { action: 'pr_sync', eventName: evt, repoSlug, summary: `CI update (${conclusion || actionStr}) on ${repoSlug}.` };
+  }
+
+  if (evt === 'pull_request_review_comment' || evt === 'issue_comment') {
+    const actionStr = typeof payload.action === 'string' ? payload.action.toLowerCase() : '';
+    if (actionStr === 'created') {
+      return {
+        action: 'pr_comment',
+        eventName: evt,
+        repoSlug,
+        summary: `New PR review comment on ${repoSlug || 'repo'}.`,
+      };
+    }
+  }
+
+  if (evt === 'pull_request' || evt === 'pull_request_review') {
+    return {
+      action: 'pr_sync',
+      eventName: evt,
+      repoSlug,
+      summary: `Pull request ${String(payload.action ?? 'updated')} on ${repoSlug || 'repo'}.`,
+    };
+  }
+
+  return { action: 'ignore', eventName: evt, repoSlug, summary: `Ignored event ${evt}.` };
+}

@@ -201,6 +201,7 @@ export interface GithubCockpitViewProps {
     inputs: Record<string, string>,
   ) => void;
   readonly onMergePrTrain?: (repoId: number, prIds: readonly number[]) => void;
+  readonly onCascadeRebasePrStack?: (repoId: number, prIds: readonly number[], dryRun: boolean) => void;
   readonly onSendCiLogToAgent?: (summary: string) => void;
   readonly onJumpToCodeFile?: (filePath: string, line?: number) => void;
   readonly onStartSessionFromNotif: (itemId: number, repositoryId: number) => void;
@@ -307,6 +308,7 @@ export function GithubCockpitView({
   onCancelActionRun,
   onDispatchWorkflow,
   onMergePrTrain,
+  onCascadeRebasePrStack,
   onSendCiLogToAgent,
   onJumpToCodeFile,
   onStartSessionFromNotif,
@@ -536,18 +538,31 @@ export function GithubCockpitView({
                     );
                   })}
                 </div>
-                {onMergePrTrain && (
-                  <button
-                    type="button"
-                    className="tk-btn-secondary"
-                    style={{ fontSize: 11, padding: '3px 9px' }}
-                    disabled={busy || readyList.length === 0}
-                    onClick={() => onMergePrTrain(defaultRepoId, openList.map((p) => p.id))}
-                    title="Merge ready PRs in topological dependency order"
-                  >
-                    Merge Train ({readyList.length}/{openList.length} ready)
-                  </button>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {onCascadeRebasePrStack && (
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      disabled={busy || openList.length === 0}
+                      onClick={() => onCascadeRebasePrStack(defaultRepoId, openList.map((p) => p.id), true)}
+                      title="Dry-run topological cascade rebase across open stacked PR branches"
+                    >
+                      Cascade Rebase
+                    </button>
+                  )}
+                  {onMergePrTrain && (
+                    <button
+                      type="button"
+                      className="tk-btn-secondary"
+                      style={{ fontSize: 11, padding: '3px 9px' }}
+                      disabled={busy || readyList.length === 0}
+                      onClick={() => onMergePrTrain(defaultRepoId, openList.map((p) => p.id))}
+                      title="Merge ready PRs in topological dependency order"
+                    >
+                      Merge Train ({readyList.length}/{openList.length} ready)
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })()}
