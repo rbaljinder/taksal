@@ -116,6 +116,8 @@ const operatorCommands = [
   'blameWorkspaceFile',
   'cascadeRebasePrStack',
   'draftPrProofBody',
+  'listWorkflowTemplates',
+  'runWorkflowDag',
 ] as const;
 
 const operatorFields = {

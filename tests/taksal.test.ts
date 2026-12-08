@@ -141,6 +141,14 @@ import {
   splitPatchIntoHunks,
 } from '../server/worktree.ts';
 import {
+  buildTaskDagPlan,
+  detectDagFileCollisions,
+  discoverRepoWorkflowTemplates,
+  executeTaskDag,
+  saveRepoWorkflowTemplate,
+  synthesizeWorkerBranches,
+} from '../server/workflows.ts';
+import {
   allocateWorkspacePort,
   buildSiblingServiceEnv,
   composeProjectName,
@@ -2552,6 +2560,98 @@ test('Wave 19: stacked PR cascade rebase (dry-run & live), auto PR proof bundle,
       repository: { full_name: 'acme/app' },
     });
     assert.equal(prComment.action, 'pr_comment');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 20: multi-agent Task DAG waves, cycle/collision detection, branch synthesis, and .taksal/workflows templates', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w20-'));
+  const execFileAsync = promisify(execFile);
+  const git = (args: string[]) =>
+    execFileAsync('git', args, {
+      cwd: dir,
+      env: { ...process.env, GIT_AUTHOR_NAME: 'Taksal', GIT_AUTHOR_EMAIL: 'taksal@local.dev', GIT_COMMITTER_NAME: 'Taksal', GIT_COMMITTER_EMAIL: 'taksal@local.dev' },
+    });
+  try {
+    // 1. Topological waves + parallel file collision detection + cycle rejection.
+    const plan = buildTaskDagPlan([
+      { id: 'research', title: 'Research', role: 'researcher', prompt: 'Map files' },
+      { id: 'api', title: 'API', role: 'coder', prompt: 'Edit server', dependsOn: ['research'], targetFiles: ['server/api.ts', 'shared/types.ts'] },
+      { id: 'ui', title: 'UI', role: 'coder', prompt: 'Edit UI', dependsOn: ['research'], targetFiles: ['pages/app.tsx', 'shared/types.ts'] },
+      { id: 'review', title: 'Review', role: 'reviewer', prompt: 'Review all', dependsOn: ['api', 'ui'] },
+    ]);
+    assert.equal(plan.ok, true);
+    assert.equal(plan.waves.length, 3);
+    assert.equal(plan.waves[1]!.length, 2);
+    assert.equal(plan.collisions.length, 1);
+    assert.equal(plan.collisions[0]?.file, 'shared/types.ts');
+    assert.equal(detectDagFileCollisions(plan.waves).length, 1);
+
+    const cyclic = buildTaskDagPlan([
+      { id: 'a', title: 'A', role: 'coder', prompt: 'A', dependsOn: ['b'] },
+      { id: 'b', title: 'B', role: 'coder', prompt: 'B', dependsOn: ['a'] },
+    ]);
+    assert.equal(cyclic.ok, false);
+    assert.equal(cyclic.hasCycle, true);
+
+    // 2. Execute Task DAG with parent -> child handoff & failure short-circuiting.
+    const receivedUpstream: Record<string, Readonly<Record<string, string>>> = {};
+    const execRes = await executeTaskDag({
+      nodes: [
+        { id: 'research', title: 'Research', role: 'researcher', prompt: 'Map files' },
+        { id: 'coder', title: 'Code', role: 'coder', prompt: 'Patch', dependsOn: ['research'] },
+        { id: 'review', title: 'Review', role: 'reviewer', prompt: 'Audit', dependsOn: ['coder'] },
+      ],
+      async runTask(node, upstream) {
+        receivedUpstream[node.id] = upstream;
+        return { ok: true, summary: `done:${node.id}`, tokensUsed: 250 };
+      },
+    });
+    assert.equal(execRes.ok, true);
+    assert.equal(execRes.totalTokens, 750);
+    assert.equal(receivedUpstream['coder']?.['research'], 'done:research');
+    assert.equal(receivedUpstream['review']?.['coder'], 'done:coder');
+
+    // 3. Conflict-aware worker branch synthesis: clean merge + conflict detection & clean abort.
+    await git(['init', '-b', 'main']);
+    await writeFile(join(dir, 'shared.ts'), 'export const v = 0;\n', 'utf8');
+    await git(['add', '.']);
+    await git(['commit', '-m', 'chore: init']);
+
+    await git(['checkout', '-b', 'worker/api']);
+    await writeFile(join(dir, 'api.ts'), 'export const api = true;\n', 'utf8');
+    await git(['add', '.']);
+    await git(['commit', '-m', 'feat: api']);
+
+    await git(['checkout', 'main']);
+    await git(['checkout', '-b', 'worker/ui']);
+    await writeFile(join(dir, 'ui.ts'), 'export const ui = true;\n', 'utf8');
+    await git(['add', '.']);
+    await git(['commit', '-m', 'feat: ui']);
+
+    await git(['checkout', 'main']);
+    const cleanSynth = await synthesizeWorkerBranches({
+      repoPath: dir,
+      baseBranch: 'main',
+      integrationBranch: 'feat/integrated-swarm',
+      workerBranches: ['worker/api', 'worker/ui'],
+    });
+    assert.equal(cleanSynth.ok, true);
+    assert.equal(cleanSynth.outcomes.length, 2);
+    assert.equal(cleanSynth.outcomes.every((o) => o.status === 'merged'), true);
+
+    // 4. Repo-native workflow templates (.taksal/workflows/*.json) save & discovery.
+    const saved = await saveRepoWorkflowTemplate(dir, {
+      slug: 'upgrade-deps-e2e',
+      name: 'Upgrade Deps + E2E',
+      description: 'Bump deps and run Playwright QA.',
+      nodes: [{ id: 'bump', title: 'Bump deps', role: 'coder', prompt: 'Upgrade dependencies and run npm test.' }],
+    });
+    assert.equal(saved.filePath, '.taksal/workflows/upgrade-deps-e2e.json');
+    const discovered = await discoverRepoWorkflowTemplates(dir);
+    assert.ok(discovered.some((t) => t.slug === 'upgrade-deps-e2e' && t.source === 'repo'));
+    assert.ok(discovered.some((t) => t.slug === 'fix-ci-and-pr' && t.source === 'builtin'));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -65,6 +65,14 @@ export interface RoutinesViewProps {
     tokenBudget: number;
   }) => void;
   readonly onInspectSessionDiff: (sessionId: number) => void;
+  readonly workflowTemplates?: readonly {
+    readonly slug: string;
+    readonly name: string;
+    readonly description: string;
+    readonly source: 'builtin' | 'repo';
+    readonly nodes: readonly { readonly id: string; readonly title: string; readonly role: string }[];
+  }[];
+  readonly onRunWorkflowTemplate?: (slug: string) => void;
 }
 
 export function RoutinesView({
@@ -76,6 +84,8 @@ export function RoutinesView({
   onToggleRoutine,
   onCreateRoutine,
   onInspectSessionDiff,
+  workflowTemplates = [],
+  onRunWorkflowTemplate,
 }: RoutinesViewProps) {
   const [showCreate, setShowCreate] = useState(false);
   const [repoId, setRepoId] = useState(String(repositories[0]?.id ?? 1));
@@ -110,9 +120,9 @@ export function RoutinesView({
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
-          <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>Worktree Routines</strong>
+          <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>Worktree Routines &amp; Multi-Agent Workflows</strong>
           <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-            Scheduled &amp; event-driven coding checks with hard token budgets — every finding links back to code diffs
+            Scheduled &amp; event-driven coding checks + parallel Task DAG templates (<code>.taksal/workflows/*.json</code>)
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -161,6 +171,49 @@ export function RoutinesView({
           Dry-run: npx taksal scheduler --once --dry-run
         </span>
       </div>
+
+      {workflowTemplates.length > 0 && onRunWorkflowTemplate && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+          {workflowTemplates.map((wf) => (
+            <div
+              key={wf.slug}
+              style={{
+                border: '1px solid var(--line)',
+                borderRadius: 'var(--radius)',
+                background: 'var(--surface)',
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <strong style={{ fontSize: 12 }}>{wf.name}</strong>
+                  <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10 }}>
+                    {wf.nodes.length} tasks · {wf.source}
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.4 }}>{wf.description}</div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <span style={{ fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                  {wf.nodes.map((n) => n.role).join(' -> ')}
+                </span>
+                <button
+                  type="button"
+                  className="tk-btn-secondary"
+                  disabled={busy}
+                  onClick={() => onRunWorkflowTemplate(wf.slug)}
+                >
+                  Run DAG
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Compact Metrics Strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>

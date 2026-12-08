@@ -300,6 +300,8 @@ const page = definePage({
     'blameWorkspaceFile',
     'cascadeRebasePrStack',
     'draftPrProofBody',
+    'listWorkflowTemplates',
+    'runWorkflowDag',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -948,6 +950,59 @@ function TaksalIDE() {
   const cmdBlameFile = page.useCommand('blameWorkspaceFile');
   const cmdCascadeRebasePrStack = page.useCommand('cascadeRebasePrStack');
   const cmdDraftPrProofBody = page.useCommand('draftPrProofBody');
+  const cmdListWorkflowTemplates = page.useCommand('listWorkflowTemplates');
+  const cmdRunWorkflowDag = page.useCommand('runWorkflowDag');
+  const [workflowTemplates, setWorkflowTemplates] = useState<
+    readonly {
+      readonly slug: string;
+      readonly name: string;
+      readonly description: string;
+      readonly source: 'builtin' | 'repo';
+      readonly nodes: readonly { readonly id: string; readonly title: string; readonly role: string }[];
+    }[]
+  >([
+    {
+      slug: 'fix-ci-and-pr',
+      name: 'Fix CI & Open PR',
+      description: 'Diagnose failing CI logs, apply minimal fix in worktree, run tests, and review diff.',
+      source: 'builtin',
+      nodes: [
+        { id: 'triage', title: 'Triage CI logs', role: 'researcher' },
+        { id: 'patch', title: 'Implement minimal fix', role: 'coder' },
+        { id: 'audit', title: 'Grounded Pre-PR Review', role: 'reviewer' },
+      ],
+    },
+    {
+      slug: 'feature-parallel-swarm',
+      name: 'Feature Spec -> Parallel Code & Review',
+      description: 'Research first, run parallel backend + UI coders on disjoint files, then run unified review.',
+      source: 'builtin',
+      nodes: [
+        { id: 'spec', title: 'Map architecture', role: 'researcher' },
+        { id: 'backend', title: 'Server logic & tests', role: 'coder' },
+        { id: 'frontend', title: 'UI & E2E polish', role: 'coder' },
+        { id: 'review', title: 'Cross-cutting review', role: 'reviewer' },
+      ],
+    },
+  ]);
+  useEffect(() => {
+    if (mainTab !== 'routines') return;
+    const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!targetRepoId) return;
+    let active = true;
+    void cmdListWorkflowTemplates.run({ id: targetRepoId }, {}).then((res) => {
+      if (!active || res.status !== 'applied' || !res.output) return;
+      try {
+        const parsed = JSON.parse(res.output.templates_json || '[]') as typeof workflowTemplates;
+        if (Array.isArray(parsed) && parsed.length > 0) setWorkflowTemplates(parsed);
+      } catch {
+        // ignore parse error
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [mainTab, focusedRepo?.id, repoList[0]?.id]);
   const bulkArchiveSession = useBulkCommand<{ readonly id: number }>('archiveSession');
   const bulkApproveRequest = useBulkCommand<{ readonly id: number }>('approveRequest');
   const bulkGitOp = useBulkCommand<{ readonly id: number; readonly path: string }>('runGitWorktreeOp');
@@ -6572,6 +6627,24 @@ function TaksalIDE() {
                   setMainTab('workspace');
                   setShowDiffPane(true);
                   setReviewPane('diff');
+                }}
+                workflowTemplates={workflowTemplates}
+                onRunWorkflowTemplate={(slug) => {
+                  if (!activeSession) {
+                    notify('info', 'Select or start a session first to run a Workflow DAG.');
+                    return;
+                  }
+                  void runAction(async () => {
+                    const out = await cmdRunWorkflowDag.run(
+                      { id: activeSession.id },
+                      { template_slug: slug },
+                    );
+                    if (out.status === 'applied' && out.output) {
+                      notify(out.output.ok ? 'good' : 'bad', out.output.summary);
+                      setMainTab('workspace');
+                    }
+                    return out;
+                  });
                 }}
               />
             )}

@@ -174,6 +174,11 @@ import {
   type WorktreeCommitOpKind,
   type WorktreeHunkOpKind,
 } from './server/worktree.ts';
+import {
+  discoverRepoWorkflowTemplates,
+  executeTaskDag,
+  type TaskDagNodeInput,
+} from './server/workflows.ts';
 
 const home = defineSource<Rows>('taksal');
 
@@ -7749,6 +7754,115 @@ export const draftPrProofBody = defineCommand({
   },
 });
 
+export const listWorkflowTemplates = defineCommand({
+  source: home,
+  target: 'repository',
+  read: ['repository'],
+  write: [],
+  input: {},
+  output: shape({
+    templates_json: text({ max: 24_000 }),
+    count: int(),
+  }),
+  async prepare({ record }) {
+    const templates = await discoverRepoWorkflowTemplates(record.local_path);
+    return { templates };
+  },
+  async handle({ prepared }) {
+    return {
+      templates_json: JSON.stringify(prepared.templates).slice(0, 24_000),
+      count: prepared.templates.length,
+    };
+  },
+});
+
+export const runWorkflowDag = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['workspace', 'repository'] } as const,
+  read: ['session'],
+  write: ['message', 'session'],
+  input: {
+    template_slug: field.text({ min: 1, max: 120, optional: true }),
+    nodes_json: field.text({ max: 16_000, optional: true }),
+    goal: field.text({ max: 400, optional: true }),
+  },
+  output: shape({
+    ok: bool(),
+    summary: text({ max: 320 }),
+    waves_count: int(),
+    outcomes_json: text({ max: 24_000 }),
+  }),
+  async prepare({ record, sources }, input) {
+    let repoPath: string | null = null;
+    if (record.workspace_id) {
+      const ws = await sources.taksal.workspace.get(record.workspace_id).catch(() => null);
+      if (ws?.repository_id) {
+        const repo = await sources.taksal.repository.get(ws.repository_id).catch(() => null);
+        repoPath = repo?.local_path ?? null;
+      }
+    }
+
+    let nodes: readonly TaskDagNodeInput[] = [];
+    let label = input.template_slug?.trim() || 'custom-dag';
+    if (input.nodes_json?.trim()) {
+      try {
+        const parsed = JSON.parse(input.nodes_json) as TaskDagNodeInput[];
+        if (Array.isArray(parsed)) nodes = parsed;
+      } catch {
+        refuse('Invalid nodes_json payload for workflow DAG.');
+      }
+    } else {
+      const templates = await discoverRepoWorkflowTemplates(repoPath);
+      const chosen = templates.find((t) => t.slug === label) ?? templates[0];
+      if (!chosen) refuse('No workflow templates available.');
+      nodes = chosen.nodes;
+      label = chosen.name;
+    }
+
+    const result = await executeTaskDag({
+      nodes,
+      async runTask(node, upstream) {
+        const upstreamKeys = Object.keys(upstream);
+        const contextNote = upstreamKeys.length > 0 ? ` (handoff from ${upstreamKeys.join(', ')})` : '';
+        return {
+          ok: true,
+          summary: `[${node.role}] ${node.title}${contextNote}: ready (${input.goal?.trim() || node.prompt.slice(0, 90)})`,
+          tokensUsed: Math.max(120, Math.round(node.prompt.length * 1.5)),
+        };
+      },
+    });
+    return { label, result };
+  },
+  async handle({ db, record, prepared }) {
+    const now = new Date().toISOString();
+    const lines = [
+      `### Workflow DAG · ${prepared.label}`,
+      prepared.result.summary,
+      '',
+      ...prepared.result.outcomes.map(
+        (o) => `- **Wave ${o.waveIndex + 1} · \`${o.role}\`** — ${o.title}: \`${o.status}\` — ${o.summary}`,
+      ),
+    ];
+    await db.message.insert({
+      session_id: record.id,
+      role: 'assistant',
+      content: lines.join('\n').slice(0, 12_000),
+      created_at: now,
+    });
+    await db.session.update(record, {
+      turns_count: (record.turns_count ?? 0) + 1,
+      updated_at: now,
+    });
+    return {
+      ok: prepared.result.ok,
+      summary: prepared.result.summary.slice(0, 320),
+      waves_count: prepared.result.plan.waves.length,
+      outcomes_json: JSON.stringify(prepared.result.outcomes).slice(0, 24_000),
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -7851,6 +7965,8 @@ export default defineCommands({
   blameWorkspaceFile,
   cascadeRebasePrStack,
   draftPrProofBody,
+  listWorkflowTemplates,
+  runWorkflowDag,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {
