@@ -1708,3 +1708,41 @@ export async function executeStandaloneApprovedTool(
 
   return { ok: true, summary: `Approved ${tool ?? 'action'} completed.` };
 }
+
+const GENERIC_TITLE_RE =
+  /^(?:new\s+session|untitled(?:\s+session)?|fresh\s+session|coding\s+session|quick\s+session|session\s*#?\d*|chat(?:\s+session)?)$/i;
+
+/** Returns true when a session still carries a generic placeholder title suitable for first-prompt auto-titling. */
+export function isGenericSessionTitle(title: string | null | undefined): boolean {
+  const trimmed = (title ?? '').trim();
+  if (!trimmed || trimmed.length <= 3) return true;
+  return GENERIC_TITLE_RE.test(trimmed);
+}
+
+/**
+ * Distills a concise 4–7 word Title-Case session title from the operator's first prompt.
+ * Strips slash prefixes, code fences, leading filler phrases, and excessive punctuation.
+ */
+export function deriveSmartSessionTitle(prompt: string): string {
+  const cleaned = prompt
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^\/[a-z_-]+\s*/i, '')
+    .replace(/\[(?:STEER|FIX|REVIEW)[^\]]*\]\s*/gi, '')
+    .replace(/^(?:(?:please|can you|could you|help me|let'?s|i want to|i need to|we should)\s+)+/i, '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned) return 'Coding Session';
+  const words = cleaned
+    .split(/\s+/)
+    .map((w) => w.replace(/^[,.;:!?()[\]"']+|[,.;:!?()[\]"']+$/g, ''))
+    .filter(Boolean)
+    .slice(0, 7);
+
+  if (words.length === 0) return 'Coding Session';
+  const raw = words.join(' ');
+  const titled = raw.charAt(0).toUpperCase() + raw.slice(1);
+  return titled.length > 56 ? `${titled.slice(0, 53).trimEnd()}…` : titled;
+}

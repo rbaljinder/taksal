@@ -29,8 +29,10 @@ import type { Rows } from './mistri-schema.d.ts';
 import {
   cancelActiveTurn,
   closePooledAcpRuntime,
+  deriveSmartSessionTitle,
   executeCodingTurn,
   executeStandaloneApprovedTool,
+  isGenericSessionTitle,
   redactSecrets,
   resumeCodingTurn,
   type AgentRoleKind,
@@ -47,8 +49,11 @@ import {
 } from './server/agent.ts';
 import {
   captureWorktreeCheckpoint,
+  clearInterruptedStepSnapshot,
   listWorktreeCheckpoints,
+  loadInterruptedStepSnapshot,
   restoreWorktreeCheckpoint,
+  saveInterruptedStepSnapshot,
 } from './server/checkpoints.ts';
 import { launchDesktopAppWindow } from './server/desktopApp.ts';
 import { reviewWorktreeDiff } from './server/diffReview.ts';
@@ -1071,6 +1076,7 @@ export const sendPrompt = defineCommand({
       }).catch(() => null);
     }
 
+    let stepCounter = 0;
     const turn = await executeCodingTurn({
       context: {
         sessionId: record.id,
@@ -1090,6 +1096,19 @@ export const sendPrompt = defineCommand({
         attachedWorkspaces,
         availableRepos,
         visualSnapshots,
+        async onStepCheckpoint() {
+          stepCounter += 1;
+          if (!existsSync(ws.worktree_path)) return;
+          await saveInterruptedStepSnapshot(ws.worktree_path, {
+            sessionId: record.id,
+            prompt: input.prompt.trim().slice(0, 600),
+            stepNumber: stepCounter,
+            toolCallsCount: toolCalls.length,
+            lastTool: toolCalls[toolCalls.length - 1]?.toolName ?? null,
+            reason: 'in_flight',
+            savedAt: new Date().toISOString(),
+          }).catch(() => false);
+        },
         async onAttachRepository(repoSlug, requestedBranch) {
           const needle = repoSlug.trim().toLowerCase();
           const repo = allRepos.find(
@@ -1146,6 +1165,23 @@ export const sendPrompt = defineCommand({
       principal: { accountId: actor.id ?? 'operator', roles: actor.roles?.length ? actor.roles : ['operator'] },
       history,
     });
+
+    if (existsSync(ws.worktree_path)) {
+      const stopStr = String(turn.stopReason ?? '').toLowerCase();
+      if (stopStr.includes('cancel') || stopStr.includes('abort') || stopStr.includes('budget')) {
+        await saveInterruptedStepSnapshot(ws.worktree_path, {
+          sessionId: record.id,
+          prompt: input.prompt.trim().slice(0, 600),
+          stepNumber: Math.max(stepCounter, turn.steps.length),
+          toolCallsCount: toolCalls.length,
+          lastTool: toolCalls[toolCalls.length - 1]?.toolName ?? null,
+          reason: stopStr.includes('budget') ? 'budget_cap' : 'cancelled',
+          savedAt: new Date().toISOString(),
+        }).catch(() => false);
+      } else {
+        await clearInterruptedStepSnapshot(ws.worktree_path, record.id).catch(() => undefined);
+      }
+    }
 
     const diff = await inspectWorktreeDiff(ws.worktree_path);
     const extraDiffs: Array<{
@@ -1389,7 +1425,9 @@ export const sendPrompt = defineCommand({
     });
 
     const nextStatus = prepared.pendingToolCalls.length > 0 ? 'awaiting_approval' : 'idle';
+    const shouldAutoTitle = (record.turns_count ?? 0) === 0 && isGenericSessionTitle(record.title);
     await db.session.update(record, {
+      ...(shouldAutoTitle ? { title: deriveSmartSessionTitle(input.prompt) } : {}),
       status: nextStatus,
       checkpoint_json: prepared.checkpointJson,
       turns_count: (record.turns_count ?? 0) + 1,
@@ -7152,6 +7190,7 @@ export const listSessionCheckpoints = defineCommand({
   sources: { taksal: ['workspace'] } as const,
   output: shape({
     checkpoints_json: text({ max: 24000 }),
+    interrupted_step_json: text({ max: 4000 }),
     count: int(),
     message: text({ max: 240 }),
   }),
@@ -7160,12 +7199,18 @@ export const listSessionCheckpoints = defineCommand({
     const checkpoints = existsSync(ws.worktree_path)
       ? await listWorktreeCheckpoints(ws.worktree_path, record.id)
       : [];
-    return { checkpoints, wsName: ws.name };
+    const interruptedStep = existsSync(ws.worktree_path)
+      ? await loadInterruptedStepSnapshot(ws.worktree_path, record.id)
+      : null;
+    return { checkpoints, interruptedStep, wsName: ws.name };
   },
   async handle({ prepared }) {
     const count = prepared.checkpoints.length;
     return {
       checkpoints_json: JSON.stringify(prepared.checkpoints).slice(0, 24_000),
+      interrupted_step_json: prepared.interruptedStep
+        ? JSON.stringify(prepared.interruptedStep).slice(0, 4000)
+        : '',
       count,
       message:
         count === 0
@@ -7240,12 +7285,13 @@ export const rewindWorktreeCheckpoint = defineCommand({
 export const runAiDiffReview = defineCommand({
   source: home,
   target: 'workspace',
-  sources: { taksal: ['diff_comment'] } as const,
+  sources: { taksal: ['diff_comment', 'provider_account'] } as const,
   read: ['workspace', 'session'],
   write: ['diff_comment'],
   input: {
     session_id: field.number({ optional: true, integer: true }),
     pin_comments: field.bool({ optional: true }),
+    mode: field.choice(['fast', 'deep'] as const, { optional: true }),
   },
   output: shape({
     report_json: text({ max: 24000 }),
@@ -7254,8 +7300,23 @@ export const runAiDiffReview = defineCommand({
     high_count: int(),
     message: text({ max: 280 }),
   }),
-  async prepare({ record, sources }) {
-    const report = await reviewWorktreeDiff(record.worktree_path, record.diff_summary);
+  async prepare({ record, sources }, input) {
+    const mode = input.mode === 'deep' ? 'deep' : 'fast';
+    let liveModel: ReturnType<typeof resolveProviderChain>['model'] | undefined;
+    let liveModelId: string | undefined;
+    if (mode === 'deep') {
+      const accounts = (await sources.taksal.provider_account.where()) as unknown as ProviderAccountRecord[];
+      const chain = resolveProviderChain({ accounts });
+      if (!chain.isOfflineFallback) {
+        liveModel = chain.model;
+        liveModelId = chain.modelId;
+      }
+    }
+    const report = await reviewWorktreeDiff(record.worktree_path, record.diff_summary, {
+      mode,
+      liveModel,
+      liveModelId,
+    });
     const existing = await sources.taksal.diff_comment.where({ workspace_id: record.id });
     const openKeys = existing
       .filter((c) => c.status !== 'resolved')

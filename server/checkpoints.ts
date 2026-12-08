@@ -318,3 +318,73 @@ export async function restoreWorktreeCheckpoint(options: {
     message: `Rewound worktree to "${target.label}" (${target.treeOid.slice(0, 7)}, ${targetFiles.size} file(s) synced, ${removedFiles} newer file(s) removed).`,
   };
 }
+
+export interface InterruptedStepSnapshot {
+  readonly sessionId: number;
+  readonly prompt: string;
+  readonly stepNumber: number;
+  readonly toolCallsCount: number;
+  readonly lastTool: string | null;
+  readonly reason: 'in_flight' | 'cancelled' | 'budget_cap' | 'error';
+  readonly savedAt: string;
+}
+
+async function stepSnapshotPath(worktreePath: string, sessionId: number): Promise<string | null> {
+  const gitDir = await resolveWorktreeGitDir(worktreePath);
+  if (!gitDir) return null;
+  const dir = join(gitDir, 'taksal-checkpoints');
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  return join(dir, `step-session-${Math.max(0, Math.floor(sessionId))}.json`);
+}
+
+/** Persist a lightweight Mistri 1.6.0 onStepCheckpoint recovery marker inside `.git/taksal-checkpoints/`. */
+export async function saveInterruptedStepSnapshot(
+  worktreePath: string,
+  snapshot: InterruptedStepSnapshot,
+): Promise<boolean> {
+  const path = await stepSnapshotPath(worktreePath, snapshot.sessionId);
+  if (!path) return false;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(snapshot, null, 2), 'utf8');
+  return true;
+}
+
+/** Load the latest persisted interrupted step snapshot for a session, if present. */
+export async function loadInterruptedStepSnapshot(
+  worktreePath: string,
+  sessionId: number,
+): Promise<InterruptedStepSnapshot | null> {
+  const path = await stepSnapshotPath(worktreePath, sessionId);
+  if (!path || !existsSync(path)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<InterruptedStepSnapshot>;
+    if (!parsed || typeof parsed.prompt !== 'string' || typeof parsed.stepNumber !== 'number') {
+      return null;
+    }
+    return {
+      sessionId: typeof parsed.sessionId === 'number' ? parsed.sessionId : sessionId,
+      prompt: parsed.prompt,
+      stepNumber: parsed.stepNumber,
+      toolCallsCount: typeof parsed.toolCallsCount === 'number' ? parsed.toolCallsCount : 0,
+      lastTool: typeof parsed.lastTool === 'string' ? parsed.lastTool : null,
+      reason:
+        parsed.reason === 'cancelled' || parsed.reason === 'budget_cap' || parsed.reason === 'error'
+          ? parsed.reason
+          : 'in_flight',
+      savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Clear the persisted step snapshot once a turn finishes cleanly. */
+export async function clearInterruptedStepSnapshot(worktreePath: string, sessionId: number): Promise<void> {
+  const path = await stepSnapshotPath(worktreePath, sessionId);
+  if (!path || !existsSync(path)) return;
+  try {
+    unlinkSync(path);
+  } catch {
+    // ignore cleanup races
+  }
+}

@@ -6,6 +6,8 @@
  * that Taksal drops directly onto `@pierre/diffs` gutter comments with 1-click Fix actions.
  */
 import { existsSync } from 'node:fs';
+import { defineAgent, runAgentTurn } from '@mistriwork/mistri/agents';
+import type { ResolvedModelChain } from './providers.ts';
 import { inspectWorktreeDiff } from './worktree.ts';
 
 export type DiffReviewSeverity = 'high' | 'medium' | 'low';
@@ -248,14 +250,154 @@ export function analyzeUnifiedDiffForReview(diffText: string): DiffReviewReport 
   };
 }
 
-/** Run pre-PR diff review against a live worktree path (falling back to cached diffSummary if not on disk). */
+/**
+ * Parse a structured JSON array of findings returned by a live LLM deep review pass.
+ * Tolerates markdown code fences and silently skips malformed items.
+ */
+export function parseLlmReviewFindingsJson(
+  rawText: string,
+  validFiles?: readonly string[],
+): readonly DiffReviewFinding[] {
+  const cleaned = rawText
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const startIdx = cleaned.indexOf('[');
+  const endIdx = cleaned.lastIndexOf(']');
+  if (startIdx === -1 || endIdx <= startIdx) return [];
+
+  try {
+    const parsed = JSON.parse(cleaned.slice(startIdx, endIdx + 1)) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const allowed = validFiles && validFiles.length > 0 ? new Set(validFiles) : null;
+    const out: DiffReviewFinding[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const file = typeof obj.file === 'string' ? obj.file.trim() : '';
+      const line = typeof obj.line === 'number' && Number.isFinite(obj.line) ? Math.max(1, Math.floor(obj.line)) : 1;
+      const severity: DiffReviewSeverity =
+        obj.severity === 'high' || obj.severity === 'medium' || obj.severity === 'low' ? obj.severity : 'medium';
+      const category: DiffReviewCategory =
+        obj.category === 'security' || obj.category === 'bug' || obj.category === 'hygiene' || obj.category === 'test'
+          ? obj.category
+          : 'bug';
+      const title = typeof obj.title === 'string' ? obj.title.trim().slice(0, 120) : '';
+      const detail = typeof obj.detail === 'string' ? obj.detail.trim().slice(0, 320) : '';
+      const suggestedFix = typeof obj.suggestedFix === 'string' ? obj.suggestedFix.trim().slice(0, 260) : '';
+      if (!file || !title) continue;
+      if (allowed && !allowed.has(file)) continue;
+      out.push({
+        file,
+        line,
+        severity,
+        category,
+        title,
+        detail: detail || title,
+        suggestedFix: suggestedFix || 'Review and fix this finding before merging.',
+      });
+      if (out.length >= 8) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** Merge & deduplicate deterministic static findings with live LLM deep findings. */
+export function mergeDiffReviewFindings(
+  staticReport: DiffReviewReport,
+  llmFindings: readonly DiffReviewFinding[],
+  usedDeepLlm: boolean,
+): DiffReviewReport {
+  const merged: DiffReviewFinding[] = [...staticReport.findings];
+  const seen = new Set(staticReport.findings.map((f) => `${f.file}:${f.line}:${f.category}`));
+
+  for (const lf of llmFindings) {
+    const key = `${lf.file}:${lf.line}:${lf.category}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(lf);
+  }
+
+  merged.sort(
+    (a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.file.localeCompare(b.file) || a.line - b.line,
+  );
+  const capped = merged.slice(0, 14);
+  const highCount = capped.filter((f) => f.severity === 'high').length;
+  const mediumCount = capped.filter((f) => f.severity === 'medium').length;
+  const lowCount = capped.filter((f) => f.severity === 'low').length;
+  const tag = usedDeepLlm ? 'Hybrid Deep + Static' : 'Pre-PR';
+
+  const summary =
+    staticReport.filesReviewed === 0
+      ? staticReport.summary
+      : capped.length === 0
+        ? `${tag} Diff Review clean across ${staticReport.filesReviewed} changed file(s) — 0 security, bug, or hygiene findings.`
+        : `${tag} Diff Review scanned ${staticReport.filesReviewed} file(s): ${capped.length} finding(s) (${highCount} high, ${mediumCount} medium, ${lowCount} low).`;
+
+  return {
+    filesReviewed: staticReport.filesReviewed,
+    highCount,
+    mediumCount,
+    lowCount,
+    findings: capped,
+    summary,
+  };
+}
+
+/** Run pre-PR diff review against a live worktree path (optionally running a read-only deep LLM pass when configured). */
 export async function reviewWorktreeDiff(
   worktreePath: string,
   fallbackDiffSummary?: string | null,
+  options?: {
+    readonly mode?: 'fast' | 'deep';
+    readonly liveModel?: ResolvedModelChain['model'];
+    readonly liveModelId?: string;
+    readonly runLlmReview?: (diffExcerpt: string, files: readonly string[]) => Promise<string>;
+  },
 ): Promise<DiffReviewReport> {
+  let diffText = fallbackDiffSummary || '';
   if (existsSync(worktreePath)) {
     const live = await inspectWorktreeDiff(worktreePath);
-    return analyzeUnifiedDiffForReview(live.diffSummary || fallbackDiffSummary || '');
+    diffText = live.diffSummary || fallbackDiffSummary || '';
   }
-  return analyzeUnifiedDiffForReview(fallbackDiffSummary || '');
+  const staticReport = analyzeUnifiedDiffForReview(diffText);
+  const hasRunner = Boolean(options?.runLlmReview || options?.liveModel);
+  if (options?.mode !== 'deep' || !hasRunner || staticReport.filesReviewed === 0) {
+    return staticReport;
+  }
+  try {
+    const { files } = parseAddedDiffLines(diffText);
+    const excerpt = diffText.slice(0, 14_000);
+    let raw = '';
+    if (options.runLlmReview) {
+      raw = await options.runLlmReview(excerpt, files);
+    } else if (options.liveModel) {
+      const reviewer = defineAgent({
+        id: 'taksal-diff-reviewer',
+        description: 'Read-only structured pre-PR diff reviewer.',
+        model: options.liveModelId || 'claude-sonnet-4-6',
+        instructions:
+          'You are a strict, concise code reviewer. Inspect the unified diff and output ONLY a JSON array (max 6 items) of concrete bugs, race conditions, or security defects with keys: file, line (integer), severity ("high"|"medium"|"low"), category ("security"|"bug"|"hygiene"|"test"), title, detail, suggestedFix. Output [] if clean.',
+        tools: [],
+        limits: { maxSteps: 1, maxOutputTokens: 1600 },
+      });
+      const turn = await runAgentTurn(
+        reviewer,
+        `Changed files: ${files.join(', ')}\n\nUnified diff:\n${excerpt}`,
+        {
+          model: options.liveModel,
+          principal: { accountId: 'operator', roles: ['operator'] },
+          budget: { maxCostUsd: 0.15 },
+        },
+      );
+      raw = turn.text ?? '';
+    }
+    const llmFindings = parseLlmReviewFindingsJson(raw, files);
+    return mergeDiffReviewFindings(staticReport, llmFindings, true);
+  } catch {
+    // Graceful offline / timeout fallback to deterministic static pass.
+    return staticReport;
+  }
 }

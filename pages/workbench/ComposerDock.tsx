@@ -73,6 +73,13 @@ export interface ComposerDockProps {
     readonly status: 'healthy' | 'warn' | 'critical';
   };
   readonly onOpenContextSkills?: (tab?: 'context' | 'skills' | 'plugins') => void;
+  readonly retryBanner?: {
+    readonly reason: string;
+    readonly lastPrompt: string;
+    readonly interruptedStep?: number;
+  } | null;
+  readonly onRetryLastTurn?: () => void;
+  readonly onResumeInterruptedTurn?: () => void;
 }
 
 export function ComposerDock({
@@ -99,6 +106,9 @@ export function ComposerDock({
   onDeny,
   contextSummary,
   onOpenContextSkills,
+  retryBanner,
+  onRetryLastTurn,
+  onResumeInterruptedTurn,
 }: ComposerDockProps) {
   const isPlanMode = activeSession?.permission_mode === 'plan';
   const isFullAccess = !isPlanMode && Boolean(activeSession?.full_access);
@@ -252,6 +262,63 @@ export function ComposerDock({
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {activeSession && !isActiveRunning && activeSessionApprovals.length === 0 && retryBanner && (
+        <div
+          className="tk-approval-banner"
+          style={{
+            marginBottom: 8,
+            border: '1px solid color-mix(in srgb, var(--status-critical) 35%, var(--line))',
+            borderLeft: '3px solid var(--status-critical)',
+            borderRadius: 10,
+            background: 'color-mix(in srgb, var(--status-critical) 5%, var(--surface))',
+            padding: '6px 10px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            fontSize: 11.5,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <span className="tk-dot" style={{ background: 'var(--status-critical)' }} />
+            <span
+              style={{
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                color: 'var(--ink)',
+              }}
+              title={retryBanner.reason}
+            >
+              <strong style={{ fontWeight: 600 }}>Turn interrupted:</strong> {retryBanner.reason}
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+            {retryBanner.interruptedStep != null && retryBanner.interruptedStep > 0 && onResumeInterruptedTurn && (
+              <button
+                type="button"
+                className="tk-primary-cta"
+                style={{ padding: '2px 8px', fontSize: 11 }}
+                disabled={busy}
+                onClick={onResumeInterruptedTurn}
+              >
+                Resume Step #{retryBanner.interruptedStep}
+              </button>
+            )}
+            {onRetryLastTurn && (
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                disabled={busy}
+                onClick={onRetryLastTurn}
+              >
+                Retry Turn
+              </button>
+            )}
+          </div>
         </div>
       )}
 

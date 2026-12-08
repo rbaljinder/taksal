@@ -18,6 +18,7 @@ export type Commands = {
   attachWorkspaceToSession: { target: "session"; targets: "one"; input: "repository_id" | "workspace_id" | "branch" | "alias" | "added_by"; output: CommandOutput<CommandModule["attachWorkspaceToSession"]> };
   cancelActiveSessionTurn: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["cancelActiveSessionTurn"]> };
   cancelGithubActionRun: { target: "repository"; targets: "one"; input: "repo_slug" | "run_id"; output: CommandOutput<CommandModule["cancelGithubActionRun"]> };
+  cancelTerminalCommand: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["cancelTerminalCommand"]> };
   captureSessionViewports: { target: "session"; targets: "one"; input: "url" | "path" | "label" | "viewports" | "color_scheme" | "process_id"; output: CommandOutput<CommandModule["captureSessionViewports"]> };
   commitWorkspace: { target: "workspace"; targets: "one"; input: "commit_message"; output: CommandOutput<CommandModule["commitWorkspace"]> };
   compactSessionContext: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["compactSessionContext"]> };
@@ -61,7 +62,8 @@ export type Commands = {
   resolveGithubThread: { target: "github_pr"; targets: "one"; input: "thread_id" | "resolve"; output: CommandOutput<CommandModule["resolveGithubThread"]> };
   revertWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path"; output: CommandOutput<CommandModule["revertWorktreeFile"]> };
   rewindWorktreeCheckpoint: { target: "session"; targets: "one"; input: "checkpoint_id"; output: CommandOutput<CommandModule["rewindWorktreeCheckpoint"]> };
-  runAiDiffReview: { target: "workspace"; targets: "one"; input: "session_id" | "pin_comments"; output: CommandOutput<CommandModule["runAiDiffReview"]> };
+  runAiDiffReview: { target: "workspace"; targets: "one"; input: "session_id" | "pin_comments" | "mode"; output: CommandOutput<CommandModule["runAiDiffReview"]> };
+  runGitHunkOp: { target: "workspace"; targets: "one"; input: "op" | "patch_text"; output: CommandOutput<CommandModule["runGitHunkOp"]> };
   runGitWorktreeOp: { target: "workspace"; targets: "one"; input: "op" | "file_path" | "message" | "base_branch"; output: CommandOutput<CommandModule["runGitWorktreeOp"]> };
   runRoutineNow: { target: "routine"; targets: "one"; input: "trigger_source"; output: CommandOutput<CommandModule["runRoutineNow"]> };
   runSessionEvalBenchmark: { target: "session"; targets: "one"; input: "trials" | "max_cost_usd"; output: CommandOutput<CommandModule["runSessionEvalBenchmark"]> };

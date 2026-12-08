@@ -891,6 +891,17 @@ function TaksalIDE() {
   const [expandedHunksByFile, setExpandedHunksByFile] = useState<Record<string, boolean>>({});
   const [patchPasteText, setPatchPasteText] = useState('');
   const [patchCheckNote, setPatchCheckNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [interruptedStepBySession, setInterruptedStepBySession] = useState<
+    Record<
+      number,
+      {
+        readonly prompt: string;
+        readonly stepNumber: number;
+        readonly lastTool: string | null;
+        readonly reason: string;
+      } | null
+    >
+  >({});
   const [aiReviewByWs, setAiReviewByWs] = useState<
     Record<
       number,
@@ -1694,16 +1705,36 @@ function TaksalIDE() {
     return [...live, ...fromDb];
   }, [toolCallList, stream]);
 
-  const modelOptions = useMemo<ModelOption[]>(
-    () =>
-      providerList.map((p) => ({
+  const modelOptions = useMemo<ModelOption[]>(() => {
+    const doctorByKey = new Map((doctorReport?.items ?? []).map((c) => [c.id, c.status]));
+    return providerList.map((p) => {
+      const prov = p.provider.toLowerCase();
+      let readiness = p.status === 'rate_limited' ? 'cooling' : p.status;
+      if (p.status === 'ready') {
+        if (prov === 'anthropic') {
+          readiness = doctorByKey.get('env_anthropic') === 'ready' ? 'ready' : 'sign-in needed';
+        } else if (prov === 'openai') {
+          readiness = doctorByKey.get('env_openai') === 'ready' ? 'ready' : 'sign-in needed';
+        } else if (prov === 'google') {
+          readiness = doctorByKey.get('env_gemini') === 'ready' ? 'ready' : 'sign-in needed';
+        } else if (prov === 'acp_claude' || prov === 'cli_claude') {
+          readiness = doctorByKey.get('acp_claude') === 'ready' ? 'ready' : 'sign-in needed';
+        } else if (prov === 'acp_codex' || prov === 'cli_codex') {
+          readiness = doctorByKey.get('acp_codex') === 'ready' ? 'ready' : 'sign-in needed';
+        } else if (prov === 'acp_gemini') {
+          readiness = doctorByKey.get('acp_gemini') === 'ready' ? 'ready' : 'sign-in needed';
+        } else {
+          readiness = 'ready';
+        }
+      }
+      return {
         id: String(p.id),
         label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
-        badge: p.status === 'ready' ? p.provider : p.status,
+        badge: readiness,
         disabled: p.status === 'disabled',
-      })),
-    [providerList],
-  );
+      };
+    });
+  }, [providerList, doctorReport]);
 
   // Race candidates.
   const raceGroupName = useMemo(() => {
@@ -2828,6 +2859,16 @@ function TaksalIDE() {
         } catch {
           setCheckpointsList([]);
         }
+        try {
+          const rawStep = res.output.interrupted_step_json;
+          const stepParsed = rawStep ? JSON.parse(rawStep) : null;
+          setInterruptedStepBySession((prev) => ({
+            ...prev,
+            [activeSession.id]: stepParsed && typeof stepParsed.stepNumber === 'number' ? stepParsed : null,
+          }));
+        } catch {
+          // ignore
+        }
       }
     } finally {
       setCheckpointsLoading(false);
@@ -2850,14 +2891,14 @@ function TaksalIDE() {
     }
   }
 
-  async function handleRunAiDiffReview() {
+  async function handleRunAiDiffReview(mode: 'fast' | 'deep' = 'fast') {
     if (!focusedWorkspace || runningAiReview) return;
     const wsId = focusedWorkspace.id;
     setRunningAiReview(true);
     try {
       const res = await cmdRunAiDiffReview.run(
         { id: wsId },
-        { session_id: activeSession?.id, pin_comments: true },
+        { session_id: activeSession?.id, pin_comments: true, mode },
       );
       if (res.status === 'applied' && res.output) {
         try {
@@ -2871,7 +2912,7 @@ function TaksalIDE() {
         setReviewPane('diff');
         notify(res.output.high_count > 0 ? 'bad' : 'good', res.output.message);
       } else if (res.status === 'refused') {
-        notify('bad', res.message || 'AI Diff Review failed.');
+        notify('bad', res.message || 'Pre-PR Diff Review failed.');
       }
     } finally {
       setRunningAiReview(false);
@@ -3878,6 +3919,17 @@ function TaksalIDE() {
                       </button>
                     )}
                     <div className="tk-popover-sep" />
+                    <button
+                      type="button"
+                      className="tk-popover-item"
+                      disabled={busy || runningAiReview}
+                      onClick={() => {
+                        setDiffMoreOpen(false);
+                        void handleRunAiDiffReview('deep');
+                      }}
+                    >
+                      <span>Deep Pre-PR Review (Hybrid)</span>
+                    </button>
                     <button
                       type="button"
                       className="tk-popover-item"
@@ -5867,6 +5919,42 @@ function TaksalIDE() {
                           status: contextBudget.status,
                         }}
                         onOpenContextSkills={(tab) => void handleOpenContextSkills(tab ?? 'context')}
+                        retryBanner={(() => {
+                          if (!activeSession) return null;
+                          const stepSnap = interruptedStepBySession[activeSession.id] ?? null;
+                          const lastUserMsg = [...messageList].reverse().find((m) => m.role === 'user');
+                          const lastMsg = messageList[messageList.length - 1];
+                          const isCancelledMsg =
+                            lastMsg?.role === 'assistant' &&
+                            /\b(?:cancelled|aborted|rate limit|timed out|budget cap)\b/i.test(lastMsg.content);
+                          const hasErr = activeSession.status === 'failed' || Boolean(activeSession.last_error);
+                          if (!stepSnap && !hasErr && !isCancelledMsg) return null;
+                          const lastPrompt = stepSnap?.prompt || lastUserMsg?.content || '';
+                          if (!lastPrompt) return null;
+                          const reason =
+                            activeSession.last_error ||
+                            (stepSnap ? `Stopped after step #${stepSnap.stepNumber} (${stepSnap.reason})` : 'Last turn was cancelled or interrupted');
+                          return {
+                            reason,
+                            lastPrompt,
+                            interruptedStep: stepSnap?.stepNumber,
+                          };
+                        })()}
+                        onRetryLastTurn={() => {
+                          if (!activeSession) return;
+                          const lastUserMsg = [...messageList].reverse().find((m) => m.role === 'user');
+                          const stepSnap = interruptedStepBySession[activeSession.id] ?? null;
+                          const promptToRun = stepSnap?.prompt || lastUserMsg?.content || '';
+                          if (promptToRun) void handleComposerSubmit(promptToRun);
+                        }}
+                        onResumeInterruptedTurn={() => {
+                          if (!activeSession) return;
+                          const stepSnap = interruptedStepBySession[activeSession.id];
+                          if (!stepSnap) return;
+                          setInterruptedStepBySession((prev) => ({ ...prev, [activeSession.id]: null }));
+                          const resumePrompt = `Resume the interrupted task from step #${stepSnap.stepNumber}${stepSnap.lastTool ? ` (last tool: ${stepSnap.lastTool})` : ''}. Original goal: ${stepSnap.prompt}`;
+                          void handleComposerSubmit(resumePrompt);
+                        }}
                       />
                     </div>
                   </section>

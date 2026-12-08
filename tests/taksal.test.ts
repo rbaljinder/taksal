@@ -18,20 +18,31 @@ import {
   cancelActiveTurn,
   closePooledAcpRuntime,
   createAcpRuntimeForKind,
+  deriveSmartSessionTitle,
   executeStandaloneApprovedTool,
   getPooledAcpRuntimeCount,
   hasActiveTurn,
+  isGenericSessionTitle,
   redactSecrets,
   resolveAcpBinaryAvailability,
   resolveRepoTarget,
 } from '../server/agent.ts';
 import {
   captureWorktreeCheckpoint,
+  clearInterruptedStepSnapshot,
   listWorktreeCheckpoints,
+  loadInterruptedStepSnapshot,
   restoreWorktreeCheckpoint,
+  saveInterruptedStepSnapshot,
 } from '../server/checkpoints.ts';
 import { launchDesktopAppWindow } from '../server/desktopApp.ts';
-import { analyzeUnifiedDiffForReview, parseAddedDiffLines } from '../server/diffReview.ts';
+import {
+  analyzeUnifiedDiffForReview,
+  mergeDiffReviewFindings,
+  parseAddedDiffLines,
+  parseLlmReviewFindingsJson,
+  reviewWorktreeDiff,
+} from '../server/diffReview.ts';
 import { detectLocalCliAuth, launchCliSignInFlow, runEnvironmentDoctor } from '../server/doctor.ts';
 import { runSessionEvalSuite, runTaksalEvals } from '../server/evals.ts';
 import {
@@ -2077,6 +2088,94 @@ test('Wave 14: single-hunk Git stage/unstage/revert, patch check/apply, cancella
     assert.match(md, /feat\/hunk-stage/);
     assert.match(md, /## Operator/);
     assert.match(md, /## Agent \(claude-sonnet-4-6\)/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 15: hybrid LLM + static diff review, smart auto-titling, and mid-turn step checkpoint persistence', async () => {
+  const execFileAsync = promisify(execFile);
+  // 1. Smart session auto-titling
+  assert.equal(isGenericSessionTitle('New session'), true);
+  assert.equal(isGenericSessionTitle('Untitled'), true);
+  assert.equal(isGenericSessionTitle('Session #4'), true);
+  assert.equal(isGenericSessionTitle('Refactor OAuth PKCE Refresh Guard'), false);
+
+  const title1 = deriveSmartSessionTitle('Please help me fix the race condition in `server/worktree.ts` when staging hunks');
+  assert.equal(title1, 'Fix the race condition in server/worktree.ts when');
+  const title2 = deriveSmartSessionTitle('/review audit SQLite lock contention on prepare hooks');
+  assert.equal(title2, 'Audit SQLite lock contention on prepare hooks');
+  assert.ok(title1.length <= 56);
+
+  // 2. Hybrid LLM + static diff review parsing, merging, and offline fallback
+  const sampleDiff = [
+    'diff --git a/server/cache.ts b/server/cache.ts',
+    '--- a/server/cache.ts',
+    '+++ b/server/cache.ts',
+    '@@ -1,2 +1,4 @@',
+    ' export function setCache(k: string, v: unknown) {',
+    '+  console.log("cache set", k);',
+    '+  globalCache.set(k, v);',
+    ' }',
+  ].join('\n');
+
+  const parsedLlm = parseLlmReviewFindingsJson(
+    '```json\n[{"file":"server/cache.ts","line":3,"severity":"high","category":"bug","title":"Unbounded memory growth in globalCache","detail":"No eviction limit or TTL configured.","suggestedFix":"Use an LRU cap."},{"file":"server/ignored.ts","line":1,"severity":"low","category":"hygiene","title":"Outside diff","detail":"skip","suggestedFix":"skip"}]\n```',
+    ['server/cache.ts'],
+  );
+  assert.equal(parsedLlm.length, 1);
+  assert.equal(parsedLlm[0]?.severity, 'high');
+
+  const staticRep = analyzeUnifiedDiffForReview(sampleDiff);
+  const merged = mergeDiffReviewFindings(staticRep, parsedLlm, true);
+  assert.equal(merged.findings.length, 2);
+  assert.equal(merged.findings[0]?.severity, 'high');
+  assert.match(merged.summary, /Hybrid Deep \+ Static/i);
+
+  // Graceful fallback when deep LLM runner fails
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-wave15-'));
+  try {
+    await execFileAsync('git', ['init', '-b', 'main'], { cwd: dir });
+    await execFileAsync('git', ['config', 'user.name', 'Taksal'], { cwd: dir });
+    await execFileAsync('git', ['config', 'user.email', 'taksal@local'], { cwd: dir });
+    await writeFile(join(dir, 'base.ts'), 'export const a = 1;\n', 'utf8');
+    await execFileAsync('git', ['add', 'base.ts'], { cwd: dir });
+    await execFileAsync('git', ['commit', '-m', 'init'], { cwd: dir });
+
+    await writeFile(join(dir, 'base.ts'), 'export const a = 1;\nconsole.log("debug", a);\n', 'utf8');
+    const fallbackReport = await reviewWorktreeDiff(dir, sampleDiff, {
+      mode: 'deep',
+      runLlmReview: async () => {
+        throw new Error('simulated offline provider');
+      },
+    });
+    assert.equal(fallbackReport.findings.length, 1, 'Offline deep review should fall back cleanly to static findings');
+    await writeFile(join(dir, 'base.ts'), 'export const a = 1;\n', 'utf8');
+
+    // 3. Mid-turn step checkpoint persistence inside .git/taksal-checkpoints/
+    const saved = await saveInterruptedStepSnapshot(dir, {
+      sessionId: 55,
+      prompt: 'Migrate worktree parser to streaming hunks',
+      stepNumber: 3,
+      toolCallsCount: 4,
+      lastTool: 'edit_file',
+      reason: 'cancelled',
+      savedAt: '2026-12-08T00:00:00.000Z',
+    });
+    assert.equal(saved, true);
+
+    // Must NOT dirty git status
+    const statusOut = await execFileAsync('git', ['status', '--porcelain'], { cwd: dir });
+    assert.equal(statusOut.stdout.trim(), '', 'Step checkpoint must live inside .git and keep worktree clean');
+
+    const loaded = await loadInterruptedStepSnapshot(dir, 55);
+    assert.ok(loaded);
+    assert.equal(loaded.stepNumber, 3);
+    assert.equal(loaded.lastTool, 'edit_file');
+    assert.equal(loaded.reason, 'cancelled');
+
+    await clearInterruptedStepSnapshot(dir, 55);
+    assert.equal(await loadInterruptedStepSnapshot(dir, 55), null);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
