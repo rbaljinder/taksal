@@ -1645,7 +1645,7 @@ export function GithubCockpitView({
                 <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, fontWeight: 600, color: 'var(--ink-muted)' }}>
                   DISPATCH WORKFLOW
                 </span>
-                <div style={{ width: 230 }}>
+                <div className="tk-toolbar-select" style={{ width: 230 }}>
                   <Select
                     label="Workflow"
                     labelHidden
@@ -1654,7 +1654,7 @@ export function GithubCockpitView({
                     options={workflowDispatches.map((w) => ({ value: w.file, label: w.name }))}
                   />
                 </div>
-                <div style={{ width: 120 }}>
+                <div className="tk-compact-field" style={{ width: 120 }}>
                   <TextField
                     label="Branch ref"
                     labelHidden
@@ -1664,7 +1664,7 @@ export function GithubCockpitView({
                   />
                 </div>
                 {activeWf.inputs.slice(0, 2).map((inp) => (
-                  <div key={inp.name} style={{ width: 145 }}>
+                  <div key={inp.name} className="tk-compact-field" style={{ width: 145 }}>
                     <TextField
                       label={inp.name}
                       labelHidden
@@ -1954,7 +1954,7 @@ export function GithubCockpitView({
 
                   {/* Searchable Step Logs */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <div style={{ width: 260 }}>
+                    <div className="tk-compact-field" style={{ width: 260 }}>
                       <TextField
                         label="Filter step logs"
                         labelHidden

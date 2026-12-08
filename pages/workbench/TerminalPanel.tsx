@@ -197,7 +197,7 @@ export function TerminalPanel({
         >
           /{cwdRel || ''}
         </span>
-        <div style={{ flex: 1, minWidth: 0 }} onKeyDown={handleKeyDown}>
+        <div className="tk-compact-field" style={{ flex: 1, minWidth: 0 }} onKeyDown={handleKeyDown}>
           <TextField
             label="Worktree command"
             labelHidden

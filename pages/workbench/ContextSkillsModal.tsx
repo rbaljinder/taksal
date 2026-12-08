@@ -490,11 +490,11 @@ export function ContextSkillsModal({
                   {onUpdateBudget && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Cap</span>
-                      <div style={{ width: 96 }}>
+                      <div className="tk-compact-field" style={{ width: 96 }}>
                         <TextField label="Budget cap" labelHidden value={budgetCapInput} onValueChange={setBudgetCapInput} placeholder="250000" />
                       </div>
                       <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Auto %</span>
-                      <div style={{ width: 54 }}>
+                      <div className="tk-compact-field" style={{ width: 54 }}>
                         <TextField label="Auto-compact %" labelHidden value={autoCompactInput} onValueChange={setAutoCompactInput} placeholder="70" />
                       </div>
                       <button
@@ -533,7 +533,7 @@ export function ContextSkillsModal({
                   onUpsertContext({ kind: isSpec ? 'spec' : 'file', ref: p, title: p, enabled: true });
                 }}
               >
-                <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="tk-compact-field" style={{ flex: 1, minWidth: 0 }}>
                   <TextField
                     label="File or spec path"
                     labelHidden
@@ -572,7 +572,7 @@ export function ContextSkillsModal({
                   setNoteText('');
                 }}
               >
-                <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="tk-compact-field" style={{ flex: 1, minWidth: 0 }}>
                   <TextField
                     label="Pinned architecture note"
                     labelHidden
@@ -685,7 +685,7 @@ export function ContextSkillsModal({
                         setPackNameInput('');
                       }}
                     >
-                      <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="tk-compact-field" style={{ flex: 1, minWidth: 0 }}>
                         <TextField
                           label="Context pack name"
                           labelHidden

@@ -283,7 +283,7 @@ export function ObservedSessionCard({
             void onSteer(val).then(() => setSteerInput(''));
           }}
         >
-          <div style={{ flex: 1 }}>
+          <div className="tk-compact-field" style={{ flex: 1 }}>
             <TextField
               label={`Steer ${session.title}`}
               labelHidden

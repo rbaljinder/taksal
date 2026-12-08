@@ -213,6 +213,7 @@ export function AppPreviewPane({
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: '1 1 130px', maxWidth: 220, minWidth: 110 }}>
             <form
+              className="tk-compact-field"
               style={{ flex: 1, minWidth: 0 }}
               onSubmit={(e) => {
                 e.preventDefault();

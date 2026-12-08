@@ -1130,7 +1130,7 @@ export function FleetClusterView({
                 setSteerInput('');
               }}
             >
-              <div style={{ width: 195 }}>
+              <div className="tk-compact-field" style={{ width: 195 }}>
                 <TextField
                   label="Steer session"
                   labelHidden

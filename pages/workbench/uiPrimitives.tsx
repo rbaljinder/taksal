@@ -466,18 +466,29 @@ export const TAKSAL_CSS = `
   }
   .tk-modal-card select,
   .tk-modal-card button[aria-haspopup="listbox"] {
-    min-height: 32px;
+    min-height: 30px;
     font-size: 12px;
   }
+  .tk-modal-card [data-slot="field-box"] {
+    min-height: 30px !important;
+    border-radius: 6px !important;
+  }
+  .tk-modal-card [data-slot="field-head"] {
+    font-size: 11px !important;
+    font-weight: 500 !important;
+  }
   .tk-toolbar-select [data-slot="field"],
-  .tk-sidebar-search [data-slot="field"] {
+  .tk-sidebar-search [data-slot="field"],
+  .tk-compact-field [data-slot="field"] {
     gap: 0 !important;
     margin: 0 !important;
   }
   .tk-toolbar-select [data-slot="field-head"],
   .tk-toolbar-select [data-slot="field-reserve"],
   .tk-sidebar-search [data-slot="field-head"],
-  .tk-sidebar-search [data-slot="field-reserve"] {
+  .tk-sidebar-search [data-slot="field-reserve"],
+  .tk-compact-field [data-slot="field-head"],
+  .tk-compact-field [data-slot="field-reserve"] {
     display: none !important;
   }
   .tk-toolbar-select [data-slot="field-box"],
@@ -490,7 +501,8 @@ export const TAKSAL_CSS = `
     font-weight: 500 !important;
     border-radius: 6px !important;
   }
-  .tk-sidebar-search [data-slot="field-box"] {
+  .tk-sidebar-search [data-slot="field-box"],
+  .tk-compact-field [data-slot="field-box"] {
     height: 26px !important;
     min-height: 26px !important;
     border-radius: 6px !important;
@@ -498,7 +510,9 @@ export const TAKSAL_CSS = `
     background: color-mix(in srgb, var(--surface) 75%, transparent) !important;
   }
   .tk-sidebar-search [data-slot="input"],
-  .tk-sidebar-search input {
+  .tk-sidebar-search input,
+  .tk-compact-field [data-slot="input"],
+  .tk-compact-field input {
     height: 24px !important;
     min-height: 24px !important;
     padding: 0 8px !important;
@@ -509,6 +523,47 @@ export const TAKSAL_CSS = `
   .tk-shell [data-slot="field-reserve"]:empty {
     display: none !important;
     min-height: 0 !important;
+  }
+  .tk-kpi-card {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    padding: 9px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .tk-kpi-label {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+  }
+  .tk-kpi-value {
+    font-size: 16px;
+    font-weight: 600;
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+  }
+  .tk-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 5px;
+    border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
+    background: var(--raised);
+    color: var(--ink);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1;
+    box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--ink) 8%, transparent);
   }
   .tk-num {
     font-variant-numeric: tabular-nums;
@@ -1064,6 +1119,19 @@ export const TAKSAL_CSS = `
     padding: 2px 7px !important;
     border-radius: 6px !important;
     border-color: color-mix(in srgb, var(--line) 75%, transparent) !important;
+  }
+  [data-theme="light"] .tk-thread-scroll .kit-agent-msg[data-role="user"] {
+    background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+    border-color: color-mix(in srgb, var(--accent) 22%, var(--line));
+  }
+  [data-theme="light"] .tk-thread-scroll .kit-agent-tool-chip,
+  [data-theme="light"] .tk-thread-scroll [data-slot="tool-call"] {
+    background: color-mix(in srgb, var(--raised) 85%, var(--surface)) !important;
+    border-color: color-mix(in srgb, var(--line) 95%, transparent) !important;
+  }
+  [data-theme="light"] .tk-needs-help-pill {
+    background: color-mix(in srgb, var(--status-warning) 16%, var(--surface));
+    border-color: color-mix(in srgb, var(--status-warning) 55%, var(--line));
   }
   /* Unified single-card Composer Dock */
   .tk-composer-shell {

@@ -90,13 +90,15 @@ export function QuickOpenModal({
             <UiIcon name="close" size={12} />
           </button>
         </div>
-        <TextField
-          label="Filter files and symbols"
-          labelHidden
-          value={query}
-          onValueChange={onQueryChange}
-          placeholder="Type a file path, function, command, or SQL table…"
-        />
+        <div className="tk-compact-field">
+          <TextField
+            label="Filter files and symbols"
+            labelHidden
+            value={query}
+            onValueChange={onQueryChange}
+            placeholder="Type a file path, function, command, or SQL table…"
+          />
+        </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '56vh', overflow: 'auto' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>

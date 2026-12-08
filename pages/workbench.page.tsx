@@ -80,6 +80,7 @@ import {
   type SessionEvalReportView,
 } from './workbench/ContextSkillsModal.tsx';
 import { QuickOpenModal } from './workbench/QuickOpenModal.tsx';
+import { ShortcutsModal } from './workbench/ShortcutsModal.tsx';
 import {
   TerminalPanel,
   type ParsedTerminalLocation,
@@ -928,6 +929,7 @@ function TaksalIDE() {
   const [autoWatchDiff, setAutoWatchDiff] = useState(false);
   const [chatMoreOpen, setChatMoreOpen] = useState(false);
   const [diffMoreOpen, setDiffMoreOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   useEffect(() => {
     if (!chatMoreOpen && !diffMoreOpen) return;
     const onKey = (ev: KeyboardEvent) => {
@@ -936,8 +938,18 @@ function TaksalIDE() {
         setDiffMoreOpen(false);
       }
     };
+    const onPointerDown = (ev: PointerEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target && target.closest('.tk-popover-wrap')) return;
+      setChatMoreOpen(false);
+      setDiffMoreOpen(false);
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
   }, [chatMoreOpen, diffMoreOpen]);
   const doctorAutoCheckedRef = useRef(false);
 
@@ -1266,10 +1278,16 @@ function TaksalIDE() {
     }
   };
 
-  // Global IDE keyboard shortcuts (Esc close overlays, ⌘B sidebar, ⌘⇧E tree, ⌘E diff, ⌘L chat, ⌘J drawer, ⌘1/2/3 presets, Shift+Tab plan).
+  // Global IDE keyboard shortcuts (Esc close overlays, ? shortcuts, ⌘B sidebar, ⌘⇧E tree, ⌘E diff, ⌘L chat, ⌘J drawer, ⌘1/2/3 presets, Shift+Tab plan).
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape' && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+        if (shortcutsOpen) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          setShortcutsOpen(false);
+          return;
+        }
         if (doctorOpen) {
           ev.preventDefault();
           setDoctorOpen(false);
@@ -1291,8 +1309,23 @@ function TaksalIDE() {
           return;
         }
       }
+      if (ev.key === '?' && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+        const el = ev.target as HTMLElement | null;
+        const isEditable =
+          el &&
+          (el.tagName === 'INPUT' ||
+            el.tagName === 'TEXTAREA' ||
+            el.tagName === 'SELECT' ||
+            el.isContentEditable);
+        if (!isEditable && !paletteOpen && !modal && !doctorOpen && !quickOpenOpen) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          setShortcutsOpen((v) => !v);
+          return;
+        }
+      }
       if (ev.key === 'Tab' && ev.shiftKey && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
-        if (!paletteOpen && !modal && !doctorOpen && !quickOpenOpen && activeSession) {
+        if (!paletteOpen && !modal && !doctorOpen && !quickOpenOpen && !shortcutsOpen && activeSession) {
           ev.preventDefault();
           togglePlanMode();
         }
@@ -1349,9 +1382,9 @@ function TaksalIDE() {
         setMainTab((t) => (t === 'observe' ? 'workspace' : 'observe'));
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mainTab, showDiffPane, showChatPane, paletteOpen, modal, doctorOpen, quickOpenOpen, inboxOpen, activeSession?.id, activeSession?.permission_mode, busy]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [mainTab, showDiffPane, showChatPane, paletteOpen, modal, doctorOpen, quickOpenOpen, inboxOpen, shortcutsOpen, activeSession?.id, activeSession?.permission_mode, busy]);
 
   // Seed default modal selections.
   useEffect(() => {
@@ -2968,6 +3001,7 @@ function TaksalIDE() {
         shortcut: '⌘J',
         group: 'Layout',
       },
+      { id: 'open-shortcuts', label: 'Keyboard Shortcuts Cheat Sheet', shortcut: '?', group: 'Help' },
       { id: 'new-session', label: 'New Coding Session (Single or Multi-Repo)', group: 'Sessions' },
       ...(activeSession
         ? [
@@ -3127,6 +3161,9 @@ function TaksalIDE() {
         break;
       case 'new-session':
         setModal('session');
+        break;
+      case 'open-shortcuts':
+        setShortcutsOpen(true);
         break;
       case 'rename-session':
         if (activeSession) openRenameModal(activeSession);
@@ -5743,7 +5780,7 @@ function TaksalIDE() {
                     void handleSearchCode(searchQuery);
                   }}
                 >
-                  <div style={{ flex: 1, minWidth: 240 }}>
+                  <div className="tk-compact-field" style={{ flex: 1, minWidth: 240 }}>
                     <TextField
                       label="Search across repositories"
                       labelHidden
@@ -5758,7 +5795,7 @@ function TaksalIDE() {
                       }
                     />
                   </div>
-                  <div style={{ width: 132 }}>
+                  <div className="tk-compact-field" style={{ width: 132 }}>
                     <TextField
                       label="Glob filter"
                       labelHidden
@@ -6845,7 +6882,7 @@ function TaksalIDE() {
                         setServiceCmdInput('');
                       }}
                     >
-                      <div style={{ width: 130 }}>
+                      <div className="tk-compact-field" style={{ width: 130 }}>
                         <TextField
                           label="Service name"
                           labelHidden
@@ -6854,7 +6891,7 @@ function TaksalIDE() {
                           placeholder="web-app"
                         />
                       </div>
-                      <div style={{ flex: 1, minWidth: 220 }}>
+                      <div className="tk-compact-field" style={{ flex: 1, minWidth: 220 }}>
                         <TextField
                           label="Service command"
                           labelHidden
@@ -7273,6 +7310,9 @@ function TaksalIDE() {
             onCopyNotice={(msg) => notify('good', msg)}
           />
         )}
+
+        {/* === MODAL: KEYBOARD SHORTCUTS CHEAT SHEET (?) === */}
+        <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
         {/* === MODAL: WORKTREE TURN CHECKPOINTS & REWIND === */}
         {checkpointsOpen && activeSession && (

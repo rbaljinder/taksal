@@ -108,10 +108,10 @@ export function RoutinesView({
   return (
     <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-        <div>
-          <strong style={{ fontSize: 14 }}>Worktree Routines</strong>
-          <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--ink-muted)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
+          <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>Worktree Routines</strong>
+          <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
             Scheduled &amp; event-driven coding checks with hard token budgets — every finding links back to code diffs
           </span>
         </div>
@@ -163,27 +163,16 @@ export function RoutinesView({
       </div>
 
       {/* Compact Metrics Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
         {[
           { label: 'Active Routines', value: `${enabledCount} / ${routines.length}`, tone: 'var(--status-good)' },
           { label: 'Flagged Runs', value: String(flaggedRuns), tone: flaggedRuns > 0 ? 'var(--status-warning)' : 'var(--ink)' },
           { label: 'Routine Tokens', value: formatTokens(totalTokens), tone: 'var(--ink)' },
           { label: 'Routine Spend', value: `$${totalCost.toFixed(4)}`, tone: 'var(--accent)' },
         ].map((stat) => (
-          <div
-            key={stat.label}
-            style={{
-              border: '1px solid var(--line)',
-              borderRadius: 'var(--radius)',
-              background: 'var(--surface)',
-              padding: '9px 12px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 2,
-            }}
-          >
-            <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{stat.label}</span>
-            <strong className="tk-num" style={{ fontSize: 15, fontFamily: 'var(--mono)', color: stat.tone }}>
+          <div key={stat.label} className="tk-kpi-card">
+            <span className="tk-kpi-label">{stat.label}</span>
+            <strong className="tk-kpi-value" style={{ color: stat.tone }}>
               {stat.value}
             </strong>
           </div>

@@ -162,10 +162,10 @@ export function ConnectorsView({
   return (
     <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-        <div>
-          <strong style={{ fontSize: 14 }}>Connectors &amp; External Context</strong>
-          <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--ink-muted)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
+          <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>Connectors &amp; External Context</strong>
+          <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
             Jira tickets, Confluence RFCs, Slack &amp; Microsoft Teams alerts — zero-secret env-var auth, 1-click worktree sessions
           </span>
         </div>
@@ -179,27 +179,16 @@ export function ConnectorsView({
       </div>
 
       {/* Compact Metrics Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
         {[
           { label: 'Active Connectors', value: `${connectedCount} / ${connectors.length}`, tone: 'var(--status-good)' },
           { label: 'Tickets & Threads', value: String(nonGithubItems.length - docCount), tone: 'var(--ink)' },
           { label: 'Confluence RFCs', value: String(docCount), tone: 'var(--accent)' },
           { label: 'Slack / Teams Routes', value: `${alertRouteCount} active`, tone: 'var(--status-info)' },
         ].map((stat) => (
-          <div
-            key={stat.label}
-            style={{
-              border: '1px solid var(--line)',
-              borderRadius: 'var(--radius)',
-              background: 'var(--surface)',
-              padding: '9px 12px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 2,
-            }}
-          >
-            <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{stat.label}</span>
-            <strong className="tk-num" style={{ fontSize: 15, fontFamily: 'var(--mono)', color: stat.tone }}>
+          <div key={stat.label} className="tk-kpi-card">
+            <span className="tk-kpi-label">{stat.label}</span>
+            <strong className="tk-kpi-value" style={{ color: stat.tone }}>
               {stat.value}
             </strong>
           </div>
@@ -398,7 +387,7 @@ export function ConnectorsView({
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Target repo:</span>
-          <div style={{ width: 180 }}>
+          <div className="tk-toolbar-select" style={{ width: 180 }}>
             <Select
               label="Target repo for new sessions"
               labelHidden
