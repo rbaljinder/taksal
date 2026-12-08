@@ -105,6 +105,8 @@ const operatorCommands = [
   'runGitWorktreeOp',
   'probeExternalMcpServers',
   'runSessionEvalBenchmark',
+  'listSessionCheckpoints',
+  'rewindWorktreeCheckpoint',
 ] as const;
 
 const operatorFields = {

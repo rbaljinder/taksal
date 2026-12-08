@@ -42,6 +42,7 @@ export type Commands = {
   launchCliSignIn: { target: "repository"; targets: "one"; input: "target"; output: CommandOutput<CommandModule["launchCliSignIn"]> };
   launchRace: { target: "repository"; targets: "one"; input: "title" | "prompt" | "permission_mode"; output: CommandOutput<CommandModule["launchRace"]> };
   listGithubActionsRuns: { target: "repository"; targets: "one"; input: "repo_slug" | "branch" | "limit"; output: CommandOutput<CommandModule["listGithubActionsRuns"]> };
+  listSessionCheckpoints: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["listSessionCheckpoints"]> };
   mergeGithubPullRequest: { target: "github_pr"; targets: "one"; input: "method"; output: CommandOutput<CommandModule["mergeGithubPullRequest"]> };
   mergePrTrain: { target: "repository"; targets: "one"; input: "strategy" | "pr_ids_csv"; output: CommandOutput<CommandModule["mergePrTrain"]> };
   mergeWorkspace: { target: "workspace"; targets: "one"; input: "target_branch" | "commit_message"; output: CommandOutput<CommandModule["mergeWorkspace"]> };
@@ -59,11 +60,12 @@ export type Commands = {
   resetCooldown: { target: "provider_account"; targets: "one"; input: never; output: CommandOutput<CommandModule["resetCooldown"]> };
   resolveGithubThread: { target: "github_pr"; targets: "one"; input: "thread_id" | "resolve"; output: CommandOutput<CommandModule["resolveGithubThread"]> };
   revertWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path"; output: CommandOutput<CommandModule["revertWorktreeFile"]> };
+  rewindWorktreeCheckpoint: { target: "session"; targets: "one"; input: "checkpoint_id"; output: CommandOutput<CommandModule["rewindWorktreeCheckpoint"]> };
   runGitWorktreeOp: { target: "workspace"; targets: "one"; input: "op" | "file_path" | "message" | "base_branch"; output: CommandOutput<CommandModule["runGitWorktreeOp"]> };
   runRoutineNow: { target: "routine"; targets: "one"; input: "trigger_source"; output: CommandOutput<CommandModule["runRoutineNow"]> };
   runSessionEvalBenchmark: { target: "session"; targets: "one"; input: "trials" | "max_cost_usd"; output: CommandOutput<CommandModule["runSessionEvalBenchmark"]> };
   runSessionVerification: { target: "session"; targets: "one"; input: "spec_path" | "seed_plan" | "color_scheme"; output: CommandOutput<CommandModule["runSessionVerification"]> };
-  runTerminalCommand: { target: "workspace"; targets: "one"; input: "command" | "session_id"; output: CommandOutput<CommandModule["runTerminalCommand"]> };
+  runTerminalCommand: { target: "workspace"; targets: "one"; input: "command" | "session_id" | "cwd_rel"; output: CommandOutput<CommandModule["runTerminalCommand"]> };
   runWorktreeDbHook: { target: "session"; targets: "one"; input: "command" | "name"; output: CommandOutput<CommandModule["runWorktreeDbHook"]> };
   saveSessionContextPack: { target: "session"; targets: "one"; input: "name" | "description"; output: CommandOutput<CommandModule["saveSessionContextPack"]> };
   saveWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path" | "content"; output: CommandOutput<CommandModule["saveWorktreeFile"]> };

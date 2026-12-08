@@ -64,6 +64,10 @@ import {
   type SessionProcessRow,
   type VisualSnapshotRow,
 } from './workbench/AppPreviewPane.tsx';
+import {
+  CheckpointsModal,
+  type WorktreeCheckpointView,
+} from './workbench/CheckpointsModal.tsx';
 import { ComposerDock, type ComposerMentionCandidate } from './workbench/ComposerDock.tsx';
 import {
   ContextSkillsModal,
@@ -75,6 +79,10 @@ import {
   type SessionContextItemRow,
   type SessionEvalReportView,
 } from './workbench/ContextSkillsModal.tsx';
+import {
+  TerminalPanel,
+  type ParsedTerminalLocation,
+} from './workbench/TerminalPanel.tsx';
 import {
   ConnectorsView,
   type ConnectorRow,
@@ -256,6 +264,8 @@ const page = definePage({
     'runGitWorktreeOp',
     'probeExternalMcpServers',
     'runSessionEvalBenchmark',
+    'listSessionCheckpoints',
+    'rewindWorktreeCheckpoint',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -865,10 +875,19 @@ function TaksalIDE() {
   const cmdRunGitOp = page.useCommand('runGitWorktreeOp');
   const cmdProbeExternalMcp = page.useCommand('probeExternalMcpServers');
   const cmdRunEvalBenchmark = page.useCommand('runSessionEvalBenchmark');
+  const cmdListCheckpoints = page.useCommand('listSessionCheckpoints');
+  const cmdRewindCheckpoint = page.useCommand('rewindWorktreeCheckpoint');
   const [externalMcpProbes, setExternalMcpProbes] = useState<readonly ExternalMcpProbeView[] | null>(null);
   const [probingMcp, setProbingMcp] = useState(false);
   const [evalReport, setEvalReport] = useState<SessionEvalReportView | null>(null);
   const [runningEval, setRunningEval] = useState(false);
+  const [checkpointsOpen, setCheckpointsOpen] = useState(false);
+  const [checkpointsList, setCheckpointsList] = useState<readonly WorktreeCheckpointView[]>([]);
+  const [checkpointsLoading, setCheckpointsLoading] = useState(false);
+  const [rewindingCheckpointId, setRewindingCheckpointId] = useState<string | null>(null);
+  const [termCwdByWs, setTermCwdByWs] = useState<Record<number, string>>({});
+  const [termLocationsByWs, setTermLocationsByWs] = useState<Record<number, readonly ParsedTerminalLocation[]>>({});
+  const lastMidTurnDiffRefreshRef = useRef<{ count: number; ts: number }>({ count: 0, ts: 0 });
   const [doctorOpen, setDoctorOpen] = useState(false);
   const [doctorLoading, setDoctorLoading] = useState(false);
   const [signingInTarget, setSigningInTarget] = useState<string | null>(null);
@@ -2356,6 +2375,11 @@ function TaksalIDE() {
       void handleRunDoctor();
       return;
     }
+    if (text === '/rewind' || text === '/checkpoints') {
+      setComposerText('');
+      void handleOpenCheckpoints();
+      return;
+    }
     if (text.startsWith('/spawn ') || text.startsWith('/review ')) {
       const isReview = text.startsWith('/review ');
       const brief = text.replace(/^\/(spawn|review)\s+/, '').trim();
@@ -2529,14 +2553,87 @@ function TaksalIDE() {
 
   async function handleRunTerminal(commandText: string) {
     if (!focusedWorkspace || !commandText.trim()) return;
+    const wsId = focusedWorkspace.id;
+    const currentCwd = termCwdByWs[wsId] ?? '';
     setTermCommand('');
-    await runAction(() =>
-      cmdRunTerminal.run(
-        { id: focusedWorkspace.id },
-        { command: commandText.trim(), session_id: activeSession?.id },
-      ),
-    );
+    await runAction(async () => {
+      const outcome = await cmdRunTerminal.run(
+        { id: wsId },
+        { command: commandText.trim(), session_id: activeSession?.id, cwd_rel: currentCwd || undefined },
+      );
+      if (outcome.status === 'applied' && outcome.output) {
+        setTermCwdByWs((prev) => ({ ...prev, [wsId]: outcome.output!.cwd_rel ?? '' }));
+        try {
+          const locs = JSON.parse(outcome.output.locations_json || '[]') as ParsedTerminalLocation[];
+          setTermLocationsByWs((prev) => ({ ...prev, [wsId]: Array.isArray(locs) ? locs : [] }));
+        } catch {
+          setTermLocationsByWs((prev) => ({ ...prev, [wsId]: [] }));
+        }
+      }
+      return outcome;
+    });
   }
+
+  async function handleOpenCheckpoints() {
+    if (!activeSession) return;
+    setCheckpointsOpen(true);
+    setCheckpointsLoading(true);
+    try {
+      const res = await cmdListCheckpoints.run({ id: activeSession.id }, {});
+      if (res.status === 'applied' && res.output) {
+        try {
+          const parsed = JSON.parse(res.output.checkpoints_json) as WorktreeCheckpointView[];
+          setCheckpointsList(Array.isArray(parsed) ? parsed : []);
+        } catch {
+          setCheckpointsList([]);
+        }
+      }
+    } finally {
+      setCheckpointsLoading(false);
+    }
+  }
+
+  async function handleRewindCheckpoint(checkpointId: string) {
+    if (!activeSession || rewindingCheckpointId) return;
+    setRewindingCheckpointId(checkpointId);
+    try {
+      const res = await cmdRewindCheckpoint.run({ id: activeSession.id }, { checkpoint_id: checkpointId });
+      if (res.status === 'applied' && res.output) {
+        notify('good', res.output.message);
+        await handleOpenCheckpoints();
+      } else if (res.status === 'refused') {
+        notify('bad', res.message || 'Could not rewind checkpoint.');
+      }
+    } finally {
+      setRewindingCheckpointId(null);
+    }
+  }
+
+  // Auto-refresh Pierre diff mid-turn when a mutating tool completes on the live SSE stream (debounced 2.5s).
+  useEffect(() => {
+    if (!focusedWorkspace) return;
+    const completedMutating = stream.toolCalls.filter(
+      (t) =>
+        t.status === 'completed' &&
+        (t.name === 'write_file' ||
+          t.name === 'edit_file' ||
+          t.name === 'apply_patch' ||
+          t.name === 'run_shell' ||
+          t.name === 'external_mcp_call'),
+    ).length;
+    if (completedMutating === 0) {
+      lastMidTurnDiffRefreshRef.current.count = 0;
+      return;
+    }
+    const nowMs = Date.now();
+    if (
+      completedMutating > lastMidTurnDiffRefreshRef.current.count &&
+      nowMs - lastMidTurnDiffRefreshRef.current.ts > 2500
+    ) {
+      lastMidTurnDiffRefreshRef.current = { count: completedMutating, ts: nowMs };
+      void cmdRefreshDiff.run({ id: focusedWorkspace.id }, {});
+    }
+  }, [stream.toolCalls, focusedWorkspace?.id]);
 
   async function handleInspectPreview(
     url: string,
@@ -2848,6 +2945,7 @@ function TaksalIDE() {
           ]
         : []),
       { id: 'open-context', label: 'Open Context Budget, Efficiency, Skills & Plugins', group: 'Context' },
+      { id: 'rewind-checkpoint', label: 'Rewind Worktree to Per-Turn Checkpoint (/rewind)', group: 'Git' },
       { id: 'probe-external-mcp', label: 'Probe External .mcp.json Servers & Tools', group: 'Context' },
       { id: 'run-eval-benchmark', label: 'Run Agent Eval Benchmark (pass@k & USD Cost)', group: 'Verify' },
       { id: 'capture-viewports', label: 'Capture 3 Viewports (Desktop / Tablet / Mobile)', group: 'Verify' },
@@ -2898,6 +2996,9 @@ function TaksalIDE() {
         break;
       case 'open-context':
         void handleOpenContextSkills('context');
+        break;
+      case 'rewind-checkpoint':
+        void handleOpenCheckpoints();
         break;
       case 'probe-external-mcp':
         void handleOpenContextSkills('plugins');
@@ -4892,6 +4993,14 @@ function TaksalIDE() {
                             >
                               Fork
                             </button>
+                            <button
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              onClick={() => void handleOpenCheckpoints()}
+                              title="Per-turn worktree checkpoints & 1-click rewind (/rewind)"
+                            >
+                              Rewind
+                            </button>
                           </>
                         )}
                       </div>
@@ -5065,39 +5174,69 @@ function TaksalIDE() {
                         ...(!showDiffPane ? { maxWidth: 820, margin: '0 auto', width: '100%' } : {}),
                       }}
                     >
-                      {optimisticTurn && activeSession && optimisticTurn.sessionId === activeSession.id && (
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 8,
-                            padding: '6px 14px 2px',
-                            fontSize: 12,
-                            color: 'var(--ink-muted)',
-                          }}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                            <span className="tk-thinking-dot" aria-hidden="true" />
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              Thinking with <strong style={{ color: 'var(--ink)', fontWeight: 500 }}>{optimisticTurn.modelLabel}</strong>
-                              {stream.toolCalls.length > 0 ? ` · ${stream.toolCalls[stream.toolCalls.length - 1]!.name}` : '…'}
-                            </span>
-                            <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
-                              {turnElapsedSec.toFixed(1)}s
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            className="tk-ghost tk-ghost-sm"
-                            style={{ color: 'var(--status-critical)', fontWeight: 600 }}
-                            onClick={() => void handleCancelActiveTurn()}
-                            title="Cancel this in-flight turn immediately"
-                          >
-                            Stop
-                          </button>
-                        </div>
-                      )}
+                      {activeSession &&
+                        ((optimisticTurn && optimisticTurn.sessionId === activeSession.id) ||
+                          stream.turnStatus === 'streaming') && (() => {
+                          const runningTool = [...stream.toolCalls].reverse().find((t) => t.status === 'running');
+                          const modelName =
+                            (optimisticTurn && optimisticTurn.sessionId === activeSession.id
+                              ? optimisticTurn.modelLabel
+                              : activeSession.model_override) || 'agent';
+                          const phaseLabel = runningTool
+                            ? `Running ${runningTool.name}`
+                            : stream.text
+                              ? `Streaming (${stream.text.length} chars)`
+                              : stream.reasoning
+                                ? 'Reasoning…'
+                                : 'Thinking';
+                          return (
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 8,
+                                padding: '6px 14px 2px',
+                                fontSize: 12,
+                                color: 'var(--ink-muted)',
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
+                                <span className="tk-thinking-dot" aria-hidden="true" />
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {phaseLabel} with <strong style={{ color: 'var(--ink)', fontWeight: 500 }}>{modelName}</strong>
+                                </span>
+                                {stream.toolCalls.slice(-3).map((tc) => (
+                                  <span
+                                    key={tc.id}
+                                    className="tk-badge"
+                                    style={{
+                                      fontFamily: 'var(--mono)',
+                                      fontSize: 10,
+                                      borderColor: tc.status === 'running' ? 'var(--accent)' : 'var(--status-good)',
+                                      color: tc.status === 'running' ? 'var(--accent)' : 'var(--status-good)',
+                                    }}
+                                  >
+                                    {tc.status === 'running' ? '●' : '✓'} {tc.name}
+                                  </span>
+                                ))}
+                                <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
+                                  {turnElapsedSec.toFixed(1)}s
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                className="tk-ghost tk-ghost-sm"
+                                style={{ color: 'var(--status-critical)', fontWeight: 600 }}
+                                onClick={() => void handleCancelActiveTurn()}
+                                title="Cancel this in-flight turn immediately"
+                              >
+                                Stop
+                              </button>
+                            </div>
+                          );
+                        })()}
                       <ComposerDock
                         activeSession={activeSession}
                         activeAttached={activeAttached}
@@ -6789,41 +6928,37 @@ function TaksalIDE() {
                     })()}
                   </div>
                 ) : (
-                  <>
-                    <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-                      <TerminalOutput
-                        title={focusedWorkspace ? `${shortRepoLabel(focusedRepo?.slug)} (${focusedWorkspace.branch})` : 'Worktree Terminal'}
-                        text={
-                          terminalLogList.length > 0
-                            ? terminalLogList.map((l) => `$ ${l.command}\n${l.output}\n[exit ${l.exit_code ?? 0}]`).join('\n\n')
-                            : 'Run a command inside the isolated Git worktree…'
-                        }
-                        searchable
-                        autoFollow
-                        virtualizeThreshold={200}
-                      />
-                    </div>
-                    <form
-                      style={{ display: 'flex', gap: 6 }}
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void handleRunTerminal(termCommand);
-                      }}
-                    >
-                      <div style={{ flex: 1 }}>
-                        <TextField
-                          label="Worktree command"
-                          labelHidden
-                          value={termCommand}
-                          onValueChange={setTermCommand}
-                          placeholder={`Run inside ${focusedWorkspace?.branch ?? 'worktree'}…`}
-                        />
-                      </div>
-                      <button type="submit" className="tk-primary-cta" disabled={busy || !termCommand.trim() || !focusedWorkspace}>
-                        Run
-                      </button>
-                    </form>
-                  </>
+                  <TerminalPanel
+                    title={focusedWorkspace ? `${shortRepoLabel(focusedRepo?.slug)} (${focusedWorkspace.branch})` : 'Worktree Terminal'}
+                    branchLabel={focusedWorkspace?.branch ?? 'worktree'}
+                    cwdRel={focusedWorkspace ? (termCwdByWs[focusedWorkspace.id] ?? '') : ''}
+                    logs={terminalLogList.map((l) => ({
+                      id: l.id,
+                      command: l.command,
+                      output: l.output,
+                      exit_code: l.exit_code ?? 0,
+                      created_at: String(l.created_at),
+                    }))}
+                    parsedLocations={focusedWorkspace ? (termLocationsByWs[focusedWorkspace.id] ?? []) : []}
+                    commandText={termCommand}
+                    busy={busy}
+                    disabled={!focusedWorkspace}
+                    onCommandTextChange={setTermCommand}
+                    onRunCommand={(cmd) => void handleRunTerminal(cmd)}
+                    onJumpToFileLine={(file, line) => {
+                      if (!focusedWorkspace) return;
+                      setMainTab('workspace');
+                      setShowDiffPane(true);
+                      setReviewPane('code');
+                      void loadWorkspaceFile(focusedWorkspace.id, file);
+                      notify('info', `Opened ${file}:${line} in code viewer.`);
+                    }}
+                    onSendFailureToAgent={(prompt) => {
+                      setComposerText(prompt);
+                      setShowChatPane(true);
+                      notify('info', 'Loaded terminal failure into chat composer — press Enter to fix.');
+                    }}
+                  />
                 )}
               </div>
             </div>
@@ -7028,6 +7163,20 @@ function TaksalIDE() {
             onRefresh={() => void handleRunDoctor()}
             onSignIn={(target) => void handleLaunchCliSignIn(target)}
             onCopyNotice={(msg) => notify('good', msg)}
+          />
+        )}
+
+        {/* === MODAL: WORKTREE TURN CHECKPOINTS & REWIND === */}
+        {checkpointsOpen && activeSession && (
+          <CheckpointsModal
+            sessionTitle={activeSession.title}
+            branchName={focusedWorkspace?.branch ?? 'main'}
+            checkpoints={checkpointsList}
+            loading={checkpointsLoading}
+            rewindingId={rewindingCheckpointId}
+            onClose={() => setCheckpointsOpen(false)}
+            onRefresh={() => void handleOpenCheckpoints()}
+            onRewind={(id) => void handleRewindCheckpoint(id)}
           />
         )}
 

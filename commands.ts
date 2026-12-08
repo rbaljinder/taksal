@@ -11,7 +11,7 @@
  * Every command is automatically exposed through Mistri's UI, HTTP API, and MCP server.
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import {
   bool,
   defineCommand,
@@ -45,6 +45,11 @@ import {
   type RuntimeKind,
   type ViewportCaptureResult,
 } from './server/agent.ts';
+import {
+  captureWorktreeCheckpoint,
+  listWorktreeCheckpoints,
+  restoreWorktreeCheckpoint,
+} from './server/checkpoints.ts';
 import { launchDesktopAppWindow } from './server/desktopApp.ts';
 import { launchCliSignInFlow, runEnvironmentDoctor, type CliSignInTarget } from './server/doctor.ts';
 import { runSessionEvalSuite } from './server/evals.ts';
@@ -57,6 +62,7 @@ import {
   checkoutPrRefIntoWorktree,
   discoverRepoWorkflowDispatches,
   dispatchGithubWorkflow,
+  extractLogFileLocations,
   fetchFailedCiLogs,
   fetchGithubPrDetail,
   fetchGithubPrSnapshot,
@@ -1045,6 +1051,18 @@ export const sendPrompt = defineCommand({
     const terminalLogs: CapturedTerminalLog[] = [];
     const planSteps: CapturedPlanStep[] = [];
     const visualSnapshots: ViewportCaptureResult[] = [];
+
+    // Capture a lightweight, untracked-aware Git tree snapshot before every turn for 1-click /rewind.
+    if (existsSync(ws.worktree_path)) {
+      await captureWorktreeCheckpoint({
+        worktreePath: ws.worktree_path,
+        sessionId: record.id,
+        turnNumber: (record.turns_count ?? 0) + 1,
+        label: input.prompt.trim().slice(0, 96),
+        kind: 'turn',
+        createdAt: stamp,
+      }).catch(() => null);
+    }
 
     const turn = await executeCodingTurn({
       context: {
@@ -2372,7 +2390,7 @@ export const saveWorktreeFile = defineCommand({
   },
 });
 
-/** 20. Superset / T3 Code: run a live shell command inside the worktree and stream output into `<TerminalOutput>`. */
+/** 20. Superset / T3 Code: run a live shell command inside the worktree with persistent cwd and stack-trace location extraction. */
 export const runTerminalCommand = defineCommand({
   source: home,
   target: 'workspace',
@@ -2383,8 +2401,14 @@ export const runTerminalCommand = defineCommand({
   input: {
     command: field.text({ min: 1, max: 500, placeholder: 'git status --short' }),
     session_id: field.number({ optional: true, integer: true }),
+    cwd_rel: field.text({ optional: true, max: 240 }),
   },
-  output: shape({ message: text({ max: 240 }), exit_code: int() }),
+  output: shape({
+    message: text({ max: 240 }),
+    exit_code: int(),
+    cwd_rel: text({ max: 240 }),
+    locations_json: text({ max: 4000 }),
+  }),
   async prepare({ record, sources }, input) {
     if (record.status === 'archived') refuse('Cannot run commands in an archived workspace.');
 
@@ -2395,21 +2419,66 @@ export const runTerminalCommand = defineCommand({
 
     const repo = await sources.taksal.repository.get(record.repository_id);
     const hasWorktree = existsSync(record.worktree_path);
-    const rootDir = hasWorktree ? record.worktree_path : repo.local_path;
+    const rootDir = resolve(hasWorktree ? record.worktree_path : repo.local_path);
     if (!existsSync(rootDir)) {
       refuse('Workspace path is not materialized on disk yet.');
     }
 
-    const sandbox = openWorktreeSandbox(rootDir);
+    const cleanRelInput = (input.cwd_rel ?? '').trim().replace(/^\/+/, '');
+    let activeDir = rootDir;
+    if (cleanRelInput) {
+      if (cleanRelInput.includes('..') || cleanRelInput.includes('\0')) {
+        refuse('Working directory escapes worktree root.', { field: 'cwd_rel' });
+      }
+      const candidate = resolve(rootDir, cleanRelInput);
+      if ((candidate === rootDir || candidate.startsWith(`${rootDir}/`)) && existsSync(candidate)) {
+        activeDir = candidate;
+      }
+    }
+
+    // Support standalone `cd <path>` to update persistent worktree cwd safely inside rootDir.
+    const cdMatch = /^cd(?:\s+(.*))?$/i.exec(cmd);
+    if (cdMatch && !/[;&|]/.test(cmd)) {
+      const rawTarget = (cdMatch[1] ?? '').trim().replace(/^['"]|['"]$/g, '');
+      const nextDir = !rawTarget || rawTarget === '~' || rawTarget === '/' ? rootDir : resolve(activeDir, rawTarget);
+      if (nextDir !== rootDir && !nextDir.startsWith(`${rootDir}/`)) {
+        refuse('Cannot cd outside the isolated worktree root.', { field: 'command' });
+      }
+      if (!existsSync(nextDir)) {
+        return {
+          command: cmd,
+          output: `cd: no such directory: ${rawTarget}`,
+          exitCode: 1,
+          cwdRel: relative(rootDir, activeDir).replace(/\\/g, '/'),
+          locations: [] as ReturnType<typeof extractLogFileLocations>,
+          diff: null,
+        };
+      }
+      const nextRel = relative(rootDir, nextDir).replace(/\\/g, '/');
+      return {
+        command: cmd,
+        output: `Working directory → /${nextRel}`,
+        exitCode: 0,
+        cwdRel: nextRel,
+        locations: [] as ReturnType<typeof extractLogFileLocations>,
+        diff: null,
+      };
+    }
+
+    const activeRel = relative(rootDir, activeDir).replace(/\\/g, '/');
+    const sandbox = openWorktreeSandbox(activeDir);
     const res = await sandbox.exec(cmd, { timeoutMs: 25_000 });
     const rawOut = [res.stdout, res.stderr].filter(Boolean).join('\n').trim() || '(no output)';
     const output = redactSecrets(rawOut).slice(0, 8000);
+    const locations = extractLogFileLocations(output).slice(0, 12);
     const diff = hasWorktree ? await inspectWorktreeDiff(record.worktree_path) : null;
 
     return {
-      command: cmd,
+      command: activeRel ? `[/${activeRel}] ${cmd}` : cmd,
       output,
       exitCode: res.exitCode,
+      cwdRel: activeRel,
+      locations,
       diff: diff
         ? {
             filesChanged: diff.filesChanged,
@@ -2442,6 +2511,8 @@ export const runTerminalCommand = defineCommand({
     return {
       message: `Ran "${prepared.command.slice(0, 64)}" (exit ${prepared.exitCode}).`,
       exit_code: prepared.exitCode,
+      cwd_rel: prepared.cwdRel.slice(0, 240),
+      locations_json: JSON.stringify(prepared.locations).slice(0, 4000),
     };
   },
 });
@@ -7063,6 +7134,97 @@ export const runSessionEvalBenchmark = defineCommand({
   },
 });
 
+/** 90. List per-turn Git tree checkpoints captured for this session's worktree (newest first). */
+export const listSessionCheckpoints = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['workspace'] } as const,
+  output: shape({
+    checkpoints_json: text({ max: 24000 }),
+    count: int(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }) {
+    const ws = await sources.taksal.workspace.get(record.workspace_id);
+    const checkpoints = existsSync(ws.worktree_path)
+      ? await listWorktreeCheckpoints(ws.worktree_path, record.id)
+      : [];
+    return { checkpoints, wsName: ws.name };
+  },
+  async handle({ prepared }) {
+    const count = prepared.checkpoints.length;
+    return {
+      checkpoints_json: JSON.stringify(prepared.checkpoints).slice(0, 24_000),
+      count,
+      message:
+        count === 0
+          ? `No turn checkpoints captured yet for ${prepared.wsName}.`
+          : `Loaded ${count} worktree checkpoint(s) for ${prepared.wsName}.`,
+    };
+  },
+});
+
+/** 91. Rewind the session's worktree back to a per-turn Git tree checkpoint (automatically saving a pre-rewind safety backup). */
+export const rewindWorktreeCheckpoint = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['workspace'] } as const,
+  read: ['workspace'],
+  write: ['workspace', 'message'],
+  input: {
+    checkpoint_id: field.text({ min: 3, max: 120 }),
+  },
+  output: shape({
+    ok: bool(),
+    restored_files: int(),
+    removed_files: int(),
+    safety_checkpoint_id: text({ max: 120 }),
+    message: text({ max: 280 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const ws = await sources.taksal.workspace.get(record.workspace_id);
+    if (!existsSync(ws.worktree_path)) {
+      refuse('Worktree directory does not exist on disk.');
+    }
+    const res = await restoreWorktreeCheckpoint({
+      worktreePath: ws.worktree_path,
+      sessionId: record.id,
+      checkpointId: input.checkpoint_id.trim(),
+    });
+    if (!res.ok) {
+      refuse(res.message);
+    }
+    const diff = await inspectWorktreeDiff(ws.worktree_path);
+    return { res, diff };
+  },
+  async handle({ db, record, prepared, now }) {
+    const ws = await db.workspace.get(record.workspace_id);
+    await db.workspace.update(ws, {
+      files_changed: prepared.diff.filesChanged,
+      insertions: prepared.diff.insertions,
+      deletions: prepared.diff.deletions,
+      diff_summary: prepared.diff.diffSummary.slice(0, 24_000),
+    });
+    await db.message.insert({
+      session_id: record.id,
+      role: 'system',
+      content: `${prepared.res.message}${prepared.res.safetyCheckpointId ? ` Safety backup: ${prepared.res.safetyCheckpointId}.` : ''}`,
+      reasoning: null,
+      tool_name: 'rewind_checkpoint',
+      model_used: null,
+      tokens: 0,
+      created_at: isoNow(now),
+    });
+    return {
+      ok: prepared.res.ok,
+      restored_files: prepared.res.restoredFiles,
+      removed_files: prepared.res.removedFiles,
+      safety_checkpoint_id: (prepared.res.safetyCheckpointId ?? '').slice(0, 120),
+      message: prepared.res.message.slice(0, 280),
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -7154,4 +7316,6 @@ export default defineCommands({
   runGitWorktreeOp,
   probeExternalMcpServers,
   runSessionEvalBenchmark,
+  listSessionCheckpoints,
+  rewindWorktreeCheckpoint,
 });

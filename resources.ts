@@ -695,6 +695,8 @@ export const resources = {
       cancelActiveSessionTurn: action('Cancel active agent turn', { command: 'cancelActiveSessionTurn' }),
       probeExternalMcpServers: action('Probe external .mcp.json servers', { command: 'probeExternalMcpServers' }),
       runSessionEvalBenchmark: action('Run pass@k & USD cost eval benchmark', { command: 'runSessionEvalBenchmark' }),
+      listSessionCheckpoints: action('List per-turn worktree checkpoints', { command: 'listSessionCheckpoints' }),
+      rewindWorktreeCheckpoint: action('Rewind worktree to turn checkpoint', { command: 'rewindWorktreeCheckpoint' }),
     },
   },
 

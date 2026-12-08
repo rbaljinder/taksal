@@ -25,6 +25,11 @@ import {
   resolveAcpBinaryAvailability,
   resolveRepoTarget,
 } from '../server/agent.ts';
+import {
+  captureWorktreeCheckpoint,
+  listWorktreeCheckpoints,
+  restoreWorktreeCheckpoint,
+} from '../server/checkpoints.ts';
 import { launchDesktopAppWindow } from '../server/desktopApp.ts';
 import { detectLocalCliAuth, launchCliSignInFlow, runEnvironmentDoctor } from '../server/doctor.ts';
 import { runSessionEvalSuite, runTaksalEvals } from '../server/evals.ts';
@@ -1855,6 +1860,71 @@ test('Wave 9B: zero-secret external .mcp.json loader/probe/call bridge & Mistri 
     assert.equal(summary.pausedAndResumed, true);
     assert.ok(summary.meanCostUsd >= 0);
     assert.ok(summary.cases.length >= 3);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 10A: per-turn worktree Git tree checkpoints preserve untracked files and rewind reversibly', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w10a-'));
+  try {
+    await execFileAsync('git', ['init', '-b', 'main', dir]);
+    await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: dir });
+    await execFileAsync('git', ['config', 'user.email', 'test@taksal.local'], { cwd: dir });
+    await writeFile(join(dir, 'tracked.ts'), 'export const v = 1;\n', 'utf8');
+    await writeFile(join(dir, 'keep.ts'), 'export const keep = true;\n', 'utf8');
+    await execFileAsync('git', ['add', '-A'], { cwd: dir });
+    await execFileAsync('git', ['commit', '-m', 'init'], { cwd: dir });
+
+    // Create an untracked draft + modify tracked file before turn #1 checkpoint
+    await writeFile(join(dir, 'tracked.ts'), 'export const v = 2;\n', 'utf8');
+    await writeFile(join(dir, 'draft.ts'), 'export const draft = "before";\n', 'utf8');
+
+    const cp1 = await captureWorktreeCheckpoint({
+      worktreePath: dir,
+      sessionId: 77,
+      turnNumber: 1,
+      label: 'Refactor tracked.ts safely',
+    });
+    assert.ok(cp1);
+    assert.equal(cp1.turnNumber, 1);
+    assert.ok(cp1.treeOid.length >= 40);
+
+    // Checkpoints stored inside .git must not pollute git status
+    const statusBefore = await execFileAsync('git', ['status', '--porcelain'], { cwd: dir });
+    assert.equal(statusBefore.stdout.includes('taksal-checkpoints'), false);
+
+    // Simulate a bad agent turn: break tracked.ts, delete keep.ts, add unwanted.ts
+    await writeFile(join(dir, 'tracked.ts'), 'export const v = 999;\n', 'utf8');
+    await rm(join(dir, 'keep.ts'));
+    await writeFile(join(dir, 'unwanted.ts'), 'export const bad = true;\n', 'utf8');
+
+    // Rewind to cp1
+    const rewound = await restoreWorktreeCheckpoint({
+      worktreePath: dir,
+      sessionId: 77,
+      checkpointId: cp1.id,
+    });
+    assert.equal(rewound.ok, true);
+    assert.ok(rewound.safetyCheckpointId);
+    assert.equal(rewound.removedFiles, 1);
+    assert.equal(await readFile(join(dir, 'tracked.ts'), 'utf8'), 'export const v = 2;\n');
+    assert.equal(await readFile(join(dir, 'keep.ts'), 'utf8'), 'export const keep = true;\n');
+    assert.equal(await readFile(join(dir, 'draft.ts'), 'utf8'), 'export const draft = "before";\n');
+    await assert.rejects(() => readFile(join(dir, 'unwanted.ts'), 'utf8'));
+
+    // Undo the rewind via the auto-saved pre_rewind safety checkpoint
+    const listed = await listWorktreeCheckpoints(dir, 77);
+    assert.equal(listed.length, 2);
+    assert.equal(listed[0]?.kind, 'pre_rewind');
+    const undone = await restoreWorktreeCheckpoint({
+      worktreePath: dir,
+      sessionId: 77,
+      checkpointId: rewound.safetyCheckpointId!,
+    });
+    assert.equal(undone.ok, true);
+    assert.equal(await readFile(join(dir, 'tracked.ts'), 'utf8'), 'export const v = 999;\n');
+    assert.equal(await readFile(join(dir, 'unwanted.ts'), 'utf8'), 'export const bad = true;\n');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
