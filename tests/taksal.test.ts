@@ -31,6 +31,7 @@ import {
   restoreWorktreeCheckpoint,
 } from '../server/checkpoints.ts';
 import { launchDesktopAppWindow } from '../server/desktopApp.ts';
+import { analyzeUnifiedDiffForReview, parseAddedDiffLines } from '../server/diffReview.ts';
 import { detectLocalCliAuth, launchCliSignInFlow, runEnvironmentDoctor } from '../server/doctor.ts';
 import { runSessionEvalSuite, runTaksalEvals } from '../server/evals.ts';
 import {
@@ -1928,4 +1929,47 @@ test('Wave 10A: per-turn worktree Git tree checkpoints preserve untracked files 
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('Wave 10B: AI Pre-PR Diff Review parses exact hunk lines, flags security/hygiene issues, and passes clean diffs', () => {
+  const riskyDiff = [
+    'diff --git a/server/api.ts b/server/api.ts',
+    '--- a/server/api.ts',
+    '+++ b/server/api.ts',
+    '@@ -10,2 +10,6 @@',
+    ' export function run(userArg: string) {',
+    '+  const res = execSync(`ls ${userArg}`);',
+    '+  console.log("debug", res);',
+    '+  const cast = res as any;',
+    '+  // TODO: clean up before merge',
+    '   return cast;',
+    ' }',
+    'diff --git a/server/helper.ts b/server/helper.ts',
+    '--- a/server/helper.ts',
+    '+++ b/server/helper.ts',
+    '@@ -1,1 +1,2 @@',
+    '+export const helper = 1;',
+  ].join('\n');
+
+  const parsed = parseAddedDiffLines(riskyDiff);
+  assert.deepEqual(parsed.files, ['server/api.ts', 'server/helper.ts']);
+  assert.equal(parsed.addedLines[0]?.line, 11);
+
+  const report = analyzeUnifiedDiffForReview(riskyDiff);
+  assert.equal(report.filesReviewed, 2);
+  assert.equal(report.highCount, 1, 'Should flag shell interpolation as high severity');
+  assert.ok(report.mediumCount >= 2, 'Should flag console.log and as any as medium severity');
+  assert.ok(report.findings.some((f) => f.category === 'test'), 'Should note missing tests when 2+ prod files changed');
+  assert.equal(report.findings[0]?.severity, 'high', 'Findings should be sorted high -> medium -> low');
+
+  const cleanDiff = [
+    'diff --git a/server/clean.ts b/server/clean.ts',
+    '--- a/server/clean.ts',
+    '+++ b/server/clean.ts',
+    '@@ -1,1 +1,2 @@',
+    '+export function add(a: number, b: number): number { return a + b; }',
+  ].join('\n');
+  const cleanReport = analyzeUnifiedDiffForReview(cleanDiff);
+  assert.equal(cleanReport.findings.length, 0);
+  assert.match(cleanReport.summary, /clean/i);
 });

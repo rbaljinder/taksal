@@ -806,6 +806,7 @@ export const resources = {
       fetchFailedCi: action('Fetch failing CI logs', { command: 'fetchFailedCi' }),
       writeMcpConfigToRepo: action('Write .mcp.json to repo', { command: 'writeMcpConfigToRepo' }),
       runGitWorktreeOp: action('Run worktree Git op (stage/unstage/stash/amend/rebase)', { command: 'runGitWorktreeOp' }),
+      runAiDiffReview: action('Run pre-PR diff review', { command: 'runAiDiffReview' }),
     },
   },
 } satisfies Resources;

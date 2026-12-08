@@ -1,0 +1,261 @@
+/**
+ * AI Pre-PR Diff Review Engine (`server/diffReview.ts`).
+ *
+ * Parses unified Git diffs into exact `(file, newLine, content)` hunks and produces
+ * structured, low-noise pre-PR review findings (`security`, `bug`, `hygiene`, `test`)
+ * that Taksal drops directly onto `@pierre/diffs` gutter comments with 1-click Fix actions.
+ */
+import { existsSync } from 'node:fs';
+import { inspectWorktreeDiff } from './worktree.ts';
+
+export type DiffReviewSeverity = 'high' | 'medium' | 'low';
+export type DiffReviewCategory = 'security' | 'bug' | 'hygiene' | 'test';
+
+export interface DiffReviewFinding {
+  readonly file: string;
+  readonly line: number;
+  readonly severity: DiffReviewSeverity;
+  readonly category: DiffReviewCategory;
+  readonly title: string;
+  readonly detail: string;
+  readonly suggestedFix: string;
+}
+
+export interface DiffReviewReport {
+  readonly filesReviewed: number;
+  readonly highCount: number;
+  readonly mediumCount: number;
+  readonly lowCount: number;
+  readonly findings: readonly DiffReviewFinding[];
+  readonly summary: string;
+}
+
+interface AddedDiffLine {
+  readonly file: string;
+  readonly line: number;
+  readonly text: string;
+}
+
+/** Parse a unified diff into exact added `(file, line, text)` entries. */
+export function parseAddedDiffLines(diffText: string): {
+  readonly files: string[];
+  readonly addedLines: AddedDiffLine[];
+} {
+  const files: string[] = [];
+  const fileSet = new Set<string>();
+  const addedLines: AddedDiffLine[] = [];
+
+  let currentFile = '';
+  let currentNewLine = 0;
+
+  for (const rawLine of diffText.split('\n')) {
+    const diffMatch = /^diff --git a\/.+? b\/(.+)$/.exec(rawLine);
+    if (diffMatch) {
+      currentFile = diffMatch[1]!.trim();
+      if (currentFile && !fileSet.has(currentFile)) {
+        fileSet.add(currentFile);
+        files.push(currentFile);
+      }
+      currentNewLine = 0;
+      continue;
+    }
+
+    const plusHeader = /^\+\+\+ b\/(.+)$/.exec(rawLine);
+    if (plusHeader) {
+      currentFile = plusHeader[1]!.trim();
+      if (currentFile && !fileSet.has(currentFile)) {
+        fileSet.add(currentFile);
+        files.push(currentFile);
+      }
+      continue;
+    }
+
+    const hunkMatch = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(rawLine);
+    if (hunkMatch) {
+      currentNewLine = Number(hunkMatch[1]);
+      continue;
+    }
+
+    if (!currentFile || currentNewLine <= 0) continue;
+
+    if (rawLine.startsWith('+') && !rawLine.startsWith('+++')) {
+      addedLines.push({
+        file: currentFile,
+        line: currentNewLine,
+        text: rawLine.slice(1),
+      });
+      currentNewLine += 1;
+    } else if (rawLine.startsWith('-')) {
+      // Deletion does not advance the new-file line counter
+    } else {
+      currentNewLine += 1;
+    }
+  }
+
+  return { files, addedLines };
+}
+
+interface ReviewRule {
+  readonly category: DiffReviewCategory;
+  readonly severity: DiffReviewSeverity;
+  readonly pattern: RegExp;
+  readonly skipTestFiles?: boolean;
+  readonly skipCliFiles?: boolean;
+  readonly title: string;
+  readonly detail: string;
+  readonly suggestedFix: string;
+}
+
+const REVIEW_RULES: readonly ReviewRule[] = [
+  {
+    category: 'security',
+    severity: 'high',
+    pattern: /\b(sk-ant-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/,
+    skipTestFiles: true,
+    title: 'Potential hardcoded secret or credential',
+    detail: 'Added line appears to contain a raw API token or private key. Taksal enforces a zero-secret invariant.',
+    suggestedFix: 'Move the credential to an environment variable and reference only its env-var name.',
+  },
+  {
+    category: 'security',
+    severity: 'high',
+    pattern: /\b(?:eval|Function)\s*\(|dangerouslySetInnerHTML|rejectUnauthorized\s*:\s*false/,
+    skipTestFiles: true,
+    title: 'Unsafe dynamic execution or TLS bypass',
+    detail: 'Dynamic code execution, raw HTML injection, or disabled TLS verification introduces a high-severity security risk.',
+    suggestedFix: 'Replace with a safe parser/renderer or restore strict TLS verification.',
+  },
+  {
+    category: 'security',
+    severity: 'high',
+    pattern: /\b(?:exec|execSync)\s*\(\s*`[^`]*\$\{/,
+    skipTestFiles: true,
+    title: 'Shell command string interpolation risk',
+    detail: 'Interpolating variables into `exec`/`execSync` template strings risks shell command injection.',
+    suggestedFix: 'Use `execFile`/`execFileSync` with an explicit argument array instead of shell interpolation.',
+  },
+  {
+    category: 'bug',
+    severity: 'medium',
+    pattern: /\bdebugger\b/,
+    skipTestFiles: true,
+    title: 'Leftover `debugger` statement',
+    detail: 'A `debugger` breakpoint will pause execution in browser/Node inspector sessions.',
+    suggestedFix: 'Remove the `debugger` statement before committing.',
+  },
+  {
+    category: 'hygiene',
+    severity: 'medium',
+    pattern: /\bconsole\.(?:log|debug)\s*\(/,
+    skipTestFiles: true,
+    skipCliFiles: true,
+    title: 'Debug `console.log` left in production code',
+    detail: 'Unstructured console logging in UI/server modules creates noisy runtime output.',
+    suggestedFix: 'Remove debug logging or route structured diagnostics through a dedicated handler.',
+  },
+  {
+    category: 'bug',
+    severity: 'medium',
+    pattern: /\bas\s+any\b/,
+    skipTestFiles: true,
+    title: 'Unsafe `as any` type assertion',
+    detail: 'Casting to `any` bypasses TypeScript checks and can hide runtime shape mismatches.',
+    suggestedFix: 'Narrow the value with a type guard or explicit interface instead of `as any`.',
+  },
+  {
+    category: 'hygiene',
+    severity: 'low',
+    pattern: /\/\/\s*(?:TODO|FIXME|HACK)\b/i,
+    skipTestFiles: true,
+    title: 'Unresolved TODO / FIXME marker in diff',
+    detail: 'A newly introduced TODO/FIXME/HACK comment may represent unfinished work.',
+    suggestedFix: 'Resolve the item before opening a PR or link a tracked issue.',
+  },
+];
+
+const SEVERITY_ORDER: Record<DiffReviewSeverity, number> = { high: 0, medium: 1, low: 2 };
+
+/** Analyze a unified diff string and return structured pre-PR review findings. */
+export function analyzeUnifiedDiffForReview(diffText: string): DiffReviewReport {
+  const { files, addedLines } = parseAddedDiffLines(diffText);
+  const findings: DiffReviewFinding[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of addedLines) {
+    const isTestFile = /(?:^|\/)(?:tests?|__tests__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(entry.file);
+    const isCliFile = /(?:^|\/)(?:bin|scripts)\//i.test(entry.file);
+    const trimmed = entry.text.trim();
+    if (!trimmed) continue;
+
+    for (const rule of REVIEW_RULES) {
+      if (rule.skipTestFiles && isTestFile) continue;
+      if (rule.skipCliFiles && isCliFile) continue;
+      if (!rule.pattern.test(entry.text)) continue;
+
+      const dedupKey = `${entry.file}:${entry.line}:${rule.title}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+
+      findings.push({
+        file: entry.file,
+        line: entry.line,
+        severity: rule.severity,
+        category: rule.category,
+        title: rule.title,
+        detail: rule.detail,
+        suggestedFix: rule.suggestedFix,
+      });
+    }
+  }
+
+  // Test coverage check: warn if 2+ production TS/JS files changed with zero test files updated
+  const prodFiles = files.filter(
+    (f) => /\.(?:ts|tsx|js|jsx|mjs)$/.test(f) && !/(?:^|\/)(?:tests?|__tests__)\/|\.(?:test|spec)\./i.test(f),
+  );
+  const testFiles = files.filter((f) => /(?:^|\/)(?:tests?|__tests__)\/|\.(?:test|spec)\./i.test(f));
+  if (prodFiles.length >= 2 && testFiles.length === 0) {
+    findings.push({
+      file: prodFiles[0]!,
+      line: 1,
+      severity: 'low',
+      category: 'test',
+      title: 'No test changes accompany production edits',
+      detail: `${prodFiles.length} production source file(s) changed (${prodFiles.slice(0, 3).join(', ')}) without matching test updates.`,
+      suggestedFix: 'Add or update unit/integration tests covering the new behavior before opening a PR.',
+    });
+  }
+
+  findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.file.localeCompare(b.file) || a.line - b.line);
+  const capped = findings.slice(0, 12);
+  const highCount = capped.filter((f) => f.severity === 'high').length;
+  const mediumCount = capped.filter((f) => f.severity === 'medium').length;
+  const lowCount = capped.filter((f) => f.severity === 'low').length;
+
+  const summary =
+    files.length === 0
+      ? 'No modified files in the current worktree diff to review.'
+      : capped.length === 0
+        ? `AI Pre-PR Review clean across ${files.length} changed file(s) — 0 security, bug, or hygiene findings.`
+        : `AI Pre-PR Review scanned ${files.length} file(s): ${capped.length} finding(s) (${highCount} high, ${mediumCount} medium, ${lowCount} low).`;
+
+  return {
+    filesReviewed: files.length,
+    highCount,
+    mediumCount,
+    lowCount,
+    findings: capped,
+    summary,
+  };
+}
+
+/** Run pre-PR diff review against a live worktree path (falling back to cached diffSummary if not on disk). */
+export async function reviewWorktreeDiff(
+  worktreePath: string,
+  fallbackDiffSummary?: string | null,
+): Promise<DiffReviewReport> {
+  if (existsSync(worktreePath)) {
+    const live = await inspectWorktreeDiff(worktreePath);
+    return analyzeUnifiedDiffForReview(live.diffSummary || fallbackDiffSummary || '');
+  }
+  return analyzeUnifiedDiffForReview(fallbackDiffSummary || '');
+}

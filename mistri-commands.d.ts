@@ -61,6 +61,7 @@ export type Commands = {
   resolveGithubThread: { target: "github_pr"; targets: "one"; input: "thread_id" | "resolve"; output: CommandOutput<CommandModule["resolveGithubThread"]> };
   revertWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path"; output: CommandOutput<CommandModule["revertWorktreeFile"]> };
   rewindWorktreeCheckpoint: { target: "session"; targets: "one"; input: "checkpoint_id"; output: CommandOutput<CommandModule["rewindWorktreeCheckpoint"]> };
+  runAiDiffReview: { target: "workspace"; targets: "one"; input: "session_id" | "pin_comments"; output: CommandOutput<CommandModule["runAiDiffReview"]> };
   runGitWorktreeOp: { target: "workspace"; targets: "one"; input: "op" | "file_path" | "message" | "base_branch"; output: CommandOutput<CommandModule["runGitWorktreeOp"]> };
   runRoutineNow: { target: "routine"; targets: "one"; input: "trigger_source"; output: CommandOutput<CommandModule["runRoutineNow"]> };
   runSessionEvalBenchmark: { target: "session"; targets: "one"; input: "trials" | "max_cost_usd"; output: CommandOutput<CommandModule["runSessionEvalBenchmark"]> };

@@ -79,6 +79,7 @@ import {
   type SessionContextItemRow,
   type SessionEvalReportView,
 } from './workbench/ContextSkillsModal.tsx';
+import { QuickOpenModal } from './workbench/QuickOpenModal.tsx';
 import {
   TerminalPanel,
   type ParsedTerminalLocation,
@@ -266,6 +267,7 @@ const page = definePage({
     'runSessionEvalBenchmark',
     'listSessionCheckpoints',
     'rewindWorktreeCheckpoint',
+    'runAiDiffReview',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -877,6 +879,28 @@ function TaksalIDE() {
   const cmdRunEvalBenchmark = page.useCommand('runSessionEvalBenchmark');
   const cmdListCheckpoints = page.useCommand('listSessionCheckpoints');
   const cmdRewindCheckpoint = page.useCommand('rewindWorktreeCheckpoint');
+  const cmdRunAiDiffReview = page.useCommand('runAiDiffReview');
+  const [aiReviewByWs, setAiReviewByWs] = useState<
+    Record<
+      number,
+      {
+        readonly summary: string;
+        readonly highCount: number;
+        readonly mediumCount: number;
+        readonly lowCount: number;
+        readonly findings: readonly {
+          readonly file: string;
+          readonly line: number;
+          readonly severity: 'high' | 'medium' | 'low';
+          readonly category: string;
+          readonly title: string;
+          readonly detail: string;
+          readonly suggestedFix: string;
+        }[];
+      }
+    >
+  >({});
+  const [runningAiReview, setRunningAiReview] = useState(false);
   const [externalMcpProbes, setExternalMcpProbes] = useState<readonly ExternalMcpProbeView[] | null>(null);
   const [probingMcp, setProbingMcp] = useState(false);
   const [evalReport, setEvalReport] = useState<SessionEvalReportView | null>(null);
@@ -2609,6 +2633,34 @@ function TaksalIDE() {
     }
   }
 
+  async function handleRunAiDiffReview() {
+    if (!focusedWorkspace || runningAiReview) return;
+    const wsId = focusedWorkspace.id;
+    setRunningAiReview(true);
+    try {
+      const res = await cmdRunAiDiffReview.run(
+        { id: wsId },
+        { session_id: activeSession?.id, pin_comments: true },
+      );
+      if (res.status === 'applied' && res.output) {
+        try {
+          const parsed = JSON.parse(res.output.report_json) as (typeof aiReviewByWs)[number];
+          setAiReviewByWs((prev) => ({ ...prev, [wsId]: parsed }));
+        } catch {
+          // ignore parse error
+        }
+        setMainTab('workspace');
+        setShowDiffPane(true);
+        setReviewPane('diff');
+        notify(res.output.high_count > 0 ? 'bad' : 'good', res.output.message);
+      } else if (res.status === 'refused') {
+        notify('bad', res.message || 'AI Diff Review failed.');
+      }
+    } finally {
+      setRunningAiReview(false);
+    }
+  }
+
   // Auto-refresh Pierre diff mid-turn when a mutating tool completes on the live SSE stream (debounced 2.5s).
   useEffect(() => {
     if (!focusedWorkspace) return;
@@ -2946,6 +2998,7 @@ function TaksalIDE() {
         : []),
       { id: 'open-context', label: 'Open Context Budget, Efficiency, Skills & Plugins', group: 'Context' },
       { id: 'rewind-checkpoint', label: 'Rewind Worktree to Per-Turn Checkpoint (/rewind)', group: 'Git' },
+      { id: 'ai-diff-review', label: 'Run AI Pre-PR Diff Review (Pin Findings to Gutter)', group: 'Verify' },
       { id: 'probe-external-mcp', label: 'Probe External .mcp.json Servers & Tools', group: 'Context' },
       { id: 'run-eval-benchmark', label: 'Run Agent Eval Benchmark (pass@k & USD Cost)', group: 'Verify' },
       { id: 'capture-viewports', label: 'Capture 3 Viewports (Desktop / Tablet / Mobile)', group: 'Verify' },
@@ -2999,6 +3052,9 @@ function TaksalIDE() {
         break;
       case 'rewind-checkpoint':
         void handleOpenCheckpoints();
+        break;
+      case 'ai-diff-review':
+        void handleRunAiDiffReview();
         break;
       case 'probe-external-mcp':
         void handleOpenContextSkills('plugins');
@@ -3557,6 +3613,15 @@ function TaksalIDE() {
                   Fix CI
                 </button>
               )}
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                disabled={busy || runningAiReview || (focusedWorkspace.files_changed ?? 0) === 0}
+                onClick={() => void handleRunAiDiffReview()}
+                title="Run pre-PR diff audit and pin findings to Pierre gutter comments"
+              >
+                {runningAiReview ? 'Reviewing…' : 'Review Diff'}
+              </button>
               <button
                 type="button"
                 className="tk-ghost tk-ghost-sm"
@@ -4620,6 +4685,96 @@ function TaksalIDE() {
                       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
                         {reviewPane === 'diff' ? (
                           <div className="tk-canvas" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
+                            {focusedWorkspace && aiReviewByWs[focusedWorkspace.id] && (() => {
+                              const rep = aiReviewByWs[focusedWorkspace.id]!;
+                              return (
+                                <div
+                                  style={{
+                                    marginBottom: 12,
+                                    padding: '9px 12px',
+                                    borderRadius: 'var(--radius)',
+                                    border: '1px solid var(--line)',
+                                    borderLeft: `3px solid ${rep.highCount > 0 ? 'var(--status-critical)' : rep.findings.length > 0 ? 'var(--status-warning)' : 'var(--status-good)'}`,
+                                    background: 'var(--raised)',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: 6,
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                                      <strong>Pre-PR Diff Review</strong>
+                                      <span style={{ color: 'var(--ink-muted)' }}>{rep.summary}</span>
+                                    </div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                      {rep.findings.length > 0 && (
+                                        <button
+                                          type="button"
+                                          className="tk-btn-secondary"
+                                          style={{ fontSize: 11, padding: '2px 8px' }}
+                                          onClick={() => {
+                                            const lines = rep.findings.map(
+                                              (f, idx) =>
+                                                `${idx + 1}. [${f.severity.toUpperCase()}] ${f.file}:${f.line} — ${f.title}: ${f.suggestedFix}`,
+                                            );
+                                            setComposerText(
+                                              `Fix these Pre-PR Review findings in \`${focusedWorkspace.branch}\`:\n\n${lines.join('\n')}`,
+                                            );
+                                            setShowChatPane(true);
+                                            notify('info', 'Loaded review findings into chat composer — press Enter to fix.');
+                                          }}
+                                        >
+                                          Fix All Findings
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        className="tk-ghost tk-ghost-sm"
+                                        onClick={() =>
+                                          setAiReviewByWs((prev) => {
+                                            const next = { ...prev };
+                                            delete next[focusedWorkspace.id];
+                                            return next;
+                                          })
+                                        }
+                                        aria-label="Dismiss review summary"
+                                      >
+                                        <UiIcon name="close" size={11} />
+                                      </button>
+                                    </div>
+                                  </div>
+                                  {rep.findings.length > 0 && (
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                      {rep.findings.slice(0, 6).map((f, idx) => (
+                                        <button
+                                          key={`${f.file}:${f.line}:${idx}`}
+                                          type="button"
+                                          className="tk-ghost tk-ghost-sm"
+                                          style={{
+                                            fontFamily: 'var(--mono)',
+                                            fontSize: 10.5,
+                                            borderColor:
+                                              f.severity === 'high'
+                                                ? 'var(--status-critical)'
+                                                : f.severity === 'medium'
+                                                  ? 'var(--status-warning)'
+                                                  : 'var(--line)',
+                                          }}
+                                          onClick={() => {
+                                            setReviewPane('code');
+                                            void loadWorkspaceFile(focusedWorkspace.id, f.file);
+                                            notify('info', `${f.file}:${f.line} — ${f.title}`);
+                                          }}
+                                          title={`${f.detail} ${f.suggestedFix}`}
+                                        >
+                                          [{f.severity}] {f.file}:{f.line} · {f.title}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                             {renderPierreDiffContent()}
                           </div>
                         ) : reviewPane === 'preview' ? (
@@ -4751,6 +4906,30 @@ function TaksalIDE() {
                                         ))}
                                       </div>
                                     )}
+                                    <button
+                                      type="button"
+                                      className="tk-ghost tk-ghost-sm"
+                                      onClick={() => {
+                                        setComposerText(`Explain \`${loadedFile.path}\` concisely — key responsibilities, invariants, and edge cases.`);
+                                        setShowChatPane(true);
+                                        notify('info', `Loaded Explain prompt for ${loadedFile.path}.`);
+                                      }}
+                                      title="Ask assistant to explain this file"
+                                    >
+                                      Explain
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="tk-ghost tk-ghost-sm"
+                                      onClick={() => {
+                                        setComposerText(`Review and suggest clean, minimal refactors for \`${loadedFile.path}\` without changing public behavior.`);
+                                        setShowChatPane(true);
+                                        notify('info', `Loaded Refactor prompt for ${loadedFile.path}.`);
+                                      }}
+                                      title="Ask assistant to refactor this file"
+                                    >
+                                      Refactor
+                                    </button>
                                     <button
                                       type="button"
                                       className="tk-ghost tk-ghost-sm"
@@ -6974,183 +7153,27 @@ function TaksalIDE() {
 
         {/* === MODAL: ⌘P QUICK-OPEN FILES & SYMBOLS === */}
         {quickOpenOpen && activeSession && (
-          <ModalShell title="Quick-Open File or Symbol (⌘P)" onClose={() => setQuickOpenOpen(false)}>
-            <TextField
-              label="Filter files and symbols"
-              labelHidden
-              value={quickOpenQuery}
-              onValueChange={(val) => {
-                setQuickOpenQuery(val);
-                void handleOpenQuickOpen(val);
-              }}
-              placeholder="Type a file path, function, command, or SQL table…"
-            />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '56vh', overflow: 'auto' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Symbols ({quickOpenSymbols.length})
-                </div>
-                {quickOpenSymbols.length === 0 ? (
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '2px 0' }}>
-                    No matching symbols.
-                  </div>
-                ) : (
-                  quickOpenSymbols.slice(0, 18).map((sym, idx) => (
-                    <div
-                      key={`${sym.workspaceId}:${sym.path}:${sym.line}:${sym.name}:${idx}`}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        padding: '5px 8px',
-                        borderRadius: 'var(--radius)',
-                        border: '1px solid var(--line)',
-                        background: 'var(--raised)',
-                        fontSize: 12,
-                      }}
-                    >
-                      <button
-                        type="button"
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          border: 'none',
-                          background: 'transparent',
-                          textAlign: 'left',
-                          cursor: 'pointer',
-                          padding: 0,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
-                        }}
-                        onClick={() => {
-                          setQuickOpenOpen(false);
-                          setScopedWorkspaceId(sym.workspaceId);
-                          setMainTab('workspace');
-                          setShowDiffPane(true);
-                          setFilesRailOpen(true);
-                          setReviewPane('code');
-                          void loadWorkspaceFile(sym.workspaceId, sym.path);
-                        }}
-                      >
-                        <span
-                          style={{
-                            fontSize: 10,
-                            fontFamily: 'var(--mono)',
-                            padding: '1px 5px',
-                            borderRadius: 'var(--radius)',
-                            border: '1px solid var(--line)',
-                            background: 'var(--surface)',
-                            color: 'var(--accent)',
-                            flexShrink: 0,
-                          }}
-                        >
-                          {sym.kind}
-                        </span>
-                        <strong style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--ink)' }}>
-                          {sym.name}
-                        </strong>
-                        <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {sym.path}:{sym.line}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        disabled={busy}
-                        onClick={() =>
-                          void handleUpsertContext({
-                            kind: 'file',
-                            ref: `${sym.path}:${Math.max(1, sym.line - 5)}-${sym.line + 45}`,
-                            title: `${sym.name} (${sym.path}:L${sym.line})`,
-                            enabled: true,
-                          })
-                        }
-                        title="Pin this symbol's code slice into live session context"
-                      >
-                        Pin
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Files ({quickOpenFiles.length})
-                </div>
-                {quickOpenFiles.length === 0 ? (
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '2px 0' }}>
-                    No matching files.
-                  </div>
-                ) : (
-                  quickOpenFiles.slice(0, 24).map((f, idx) => (
-                    <div
-                      key={`${f.workspaceId}:${f.path}:${idx}`}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        padding: '5px 8px',
-                        borderRadius: 'var(--radius)',
-                        border: '1px solid var(--line)',
-                        background: 'var(--surface)',
-                        fontSize: 12,
-                      }}
-                    >
-                      <button
-                        type="button"
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          border: 'none',
-                          background: 'transparent',
-                          textAlign: 'left',
-                          cursor: 'pointer',
-                          padding: 0,
-                          fontFamily: 'var(--mono)',
-                          fontSize: 11.5,
-                          color: 'var(--accent)',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                        onClick={() => {
-                          setQuickOpenOpen(false);
-                          setScopedWorkspaceId(f.workspaceId);
-                          setMainTab('workspace');
-                          setShowDiffPane(true);
-                          setFilesRailOpen(true);
-                          setReviewPane('code');
-                          void loadWorkspaceFile(f.workspaceId, f.path);
-                        }}
-                      >
-                        [{f.repoAlias}] {f.path}
-                      </button>
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        disabled={busy}
-                        onClick={() =>
-                          void handleUpsertContext({
-                            kind: f.path.toLowerCase().endsWith('.md') ? 'spec' : 'file',
-                            ref: f.path,
-                            title: f.path,
-                            enabled: true,
-                          })
-                        }
-                        title="Pin live worktree file into session context"
-                      >
-                        Pin
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </ModalShell>
+          <QuickOpenModal
+            query={quickOpenQuery}
+            symbols={quickOpenSymbols}
+            files={quickOpenFiles}
+            busy={busy}
+            onQueryChange={(val) => {
+              setQuickOpenQuery(val);
+              void handleOpenQuickOpen(val);
+            }}
+            onClose={() => setQuickOpenOpen(false)}
+            onOpenTarget={(workspaceId, path) => {
+              setQuickOpenOpen(false);
+              setScopedWorkspaceId(workspaceId);
+              setMainTab('workspace');
+              setShowDiffPane(true);
+              setFilesRailOpen(true);
+              setReviewPane('code');
+              void loadWorkspaceFile(workspaceId, path);
+            }}
+            onPinContext={(payload) => void handleUpsertContext(payload)}
+          />
         )}
 
         {/* === MODAL: ENVIRONMENT & PROVIDER DOCTOR === */}

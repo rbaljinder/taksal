@@ -6,6 +6,24 @@
   "bin": {
     "taksal": "./bin/taksal.mjs"
   },
+  "files": [
+    "app.ts",
+    "bin/",
+    "commands.ts",
+    "dashboard.ts",
+    "db/",
+    "mistri.json",
+    "mistri-commands.d.ts",
+    "mistri-components.d.ts",
+    "mistri-schema.d.ts",
+    "pages/",
+    "resources.ts",
+    "scripts/seed-domain.mjs",
+    "server/",
+    "views.ts",
+    "README.md",
+    "SPEC.md"
+  ],
   "scripts": {
     "dev": "node bin/taksal.mjs dev",
     "check": "mistri check --app .",

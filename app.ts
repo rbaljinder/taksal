@@ -107,6 +107,7 @@ const operatorCommands = [
   'runSessionEvalBenchmark',
   'listSessionCheckpoints',
   'rewindWorktreeCheckpoint',
+  'runAiDiffReview',
 ] as const;
 
 const operatorFields = {
