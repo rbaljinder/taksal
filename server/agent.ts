@@ -15,6 +15,7 @@ import { accessSync, constants as fsConstants } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  AcpBinaryNotFoundError,
   claudeCodeAcp,
   codexAcp,
   createAcpAgentRuntime,
@@ -1265,11 +1266,15 @@ export async function executeCodingTurn(options: {
         });
         return acpResult;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (/auth|api key|login|sign in|unauthorized|401|not configured/i.test(msg)) {
-          acpAuthError = msg.slice(0, 180);
+        if (err instanceof AcpBinaryNotFoundError) {
+          fallbackNotice = `ACP harness ${err.binary} not found — ${err.installHint}.\n\n`;
         } else {
-          fallbackNotice = `${spec.label} (${check.binary}) could not complete turn: ${msg.slice(0, 160)}\n\n`;
+          const msg = err instanceof Error ? err.message : String(err);
+          if (/auth|api key|login|sign in|unauthorized|401|not configured/i.test(msg)) {
+            acpAuthError = msg.slice(0, 180);
+          } else {
+            fallbackNotice = `${spec.label} (${check.binary}) could not complete turn: ${msg.slice(0, 160)}\n\n`;
+          }
         }
       } finally {
         await Promise.resolve(runtime.close?.()).catch(() => undefined);

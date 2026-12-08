@@ -181,7 +181,7 @@ function bootstrapFirstRun({ targetDir, demo }) {
     if (dbPath === defaultDbPath) {
       const mistriBin = resolveMistriBin();
       if (!asJson) console.log('Taksal: initializing SQLite database (single migration V1__create.sql)...');
-      execFileSync(mistriBin, ['migrate', 'up', '--app', '.'], {
+      execFileSync(mistriBin, ['migrate', 'up', '--app', '.', '--no-check'], {
         cwd: taksalRoot,
         env: { ...process.env, TAKSAL_DB: dbPath },
         stdio: asJson ? 'ignore' : 'inherit',

@@ -138,7 +138,7 @@ import {
 const page = definePage({
   label: 'Taksal',
   description:
-    'Focused code/diff viewer, GitHub PR & review cockpit, Jira/Confluence/Slack/Teams connectors, built-in browser preview & multi-viewport visual gallery, repo-native verification & Race scorecards, token efficiency & metrics, scheduled/event routines, skills/plugins & context management, session processes & Docker tracker, and multi-repo coding IDE on Mistri 1.5.1 + @pierre/diffs@1.7.2.',
+    'Focused code/diff viewer, GitHub PR & review cockpit, Jira/Confluence/Slack/Teams connectors, built-in browser preview & multi-viewport visual gallery, repo-native verification & Race scorecards, token efficiency & metrics, scheduled/event routines, skills/plugins & context management, session processes & Docker tracker, and multi-repo coding IDE on Mistri 1.6.0 + @pierre/diffs@1.7.2.',
   icon: 'terminal',
   layout: 'bare',
   nav: { position: 1 },
@@ -1523,6 +1523,7 @@ function TaksalIDE() {
       : persistedThreadMessages;
     const hasLiveTurn =
       activeSession?.status === 'running' ||
+      stream.turnStatus === 'streaming' ||
       (stream.status === 'streaming' &&
         (Boolean(stream.text) || Boolean(stream.reasoning) || stream.toolCalls.length > 0));
     if (!hasLiveTurn) return baseMessages;
@@ -2964,8 +2965,9 @@ function TaksalIDE() {
   }
 
   const isStreamingTurn =
-    stream.status === 'streaming' &&
-    (Boolean(stream.text) || Boolean(stream.reasoning) || stream.toolCalls.length > 0);
+    stream.turnStatus === 'streaming' ||
+    (stream.status === 'streaming' &&
+      (Boolean(stream.text) || Boolean(stream.reasoning) || stream.toolCalls.length > 0));
   const runningCount = sessionList.filter((s) => !s.archived && s.status === 'running').length;
 
   // Unified Notification Inbox feed (replaces cluttered footer chip bar).

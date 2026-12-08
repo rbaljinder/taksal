@@ -127,8 +127,12 @@ export async function runTaksalEvals(): Promise<{
     const allCases: AgentEvalCaseResult[] = [...planReport.cases, ...askReport.cases, ...autoReport.cases];
     const passed = allCases.filter((r) => r.passed).length;
     const total = allCases.length;
+    const passRate = total ? passed / total : 1;
     const meanTokens = total ? Math.round(allCases.reduce((s, c) => s + c.totalTokens, 0) / total) : 0;
     const meanSteps = total ? Number((allCases.reduce((s, c) => s + c.modelSteps, 0) / total).toFixed(2)) : 0;
+    const meanCostUsd = total
+      ? Number((allCases.reduce((s, c) => s + (c.estimatedCostUsd ?? 0), 0) / total).toFixed(6))
+      : 0;
 
     return {
       report: {
@@ -137,9 +141,11 @@ export async function runTaksalEvals(): Promise<{
         total,
         passed,
         failed: total - passed,
-        passRate: total ? passed / total : 1,
+        passRate,
+        passAtK: passRate,
         meanTokens,
         meanSteps,
+        meanCostUsd,
         cases: allCases,
       },
       pausedAndResumed,

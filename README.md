@@ -1,6 +1,6 @@
 # Taksal (`0.0.1`)
 
-A local-first, assistant-first multi-repo coding IDE & orchestrator built on [**Mistri `1.5.2`**](https://github.com/rbaljinder/mistri) (`@mistriwork/mistri`, `@mistriwork/acp`, `@mistriwork/agent-ui`, `@mistriwork/agent-ui/pierre`) and [**`@pierre/diffs@1.7.2`**](https://diffs.com) (`@pierre/diffs/react` + `@pierre/diffs/edit`).
+A local-first, assistant-first multi-repo coding IDE & orchestrator built on [**Mistri `1.6.0`**](https://github.com/rbaljinder/mistri) (`@mistriwork/mistri`, `@mistriwork/acp`, `@mistriwork/agent-ui`, `@mistriwork/agent-ui/pierre`) and [**`@pierre/diffs@1.7.2`**](https://diffs.com) (`@pierre/diffs/react` + `@pierre/diffs/edit`).
 
 > **Early Preview (`0.0.1`):** Actively under local testing and iteration. Schema is consolidated into a single migration ([`db/migrations/V1__create.sql`](db/migrations/V1__create.sql)).
 
@@ -16,7 +16,7 @@ A local-first, assistant-first multi-repo coding IDE & orchestrator built on [**
 | **Scheduled & Event-Driven Worktree Routines (`server/routines.ts`, `server/scheduler.ts`)** | Safe autonomous routines (`visual_qa`, `ci_triage`, `security_audit`, `cleanup`, `custom`) under explicit `plan`/`ask` modes and hard token budgets, plus an opt-in background scheduler (`npx taksal --scheduler --sync-github` or `taksal scheduler --once --dry-run`) evaluating cron, `on_ci_fail`, and `on_pr_comment` triggers under a rolling 24h token cap. |
 | **Live Cluster Studio, Environment Doctor & Standalone App Mode** | **Environment & Provider Doctor** (`/doctor`, sidebar utility strip, `⌘K`) probing zero-secret LLM API keys, ACP CLIs, and local toolchain (`git`, `gh auth`, `rg`, `docker`, optional `playwright`) with 1-click copyable setup commands; **Live Cluster Studio** (`⌘⇧O`) combining an **Isometric Taksal Forge** (3D bays, live `:PORT`/Docker cubes, clickable `Approve?` bubbles, and **Merge-Conflict Overlap Radar**) + **Multi-Track Execution Stream**; isolated Git worktrees via `@mistriwork/acp`, multi-repo sessions, native Mistri `{ pause }` + `resumeAgentTurn` **"Needs You"** queue, Unified Notification Inbox (`⌘I`), ACP CLI workers with pre-flight availability guard + Self-MCP, and 1-click **Standalone App Window** (`npx taksal --app` / top-bar **`App`** button / PWA manifest). |
 
-## Architecture on Mistri `1.5.2`
+## Architecture on Mistri `1.6.0`
 
 - **Single Consolidated Migration (`db/schema.sql`, `db/migrations/V1__create.sql`)**: 20 SQLite-first / Postgres-ready tables covering repositories, isolated worktrees, multi-repo sessions, messages, approvals, diff comments, processes, context items, visual snapshots, verification runs, routines, GitHub PRs, connectors, and external feed items.
 - **Two-Phase Transactional Commands (`commands.ts`)**: 84 commands using Mistri's non-transactional `prepare()` → transactional `handle()` so Git, `gh`, Playwright, REST/webhook, LLM, and ACP I/O never hold SQLite write locks.
