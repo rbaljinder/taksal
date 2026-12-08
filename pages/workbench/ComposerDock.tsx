@@ -258,6 +258,12 @@ export function ComposerDock({
       <div
         className="tk-composer-card"
         onKeyDownCapture={(ev) => {
+          const trimmed = composerText.trim();
+          const isExactZeroArgSlash = SLASH_COMMANDS.some(
+            (c) => `/${c.name}` === trimmed && c.insertText && !c.insertText.endsWith(' '),
+          );
+          const isIncompleteSlashMenu =
+            trimmed.startsWith('/') && !trimmed.includes(' ') && !trimmed.includes('\n') && !isExactZeroArgSlash;
           if (
             ev.key === 'Enter' &&
             !ev.shiftKey &&
@@ -266,8 +272,8 @@ export function ComposerDock({
             !ev.ctrlKey &&
             !ev.nativeEvent.isComposing &&
             filteredMentions.length === 0 &&
-            !(composerText.trimStart().startsWith('/') && !composerText.includes(' ') && !composerText.includes('\n')) &&
-            (composerText.trim().length > 0 || attachments.length > 0) &&
+            !isIncompleteSlashMenu &&
+            (trimmed.length > 0 || attachments.length > 0) &&
             !busy &&
             activeSession &&
             activeSession.status !== 'stopped'

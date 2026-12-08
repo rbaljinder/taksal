@@ -24,8 +24,9 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { basename, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const taksalRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -216,24 +217,53 @@ function bootstrapFirstRun({ targetDir, demo }) {
     const nowIso = new Date().toISOString();
 
     const providerCount = Number(bootDb.prepare('SELECT COUNT(*) AS n FROM provider_account').get()?.n ?? 0);
-    let primaryProviderId = null;
     if (providerCount === 0) {
       const insProv = bootDb.prepare(`
         INSERT INTO provider_account (name, provider, model_id, base_url, api_key_env, priority, tier, status, cooldown_until, requests_used, tokens_used)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0)
       `);
-      primaryProviderId = Number(
-        insProv.run('Claude Sonnet 4.6', 'anthropic', 'claude-sonnet-4-6', null, 'ANTHROPIC_API_KEY', 1, 'flagship', 'ready').lastInsertRowid,
-      );
+      insProv.run('Claude Sonnet 4.6', 'anthropic', 'claude-sonnet-4-6', null, 'ANTHROPIC_API_KEY', 1, 'flagship', 'ready');
       insProv.run('Gemini 2.5 Pro', 'google', 'gemini-2.5-pro', null, 'GEMINI_API_KEY', 2, 'balanced', 'ready');
       insProv.run('Gemini 2.5 Flash', 'google', 'gemini-2.5-flash', null, 'GEMINI_API_KEY', 3, 'fast', 'ready');
       insProv.run('GPT-5 Codex', 'openai', 'gpt-5', 'https://api.openai.com/v1', 'OPENAI_API_KEY', 4, 'flagship', 'ready');
       insProv.run('Claude Code (ACP v1)', 'acp_claude', 'claude-code-acp', null, 'ANTHROPIC_API_KEY', 5, 'flagship', 'ready');
       insProv.run('OpenAI Codex (ACP v1)', 'acp_codex', 'codex-acp', null, 'OPENAI_API_KEY', 6, 'flagship', 'ready');
       insProv.run('Gemini CLI (ACP v1)', 'acp_gemini', 'gemini-acp', null, 'GEMINI_API_KEY', 7, 'balanced', 'ready');
-    } else {
-      primaryProviderId = Number(bootDb.prepare('SELECT id FROM provider_account ORDER BY priority ASC LIMIT 1').get()?.id ?? 1);
     }
+
+    const pickInitialProvider = () => {
+      const homeDir = homedir();
+      const byProvider = (prov) =>
+        bootDb.prepare('SELECT id, provider, model_id FROM provider_account WHERE provider = ? ORDER BY priority ASC LIMIT 1').get(prov);
+      if (process.env.ANTHROPIC_API_KEY?.trim()) return { row: byProvider('anthropic'), runtime: 'native' };
+      if (process.env.OPENAI_API_KEY?.trim()) return { row: byProvider('openai'), runtime: 'native' };
+      if (process.env.GEMINI_API_KEY?.trim()) return { row: byProvider('google'), runtime: 'native' };
+      const claudeCfg = process.env.CLAUDE_CONFIG_DIR?.trim() || join(homeDir, '.claude');
+      if (
+        process.env.ANTHROPIC_AUTH_TOKEN?.trim() ||
+        process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim() ||
+        existsSync(join(claudeCfg, '.credentials.json')) ||
+        existsSync(join(homeDir, '.claude.json'))
+      ) {
+        return { row: byProvider('acp_claude'), runtime: 'acp_claude' };
+      }
+      const codexHome = process.env.CODEX_HOME?.trim() || join(homeDir, '.codex');
+      if (existsSync(join(codexHome, 'auth.json'))) {
+        return { row: byProvider('acp_codex'), runtime: 'acp_codex' };
+      }
+      if (
+        existsSync(join(homeDir, '.gemini', 'oauth_creds.json')) ||
+        existsSync(join(homeDir, '.gemini', 'google_accounts.json'))
+      ) {
+        return { row: byProvider('acp_gemini'), runtime: 'acp_gemini' };
+      }
+      const fallback = bootDb.prepare('SELECT id, provider, model_id FROM provider_account ORDER BY priority ASC LIMIT 1').get();
+      return { row: fallback, runtime: 'native' };
+    };
+    const initialPick = pickInitialProvider();
+    const primaryProviderId = Number(initialPick.row?.id ?? 1);
+    const primaryRuntime = initialPick.runtime;
+    const primaryModelOverride = String(initialPick.row?.model_id ?? 'claude-sonnet-4-6');
 
     const gitTop = tryGit(effectiveTarget, ['rev-parse', '--show-toplevel']) || effectiveTarget;
     const remoteUrl = tryGit(gitTop, ['remote', 'get-url', 'origin']) || null;
@@ -284,9 +314,9 @@ function bootstrapFirstRun({ targetDir, demo }) {
         bootDb
           .prepare(`
             INSERT INTO session (workspace_id, parent_session_id, title, agent_role, runtime_kind, permission_mode, provider_account_id, model_override, status, token_budget, auto_compact_pct, pinned, archived, full_access, created_at, updated_at)
-            VALUES (?, NULL, ?, 'lead', 'native', 'ask', ?, 'claude-sonnet-4-6', 'idle', 250000, 70, 0, 0, 0, ?, ?)
+            VALUES (?, NULL, ?, 'lead', ?, 'ask', ?, ?, 'idle', 250000, 70, 0, 0, 0, ?, ?)
           `)
-          .run(wsId, `Work on ${repoRow.name}`, primaryProviderId, nowIso, nowIso)
+          .run(wsId, `Work on ${repoRow.name}`, primaryRuntime, primaryProviderId, primaryModelOverride, nowIso, nowIso)
           .lastInsertRowid,
       );
       bootDb

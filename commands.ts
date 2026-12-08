@@ -26,6 +26,7 @@ import {
 } from '@mistriwork/mistri/commands';
 import type { Rows } from './mistri-schema.d.ts';
 import {
+  closePooledAcpRuntime,
   executeCodingTurn,
   executeStandaloneApprovedTool,
   redactSecrets,
@@ -1514,6 +1515,9 @@ export const switchModel = defineCommand({
       full_access: nextFullAccess,
       updated_at: stamp,
     });
+    if (nextRuntime !== record.runtime_kind || nextAccountId !== record.provider_account_id) {
+      void closePooledAcpRuntime(record.id);
+    }
 
     await db.message.insert({
       session_id: record.id,
@@ -1792,6 +1796,7 @@ export const stopSession = defineCommand({
         kind: p.kind,
       });
     }
+    await closePooledAcpRuntime(record.id);
     return { stoppedProcesses: active };
   },
   async handle({ db, record, prepared, now }) {
@@ -3211,6 +3216,9 @@ export const archiveSession = defineCommand({
       archived: nextArchived,
       updated_at: isoNow(now),
     });
+    if (nextArchived) {
+      void closePooledAcpRuntime(record.id);
+    }
     return {
       session_id: record.id,
       archived: nextArchived,

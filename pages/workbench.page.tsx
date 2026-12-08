@@ -3081,7 +3081,17 @@ function TaksalIDE() {
         }}
       >
         {/* Left: Compact Segmented Repo Scope + PR (+ quick Files reopen chip only when tree is hidden) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexShrink: 0 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            flex: '1 1 auto',
+            minWidth: 0,
+            overflowX: 'auto',
+            scrollbarWidth: 'none',
+          }}
+        >
           {!filesRailOpen && (
             <button
               type="button"

@@ -13,15 +13,18 @@ import { createCliAgentAdapter } from '@mistriwork/acp';
 import { withModelFallback, type ModelFallbackEvent } from '@mistriwork/mistri/agents';
 import {
   assessRisk,
+  buildAcpPromptWithHistory,
   buildCodingAgent,
+  closePooledAcpRuntime,
   createAcpRuntimeForKind,
   executeStandaloneApprovedTool,
+  getPooledAcpRuntimeCount,
   redactSecrets,
   resolveAcpBinaryAvailability,
   resolveRepoTarget,
 } from '../server/agent.ts';
 import { launchDesktopAppWindow } from '../server/desktopApp.ts';
-import { runEnvironmentDoctor } from '../server/doctor.ts';
+import { detectLocalCliAuth, runEnvironmentDoctor } from '../server/doctor.ts';
 import { runTaksalEvals } from '../server/evals.ts';
 import {
   buildFixAllThreadsPrompt,
@@ -1677,5 +1680,36 @@ test('Environment & Provider Doctor probes zero-secret env presence, custom keys
     } else {
       process.env.TAKSAL_TEST_CUSTOM_KEY = prevCustom;
     }
+  }
+});
+
+test('ACP runtime pool and cold-start multi-turn history carryover stay bounded and clean up properly', async () => {
+  // Empty history returns raw prompt unchanged
+  assert.equal(buildAcpPromptWithHistory('Fix lint error', []), 'Fix lint error');
+
+  // Prior turns are included cleanly on cold ACP start and bounded in size
+  const withHistory = buildAcpPromptWithHistory('Now add a unit test', [
+    { role: 'user', content: 'Inspect server/agent.ts' },
+    { role: 'assistant', content: [{ type: 'text', text: 'Found executeCodingTurn in server/agent.ts.' }] },
+  ]);
+  assert.match(withHistory, /Recent conversation context/);
+  assert.match(withHistory, /User: Inspect server\/agent\.ts/);
+  assert.match(withHistory, /Assistant: Found executeCodingTurn/);
+  assert.match(withHistory, /Current user request:\nNow add a unit test/);
+
+  // Runtime pool cleanup is safe even when empty
+  await closePooledAcpRuntime(99999);
+  assert.equal(getPooledAcpRuntimeCount(), 0);
+
+  // Local CLI auth probe detects env token presence without leaking values
+  const prevOpenAi = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'sk-test-probe-only';
+  try {
+    const auth = detectLocalCliAuth('acp_codex');
+    assert.equal(auth.signedIn, true);
+    assert.equal(auth.source, 'OPENAI_API_KEY');
+  } finally {
+    if (prevOpenAi === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prevOpenAi;
   }
 });

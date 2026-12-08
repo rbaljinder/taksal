@@ -1229,8 +1229,90 @@ export function createAcpRuntimeForKind(
 }
 
 /**
- * Execute one coding-agent turn via Mistri 1.5.2 `runAgentTurn` (or bundled/global ACP v1
- * runtime when `runtimeKind !== 'native'`), streaming live `AgentEvent`s to `createAgentStreamBridge`.
+ * Build a compact, bounded multi-turn prompt for a freshly booted ACP session when the
+ * thread already has prior turns in SQLite (e.g., after a server restart or idle eviction).
+ */
+export function buildAcpPromptWithHistory(
+  prompt: string,
+  history?: RunAgentOptions['history'],
+  maxTurns = 6,
+  maxChars = 6000,
+): string {
+  if (!history || history.length === 0) return prompt;
+  const lines: string[] = [];
+  for (const msg of history.slice(-maxTurns * 2)) {
+    const role = msg.role === 'user' ? 'User' : msg.role === 'assistant' ? 'Assistant' : null;
+    if (!role) continue;
+    const raw =
+      typeof msg.content === 'string'
+        ? msg.content
+        : Array.isArray(msg.content)
+          ? msg.content
+              .map((b) => (b && typeof b === 'object' && 'text' in b && typeof b.text === 'string' ? b.text : ''))
+              .filter(Boolean)
+              .join('\n')
+          : '';
+    const cleaned = raw.trim();
+    if (!cleaned) continue;
+    lines.push(`${role}: ${cleaned.slice(0, 900)}`);
+  }
+  if (lines.length === 0) return prompt;
+  let block = lines.join('\n\n');
+  if (block.length > maxChars) {
+    block = block.slice(block.length - maxChars);
+  }
+  return `Recent conversation context from this Taksal session:\n${block}\n\n---\nCurrent user request:\n${prompt}`;
+}
+
+interface PooledAcpEntry {
+  readonly key: string;
+  readonly sessionId: string;
+  readonly runtime: AcpAgentRuntime;
+  turnsCompleted: number;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const ACP_POOL_IDLE_MS = 15 * 60 * 1000;
+const acpRuntimePool = new Map<string, PooledAcpEntry>();
+
+function evictPooledEntry(key: string): Promise<void> {
+  const entry = acpRuntimePool.get(key);
+  if (!entry) return Promise.resolve();
+  acpRuntimePool.delete(key);
+  if (entry.idleTimer) clearTimeout(entry.idleTimer);
+  return Promise.resolve(entry.runtime.close?.()).catch(() => undefined);
+}
+
+function touchPooledEntry(entry: PooledAcpEntry): void {
+  if (entry.idleTimer) clearTimeout(entry.idleTimer);
+  const timer = setTimeout(() => {
+    void evictPooledEntry(entry.key);
+  }, ACP_POOL_IDLE_MS);
+  timer.unref?.();
+  entry.idleTimer = timer;
+}
+
+/** Close and evict any live pooled ACP runtime(s) for a session (called on switchModel / stopSession / archiveSession). */
+export async function closePooledAcpRuntime(sessionId?: string | number | null): Promise<void> {
+  const needle = sessionId == null ? null : String(sessionId);
+  const targets: string[] = [];
+  for (const [key, entry] of acpRuntimePool.entries()) {
+    if (needle == null || entry.sessionId === needle) {
+      targets.push(key);
+    }
+  }
+  await Promise.all(targets.map((key) => evictPooledEntry(key)));
+}
+
+/** Return the number of currently active pooled ACP runtimes (diagnostics & tests). */
+export function getPooledAcpRuntimeCount(): number {
+  return acpRuntimePool.size;
+}
+
+/**
+ * Execute one coding-agent turn via Mistri 1.6.0 `runAgentTurn` (or bundled/global ACP v1
+ * runtime when `runtimeKind !== 'native'`), reusing live ACP sessions per `(sessionId, runtimeKind, worktreePath)`
+ * for instant multi-turn memory and streaming live `AgentEvent`s to `createAgentStreamBridge`.
  */
 export async function executeCodingTurn(options: {
   readonly context: CodingAgentRunContext;
@@ -1253,19 +1335,47 @@ export async function executeCodingTurn(options: {
     const spec = ACP_BINARY_BY_KIND[options.context.runtimeKind];
     const check = resolveAcpBinaryAvailability(options.context.runtimeKind);
     if (check.available) {
-      const runtime = createAcpRuntimeForKind(options.context.runtimeKind, options.context.worktreePath, {
-        sessionId: options.context.sessionId,
-      });
+      const sessionKey = String(options.context.sessionId ?? 'anon');
+      const poolKey = `${sessionKey}:${options.context.runtimeKind}:${options.context.worktreePath}`;
+      const existing = acpRuntimePool.get(poolKey);
+      const isColdStart = !existing;
+      const entry: PooledAcpEntry =
+        existing ??
+        (() => {
+          const runtime = createAcpRuntimeForKind(options.context.runtimeKind, options.context.worktreePath, {
+            sessionId: options.context.sessionId,
+          });
+          const created: PooledAcpEntry = {
+            key: poolKey,
+            sessionId: sessionKey,
+            runtime,
+            turnsCompleted: 0,
+            idleTimer: null,
+          };
+          acpRuntimePool.set(poolKey, created);
+          return created;
+        })();
+      touchPooledEntry(entry);
+
+      const effectivePrompt =
+        isColdStart && options.history && options.history.length > 0
+          ? buildAcpPromptWithHistory(options.prompt, options.history)
+          : options.prompt;
+
       try {
-        const acpResult = await runtime.prompt(options.prompt, {
+        const acpResult = await entry.runtime.prompt(effectivePrompt, {
           principal: options.principal,
           cwd: options.context.worktreePath,
           permissions,
           sandbox,
           emit: collector.emit,
         });
+        entry.turnsCompleted += 1;
+        touchPooledEntry(entry);
         return acpResult;
       } catch (err) {
+        // Evict broken/unauthenticated runtime so next turn starts fresh after login.
+        await evictPooledEntry(poolKey);
         if (err instanceof AcpBinaryNotFoundError) {
           fallbackNotice = `ACP harness ${err.binary} not found — ${err.installHint}.\n\n`;
         } else {
@@ -1276,8 +1386,6 @@ export async function executeCodingTurn(options: {
             fallbackNotice = `${spec.label} (${check.binary}) could not complete turn: ${msg.slice(0, 160)}\n\n`;
           }
         }
-      } finally {
-        await Promise.resolve(runtime.close?.()).catch(() => undefined);
       }
     } else {
       fallbackNotice = `ACP harness ${check.binary} not found — run "npm install" in Taksal or "${check.installHint}".\n\n`;

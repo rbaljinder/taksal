@@ -7,6 +7,9 @@
  * what is ready and exact copyable setup commands for anything missing.
  */
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { resolveAcpBinaryAvailability } from './agent.ts';
 import { loadOptionalPlaywright } from './processes.ts';
@@ -34,6 +37,41 @@ export interface EnvironmentDoctorReport {
   readonly canRunLiveAi: boolean;
   readonly items: readonly DoctorCheckItem[];
   readonly summary: string;
+}
+
+/** Zero-secret presence check for local CLI login credentials (never reads file or env contents). */
+export function detectLocalCliAuth(kind: 'acp_claude' | 'acp_codex' | 'acp_gemini'): {
+  readonly signedIn: boolean;
+  readonly source: string | null;
+} {
+  const home = homedir();
+  if (kind === 'acp_claude') {
+    if (process.env.ANTHROPIC_API_KEY?.trim() || process.env.ANTHROPIC_AUTH_TOKEN?.trim() || process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim()) {
+      return { signedIn: true, source: 'env token/key' };
+    }
+    const cfgDir = process.env.CLAUDE_CONFIG_DIR?.trim() || join(home, '.claude');
+    if (existsSync(join(cfgDir, '.credentials.json')) || existsSync(join(home, '.claude.json'))) {
+      return { signedIn: true, source: 'Claude CLI login' };
+    }
+    return { signedIn: false, source: null };
+  }
+  if (kind === 'acp_codex') {
+    if (process.env.OPENAI_API_KEY?.trim()) {
+      return { signedIn: true, source: 'OPENAI_API_KEY' };
+    }
+    const codexHome = process.env.CODEX_HOME?.trim() || join(home, '.codex');
+    if (existsSync(join(codexHome, 'auth.json'))) {
+      return { signedIn: true, source: 'Codex CLI login' };
+    }
+    return { signedIn: false, source: null };
+  }
+  if (process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim()) {
+    return { signedIn: true, source: 'GEMINI_API_KEY' };
+  }
+  if (existsSync(join(home, '.gemini', 'oauth_creds.json')) || existsSync(join(home, '.gemini', 'google_accounts.json'))) {
+    return { signedIn: true, source: 'Google CLI login' };
+  }
+  return { signedIn: false, source: null };
 }
 
 async function probeBinaryVersion(
@@ -72,7 +110,7 @@ async function checkGhAuthStatus(): Promise<{ readonly authenticated: boolean; r
 
 /**
  * Inspect local AI keys, ACP CLI workers, and developer toolchain.
- * Strictly zero-secret: only reports boolean env var presence, never values.
+ * Strictly zero-secret: only reports boolean env var / credential file presence, never values.
  */
 export async function runEnvironmentDoctor(opts?: {
   readonly extraEnvVars?: readonly string[];
@@ -133,47 +171,53 @@ export async function runEnvironmentDoctor(opts?: {
     });
   }
 
-  // 2. External / Bundled ACP CLI workers (via bundled node_modules/.bin + PATH guard)
+  // 2. External / Bundled ACP CLI workers (via bundled node_modules/.bin + PATH guard + local auth probe)
   const acpWorkers: Array<{
     id: string;
     name: string;
     kind: 'acp_claude' | 'acp_codex' | 'acp_gemini';
-    authHint: string;
+    loginCommand: string;
   }> = [
     {
       id: 'acp_claude',
       name: 'Claude Code ACP Harness',
       kind: 'acp_claude',
-      authHint: 'uses your Claude login or ANTHROPIC_API_KEY',
+      loginCommand: 'claude login',
     },
     {
       id: 'acp_codex',
       name: 'OpenAI Codex ACP Harness',
       kind: 'acp_codex',
-      authHint: 'uses your Codex login or OPENAI_API_KEY',
+      loginCommand: 'codex login',
     },
     {
       id: 'acp_gemini',
       name: 'Gemini CLI ACP Harness',
       kind: 'acp_gemini',
-      authHint: 'uses your Gemini login or GEMINI_API_KEY',
+      loginCommand: 'npx gemini',
     },
   ];
   let anyAcpReady = false;
   for (const w of acpWorkers) {
     const check = resolveAcpBinaryAvailability(w.kind);
-    if (check.available) anyAcpReady = true;
+    const auth = detectLocalCliAuth(w.kind);
+    if (check.available && auth.signedIn) anyAcpReady = true;
+    const locationLabel = check.bundled ? `Bundled (\`${check.binary}\`)` : `Found \`${check.binary}\` on PATH`;
     items.push({
       id: w.id,
       name: w.name,
       category: 'acp_workers',
-      status: check.available ? 'ready' : 'missing',
-      detail: check.available
-        ? check.bundled
-          ? `Bundled with Taksal (\`${check.binary}\`) — ${w.authHint}`
-          : `Found \`${check.binary}\` on PATH — ${w.authHint}`
-        : `\`${check.binary}\` not found (native harness fallback active)`,
-      ...(check.available ? {} : { setupCommand: check.installHint }),
+      status: !check.available ? 'missing' : auth.signedIn ? 'ready' : 'warning',
+      detail: !check.available
+        ? `\`${check.binary}\` not found — run \`npm install\` or install globally`
+        : auth.signedIn
+          ? `${locationLabel} · authenticated via ${auth.source}`
+          : `${locationLabel} · sign in once (\`${w.loginCommand}\`) or export API key`,
+      ...(!check.available
+        ? { setupCommand: check.installHint }
+        : auth.signedIn
+          ? {}
+          : { setupCommand: w.loginCommand }),
     });
   }
 
