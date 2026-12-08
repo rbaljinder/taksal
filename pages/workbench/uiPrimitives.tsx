@@ -469,10 +469,18 @@ export const TAKSAL_CSS = `
     min-height: 32px;
     font-size: 12px;
   }
-  .tk-toolbar-select > * {
-    margin: 0 !important;
+  .tk-toolbar-select [data-slot="field"],
+  .tk-sidebar-search [data-slot="field"] {
     gap: 0 !important;
+    margin: 0 !important;
   }
+  .tk-toolbar-select [data-slot="field-head"],
+  .tk-toolbar-select [data-slot="field-reserve"],
+  .tk-sidebar-search [data-slot="field-head"],
+  .tk-sidebar-search [data-slot="field-reserve"] {
+    display: none !important;
+  }
+  .tk-toolbar-select [data-slot="field-box"],
   .tk-toolbar-select button[aria-haspopup="listbox"],
   .tk-toolbar-select select {
     height: 26px !important;
@@ -482,13 +490,25 @@ export const TAKSAL_CSS = `
     font-weight: 500 !important;
     border-radius: 6px !important;
   }
-  .tk-sidebar-search input {
-    height: 28px !important;
-    min-height: 28px !important;
-    padding: 0 9px !important;
-    font-size: 11.5px !important;
+  .tk-sidebar-search [data-slot="field-box"] {
+    height: 26px !important;
+    min-height: 26px !important;
     border-radius: 6px !important;
-    background: color-mix(in srgb, var(--surface) 78%, transparent) !important;
+    border-color: color-mix(in srgb, var(--line) 85%, transparent) !important;
+    background: color-mix(in srgb, var(--surface) 75%, transparent) !important;
+  }
+  .tk-sidebar-search [data-slot="input"],
+  .tk-sidebar-search input {
+    height: 24px !important;
+    min-height: 24px !important;
+    padding: 0 8px !important;
+    font-size: 11.5px !important;
+    line-height: 1 !important;
+    background: transparent !important;
+  }
+  .tk-shell [data-slot="field-reserve"]:empty {
+    display: none !important;
+    min-height: 0 !important;
   }
   .tk-num {
     font-variant-numeric: tabular-nums;
