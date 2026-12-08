@@ -18,6 +18,7 @@
     "mistri-schema.d.ts",
     "pages/",
     "resources.ts",
+    "routes/",
     "scripts/seed-domain.mjs",
     "server/",
     "views.ts",

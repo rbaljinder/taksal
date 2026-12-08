@@ -106,16 +106,21 @@ import { createLocalCodingModel, resolveProviderChain, type ProviderAccountRecor
 import {
   cancelWorkspaceTerminalCommand,
   runCancellableTerminalCommand,
+  subscribeWorkspaceTerminal,
 } from '../server/terminalRunner.ts';
 import {
+  blameWorktreeFile,
   commitWorktree,
   indexWorktreeSymbols,
+  inspectWorktreeCommitDiff,
   inspectWorktreeDiff,
+  listWorktreeCommits,
   mergeWorktreeBranch,
   openWorktreeSandbox,
   provisionWorktree,
   removeWorktree,
   revertWorktreeFile,
+  runWorktreeCommitOp,
   runWorktreeHunkOp,
   searchMultiWorktreeFiles,
   searchWorktreeFiles,
@@ -2269,6 +2274,78 @@ test('Mistri 1.7.0 adoption: zero-secret terminal child env, estimateModelCost, 
   } finally {
     if (prevSecret === undefined) delete process.env.ANTHROPIC_API_KEY;
     else process.env.ANTHROPIC_API_KEY = prevSecret;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 17: live terminal SSE stream events, commit history/diff, squash_last, SHA validation, and git blame', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w17-'));
+  try {
+    // 1. Live terminal stream emits start -> chunk -> done in real time.
+    const events: Array<{ type: string; data?: string; exitCode?: number }> = [];
+    const unsub = subscribeWorkspaceTerminal(9177, (ev) => {
+      events.push({ type: ev.type, data: ev.data, exitCode: ev.exitCode });
+    });
+    const res = await runCancellableTerminalCommand({
+      workspaceId: 9177,
+      cwd: dir,
+      command: 'printf "chunk-one\\n"; printf "chunk-two\\n"',
+      timeoutMs: 10_000,
+    });
+    unsub();
+    assert.equal(res.exitCode, 0);
+    assert.equal(events[0]?.type, 'start');
+    assert.ok(events.some((e) => e.type === 'chunk' && (e.data ?? '').includes('chunk-one')));
+    assert.equal(events[events.length - 1]?.type, 'done');
+    assert.equal(events[events.length - 1]?.exitCode, 0);
+
+    // 2. Provision a worktree with 3 commits and test history, diff, blame, SHA validation, and squash_last.
+    const wt = await provisionWorktree({
+      repoPath: dir,
+      repoSlug: 'w17-repo',
+      branch: 'feat/w17-commits',
+      baseBranch: 'main',
+      worktreePath: join(dir, 'wt-w17'),
+    });
+    await writeFile(join(wt.worktreePath, 'README.md'), '# w17\n', 'utf8');
+    await commitWorktree(wt.worktreePath, 'chore: seed repo');
+    await writeFile(join(wt.worktreePath, 'alpha.ts'), 'export const a = 1;\nexport const b = 2;\n', 'utf8');
+    await commitWorktree(wt.worktreePath, 'feat: add alpha.ts');
+    await writeFile(join(wt.worktreePath, 'alpha.ts'), 'export const a = 1;\nexport const b = 3;\n', 'utf8');
+    await commitWorktree(wt.worktreePath, 'fix: update b to 3');
+
+    const commits = await listWorktreeCommits(wt.worktreePath, 10);
+    assert.ok(commits.length >= 3);
+    assert.equal(commits[0]?.subject, 'fix: update b to 3');
+
+    const diff = await inspectWorktreeCommitDiff(wt.worktreePath, commits[0]!.sha);
+    assert.equal(diff.ok, true);
+    assert.ok(diff.patch.includes('+export const b = 3;'));
+
+    // Reject shell-injection / malformed SHA cleanly.
+    const badSha = await inspectWorktreeCommitDiff(wt.worktreePath, 'HEAD; rm -rf /');
+    assert.equal(badSha.ok, false);
+
+    // Blame file returns line-by-line author + shortSha and blocks path traversal.
+    const blame = await blameWorktreeFile(wt.worktreePath, 'alpha.ts');
+    assert.equal(blame.ok, true);
+    assert.equal(blame.lines.length, 2);
+    assert.equal(blame.lines[0]?.line, 1);
+    assert.ok(blame.lines[1]?.shortSha && blame.lines[1]!.shortSha.length >= 7);
+    const badBlame = await blameWorktreeFile(wt.worktreePath, '../escape.ts');
+    assert.equal(badBlame.ok, false);
+
+    // Squash last 2 commits cleanly into one.
+    const squashed = await runWorktreeCommitOp({
+      worktreePath: wt.worktreePath,
+      op: 'squash_last',
+      count: 2,
+      message: 'feat: combined alpha work',
+    });
+    assert.equal(squashed.ok, true);
+    assert.equal(squashed.commits[0]?.subject, 'feat: combined alpha work');
+    assert.equal(squashed.commits.length, commits.length - 1);
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });

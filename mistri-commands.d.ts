@@ -16,6 +16,7 @@ export type Commands = {
   archiveSession: { target: "session"; targets: "one"; input: "archived"; output: CommandOutput<CommandModule["archiveSession"]> };
   archiveWorkspace: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["archiveWorkspace"]> };
   attachWorkspaceToSession: { target: "session"; targets: "one"; input: "repository_id" | "workspace_id" | "branch" | "alias" | "added_by"; output: CommandOutput<CommandModule["attachWorkspaceToSession"]> };
+  blameWorkspaceFile: { target: "workspace"; targets: "one"; input: "path"; output: CommandOutput<CommandModule["blameWorkspaceFile"]> };
   cancelActiveSessionTurn: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["cancelActiveSessionTurn"]> };
   cancelGithubActionRun: { target: "repository"; targets: "one"; input: "repo_slug" | "run_id"; output: CommandOutput<CommandModule["cancelGithubActionRun"]> };
   cancelTerminalCommand: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["cancelTerminalCommand"]> };
@@ -34,6 +35,8 @@ export type Commands = {
   fetchFailedCi: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["fetchFailedCi"]> };
   fixAllPrThreads: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["fixAllPrThreads"]> };
   forkSession: { target: "session"; targets: "one"; input: "title" | "create_worktree" | "branch_name" | "provider_account_id" | "model_override" | "runtime_kind" | "permission_mode"; output: CommandOutput<CommandModule["forkSession"]> };
+  inspectCommitDiff: { target: "workspace"; targets: "one"; input: "sha"; output: CommandOutput<CommandModule["inspectCommitDiff"]> };
+  inspectCommitHistory: { target: "workspace"; targets: "one"; input: "limit"; output: CommandOutput<CommandModule["inspectCommitHistory"]> };
   inspectEnvironmentDoctor: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectEnvironmentDoctor"]> };
   inspectGithubActionJob: { target: "repository"; targets: "one"; input: "repo_slug" | "run_id" | "job_id"; output: CommandOutput<CommandModule["inspectGithubActionJob"]> };
   inspectGithubPr: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectGithubPr"]> };
@@ -63,6 +66,7 @@ export type Commands = {
   revertWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path"; output: CommandOutput<CommandModule["revertWorktreeFile"]> };
   rewindWorktreeCheckpoint: { target: "session"; targets: "one"; input: "checkpoint_id"; output: CommandOutput<CommandModule["rewindWorktreeCheckpoint"]> };
   runAiDiffReview: { target: "workspace"; targets: "one"; input: "session_id" | "pin_comments" | "mode"; output: CommandOutput<CommandModule["runAiDiffReview"]> };
+  runCommitOp: { target: "workspace"; targets: "one"; input: "op" | "sha" | "count" | "message"; output: CommandOutput<CommandModule["runCommitOp"]> };
   runGitHunkOp: { target: "workspace"; targets: "one"; input: "op" | "patch_text"; output: CommandOutput<CommandModule["runGitHunkOp"]> };
   runGitWorktreeOp: { target: "workspace"; targets: "one"; input: "op" | "file_path" | "message" | "base_branch"; output: CommandOutput<CommandModule["runGitWorktreeOp"]> };
   runRoutineNow: { target: "routine"; targets: "one"; input: "trigger_source"; output: CommandOutput<CommandModule["runRoutineNow"]> };

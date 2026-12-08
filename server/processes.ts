@@ -75,6 +75,52 @@ interface LiveHandle {
 const MAX_LOG_CHARS = 12_000;
 const liveHandlesByPid = new Map<number, LiveHandle>();
 
+export interface ProcessLogEvent {
+  readonly type: 'chunk' | 'exit';
+  readonly pid: number;
+  readonly data?: string;
+  readonly exitCode?: number;
+}
+
+type ProcessLogListener = (event: ProcessLogEvent) => void;
+const processLogSubscribers = new Map<number, Set<ProcessLogListener>>();
+
+function emitProcessLogEvent(pid: number, event: ProcessLogEvent): void {
+  const subs = processLogSubscribers.get(pid);
+  if (!subs || subs.size === 0) return;
+  for (const listener of subs) {
+    try {
+      listener(event);
+    } catch {
+      // ignore subscriber errors
+    }
+  }
+}
+
+export function subscribeProcessLogsByPid(pid: number, listener: ProcessLogListener): () => void {
+  let subs = processLogSubscribers.get(pid);
+  if (!subs) {
+    subs = new Set();
+    processLogSubscribers.set(pid, subs);
+  }
+  subs.add(listener);
+
+  const handle = liveHandlesByPid.get(pid);
+  if (handle?.logs) {
+    listener({ type: 'chunk', pid, data: handle.logs });
+  }
+  if (handle?.exited) {
+    listener({ type: 'exit', pid, exitCode: handle.exitCode ?? 0 });
+  }
+
+  return () => {
+    const set = processLogSubscribers.get(pid);
+    if (!set) return;
+    set.delete(listener);
+    if (set.size === 0) processLogSubscribers.delete(pid);
+  };
+}
+
 export interface OptionalPlaywrightModule {
   readonly chromium: {
     launch: (opts: { headless: boolean }) => Promise<{
@@ -373,6 +419,7 @@ export async function startManagedService(opts: {
     handle.logs = appendRingLog(handle.logs, text);
     const detected = extractPortFromLogs(text);
     if (detected) handle.port = detected;
+    emitProcessLogEvent(handle.pid, { type: 'chunk', pid: handle.pid, data: text });
   };
   child.stdout?.on('data', onChunk);
   child.stderr?.on('data', onChunk);
@@ -380,12 +427,16 @@ export async function startManagedService(opts: {
     if (!handle) return;
     handle.exited = true;
     handle.exitCode = code ?? 0;
+    emitProcessLogEvent(handle.pid, { type: 'exit', pid: handle.pid, exitCode: handle.exitCode });
   });
   child.once('error', (err) => {
     if (!handle) return;
     handle.exited = true;
     handle.exitCode = 1;
-    handle.logs = appendRingLog(handle.logs, `\n[spawn error] ${err.message}\n`);
+    const msg = `\n[spawn error] ${err.message}\n`;
+    handle.logs = appendRingLog(handle.logs, msg);
+    emitProcessLogEvent(handle.pid, { type: 'chunk', pid: handle.pid, data: msg });
+    emitProcessLogEvent(handle.pid, { type: 'exit', pid: handle.pid, exitCode: 1 });
   });
   child.unref();
 

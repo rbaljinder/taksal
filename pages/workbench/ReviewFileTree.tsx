@@ -44,6 +44,13 @@ export interface ReviewFileTreeProps {
   readonly onSelectFileInRoot: (workspaceId: number, path: string) => void;
   readonly onStartResize: (ev: ReactPointerEvent<HTMLDivElement>) => void;
   readonly onResetWidth: () => void;
+  readonly bulkMode?: boolean;
+  readonly selectedFileKeys?: readonly string[];
+  readonly bulkRunning?: boolean;
+  readonly onToggleBulkMode?: () => void;
+  readonly onToggleSelectFile?: (key: string) => void;
+  readonly onBulkStageSelected?: () => void;
+  readonly onBulkUnstageSelected?: () => void;
 }
 
 export function ReviewFileTree({
@@ -75,6 +82,13 @@ export function ReviewFileTree({
   onSelectFileInRoot,
   onStartResize,
   onResetWidth,
+  bulkMode = false,
+  selectedFileKeys = [],
+  bulkRunning = false,
+  onToggleBulkMode,
+  onToggleSelectFile,
+  onBulkStageSelected,
+  onBulkUnstageSelected,
 }: ReviewFileTreeProps) {
   const renderNode = (node: ReviewTreeNode<MultiRepoFilePatch>): ReactNode => {
     if (node.kind === 'dir') {
@@ -118,6 +132,7 @@ export function ReviewFileTree({
     const f = node.file;
     const active = reviewPane === 'diff' && !diffShowAllStacked && activeDiffKey === f.key;
     const isViewed = Boolean(viewedFiles[f.key]);
+    const isChecked = selectedFileKeys.includes(f.key);
     return (
       <button
         key={f.key}
@@ -135,12 +150,37 @@ export function ReviewFileTree({
           gap: 5,
           width: '100%',
         }}
-        onClick={() => onSelectChangedFile(f)}
-        onDoubleClick={() => onOpenChangedFileInEditor(f)}
-        title={`${f.path} (+${f.additions} -${f.deletions}) · Click for diff · Double-click to edit`}
+        onClick={() => (bulkMode && onToggleSelectFile ? onToggleSelectFile(f.key) : onSelectChangedFile(f))}
+        onDoubleClick={() => {
+          if (!bulkMode) onOpenChangedFileInEditor(f);
+        }}
+        title={
+          bulkMode
+            ? `Toggle ${f.path} for bulk Git action`
+            : `${f.path} (+${f.additions} -${f.deletions}) · Click for diff · Double-click to edit`
+        }
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, overflow: 'hidden', flex: 1 }}>
-          {isViewed ? (
+          {bulkMode ? (
+            <span
+              role="checkbox"
+              aria-checked={isChecked}
+              style={{
+                width: 13,
+                height: 13,
+                borderRadius: 'var(--radius)',
+                border: `1px solid ${isChecked ? 'var(--accent)' : 'var(--line)'}`,
+                background: isChecked ? 'var(--accent)' : 'transparent',
+                color: 'var(--accent-ink, var(--surface))',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              {isChecked && <UiIcon name="check" size={9} />}
+            </span>
+          ) : isViewed ? (
             <span style={{ color: 'var(--status-good)', display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
               <UiIcon name="check" size={11} />
             </span>
@@ -226,6 +266,42 @@ export function ReviewFileTree({
               Files
             </button>
           </div>
+          {fileBrowserTab === 'changed' && multiRepoFilePatches.length > 1 && onToggleBulkMode && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                data-active={bulkMode ? 'true' : undefined}
+                onClick={onToggleBulkMode}
+              >
+                {bulkMode ? `Done (${selectedFileKeys.length})` : 'Select'}
+              </button>
+              {bulkMode && selectedFileKeys.length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  {onBulkStageSelected && (
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      disabled={bulkRunning || busy}
+                      onClick={onBulkStageSelected}
+                    >
+                      Stage
+                    </button>
+                  )}
+                  {onBulkUnstageSelected && (
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      disabled={bulkRunning || busy}
+                      onClick={onBulkUnstageSelected}
+                    >
+                      Unstage
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {fileBrowserTab === 'changed' ? (

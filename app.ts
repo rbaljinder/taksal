@@ -110,6 +110,10 @@ const operatorCommands = [
   'runAiDiffReview',
   'runGitHunkOp',
   'cancelTerminalCommand',
+  'inspectCommitHistory',
+  'inspectCommitDiff',
+  'runCommitOp',
+  'blameWorkspaceFile',
 ] as const;
 
 const operatorFields = {

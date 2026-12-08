@@ -15,10 +15,65 @@ interface ActiveTerminalRun {
   readonly command: string;
   readonly startedAt: number;
   readonly child: ChildProcess;
+  streamBuffer: string;
   cancelled: boolean;
 }
 
+export interface TerminalStreamEvent {
+  readonly type: 'start' | 'chunk' | 'done';
+  readonly workspaceId: number;
+  readonly command?: string;
+  readonly stream?: 'stdout' | 'stderr';
+  readonly data?: string;
+  readonly exitCode?: number;
+  readonly cancelled?: boolean;
+  readonly durationMs?: number;
+}
+
+type TerminalStreamListener = (event: TerminalStreamEvent) => void;
+
 const activeRuns = new Map<number, ActiveTerminalRun>();
+const streamSubscribers = new Map<number, Set<TerminalStreamListener>>();
+
+function emitTerminalEvent(workspaceId: number, event: TerminalStreamEvent): void {
+  const subs = streamSubscribers.get(workspaceId);
+  if (!subs || subs.size === 0) return;
+  for (const listener of subs) {
+    try {
+      listener(event);
+    } catch {
+      // ignore subscriber callback error
+    }
+  }
+}
+
+export function subscribeWorkspaceTerminal(
+  workspaceId: number,
+  listener: TerminalStreamListener,
+): () => void {
+  let subs = streamSubscribers.get(workspaceId);
+  if (!subs) {
+    subs = new Set();
+    streamSubscribers.set(workspaceId, subs);
+  }
+  subs.add(listener);
+
+  // Immediately replay any currently running command's buffered output so late-joining SSE clients stay in sync.
+  const active = activeRuns.get(workspaceId);
+  if (active) {
+    listener({ type: 'start', workspaceId, command: active.command });
+    if (active.streamBuffer) {
+      listener({ type: 'chunk', workspaceId, stream: 'stdout', data: active.streamBuffer });
+    }
+  }
+
+  return () => {
+    const set = streamSubscribers.get(workspaceId);
+    if (!set) return;
+    set.delete(listener);
+    if (set.size === 0) streamSubscribers.delete(workspaceId);
+  };
+}
 
 export interface TerminalExecResult {
   readonly exitCode: number;
@@ -80,23 +135,49 @@ export async function runCancellableTerminalCommand(input: {
       command: input.command,
       startedAt,
       child,
+      streamBuffer: '',
       cancelled: false,
     };
     activeRuns.set(input.workspaceId, entry);
+    emitTerminalEvent(input.workspaceId, {
+      type: 'start',
+      workspaceId: input.workspaceId,
+      command: input.command,
+    });
 
     let stdout = '';
     let stderr = '';
     const MAX_CAPTURE = 64_000;
 
     child.stdout?.on('data', (chunk: Buffer | string) => {
+      const text = String(chunk);
       if (stdout.length < MAX_CAPTURE) {
-        stdout += String(chunk);
+        stdout += text;
       }
+      if (entry.streamBuffer.length < MAX_CAPTURE) {
+        entry.streamBuffer += text;
+      }
+      emitTerminalEvent(input.workspaceId, {
+        type: 'chunk',
+        workspaceId: input.workspaceId,
+        stream: 'stdout',
+        data: text,
+      });
     });
     child.stderr?.on('data', (chunk: Buffer | string) => {
+      const text = String(chunk);
       if (stderr.length < MAX_CAPTURE) {
-        stderr += String(chunk);
+        stderr += text;
       }
+      if (entry.streamBuffer.length < MAX_CAPTURE) {
+        entry.streamBuffer += text;
+      }
+      emitTerminalEvent(input.workspaceId, {
+        type: 'chunk',
+        workspaceId: input.workspaceId,
+        stream: 'stderr',
+        data: text,
+      });
     });
 
     let timedOut = false;
@@ -106,19 +187,39 @@ export async function runCancellableTerminalCommand(input: {
     }, timeoutMs);
     timer.unref();
 
+    let settled = false;
     const finish = (exitCode: number) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       if (activeRuns.get(input.workspaceId) === entry) {
         activeRuns.delete(input.workspaceId);
       }
       const durationMs = Math.max(0, Date.now() - startedAt);
+      const finalCode = entry.cancelled ? 130 : timedOut ? 124 : exitCode;
       const suffix = entry.cancelled
         ? '\n[terminated by operator]'
         : timedOut
           ? `\n[timed out after ${Math.round(timeoutMs / 1000)}s]`
           : '';
+      if (suffix) {
+        emitTerminalEvent(input.workspaceId, {
+          type: 'chunk',
+          workspaceId: input.workspaceId,
+          stream: 'stderr',
+          data: suffix,
+        });
+      }
+      emitTerminalEvent(input.workspaceId, {
+        type: 'done',
+        workspaceId: input.workspaceId,
+        command: input.command,
+        exitCode: finalCode,
+        cancelled: entry.cancelled,
+        durationMs,
+      });
       resolvePromise({
-        exitCode: entry.cancelled ? 130 : timedOut ? 124 : exitCode,
+        exitCode: finalCode,
         stdout: stdout.trimEnd(),
         stderr: `${stderr.trimEnd()}${suffix}`.trim(),
         cancelled: entry.cancelled,

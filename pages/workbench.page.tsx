@@ -46,8 +46,10 @@ import {
   TextArea,
   TextField,
   useBlocker,
+  useBulkCommand,
   useLook,
   useNavigate,
+  usePersistedParam,
 } from '@mistriwork/mistri/page';
 import {
   buildCompactReviewTree,
@@ -292,6 +294,10 @@ const page = definePage({
     'runAiDiffReview',
     'runGitHunkOp',
     'cancelTerminalCommand',
+    'inspectCommitHistory',
+    'inspectCommitDiff',
+    'runCommitOp',
+    'blameWorkspaceFile',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -341,8 +347,20 @@ function TaksalIDE() {
     savedLayout?.sidebarMode ??
     (typeof window !== 'undefined' && window.innerWidth < 1360 ? 'thin' : 'wide');
 
-  // Navigation & Assistant-First drag-resizable pane state (Session Tree -> Assistant Front & Center <-> Code/Diff right).
-  const [mainTab, setMainTab] = useState<MainTab>('workspace');
+  // Navigation & Assistant-First drag-resizable pane state (URL-synced via Mistri 1.7.0 usePersistedParam).
+  const [rawViewParam, setRawViewParam] = usePersistedParam('view', {
+    storageKey: 'taksal:view',
+    defaultValue: 'workspace',
+    omitDefault: true,
+  });
+  const VALID_MAIN_TABS: readonly MainTab[] = ['workspace', 'observe', 'search', 'race', 'routines', 'github', 'connectors'];
+  const mainTab: MainTab = VALID_MAIN_TABS.includes(rawViewParam as MainTab)
+    ? (rawViewParam as MainTab)
+    : 'workspace';
+  const setMainTab = (next: MainTab | ((prev: MainTab) => MainTab)) => {
+    const resolved = typeof next === 'function' ? next(mainTab) : next;
+    setRawViewParam(resolved);
+  };
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>(defaultSidebarMode);
   const [sidebarWidth, setSidebarWidth] = useState(savedLayout?.sidebarWidth ?? 232);
   const [showChatPane, setShowChatPane] = useState(savedLayout?.showChatPane ?? true);
@@ -354,7 +372,19 @@ function TaksalIDE() {
   const [filesRailWidth, setFilesRailWidth] = useState(savedLayout?.filesRailWidth ?? 196);
   const [fileBrowserTab, setFileBrowserTab] = useState<FileBrowserTab>('changed');
   const [collapsedReviewDirs, setCollapsedReviewDirs] = useState<Record<string, boolean>>({});
-  const [reviewPane, setReviewPane] = useState<ReviewPane>('diff');
+  const [rawPaneParam, setRawPaneParam] = usePersistedParam('pane', {
+    storageKey: 'taksal:pane',
+    defaultValue: 'diff',
+    omitDefault: true,
+  });
+  const VALID_REVIEW_PANES: readonly ReviewPane[] = ['diff', 'code', 'preview'];
+  const reviewPane: ReviewPane = VALID_REVIEW_PANES.includes(rawPaneParam as ReviewPane)
+    ? (rawPaneParam as ReviewPane)
+    : 'diff';
+  const setReviewPane = (next: ReviewPane | ((prev: ReviewPane) => ReviewPane)) => {
+    const resolved = typeof next === 'function' ? next(reviewPane) : next;
+    setRawPaneParam(resolved);
+  };
   const [chatSubTab, setChatSubTab] = useState<ChatSubTab>('chat');
   const [bottomTab, setBottomTab] = useState<BottomTab>('approvals');
   const [bottomCollapsed, setBottomCollapsed] = useState(true);
@@ -910,6 +940,39 @@ function TaksalIDE() {
   const cmdRunAiDiffReview = page.useCommand('runAiDiffReview');
   const cmdGitHunkOp = page.useCommand('runGitHunkOp');
   const cmdCancelTerminal = page.useCommand('cancelTerminalCommand');
+  const cmdInspectCommitHistory = page.useCommand('inspectCommitHistory');
+  const cmdInspectCommitDiff = page.useCommand('inspectCommitDiff');
+  const cmdRunCommitOp = page.useCommand('runCommitOp');
+  const cmdBlameFile = page.useCommand('blameWorkspaceFile');
+  const bulkArchiveSession = useBulkCommand<{ readonly id: number }>('archiveSession');
+  const bulkApproveRequest = useBulkCommand<{ readonly id: number }>('approveRequest');
+  const bulkGitOp = useBulkCommand<{ readonly id: number; readonly path: string }>('runGitWorktreeOp');
+  const [bulkSessionMode, setBulkSessionMode] = useState(false);
+  const [selectedSessionIds, setSelectedSessionIds] = useState<number[]>([]);
+  const [bulkFileMode, setBulkFileMode] = useState(false);
+  const [selectedFileKeys, setSelectedFileKeys] = useState<string[]>([]);
+  const [commitHistoryOpen, setCommitHistoryOpen] = useState(false);
+  const [commitHistoryLoading, setCommitHistoryLoading] = useState(false);
+  const [commitHistoryList, setCommitHistoryList] = useState<
+    readonly {
+      readonly sha: string;
+      readonly shortSha: string;
+      readonly subject: string;
+      readonly author: string;
+      readonly relativeDate: string;
+    }[]
+  >([]);
+  const [selectedCommitDiff, setSelectedCommitDiff] = useState<{
+    readonly sha: string;
+    readonly subject: string;
+    readonly stat: string;
+    readonly patch: string;
+  } | null>(null);
+  const [blameOpen, setBlameOpen] = useState(false);
+  const [blameLoading, setBlameLoading] = useState(false);
+  const [blameLines, setBlameLines] = useState<
+    readonly { readonly line: number; readonly shortSha: string; readonly author: string; readonly date: string; readonly summary: string }[]
+  >([]);
   const [terminalRunning, setTerminalRunning] = useState(false);
   const [expandedHunksByFile, setExpandedHunksByFile] = useState<Record<string, boolean>>({});
   const [patchPasteText, setPatchPasteText] = useState('');
@@ -2721,6 +2784,123 @@ function TaksalIDE() {
     }
   }
 
+  async function handleBulkArchiveSessions() {
+    if (selectedSessionIds.length === 0) return;
+    const rows = selectedSessionIds.map((id) => ({ id }));
+    const summary = await bulkArchiveSession.run(rows, () => ({}));
+    setSelectedSessionIds([]);
+    setBulkSessionMode(false);
+    notify(
+      summary.failed === 0 ? 'good' : 'info',
+      `Archived ${summary.succeeded}/${summary.total} selected session(s).`,
+    );
+  }
+
+  async function handleBulkGitStageOp(op: 'stage' | 'unstage') {
+    if (selectedFileKeys.length === 0) return;
+    const selectedFiles = multiRepoFilePatches.filter((f) => selectedFileKeys.includes(f.key));
+    if (selectedFiles.length === 0) return;
+    const rows = selectedFiles.map((f) => ({ id: f.workspaceId, path: f.path }));
+    const summary = await bulkGitOp.run(rows, (row) => ({ op, file_path: row.path }));
+    setSelectedFileKeys([]);
+    setBulkFileMode(false);
+    notify(
+      summary.failed === 0 ? 'good' : 'info',
+      `${op === 'stage' ? 'Staged' : 'Unstaged'} ${summary.succeeded}/${summary.total} file(s).`,
+    );
+  }
+
+  async function handleLoadCommitHistory() {
+    if (!focusedWorkspace) return;
+    setCommitHistoryOpen(true);
+    setCommitHistoryLoading(true);
+    try {
+      const res = await cmdInspectCommitHistory.run({ id: focusedWorkspace.id }, { limit: 20 });
+      if (res.status === 'applied' && res.output) {
+        const parsed = JSON.parse(res.output.commits_json || '[]') as {
+          sha: string;
+          shortSha: string;
+          subject: string;
+          author: string;
+          relativeDate: string;
+        }[];
+        setCommitHistoryList(Array.isArray(parsed) ? parsed : []);
+      }
+    } catch {
+      notify('bad', 'Unable to load commit history.');
+    } finally {
+      setCommitHistoryLoading(false);
+    }
+  }
+
+  async function handleInspectCommit(sha: string) {
+    if (!focusedWorkspace) return;
+    setCommitHistoryLoading(true);
+    try {
+      const res = await cmdInspectCommitDiff.run({ id: focusedWorkspace.id }, { sha });
+      if (res.status === 'applied' && res.output) {
+        if (res.output.ok) {
+          setSelectedCommitDiff({
+            sha: res.output.sha,
+            subject: res.output.subject,
+            stat: res.output.stat,
+            patch: res.output.patch,
+          });
+        } else {
+          notify('bad', res.output.error || 'Could not inspect commit diff.');
+        }
+      }
+    } finally {
+      setCommitHistoryLoading(false);
+    }
+  }
+
+  async function handleRunCommitOp(op: 'cherry_pick' | 'squash_last', sha?: string, count = 2) {
+    if (!focusedWorkspace) return;
+    setCommitHistoryLoading(true);
+    try {
+      const res = await cmdRunCommitOp.run(
+        { id: focusedWorkspace.id },
+        { op, ...(sha ? { sha } : {}), ...(op === 'squash_last' ? { count } : {}) },
+      );
+      if (res.status === 'applied' && res.output) {
+        notify(res.output.ok ? 'good' : 'bad', res.output.message);
+        try {
+          const parsed = JSON.parse(res.output.commits_json || '[]') as typeof commitHistoryList;
+          if (Array.isArray(parsed)) setCommitHistoryList(parsed);
+        } catch {
+          // ignore
+        }
+      }
+    } finally {
+      setCommitHistoryLoading(false);
+    }
+  }
+
+  async function handleToggleBlame() {
+    if (blameOpen) {
+      setBlameOpen(false);
+      return;
+    }
+    if (!loadedFile) return;
+    setBlameOpen(true);
+    setBlameLoading(true);
+    try {
+      const res = await cmdBlameFile.run({ id: loadedFile.workspaceId }, { path: loadedFile.path });
+      if (res.status === 'applied' && res.output) {
+        if (res.output.ok) {
+          const parsed = JSON.parse(res.output.lines_json || '[]') as typeof blameLines;
+          setBlameLines(Array.isArray(parsed) ? parsed : []);
+        } else {
+          setBlameLines([]);
+          notify('info', res.output.error || 'No git blame history for this file yet.');
+        }
+      }
+    } finally {
+      setBlameLoading(false);
+    }
+  }
+
   async function handleGitHunkOp(
     workspaceId: number,
     op: 'stage_hunk' | 'unstage_hunk' | 'revert_hunk' | 'check_patch' | 'apply_patch',
@@ -3858,6 +4038,23 @@ function TaksalIDE() {
               <button
                 type="button"
                 className="tk-ghost tk-ghost-sm"
+                data-active={commitHistoryOpen ? 'true' : undefined}
+                disabled={busy}
+                onClick={() => {
+                  if (commitHistoryOpen) {
+                    setCommitHistoryOpen(false);
+                    setSelectedCommitDiff(null);
+                  } else {
+                    void handleLoadCommitHistory();
+                  }
+                }}
+                title="Inspect branch commit history, commit diffs, cherry-pick, and squash"
+              >
+                History
+              </button>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
                 disabled={busy || runningAiReview || (focusedWorkspace.files_changed ?? 0) === 0}
                 onClick={() => void handleRunAiDiffReview()}
                 title="Run pre-PR diff audit and pin findings to Pierre gutter comments"
@@ -4748,6 +4945,17 @@ function TaksalIDE() {
               setBottomCollapsed(false);
               setBottomTab('terminal');
             }}
+            bulkMode={bulkSessionMode}
+            selectedSessionIds={selectedSessionIds}
+            bulkRunning={bulkArchiveSession.running}
+            onToggleBulkMode={() => {
+              setBulkSessionMode((v) => !v);
+              setSelectedSessionIds([]);
+            }}
+            onToggleSelectSession={(id) =>
+              setSelectedSessionIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+            }
+            onBulkArchiveSelected={() => void handleBulkArchiveSessions()}
           />
 
           {/* === MAIN STAGE === */}
@@ -4922,6 +5130,20 @@ function TaksalIDE() {
                           }}
                           onStartResize={startResizeDrag('files')}
                           onResetWidth={() => setFilesRailWidth(196)}
+                          bulkMode={bulkFileMode}
+                          selectedFileKeys={selectedFileKeys}
+                          bulkRunning={bulkGitOp.running}
+                          onToggleBulkMode={() => {
+                            setBulkFileMode((v) => !v);
+                            setSelectedFileKeys([]);
+                          }}
+                          onToggleSelectFile={(key) =>
+                            setSelectedFileKeys((prev) =>
+                              prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key],
+                            )
+                          }
+                          onBulkStageSelected={() => void handleBulkGitStageOp('stage')}
+                          onBulkUnstageSelected={() => void handleBulkGitStageOp('unstage')}
                         />
                       )}
 
@@ -4929,6 +5151,149 @@ function TaksalIDE() {
                       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
                         {reviewPane === 'diff' ? (
                           <div className="tk-canvas" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
+                            {commitHistoryOpen && focusedWorkspace && (
+                              <div
+                                style={{
+                                  marginBottom: 12,
+                                  padding: '10px 12px',
+                                  borderRadius: 'var(--radius)',
+                                  border: '1px solid var(--line)',
+                                  background: 'var(--raised)',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: 8,
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <span style={{ fontSize: 12, fontWeight: 600 }}>
+                                      Commit History ({commitHistoryList.length})
+                                    </span>
+                                    <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}>
+                                      {focusedWorkspace.branch}
+                                    </span>
+                                  </div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    <button
+                                      type="button"
+                                      className="tk-ghost tk-ghost-sm"
+                                      disabled={commitHistoryLoading || commitHistoryList.length < 3}
+                                      onClick={() => void handleRunCommitOp('squash_last', undefined, 2)}
+                                      title="Soft-squash the last 2 commits on this branch (requires clean working tree)"
+                                    >
+                                      Squash last 2
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="tk-ghost tk-ghost-sm"
+                                      disabled={commitHistoryLoading}
+                                      onClick={() => void handleLoadCommitHistory()}
+                                    >
+                                      {commitHistoryLoading ? 'Loading…' : 'Refresh'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="tk-ghost tk-ghost-sm"
+                                      onClick={() => {
+                                        setCommitHistoryOpen(false);
+                                        setSelectedCommitDiff(null);
+                                      }}
+                                    >
+                                      Close
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {commitHistoryList.length === 0 ? (
+                                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                                    {commitHistoryLoading ? 'Loading branch commits…' : 'No commits found in this worktree yet.'}
+                                  </div>
+                                ) : (
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 190, overflow: 'auto' }}>
+                                    {commitHistoryList.map((c) => {
+                                      const isSelected = selectedCommitDiff?.sha === c.sha;
+                                      return (
+                                        <div
+                                          key={c.sha}
+                                          style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: 8,
+                                            padding: '4px 6px',
+                                            borderRadius: 'var(--radius)',
+                                            background: isSelected ? 'var(--surface)' : 'transparent',
+                                            border: `1px solid ${isSelected ? 'var(--line)' : 'transparent'}`,
+                                          }}
+                                        >
+                                          <button
+                                            type="button"
+                                            className="tk-ghost tk-ghost-sm"
+                                            style={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', textAlign: 'left' }}
+                                            onClick={() => void handleInspectCommit(c.sha)}
+                                          >
+                                            <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--accent)', flexShrink: 0 }}>
+                                              {c.shortSha}
+                                            </span>
+                                            <span style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                              {c.subject}
+                                            </span>
+                                          </button>
+                                          <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                            {c.author} · {c.relativeDate}
+                                          </span>
+                                          <button
+                                            type="button"
+                                            className="tk-ghost tk-ghost-sm"
+                                            disabled={commitHistoryLoading}
+                                            onClick={() => void handleRunCommitOp('cherry_pick', c.sha)}
+                                            title={`Cherry-pick ${c.shortSha} onto current branch`}
+                                          >
+                                            Cherry-pick
+                                          </button>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+
+                                {selectedCommitDiff && (
+                                  <div
+                                    style={{
+                                      borderTop: '1px solid var(--line)',
+                                      paddingTop: 8,
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: 6,
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                      <span style={{ fontSize: 11.5, fontWeight: 600, fontFamily: 'var(--mono)' }}>
+                                        {selectedCommitDiff.sha.slice(0, 8)} · {selectedCommitDiff.subject}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="tk-ghost tk-ghost-sm"
+                                        onClick={() => setSelectedCommitDiff(null)}
+                                      >
+                                        Hide Diff
+                                      </button>
+                                    </div>
+                                    {selectedCommitDiff.patch ? (
+                                      <DiffSurface
+                                        patch={selectedCommitDiff.patch}
+                                        diffStyle={diffStyle}
+                                      />
+                                    ) : (
+                                      <pre style={{ margin: 0, fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                                        {selectedCommitDiff.stat || 'Empty commit diff.'}
+                                      </pre>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
                             {focusedWorkspace && aiReviewByWs[focusedWorkspace.id] && (() => {
                               const rep = aiReviewByWs[focusedWorkspace.id]!;
                               return (
@@ -5157,6 +5522,16 @@ function TaksalIDE() {
                                     <button
                                       type="button"
                                       className="tk-ghost tk-ghost-sm"
+                                      data-active={blameOpen ? 'true' : undefined}
+                                      disabled={blameLoading}
+                                      onClick={() => void handleToggleBlame()}
+                                      title="Toggle inline git blame annotations for this file"
+                                    >
+                                      {blameLoading ? 'Blame…' : 'Blame'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="tk-ghost tk-ghost-sm"
                                       onClick={() => {
                                         setComposerText(`Explain \`${loadedFile.path}\` concisely — key responsibilities, invariants, and edge cases.`);
                                         setShowChatPane(true);
@@ -5285,6 +5660,53 @@ function TaksalIDE() {
                                 </div>
                               ) : (
                                 <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
+                                  {blameOpen && (
+                                    <div
+                                      style={{
+                                        marginBottom: 10,
+                                        padding: '8px 10px',
+                                        borderRadius: 'var(--radius)',
+                                        border: '1px solid var(--line)',
+                                        background: 'var(--raised)',
+                                        maxHeight: 180,
+                                        overflow: 'auto',
+                                        fontFamily: 'var(--mono)',
+                                        fontSize: 10.5,
+                                      }}
+                                    >
+                                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                                        <span style={{ fontWeight: 600, fontFamily: 'var(--sans)' }}>
+                                          Git Blame ({blameLines.length} lines)
+                                        </span>
+                                        <button type="button" className="tk-ghost tk-ghost-sm" onClick={() => setBlameOpen(false)}>
+                                          Close
+                                        </button>
+                                      </div>
+                                      {blameLoading ? (
+                                        <div style={{ color: 'var(--ink-muted)' }}>Running git blame…</div>
+                                      ) : blameLines.length === 0 ? (
+                                        <div style={{ color: 'var(--ink-muted)' }}>No commit blame history available for this file yet.</div>
+                                      ) : (
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                          {blameLines.slice(0, 120).map((b) => (
+                                            <div key={b.line} style={{ display: 'flex', gap: 10, color: 'var(--ink-muted)' }}>
+                                              <span className="tk-num" style={{ width: 32, textAlign: 'right', flexShrink: 0 }}>
+                                                L{b.line}
+                                              </span>
+                                              <span style={{ color: 'var(--accent)', width: 58, flexShrink: 0 }}>{b.shortSha}</span>
+                                              <span style={{ width: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                                {b.author}
+                                              </span>
+                                              <span style={{ width: 78, flexShrink: 0 }}>{b.date}</span>
+                                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ink)' }}>
+                                                {b.summary}
+                                              </span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
                                   <CodeSurface
                                     path={loadedFile?.path ?? 'server/worktree.ts'}
                                     content={activeCodeText}
@@ -6670,10 +7092,11 @@ function TaksalIDE() {
                     }
                     onApproveAllLowRisk={(ids) => {
                       void runAction(async () => {
-                        for (const id of ids) {
-                          await cmdApprove.run({ id: Number(id) }, { decision_note: 'Batch approved (low risk)' });
-                        }
-                        return { message: `Approved ${ids.length} low-risk request(s).` };
+                        const summary = await bulkApproveRequest.run(
+                          ids.map((id) => ({ id: Number(id) })),
+                          () => ({ decision_note: 'Batch approved (low risk)' }),
+                        );
+                        return { message: `Approved ${summary.succeeded}/${summary.total} low-risk request(s).` };
                       });
                     }}
                   />
@@ -7152,6 +7575,7 @@ function TaksalIDE() {
                   </div>
                 ) : (
                   <TerminalPanel
+                    workspaceId={focusedWorkspace?.id}
                     title={focusedWorkspace ? `${shortRepoLabel(focusedRepo?.slug)} (${focusedWorkspace.branch})` : 'Worktree Terminal'}
                     branchLabel={focusedWorkspace?.branch ?? 'worktree'}
                     cwdRel={focusedWorkspace ? (termCwdByWs[focusedWorkspace.id] ?? '') : ''}

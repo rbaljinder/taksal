@@ -69,6 +69,12 @@ export interface SessionTreeSidebarProps<T extends SidebarSessionRecord = Sideba
   readonly doctorStatus?: { readonly ready: number; readonly total: number; readonly liveAi: boolean } | null;
   readonly onOpenDoctor?: () => void;
   readonly onOpenProcesses?: () => void;
+  readonly bulkMode?: boolean;
+  readonly selectedSessionIds?: readonly number[];
+  readonly bulkRunning?: boolean;
+  readonly onToggleBulkMode?: () => void;
+  readonly onToggleSelectSession?: (id: number) => void;
+  readonly onBulkArchiveSelected?: () => void;
 }
 
 export function SessionTreeSidebar<T extends SidebarSessionRecord>({
@@ -107,6 +113,12 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
   doctorStatus = null,
   onOpenDoctor,
   onOpenProcesses,
+  bulkMode = false,
+  selectedSessionIds = [],
+  bulkRunning = false,
+  onToggleBulkMode,
+  onToggleSelectSession,
+  onBulkArchiveSelected,
 }: SessionTreeSidebarProps<T>) {
   if (mode === 'hidden') return null;
 
@@ -343,19 +355,42 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                     alignItems: 'center',
                     gap: 6,
                   }}
-                  onClick={() => onSelectSession(s.id)}
-                  onDoubleClick={() => onStartInlineRename(s)}
-                  title="Click to select · Double-click to rename inline"
+                  onClick={() => (bulkMode && onToggleSelectSession ? onToggleSelectSession(s.id) : onSelectSession(s.id))}
+                  onDoubleClick={() => {
+                    if (!bulkMode) onStartInlineRename(s);
+                  }}
+                  title={bulkMode ? 'Click to toggle selection' : 'Click to select · Double-click to rename inline'}
                 >
-                  <span
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: 'var(--radius)',
-                      background: needsHelp ? 'var(--status-warning)' : statusDotColor(s.status),
-                      flexShrink: 0,
-                    }}
-                  />
+                  {bulkMode ? (
+                    <span
+                      role="checkbox"
+                      aria-checked={selectedSessionIds.includes(s.id)}
+                      style={{
+                        width: 13,
+                        height: 13,
+                        borderRadius: 'var(--radius)',
+                        border: `1px solid ${selectedSessionIds.includes(s.id) ? 'var(--accent)' : 'var(--line)'}`,
+                        background: selectedSessionIds.includes(s.id) ? 'var(--accent)' : 'transparent',
+                        color: 'var(--accent-ink, var(--surface))',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {selectedSessionIds.includes(s.id) && <UiIcon name="check" size={9} />}
+                    </span>
+                  ) : (
+                    <span
+                      style={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: 'var(--radius)',
+                        background: needsHelp ? 'var(--status-warning)' : statusDotColor(s.status),
+                        flexShrink: 0,
+                      }}
+                    />
+                  )}
                   <span
                     style={{
                       fontSize: isChild ? 12 : 12.5,
@@ -553,6 +588,17 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
             Sessions
           </span>
           <div style={{ display: 'flex', gap: 2 }}>
+            {onToggleBulkMode && sidebarTree.totalCount > 1 && (
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                data-active={bulkMode ? 'true' : undefined}
+                onClick={onToggleBulkMode}
+                title="Multi-select sessions for bulk archive"
+              >
+                {bulkMode ? 'Done' : 'Select'}
+              </button>
+            )}
             <button type="button" className="tk-ghost tk-ghost-sm" onClick={onNewSession}>
               <UiIcon name="plus" size={11} />
               <span>New</span>
@@ -565,6 +611,34 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
             )}
           </div>
         </div>
+
+        {bulkMode && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 6,
+              padding: '5px 8px',
+              borderBottom: '1px solid var(--line)',
+              background: 'var(--raised)',
+              fontSize: 11,
+              flexShrink: 0,
+            }}
+          >
+            <span className="tk-num" style={{ color: 'var(--ink-muted)' }}>
+              {selectedSessionIds.length} selected
+            </span>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              disabled={bulkRunning || selectedSessionIds.length === 0 || !onBulkArchiveSelected}
+              onClick={onBulkArchiveSelected}
+            >
+              {bulkRunning ? 'Archiving…' : 'Archive selected'}
+            </button>
+          </div>
+        )}
 
         {/* Live Filter Input (Enter runs deep transcript search across entire tree) */}
         <div className="tk-sidebar-search" style={{ padding: '7px 8px', borderBottom: '1px solid var(--line)', flexShrink: 0 }}>

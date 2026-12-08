@@ -149,20 +149,25 @@ import {
   runCancellableTerminalCommand,
 } from './server/terminalRunner.ts';
 import {
+  blameWorktreeFile,
   commitWorktree,
   defaultWorktreePath,
   indexWorktreeSymbols,
+  inspectWorktreeCommitDiff,
   inspectWorktreeDiff,
+  listWorktreeCommits,
   listWorktreeFiles,
   mergeWorktreeBranch,
   openWorktreeSandbox,
   provisionWorktree,
   removeWorktree,
   revertWorktreeFile as revertWorktreeFileOnDisk,
+  runWorktreeCommitOp,
   runWorktreeGitOp,
   runWorktreeHunkOp,
   searchMultiWorktreeFiles,
   searchWorktreeFiles,
+  type WorktreeCommitOpKind,
   type WorktreeHunkOpKind,
 } from './server/worktree.ts';
 
@@ -7447,6 +7452,162 @@ export const cancelTerminalCommand = defineCommand({
   },
 });
 
+export const inspectCommitHistory = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  sources: { taksal: ['repository'] } as const,
+  read: ['workspace'],
+  write: [],
+  input: {
+    limit: field.int({ min: 1, max: 50, optional: true }),
+  },
+  output: shape({
+    commits_json: text({ max: 40_000 }),
+    count: int(),
+  }),
+  async prepare({ sources, record }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const rootDir = existsSync(record.worktree_path) ? record.worktree_path : repo?.local_path ?? '';
+    if (!rootDir || !existsSync(rootDir)) {
+      return { commits: [] };
+    }
+    const commits = await listWorktreeCommits(rootDir, input.limit ?? 20);
+    return { commits };
+  },
+  async handle({ prepared }) {
+    return {
+      commits_json: JSON.stringify(prepared.commits).slice(0, 40_000),
+      count: prepared.commits.length,
+    };
+  },
+});
+
+export const inspectCommitDiff = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  sources: { taksal: ['repository'] } as const,
+  read: ['workspace'],
+  write: [],
+  input: {
+    sha: field.text({ min: 7, max: 40 }),
+  },
+  output: shape({
+    ok: bool(),
+    sha: text({ max: 48 }),
+    subject: text({ max: 300 }),
+    stat: text({ max: 4000 }),
+    patch: text({ max: 120_000 }),
+    error: text({ max: 300 }),
+  }),
+  async prepare({ sources, record }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const rootDir = existsSync(record.worktree_path) ? record.worktree_path : repo?.local_path ?? '';
+    if (!rootDir || !existsSync(rootDir)) {
+      return { ok: false, sha: input.sha, subject: '', stat: '', patch: '', error: 'Worktree path is not materialized on disk.' };
+    }
+    return await inspectWorktreeCommitDiff(rootDir, input.sha);
+  },
+  async handle({ prepared }) {
+    return {
+      ok: prepared.ok,
+      sha: prepared.sha.slice(0, 48),
+      subject: prepared.subject.slice(0, 300),
+      stat: prepared.stat.slice(0, 4000),
+      patch: prepared.patch.slice(0, 120_000),
+      error: (prepared.error ?? '').slice(0, 300),
+    };
+  },
+});
+
+export const runCommitOp = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  sources: { taksal: ['repository'] } as const,
+  read: ['workspace'],
+  write: ['workspace'],
+  input: {
+    op: field.choice(['cherry_pick', 'squash_last'] as const),
+    sha: field.text({ min: 7, max: 40, optional: true }),
+    count: field.int({ min: 2, max: 20, optional: true }),
+    message: field.text({ max: 240, optional: true }),
+  },
+  output: shape({
+    ok: bool(),
+    op: text({ max: 32 }),
+    message: text({ max: 320 }),
+    commits_json: text({ max: 40_000 }),
+  }),
+  async prepare({ sources, record }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const rootDir = existsSync(record.worktree_path) ? record.worktree_path : repo?.local_path ?? '';
+    if (!rootDir || !existsSync(rootDir)) {
+      refuse('Worktree path is not materialized on disk yet.');
+    }
+    const res = await runWorktreeCommitOp({
+      worktreePath: rootDir,
+      op: input.op as WorktreeCommitOpKind,
+      sha: input.sha,
+      count: input.count,
+      message: input.message,
+    });
+    const diff = res.ok && existsSync(record.worktree_path) ? await inspectWorktreeDiff(record.worktree_path) : null;
+    return { res, diff };
+  },
+  async handle({ db, record, prepared }) {
+    if (prepared.diff) {
+      await db.workspace.update(record, {
+        files_changed: prepared.diff.filesChanged,
+        insertions: prepared.diff.insertions,
+        deletions: prepared.diff.deletions,
+        diff_summary: prepared.diff.diffSummary,
+      });
+    }
+    return {
+      ok: prepared.res.ok,
+      op: prepared.res.op,
+      message: prepared.res.message.slice(0, 320),
+      commits_json: JSON.stringify(prepared.res.commits).slice(0, 40_000),
+    };
+  },
+});
+
+export const blameWorkspaceFile = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  sources: { taksal: ['repository'] } as const,
+  read: ['workspace'],
+  write: [],
+  input: {
+    path: field.text({ min: 1, max: 500 }),
+  },
+  output: shape({
+    ok: bool(),
+    path: text({ max: 500 }),
+    lines_json: text({ max: 90_000 }),
+    error: text({ max: 300 }),
+  }),
+  async prepare({ sources, record }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const rootDir = existsSync(record.worktree_path) ? record.worktree_path : repo?.local_path ?? '';
+    if (!rootDir || !existsSync(rootDir)) {
+      return { ok: false, path: input.path, lines: [], error: 'Worktree path is not materialized on disk.' };
+    }
+    return await blameWorktreeFile(rootDir, input.path);
+  },
+  async handle({ prepared }) {
+    return {
+      ok: prepared.ok,
+      path: prepared.path.slice(0, 500),
+      lines_json: JSON.stringify(prepared.lines).slice(0, 90_000),
+      error: (prepared.error ?? '').slice(0, 300),
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -7543,4 +7704,8 @@ export default defineCommands({
   runAiDiffReview,
   runGitHunkOp,
   cancelTerminalCommand,
+  inspectCommitHistory,
+  inspectCommitDiff,
+  runCommitOp,
+  blameWorkspaceFile,
 });

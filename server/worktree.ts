@@ -1117,3 +1117,295 @@ export async function runWorktreeHunkOp(
     state,
   };
 }
+
+export interface WorktreeCommitEntry {
+  readonly sha: string;
+  readonly shortSha: string;
+  readonly subject: string;
+  readonly author: string;
+  readonly relativeDate: string;
+  readonly isoDate: string;
+}
+
+const VALID_GIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
+
+async function execGit(
+  cwd: string,
+  args: readonly string[],
+): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
+  try {
+    const res = await promisify(execFile)('git', [...args], {
+      cwd,
+      maxBuffer: 8 * 1024 * 1024,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', PAGER: 'cat' },
+    });
+    return { exitCode: 0, stdout: String(res.stdout ?? ''), stderr: String(res.stderr ?? '') };
+  } catch (err) {
+    const e = err as { code?: number | string; stdout?: string; stderr?: string; message?: string };
+    return {
+      exitCode: typeof e.code === 'number' ? e.code : 1,
+      stdout: String(e.stdout ?? ''),
+      stderr: String(e.stderr ?? e.message ?? ''),
+    };
+  }
+}
+
+/** List recent commits on the worktree's current branch. */
+export async function listWorktreeCommits(
+  worktreePath: string,
+  limit = 20,
+): Promise<readonly WorktreeCommitEntry[]> {
+  const root = resolve(worktreePath);
+  const clamped = Math.max(1, Math.min(50, Math.round(limit)));
+  const res = await execGit(root, [
+    'log',
+    `-${clamped}`,
+    '--pretty=format:%H%x1f%h%x1f%s%x1f%an%x1f%cr%x1f%cI',
+  ]);
+  if (res.exitCode !== 0 || !res.stdout.trim()) return [];
+  const entries: WorktreeCommitEntry[] = [];
+  for (const line of res.stdout.trim().split('\n')) {
+    const parts = line.split('\x1f');
+    if (parts.length < 6) continue;
+    entries.push({
+      sha: parts[0]!.trim(),
+      shortSha: parts[1]!.trim(),
+      subject: parts[2]!.trim(),
+      author: parts[3]!.trim(),
+      relativeDate: parts[4]!.trim(),
+      isoDate: parts[5]!.trim(),
+    });
+  }
+  return entries;
+}
+
+/** Inspect a specific commit's unified patch safely (strict SHA validation). */
+export async function inspectWorktreeCommitDiff(
+  worktreePath: string,
+  sha: string,
+): Promise<{
+  readonly ok: boolean;
+  readonly sha: string;
+  readonly subject: string;
+  readonly stat: string;
+  readonly patch: string;
+  readonly error?: string;
+}> {
+  const trimmed = sha.trim();
+  if (!VALID_GIT_SHA_RE.test(trimmed)) {
+    return {
+      ok: false,
+      sha: trimmed,
+      subject: '',
+      stat: '',
+      patch: '',
+      error: 'Invalid commit SHA format.',
+    };
+  }
+  const root = resolve(worktreePath);
+  const [metaRes, patchRes] = await Promise.all([
+    execGit(root, ['show', '--no-patch', '--pretty=format:%s%n---STAT---', '--stat', trimmed]),
+    execGit(root, ['show', '--format=', '--patch', trimmed]),
+  ]);
+  if (patchRes.exitCode !== 0) {
+    return {
+      ok: false,
+      sha: trimmed,
+      subject: '',
+      stat: '',
+      patch: '',
+      error: (patchRes.stderr || 'Commit not found').trim().slice(0, 220),
+    };
+  }
+  const [subjectLine = '', statBody = ''] = metaRes.stdout.split('---STAT---');
+  return {
+    ok: true,
+    sha: trimmed,
+    subject: subjectLine.trim(),
+    stat: statBody.trim(),
+    patch: patchRes.stdout.slice(0, 120_000),
+  };
+}
+
+export type WorktreeCommitOpKind = 'cherry_pick' | 'squash_last';
+
+/** Execute safe worktree commit operations: cherry-pick a SHA or squash the last N local commits. */
+export async function runWorktreeCommitOp(input: {
+  readonly worktreePath: string;
+  readonly op: WorktreeCommitOpKind;
+  readonly sha?: string;
+  readonly count?: number;
+  readonly message?: string;
+}): Promise<{
+  readonly ok: boolean;
+  readonly op: WorktreeCommitOpKind;
+  readonly message: string;
+  readonly commits: readonly WorktreeCommitEntry[];
+}> {
+  const root = resolve(input.worktreePath);
+  if (input.op === 'cherry_pick') {
+    const sha = (input.sha ?? '').trim();
+    if (!VALID_GIT_SHA_RE.test(sha)) {
+      return {
+        ok: false,
+        op: 'cherry_pick',
+        message: 'Cherry-pick requires a valid 7-40 character hex commit SHA.',
+        commits: await listWorktreeCommits(root, 15),
+      };
+    }
+    const res = await execGit(root, ['cherry-pick', sha]);
+    if (res.exitCode !== 0) {
+      await execGit(root, ['cherry-pick', '--abort']);
+      return {
+        ok: false,
+        op: 'cherry_pick',
+        message: `Cherry-pick ${sha.slice(0, 8)} conflicted and was cleanly aborted: ${(res.stderr || res.stdout).slice(0, 200)}`,
+        commits: await listWorktreeCommits(root, 15),
+      };
+    }
+    return {
+      ok: true,
+      op: 'cherry_pick',
+      message: `Cherry-picked commit ${sha.slice(0, 8)} cleanly onto current branch.`,
+      commits: await listWorktreeCommits(root, 15),
+    };
+  }
+
+  // squash_last: soft-reset HEAD~N and recommit cleanly (requires clean worktree and >= 2 commits)
+  const count = Math.max(2, Math.min(20, Math.round(input.count ?? 2)));
+  const statusRes = await execGit(root, ['status', '--porcelain']);
+  if (statusRes.stdout.trim().length > 0) {
+    return {
+      ok: false,
+      op: 'squash_last',
+      message: 'Commit or stash uncommitted working-tree changes before squashing commits.',
+      commits: await listWorktreeCommits(root, 15),
+    };
+  }
+  const existing = await listWorktreeCommits(root, count + 1);
+  if (existing.length <= count) {
+    return {
+      ok: false,
+      op: 'squash_last',
+      message: `Cannot squash last ${count} commits: branch needs at least ${count + 1} commits in history.`,
+      commits: existing,
+    };
+  }
+  const combinedMsg =
+    input.message?.trim() ||
+    existing
+      .slice(0, count)
+      .reverse()
+      .map((c) => c.subject)
+      .join(' + ');
+  const resetRes = await execGit(root, ['reset', '--soft', `HEAD~${count}`]);
+  if (resetRes.exitCode !== 0) {
+    return {
+      ok: false,
+      op: 'squash_last',
+      message: `Soft reset failed: ${(resetRes.stderr || resetRes.stdout).slice(0, 200)}`,
+      commits: await listWorktreeCommits(root, 15),
+    };
+  }
+  const commitRes = await execGit(root, [
+    '-c',
+    'user.name=Taksal Operator',
+    '-c',
+    'user.email=taksal@local.dev',
+    'commit',
+    '-m',
+    combinedMsg,
+  ]);
+  return {
+    ok: commitRes.exitCode === 0,
+    op: 'squash_last',
+    message:
+      commitRes.exitCode === 0
+        ? `Squashed last ${count} commits into "${combinedMsg.slice(0, 80)}".`
+        : `Squash commit failed: ${(commitRes.stderr || commitRes.stdout).slice(0, 200)}`,
+    commits: await listWorktreeCommits(root, 15),
+  };
+}
+
+export interface BlameLineEntry {
+  readonly line: number;
+  readonly shortSha: string;
+  readonly author: string;
+  readonly date: string;
+  readonly summary: string;
+}
+
+/** Run path-contained `git blame --line-porcelain` on a file inside the worktree. */
+export async function blameWorktreeFile(
+  worktreePath: string,
+  relPath: string,
+): Promise<{
+  readonly ok: boolean;
+  readonly path: string;
+  readonly lines: readonly BlameLineEntry[];
+  readonly error?: string;
+}> {
+  const root = resolve(worktreePath);
+  const cleaned = relPath.trim().replace(/^\/+/, '');
+  if (!cleaned || cleaned.includes('..')) {
+    return { ok: false, path: cleaned, lines: [], error: 'Invalid relative file path.' };
+  }
+  const abs = resolve(root, cleaned);
+  if (!abs.startsWith(root + '/') && abs !== root) {
+    return { ok: false, path: cleaned, lines: [], error: 'Path escapes worktree root.' };
+  }
+  const res = await execGit(root, ['blame', '--line-porcelain', '--', cleaned]);
+  if (res.exitCode !== 0) {
+    return {
+      ok: false,
+      path: cleaned,
+      lines: [],
+      error: (res.stderr || 'File is untracked or has no commit history yet.').trim().slice(0, 200),
+    };
+  }
+  const entries: BlameLineEntry[] = [];
+  const commitMeta = new Map<string, { author: string; date: string; summary: string }>();
+  const rawLines = res.stdout.split('\n');
+  let curSha = '';
+  let curLine = 0;
+  let curAuthor = '';
+  let curTime = 0;
+  let curSummary = '';
+  for (const row of rawLines) {
+    const headerMatch = /^([0-9a-f]{40})\s+\d+\s+(\d+)/.exec(row);
+    if (headerMatch) {
+      curSha = headerMatch[1]!;
+      curLine = Number(headerMatch[2]!);
+      const cached = commitMeta.get(curSha);
+      curAuthor = cached?.author ?? '';
+      curSummary = cached?.summary ?? '';
+      curTime = 0;
+      continue;
+    }
+    if (row.startsWith('author ')) {
+      curAuthor = row.slice('author '.length).trim();
+    } else if (row.startsWith('author-time ')) {
+      curTime = Number(row.slice('author-time '.length).trim()) || 0;
+    } else if (row.startsWith('summary ')) {
+      curSummary = row.slice('summary '.length).trim();
+    } else if (row.startsWith('\t')) {
+      const cached = commitMeta.get(curSha);
+      const dateStr =
+        cached?.date ??
+        (curTime > 0 ? new Date(curTime * 1000).toISOString().slice(0, 10) : 'uncommitted');
+      const author = curAuthor || cached?.author || 'Unknown';
+      const summary = curSummary || cached?.summary || '';
+      if (!cached && curSha) {
+        commitMeta.set(curSha, { author, date: dateStr, summary });
+      }
+      entries.push({
+        line: curLine,
+        shortSha: curSha.startsWith('00000000') ? 'working' : curSha.slice(0, 7),
+        author,
+        date: dateStr,
+        summary,
+      });
+    }
+  }
+  return { ok: true, path: cleaned, lines: entries };
+}

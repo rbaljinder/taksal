@@ -28,6 +28,7 @@ export interface ParsedTerminalLocation {
 }
 
 export interface TerminalPanelProps {
+  readonly workspaceId?: number;
   readonly title: string;
   readonly branchLabel: string;
   readonly cwdRel: string;
@@ -45,6 +46,7 @@ export interface TerminalPanelProps {
 }
 
 export function TerminalPanel({
+  workspaceId,
   title,
   branchLabel,
   cwdRel,
@@ -64,10 +66,16 @@ export function TerminalPanel({
   const [draftBeforeHistory, setDraftBeforeHistory] = useState<string>('');
   const [clearedAfterId, setClearedAfterId] = useState<number>(0);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
+  const [liveStreamCommand, setLiveStreamCommand] = useState<string>('');
+  const [liveStreamOutput, setLiveStreamOutput] = useState<string>('');
+  const [streamConnected, setStreamConnected] = useState<boolean>(false);
 
   useEffect(() => {
     if (!running) {
       setElapsedSec(0);
+      setLiveStreamCommand('');
+      setLiveStreamOutput('');
+      setStreamConnected(false);
       return;
     }
     const started = Date.now();
@@ -76,6 +84,43 @@ export function TerminalPanel({
     }, 200);
     return () => window.clearInterval(id);
   }, [running]);
+
+  useEffect(() => {
+    if (!running || !workspaceId || typeof window === 'undefined' || typeof EventSource === 'undefined') {
+      return;
+    }
+    const es = new EventSource(`/taksal/terminal-stream?workspaceId=${workspaceId}`);
+    es.onopen = () => setStreamConnected(true);
+    es.addEventListener('start', (ev) => {
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data) as { command?: string };
+        setLiveStreamCommand(parsed.command ?? '');
+        setLiveStreamOutput('');
+      } catch {
+        // ignore malformed event
+      }
+    });
+    es.addEventListener('chunk', (ev) => {
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data) as { data?: string };
+        if (parsed.data) {
+          setLiveStreamOutput((prev) => (prev.length < 64_000 ? prev + parsed.data : prev));
+        }
+      } catch {
+        // ignore malformed chunk
+      }
+    });
+    es.addEventListener('done', () => {
+      setStreamConnected(false);
+    });
+    es.onerror = () => {
+      setStreamConnected(false);
+    };
+    return () => {
+      setStreamConnected(false);
+      es.close();
+    };
+  }, [running, workspaceId]);
 
   const visibleLogs = clearedAfterId > 0 ? logs.filter((l) => l.id > clearedAfterId) : logs;
   const commandHistory = logs
@@ -117,6 +162,16 @@ export function TerminalPanel({
     }
   };
 
+  const renderedHistory = visibleLogs
+    .map((l) => `$ ${l.command}\n${l.output}\n[exit ${l.exit_code ?? 0}]`)
+    .join('\n\n');
+  const liveChunkBlock = running
+    ? `$ ${liveStreamCommand || commandText || 'running…'}\n${liveStreamOutput || '… streaming output …'}`
+    : '';
+  const terminalText =
+    [renderedHistory, liveChunkBlock].filter(Boolean).join('\n\n') ||
+    'Run a command inside the isolated Git worktree (supports live SSE streaming, cd, ↑/↓ history, Stop Ctrl+C, clickable file:line traces)…';
+
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
       {(parsedLocations.length > 0 || latestFailed || running) && (
@@ -144,7 +199,7 @@ export function TerminalPanel({
                   fontFamily: 'var(--mono)',
                 }}
               >
-                running · {elapsedSec.toFixed(1)}s
+                {streamConnected ? 'LIVE · ' : ''}running · {elapsedSec.toFixed(1)}s
               </span>
             )}
             {!running && latestFailed && (
@@ -210,11 +265,7 @@ export function TerminalPanel({
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
         <TerminalOutput
           title={cwdRel ? `${title} · /${cwdRel}` : title}
-          text={
-            visibleLogs.length > 0
-              ? visibleLogs.map((l) => `$ ${l.command}\n${l.output}\n[exit ${l.exit_code ?? 0}]`).join('\n\n')
-              : 'Run a command inside the isolated Git worktree (supports cd, ↑/↓ history, Stop Ctrl+C, clickable file:line traces)…'
-          }
+          text={terminalText}
           searchable
           autoFollow
           virtualizeThreshold={200}
