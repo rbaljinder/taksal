@@ -2656,3 +2656,23 @@ test('Wave 20: multi-agent Task DAG waves, cycle/collision detection, branch syn
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Wave 21: CLI parity subcommands (taksal doctor, review, workflows --json) execute cleanly standalone', async () => {
+  const execFileAsync = promisify(execFile);
+  const cliPath = join(process.cwd(), 'bin', 'taksal.mjs');
+
+  const docOut = await execFileAsync(process.execPath, [cliPath, 'doctor', '--json'], { cwd: process.cwd() });
+  const docJson = JSON.parse(docOut.stdout) as { totalCount: number; items: unknown[] };
+  assert.ok(docJson.totalCount >= 6);
+  assert.ok(Array.isArray(docJson.items));
+
+  const revOut = await execFileAsync(process.execPath, [cliPath, 'review', process.cwd(), '--json'], { cwd: process.cwd() });
+  const revJson = JSON.parse(revOut.stdout) as { verdict: string; summary: string; findings: unknown[] };
+  assert.ok(['approve', 'comment', 'request_changes'].includes(revJson.verdict));
+  assert.ok(Array.isArray(revJson.findings));
+
+  const wfOut = await execFileAsync(process.execPath, [cliPath, 'workflows', process.cwd(), '--json'], { cwd: process.cwd() });
+  const wfJson = JSON.parse(wfOut.stdout) as Array<{ slug: string }>;
+  assert.ok(wfJson.some((w) => w.slug === 'fix-ci-and-pr'));
+  assert.ok(wfJson.some((w) => w.slug === 'feature-parallel-swarm'));
+});

@@ -413,6 +413,10 @@ Launch & MCP commands (auto-migrates & registers your current repo automatically
   taksal scheduler [--once] [--dry-run] [--sync-github] [--interval 60] [--json]  Run routine & GitHub sync scheduler
   taksal mcp [--url http://127.0.0.1:4111]                           Run stdio MCP server bridging Claude/Cursor/Codex/Gemini
   taksal mcp-config [--url ...]                                      Print ready-to-paste .mcp.json and \`claude mcp add\` snippet
+  taksal doctor [--json]                                             Probe zero-secret API keys, ACP CLIs, and local toolchain
+  taksal review [dir] [--fail-on-high] [--json]                      Run grounded Pre-PR diff review on local Git changes
+  taksal eval [dir] [--trials 1] [--save-baseline] [--gate] [--json] Run Mistri 1.7.0 pass@k eval suite & baseline regression gate
+  taksal workflows [dir] [--json]                                    List built-in and .taksal/workflows/*.json Task DAG templates
 
 Read commands (SQLite):
   taksal status | approvals | workspaces | providers | plan | logs | comments | prs | connectors | routines [--json]
@@ -436,6 +440,72 @@ Control commands (HTTP against --url / TAKSAL_URL, default http://127.0.0.1:4111
   taksal revert <workspaceId> [filePath] [--json]
   taksal merge <workspaceId> [--target main] [--message "..."] [--json]
   taksal run <workspaceId> "<command>" [--json]`);
+  process.exit(0);
+}
+
+if (cmd === 'doctor') {
+  const { runEnvironmentDoctor } = await import(new URL('../server/doctor.ts', import.meta.url).href);
+  const report = await runEnvironmentDoctor();
+  if (asJson) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    console.log(`Taksal Environment Doctor: ${report.readyCount}/${report.totalCount} ready · Live AI: ${report.canRunLiveAi ? 'yes' : 'offline fallback'}`);
+    for (const item of report.items) {
+      const icon = item.status === 'ready' ? '✓' : item.status === 'warning' ? '!' : '✕';
+      console.log(`  ${icon} [${item.category}] ${item.label}: ${item.detail}`);
+    }
+  }
+  process.exit(0);
+}
+
+if (cmd === 'review') {
+  const targetDir = resolve(positionals[1] || process.cwd());
+  const failOnHigh = rawArgs.includes('--fail-on-high');
+  const { reviewWorktreeDiff } = await import(new URL('../server/diffReview.ts', import.meta.url).href);
+  const report = await reviewWorktreeDiff(targetDir, null, { mode: 'fast' });
+  if (asJson) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    console.log(`${report.summary} [verdict: ${report.verdict}]`);
+    for (const f of report.findings) {
+      console.log(`  [${f.severity.toUpperCase()}/${f.category}] ${f.file}:${f.line} — ${f.title}`);
+    }
+  }
+  process.exit(failOnHigh && report.highCount > 0 ? 2 : 0);
+}
+
+if (cmd === 'eval') {
+  const targetDir = resolve(positionals[1] || process.cwd());
+  const trials = Math.max(1, Math.min(3, Number(flagValue('--trials') || 1)));
+  const saveBaseline = rawArgs.includes('--save-baseline');
+  const gate = rawArgs.includes('--gate');
+  const { runSessionEvalSuite } = await import(new URL('../server/evals.ts', import.meta.url).href);
+  const report = await runSessionEvalSuite({ trials, repoPath: targetDir, saveBaseline });
+  if (asJson) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    const cmp = report.baselineComparison
+      ? ` · baseline=${report.baselineComparison.ok ? 'PASS' : 'REGRESSED'}`
+      : report.baselineSaved
+        ? ' · baseline saved'
+        : '';
+    console.log(`Taksal Eval: ${report.passed}/${report.total} passed · pass@${report.trials}=${Math.round(report.passAtK * 100)}% · mean $${report.meanCostUsd.toFixed(4)}${cmp}`);
+  }
+  const failedGate = gate && (report.failed > 0 || !report.pausedAndResumed || (report.baselineComparison && !report.baselineComparison.ok));
+  process.exit(failedGate ? 2 : 0);
+}
+
+if (cmd === 'workflows') {
+  const targetDir = resolve(positionals[1] || process.cwd());
+  const { discoverRepoWorkflowTemplates } = await import(new URL('../server/workflows.ts', import.meta.url).href);
+  const templates = await discoverRepoWorkflowTemplates(targetDir);
+  if (asJson) {
+    console.log(JSON.stringify(templates, null, 2));
+  } else {
+    for (const wf of templates) {
+      console.log(`- ${wf.slug} [${wf.source}] (${wf.nodes.length} tasks): ${wf.name} — ${wf.description}`);
+    }
+  }
   process.exit(0);
 }
 

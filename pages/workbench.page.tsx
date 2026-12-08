@@ -108,6 +108,7 @@ import {
   TerminalPanel,
   type ParsedTerminalLocation,
 } from './workbench/TerminalPanel.tsx';
+import { BlameGutterPanel, CommitHistoryPanel } from './workbench/CommitHistoryPanel.tsx';
 import {
   ConnectorsView,
   type ConnectorRow,
@@ -5211,146 +5212,22 @@ function TaksalIDE() {
                         {reviewPane === 'diff' ? (
                           <div className="tk-canvas" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
                             {commitHistoryOpen && focusedWorkspace && (
-                              <div
-                                style={{
-                                  marginBottom: 12,
-                                  padding: '10px 12px',
-                                  borderRadius: 'var(--radius)',
-                                  border: '1px solid var(--line)',
-                                  background: 'var(--raised)',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: 8,
+                              <CommitHistoryPanel
+                                branch={focusedWorkspace.branch}
+                                commits={commitHistoryList}
+                                loading={commitHistoryLoading}
+                                selectedCommitDiff={selectedCommitDiff}
+                                diffStyle={diffStyle}
+                                onInspectCommit={(sha) => void handleInspectCommit(sha)}
+                                onCherryPick={(sha) => void handleRunCommitOp('cherry_pick', sha)}
+                                onSquashLastTwo={() => void handleRunCommitOp('squash_last', undefined, 2)}
+                                onRefresh={() => void handleLoadCommitHistory()}
+                                onHideDiff={() => setSelectedCommitDiff(null)}
+                                onClose={() => {
+                                  setCommitHistoryOpen(false);
+                                  setSelectedCommitDiff(null);
                                 }}
-                              >
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <span style={{ fontSize: 12, fontWeight: 600 }}>
-                                      Commit History ({commitHistoryList.length})
-                                    </span>
-                                    <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}>
-                                      {focusedWorkspace.branch}
-                                    </span>
-                                  </div>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                    <button
-                                      type="button"
-                                      className="tk-ghost tk-ghost-sm"
-                                      disabled={commitHistoryLoading || commitHistoryList.length < 3}
-                                      onClick={() => void handleRunCommitOp('squash_last', undefined, 2)}
-                                      title="Soft-squash the last 2 commits on this branch (requires clean working tree)"
-                                    >
-                                      Squash last 2
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="tk-ghost tk-ghost-sm"
-                                      disabled={commitHistoryLoading}
-                                      onClick={() => void handleLoadCommitHistory()}
-                                    >
-                                      {commitHistoryLoading ? 'Loading…' : 'Refresh'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="tk-ghost tk-ghost-sm"
-                                      onClick={() => {
-                                        setCommitHistoryOpen(false);
-                                        setSelectedCommitDiff(null);
-                                      }}
-                                    >
-                                      Close
-                                    </button>
-                                  </div>
-                                </div>
-
-                                {commitHistoryList.length === 0 ? (
-                                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                                    {commitHistoryLoading ? 'Loading branch commits…' : 'No commits found in this worktree yet.'}
-                                  </div>
-                                ) : (
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 190, overflow: 'auto' }}>
-                                    {commitHistoryList.map((c) => {
-                                      const isSelected = selectedCommitDiff?.sha === c.sha;
-                                      return (
-                                        <div
-                                          key={c.sha}
-                                          style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'space-between',
-                                            gap: 8,
-                                            padding: '4px 6px',
-                                            borderRadius: 'var(--radius)',
-                                            background: isSelected ? 'var(--surface)' : 'transparent',
-                                            border: `1px solid ${isSelected ? 'var(--line)' : 'transparent'}`,
-                                          }}
-                                        >
-                                          <button
-                                            type="button"
-                                            className="tk-ghost tk-ghost-sm"
-                                            style={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', textAlign: 'left' }}
-                                            onClick={() => void handleInspectCommit(c.sha)}
-                                          >
-                                            <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--accent)', flexShrink: 0 }}>
-                                              {c.shortSha}
-                                            </span>
-                                            <span style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                              {c.subject}
-                                            </span>
-                                          </button>
-                                          <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap', flexShrink: 0 }}>
-                                            {c.author} · {c.relativeDate}
-                                          </span>
-                                          <button
-                                            type="button"
-                                            className="tk-ghost tk-ghost-sm"
-                                            disabled={commitHistoryLoading}
-                                            onClick={() => void handleRunCommitOp('cherry_pick', c.sha)}
-                                            title={`Cherry-pick ${c.shortSha} onto current branch`}
-                                          >
-                                            Cherry-pick
-                                          </button>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-
-                                {selectedCommitDiff && (
-                                  <div
-                                    style={{
-                                      borderTop: '1px solid var(--line)',
-                                      paddingTop: 8,
-                                      display: 'flex',
-                                      flexDirection: 'column',
-                                      gap: 6,
-                                    }}
-                                  >
-                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                                      <span style={{ fontSize: 11.5, fontWeight: 600, fontFamily: 'var(--mono)' }}>
-                                        {selectedCommitDiff.sha.slice(0, 8)} · {selectedCommitDiff.subject}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        className="tk-ghost tk-ghost-sm"
-                                        onClick={() => setSelectedCommitDiff(null)}
-                                      >
-                                        Hide Diff
-                                      </button>
-                                    </div>
-                                    {selectedCommitDiff.patch ? (
-                                      <DiffSurface
-                                        patch={selectedCommitDiff.patch}
-                                        diffStyle={diffStyle}
-                                      />
-                                    ) : (
-                                      <pre style={{ margin: 0, fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-                                        {selectedCommitDiff.stat || 'Empty commit diff.'}
-                                      </pre>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
+                              />
                             )}
 
                             {focusedWorkspace && aiReviewByWs[focusedWorkspace.id] && (() => {
@@ -5720,51 +5597,11 @@ function TaksalIDE() {
                               ) : (
                                 <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
                                   {blameOpen && (
-                                    <div
-                                      style={{
-                                        marginBottom: 10,
-                                        padding: '8px 10px',
-                                        borderRadius: 'var(--radius)',
-                                        border: '1px solid var(--line)',
-                                        background: 'var(--raised)',
-                                        maxHeight: 180,
-                                        overflow: 'auto',
-                                        fontFamily: 'var(--mono)',
-                                        fontSize: 10.5,
-                                      }}
-                                    >
-                                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                                        <span style={{ fontWeight: 600, fontFamily: 'var(--sans)' }}>
-                                          Git Blame ({blameLines.length} lines)
-                                        </span>
-                                        <button type="button" className="tk-ghost tk-ghost-sm" onClick={() => setBlameOpen(false)}>
-                                          Close
-                                        </button>
-                                      </div>
-                                      {blameLoading ? (
-                                        <div style={{ color: 'var(--ink-muted)' }}>Running git blame…</div>
-                                      ) : blameLines.length === 0 ? (
-                                        <div style={{ color: 'var(--ink-muted)' }}>No commit blame history available for this file yet.</div>
-                                      ) : (
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                                          {blameLines.slice(0, 120).map((b) => (
-                                            <div key={b.line} style={{ display: 'flex', gap: 10, color: 'var(--ink-muted)' }}>
-                                              <span className="tk-num" style={{ width: 32, textAlign: 'right', flexShrink: 0 }}>
-                                                L{b.line}
-                                              </span>
-                                              <span style={{ color: 'var(--accent)', width: 58, flexShrink: 0 }}>{b.shortSha}</span>
-                                              <span style={{ width: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexShrink: 0 }}>
-                                                {b.author}
-                                              </span>
-                                              <span style={{ width: 78, flexShrink: 0 }}>{b.date}</span>
-                                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ink)' }}>
-                                                {b.summary}
-                                              </span>
-                                            </div>
-                                          ))}
-                                        </div>
-                                      )}
-                                    </div>
+                                    <BlameGutterPanel
+                                      lines={blameLines}
+                                      loading={blameLoading}
+                                      onClose={() => setBlameOpen(false)}
+                                    />
                                   )}
                                   <CodeSurface
                                     path={loadedFile?.path ?? 'server/worktree.ts'}
