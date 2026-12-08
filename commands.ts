@@ -7231,7 +7231,7 @@ export const runAiDiffReview = defineCommand({
   source: home,
   target: 'workspace',
   sources: { taksal: ['diff_comment'] } as const,
-  read: ['session'],
+  read: ['workspace', 'session'],
   write: ['diff_comment'],
   input: {
     session_id: field.number({ optional: true, integer: true }),
@@ -7247,23 +7247,22 @@ export const runAiDiffReview = defineCommand({
   async prepare({ record, sources }) {
     const report = await reviewWorktreeDiff(record.worktree_path, record.diff_summary);
     const existing = await sources.taksal.diff_comment.where({ workspace_id: record.id });
-    const openKeys = new Set(
-      existing
-        .filter((c) => c.status !== 'resolved')
-        .map((c) => `${c.file_path}:${c.line_number}:${c.body.slice(0, 48)}`),
-    );
+    const openKeys = existing
+      .filter((c) => c.status !== 'resolved')
+      .map((c) => `${c.file_path}:${c.line_number}:${c.body.slice(0, 48)}`);
     return { report, openKeys };
   },
   async handle({ db, record, prepared, now }, input) {
     const stamp = isoNow(now);
     const shouldPin = input.pin_comments !== false;
+    const openKeySet = new Set(prepared.openKeys);
     let insertedCount = 0;
 
     if (shouldPin && prepared.report.findings.length > 0) {
       for (const f of prepared.report.findings.slice(0, 10)) {
-        const body = `[AI Review · ${f.severity.toUpperCase()} · ${f.category}] ${f.title}: ${f.detail} Suggested fix: ${f.suggestedFix}`;
+        const body = `[Pre-PR Review · ${f.severity.toUpperCase()} · ${f.category}] ${f.title}: ${f.detail} Suggested fix: ${f.suggestedFix}`;
         const key = `${f.file}:${f.line}:${body.slice(0, 48)}`;
-        if (prepared.openKeys.has(key)) continue;
+        if (openKeySet.has(key)) continue;
         await db.diff_comment.insert({
           workspace_id: record.id,
           session_id: input.session_id != null ? Number(input.session_id) : null,

@@ -926,6 +926,19 @@ function TaksalIDE() {
   const [stagedFilesByWs, setStagedFilesByWs] = useState<Record<number, readonly string[]>>({});
   const [stashCountByWs, setStashCountByWs] = useState<Record<number, number>>({});
   const [autoWatchDiff, setAutoWatchDiff] = useState(false);
+  const [chatMoreOpen, setChatMoreOpen] = useState(false);
+  const [diffMoreOpen, setDiffMoreOpen] = useState(false);
+  useEffect(() => {
+    if (!chatMoreOpen && !diffMoreOpen) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setChatMoreOpen(false);
+        setDiffMoreOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [chatMoreOpen, diffMoreOpen]);
   const doctorAutoCheckedRef = useRef(false);
 
   const [workflowDispatches, setWorkflowDispatches] = useState<
@@ -3393,11 +3406,11 @@ function TaksalIDE() {
           gap: 6,
           padding: '0 12px',
           minHeight: 40,
-          overflowX: 'auto',
-          scrollbarWidth: 'none',
+          overflow: 'visible',
+          position: 'relative',
         }}
       >
-        {/* Left: Compact Segmented Repo Scope + PR (+ quick Files reopen chip only when tree is hidden) */}
+        {/* Left: Compact Segmented Repo Scope + PR link (zero clipping) */}
         <div
           style={{
             display: 'flex',
@@ -3421,7 +3434,7 @@ function TaksalIDE() {
           )}
 
           {activeAttached.length > 0 && (
-            <div className="tk-seg-track">
+            <div className="tk-seg-track" style={{ flexShrink: 0 }}>
               {isMultiRepoSession && (
                 <button
                   type="button"
@@ -3467,77 +3480,34 @@ function TaksalIDE() {
             </div>
           )}
 
-          {activeSession && (
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-sm"
-              style={{ padding: '3px 6px' }}
-              onClick={openAttachRepoModal}
-              title="Attach another repository to this session mid-flight"
-              aria-label="Add Repo"
+          {focusedWorkspace && focusedPrUrl && !isMultiRepoSession && (
+            <a
+              href={focusedPrUrl}
+              target="_blank"
+              rel="noreferrer"
+              style={{
+                color: 'var(--accent)',
+                fontWeight: 600,
+                textDecoration: 'none',
+                fontSize: 11.5,
+                whiteSpace: 'nowrap',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 3,
+                flexShrink: 0,
+              }}
+              title={`${focusedWorkspace.branch} → ${focusedWorkspace.base_branch}`}
             >
-              <UiIcon name="plus" size={12} />
-            </button>
-          )}
-
-          {focusedWorkspace && (
-            <>
-              <span className="tk-sep" />
-              {focusedPrUrl && (
-                <a
-                  href={focusedPrUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{
-                    color: 'var(--accent)',
-                    fontWeight: 600,
-                    textDecoration: 'none',
-                    fontSize: 11.5,
-                    whiteSpace: 'nowrap',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 3,
-                  }}
-                  title={`${focusedWorkspace.branch} → ${focusedWorkspace.base_branch}`}
-                >
-                  <span className="tk-num">PR #{focusedPrNumber ?? 'open'}</span>
-                  <UiIcon name="external" size={11} />
-                </a>
-              )}
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                style={{ padding: '3px 5px' }}
-                disabled={syncingPr || busy}
-                onClick={() => void handleSyncGithubPr(focusedWorkspace.id)}
-                title="Sync GitHub PR status, CI checks, and review threads"
-                aria-label="Sync PR"
-              >
-                {syncingPr ? '…' : <UiIcon name="refresh" size={12} />}
-              </button>
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                data-active={autoWatchDiff ? 'true' : undefined}
-                style={{ padding: '3px 6px', fontSize: 10.5 }}
-                onClick={() => {
-                  const next = !autoWatchDiff;
-                  setAutoWatchDiff(next);
-                  if (next) void handleGitWorktreeOp(focusedWorkspace.id, 'inspect', { silent: true });
-                }}
-                title={autoWatchDiff ? 'Auto-refreshing worktree diff every 6s (click to pause)' : 'Auto-watch worktree edits and refresh diff automatically'}
-              >
-                <span className="tk-dot" style={{ background: autoWatchDiff ? 'var(--status-good)' : 'var(--line)' }} />
-                <span>Watch</span>
-              </button>
-            </>
+              <span className="tk-num">PR #{focusedPrNumber ?? 'open'}</span>
+              <UiIcon name="external" size={11} />
+            </a>
           )}
 
           {focusedPrState && focusedPrState.ciOverall !== 'none' && (
             <button
               type="button"
               className="tk-ghost tk-ghost-sm tk-num"
-              style={{ color: ciToneColor(focusedPrState.ciOverall), fontWeight: 600 }}
+              style={{ color: ciToneColor(focusedPrState.ciOverall), fontWeight: 600, flexShrink: 0 }}
               onClick={() => setChecksExpanded((v) => !v)}
             >
               <span>CI</span>
@@ -3549,7 +3519,7 @@ function TaksalIDE() {
           )}
         </div>
 
-        {/* Right: Built-In Preview + Split Toggle + Quiet GitHub Actions + Single Primary CTA */}
+        {/* Right: Clean Primary View Controls + Single Primary CTA + Overflow Menu */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
           <button
             type="button"
@@ -3620,7 +3590,7 @@ function TaksalIDE() {
                 onClick={() => void handleRunAiDiffReview()}
                 title="Run pre-PR diff audit and pin findings to Pierre gutter comments"
               >
-                {runningAiReview ? 'Reviewing…' : 'Review Diff'}
+                {runningAiReview ? 'Reviewing…' : 'Review'}
               </button>
               <button
                 type="button"
@@ -3630,16 +3600,6 @@ function TaksalIDE() {
               >
                 Commit
               </button>
-              {['ready', 'running', 'needs_review'].includes(focusedWorkspace.status) && (
-                <button
-                  type="button"
-                  className="tk-ghost tk-ghost-sm"
-                  disabled={busy}
-                  onClick={() => openMergeModal(focusedWorkspace)}
-                >
-                  Merge
-                </button>
-              )}
               <button
                 type="button"
                 className="tk-primary-cta"
@@ -3648,13 +3608,98 @@ function TaksalIDE() {
                 title={isMultiRepoSession ? `Open linked GitHub PRs for all ${activeAttached.length} attached repos` : undefined}
               >
                 {isMultiRepoSession
-                  ? showChatPane && showDiffPane
-                    ? `PRs (${activeAttached.length})`
-                    : `Open PRs (${activeAttached.length})`
+                  ? `PRs (${activeAttached.length})`
                   : focusedPrUrl
                     ? 'Update PR'
                     : 'Open PR'}
               </button>
+              <div className="tk-popover-wrap">
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  style={{ padding: '4px 5px' }}
+                  data-active={diffMoreOpen ? 'true' : undefined}
+                  onClick={() => {
+                    setChatMoreOpen(false);
+                    setDiffMoreOpen((v) => !v);
+                  }}
+                  title="More worktree & Git actions"
+                  aria-label="More worktree actions"
+                >
+                  <UiIcon name="more" size={13} />
+                </button>
+                {diffMoreOpen && (
+                  <div className="tk-popover-menu">
+                    {focusedPrUrl && (
+                      <a
+                        href={focusedPrUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="tk-popover-item"
+                        style={{ textDecoration: 'none', color: 'var(--accent)' }}
+                        onClick={() => setDiffMoreOpen(false)}
+                      >
+                        <span>Open PR #{focusedPrNumber ?? 'open'} on GitHub</span>
+                        <UiIcon name="external" size={11} />
+                      </a>
+                    )}
+                    {activeSession && (
+                      <button
+                        type="button"
+                        className="tk-popover-item"
+                        onClick={() => {
+                          setDiffMoreOpen(false);
+                          openAttachRepoModal();
+                        }}
+                      >
+                        <span>Attach Repository…</span>
+                        <UiIcon name="plus" size={11} />
+                      </button>
+                    )}
+                    {['ready', 'running', 'needs_review'].includes(focusedWorkspace.status) && (
+                      <button
+                        type="button"
+                        className="tk-popover-item"
+                        disabled={busy}
+                        onClick={() => {
+                          setDiffMoreOpen(false);
+                          openMergeModal(focusedWorkspace);
+                        }}
+                      >
+                        <span>Merge Branch…</span>
+                      </button>
+                    )}
+                    <div className="tk-popover-sep" />
+                    <button
+                      type="button"
+                      className="tk-popover-item"
+                      onClick={() => {
+                        const next = !autoWatchDiff;
+                        setAutoWatchDiff(next);
+                        setDiffMoreOpen(false);
+                        if (next) void handleGitWorktreeOp(focusedWorkspace.id, 'inspect', { silent: true });
+                      }}
+                    >
+                      <span>Auto-Watch Diff</span>
+                      <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: autoWatchDiff ? 'var(--status-good)' : 'var(--ink-muted)' }}>
+                        {autoWatchDiff ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="tk-popover-item"
+                      disabled={syncingPr || busy}
+                      onClick={() => {
+                        setDiffMoreOpen(false);
+                        void handleSyncGithubPr(focusedWorkspace.id);
+                      }}
+                    >
+                      <span>Sync GitHub PR &amp; CI</span>
+                      <UiIcon name="refresh" size={11} />
+                    </button>
+                  </div>
+                )}
+              </div>
             </>
           )}
         </div>
@@ -3937,6 +3982,7 @@ function TaksalIDE() {
           return (
             <div
               key={fileItem.key}
+              className="tk-diff-card"
               style={{
                 border: '1px solid var(--line)',
                 borderRadius: 'var(--radius)',
@@ -4000,7 +4046,7 @@ function TaksalIDE() {
                     <span style={{ color: 'var(--status-critical)' }}>-{fileItem.deletions}</span>
                   </span>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                <div className="tk-diff-card-actions" style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
                   {(() => {
                     const isStaged = (stagedFilesByWs[fileItem.workspaceId] ?? []).includes(fileItem.path);
                     return (
@@ -4509,7 +4555,7 @@ function TaksalIDE() {
             }}
             onOpenProcesses={() => {
               setBottomCollapsed(false);
-              setBottomTab('processes');
+              setBottomTab('terminal');
             }}
           />
 
@@ -4517,31 +4563,38 @@ function TaksalIDE() {
           <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
             {toast && (
               <div
-                className="tk-toast"
+                className="tk-toast tk-toast-float"
+                role="status"
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '6px 14px',
-                  fontSize: 12,
-                  borderBottom: '1px solid var(--line)',
-                  background:
+                  borderColor:
                     toast.tone === 'bad'
-                      ? 'color-mix(in srgb, var(--status-critical) 12%, var(--surface))'
+                      ? 'color-mix(in srgb, var(--status-critical) 45%, var(--line))'
                       : toast.tone === 'info'
-                        ? 'color-mix(in srgb, var(--status-info) 10%, var(--surface))'
-                        : 'color-mix(in srgb, var(--status-good) 10%, var(--surface))',
-                  flexShrink: 0,
+                        ? 'color-mix(in srgb, var(--status-info) 40%, var(--line))'
+                        : 'color-mix(in srgb, var(--status-good) 40%, var(--line))',
+                  background: 'color-mix(in srgb, var(--surface) 92%, var(--raised))',
                 }}
               >
-                <span>{toast.text}</span>
+                <span
+                  className="tk-dot"
+                  style={{
+                    background:
+                      toast.tone === 'bad'
+                        ? 'var(--status-critical)'
+                        : toast.tone === 'info'
+                          ? 'var(--status-info)'
+                          : 'var(--status-good)',
+                  }}
+                />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{toast.text}</span>
                 <button
                   type="button"
                   className="tk-ghost tk-ghost-sm"
+                  style={{ padding: '2px 3px' }}
                   aria-label="Dismiss notification"
                   onClick={() => setToast(null)}
                 >
-                  <UiIcon name="close" size={12} />
+                  <UiIcon name="close" size={11} />
                 </button>
               </div>
             )}
@@ -4753,6 +4806,9 @@ function TaksalIDE() {
                                           style={{
                                             fontFamily: 'var(--mono)',
                                             fontSize: 10.5,
+                                            maxWidth: '100%',
+                                            overflow: 'hidden',
+                                            textOverflow: 'ellipsis',
                                             borderColor:
                                               f.severity === 'high'
                                                 ? 'var(--status-critical)'
@@ -5093,21 +5149,25 @@ function TaksalIDE() {
                         height: 40,
                         borderBottom: '1px solid var(--line)',
                         flexShrink: 0,
+                        position: 'relative',
+                        overflow: 'visible',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
                         <strong
                           style={{
                             fontSize: 12.5,
+                            fontWeight: 600,
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
                             whiteSpace: 'nowrap',
+                            minWidth: 0,
                           }}
                           title={activeSession?.title}
                         >
                           {activeSession?.title ?? 'Agent Chat'}
                         </strong>
-                        <div className="tk-seg-track">
+                        <div className="tk-seg-track" style={{ flexShrink: 0 }}>
                           {(
                             [
                               ['chat', 'Chat'],
@@ -5129,57 +5189,87 @@ function TaksalIDE() {
                       </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
-                        {showDiffPane && (
-                          <button
-                            type="button"
-                            className="tk-ghost tk-ghost-sm"
-                            style={{ padding: '3px 5px' }}
-                            onClick={() => setChatPosition((p) => (p === 'center' ? 'right' : 'center'))}
-                            title={
-                              chatPosition === 'center'
-                                ? 'Swap sides: move Code & Diff left and Assistant right'
-                                : 'Swap sides: move Assistant center and Code & Diff right'
-                            }
-                            aria-label="Swap Chat and Diff sides"
-                          >
-                            <UiIcon name="swap" size={12} />
-                          </button>
-                        )}
                         {activeSession && (
                           <>
                             <button
                               type="button"
                               className="tk-ghost tk-ghost-sm"
-                              onClick={() => setModal('subagent')}
-                              title="Spawn sub-agent under this session"
-                            >
-                              <UiIcon name="plus" size={11} />
-                              <span>Sub</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="tk-ghost tk-ghost-sm"
-                              onClick={() => openRenameModal(activeSession)}
-                              title="Rename session"
-                            >
-                              Rename
-                            </button>
-                            <button
-                              type="button"
-                              className="tk-ghost tk-ghost-sm"
-                              onClick={() => openForkModal(activeSession)}
-                              title="Fork session"
-                            >
-                              Fork
-                            </button>
-                            <button
-                              type="button"
-                              className="tk-ghost tk-ghost-sm"
-                              onClick={() => void handleOpenCheckpoints()}
+                              onClick={() => {
+                                setChatMoreOpen(false);
+                                void handleOpenCheckpoints();
+                              }}
                               title="Per-turn worktree checkpoints & 1-click rewind (/rewind)"
                             >
                               Rewind
                             </button>
+                            <div className="tk-popover-wrap">
+                              <button
+                                type="button"
+                                className="tk-ghost tk-ghost-sm"
+                                style={{ padding: '4px 5px' }}
+                                data-active={chatMoreOpen ? 'true' : undefined}
+                                onClick={() => {
+                                  setDiffMoreOpen(false);
+                                  setChatMoreOpen((v) => !v);
+                                }}
+                                title="Session actions (Sub-agent, Rename, Fork, Swap sides)"
+                                aria-label="More session actions"
+                              >
+                                <UiIcon name="more" size={13} />
+                              </button>
+                              {chatMoreOpen && (
+                                <div className="tk-popover-menu">
+                                  <button
+                                    type="button"
+                                    className="tk-popover-item"
+                                    onClick={() => {
+                                      setChatMoreOpen(false);
+                                      setModal('subagent');
+                                    }}
+                                  >
+                                    <span>Spawn Sub-Agent…</span>
+                                    <UiIcon name="plus" size={11} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="tk-popover-item"
+                                    onClick={() => {
+                                      setChatMoreOpen(false);
+                                      openRenameModal(activeSession);
+                                    }}
+                                  >
+                                    <span>Rename Session…</span>
+                                    <UiIcon name="pencil" size={11} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="tk-popover-item"
+                                    onClick={() => {
+                                      setChatMoreOpen(false);
+                                      openForkModal(activeSession);
+                                    }}
+                                  >
+                                    <span>Fork Thread…</span>
+                                  </button>
+                                  {showDiffPane && (
+                                    <>
+                                      <div className="tk-popover-sep" />
+                                      <button
+                                        type="button"
+                                        className="tk-popover-item"
+                                        onClick={() => {
+                                          setChatMoreOpen(false);
+                                          setChatPosition((p) => (p === 'center' ? 'right' : 'center'));
+                                        }}
+                                      >
+                                        <span>Swap Chat &amp; Diff Sides</span>
+                                        <UiIcon name="swap" size={11} />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           </>
                         )}
                       </div>

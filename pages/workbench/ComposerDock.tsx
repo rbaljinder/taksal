@@ -306,10 +306,10 @@ export function ComposerDock({
           onStop={activeSession && isActiveRunning ? onStopSession : undefined}
           slots={
             activeSession ? (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, width: '100%', flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, width: '100%', flexWrap: 'nowrap', minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 3, minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' }}>
                   {modelOptions.length > 0 && (
-                    <div style={{ maxWidth: 185, minWidth: 0 }}>
+                    <div style={{ maxWidth: 156, minWidth: 0, flexShrink: 1 }}>
                       <ModelPicker
                         value={String(activeSession.provider_account_id ?? modelOptions[0]!.id)}
                         models={modelOptions}
@@ -321,6 +321,7 @@ export function ComposerDock({
                   <button
                     type="button"
                     className="tk-ghost tk-ghost-sm"
+                    style={{ padding: '2px 6px', fontSize: 11 }}
                     data-active={reasoningEffort !== 'off' ? 'true' : undefined}
                     onClick={onCycleReasoning}
                     title={`Reasoning effort: ${reasoningEffort} (click to cycle Off / Low / Med / High)`}
@@ -330,6 +331,7 @@ export function ComposerDock({
                   <button
                     type="button"
                     className="tk-ghost tk-ghost-sm"
+                    style={{ padding: '2px 6px', fontSize: 11 }}
                     data-active={isPlanMode ? 'true' : undefined}
                     disabled={busy}
                     onClick={onTogglePlan}
@@ -344,6 +346,7 @@ export function ComposerDock({
                   <button
                     type="button"
                     className="tk-ghost tk-ghost-sm"
+                    style={{ padding: '2px 6px', fontSize: 11 }}
                     data-active={!isPlanMode ? 'true' : undefined}
                     disabled={busy}
                     onClick={onToggleFullAccess}
@@ -363,7 +366,7 @@ export function ComposerDock({
                             : 'var(--status-good)',
                       }}
                     />
-                    {isFullAccess ? 'Full Access' : 'Sandbox'}
+                    {isFullAccess ? 'Full' : 'Sandbox'}
                   </button>
                 </div>
 
@@ -373,6 +376,8 @@ export function ComposerDock({
                   style={{
                     fontFamily: 'var(--mono)',
                     fontSize: 10.5,
+                    padding: '2px 6px',
+                    flexShrink: 0,
                     color:
                       contextSummary?.status === 'critical'
                         ? 'var(--status-critical)'
@@ -382,11 +387,11 @@ export function ComposerDock({
                     whiteSpace: 'nowrap',
                   }}
                   onClick={() => onOpenContextSkills?.('context')}
-                  title={`Context, Skills & Prompt Inspector · Usage: ${formatTokens(activeSession.tokens_used)} (${estimateSessionCost(activeSession.tokens_used, activeSession.model_override)})`}
+                  title={`Context (${contextSummary?.utilizationPct ?? 0}%), ${contextSummary?.skillsCount ?? 0} skills & Prompt Inspector · Usage: ${formatTokens(activeSession.tokens_used)} (${estimateSessionCost(activeSession.tokens_used, activeSession.model_override)})`}
                 >
                   {contextSummary
-                    ? `Ctx ${contextSummary.utilizationPct}% · ${contextSummary.skillsCount} skills`
-                    : `${formatTokens(activeSession.tokens_used)} · ${estimateSessionCost(activeSession.tokens_used, activeSession.model_override)}`}
+                    ? `Ctx ${contextSummary.utilizationPct}%`
+                    : `${formatTokens(activeSession.tokens_used)}`}
                 </button>
               </div>
             ) : undefined

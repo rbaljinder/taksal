@@ -166,7 +166,8 @@ export type UiIconName =
   | 'external'
   | 'copy'
   | 'bell'
-  | 'alert';
+  | 'alert'
+  | 'more';
 
 /**
  * Authored 1.5px-stroke SVG icon set in one consistent optical weight and grid
@@ -314,6 +315,14 @@ export function UiIcon({
         <svg {...common}>
           <circle cx="8" cy="8" r="6" />
           <path d="M8 5.2v3.3M8 10.95h.01" />
+        </svg>
+      );
+    case 'more':
+      return (
+        <svg {...common} fill="currentColor" stroke="none">
+          <circle cx="3.5" cy="8" r="1.25" />
+          <circle cx="8" cy="8" r="1.25" />
+          <circle cx="12.5" cy="8" r="1.25" />
         </svg>
       );
   }
@@ -1041,7 +1050,107 @@ export const TAKSAL_CSS = `
     box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 7%, transparent), inset 0 0 0 1px var(--line);
   }
   .tk-modal-backdrop {
-    backdrop-filter: blur(4px);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  .tk-modal-card {
+    border-radius: 12px !important;
+    box-shadow: 0 22px 54px color-mix(in srgb, #000 30%, transparent), 0 0 0 1px color-mix(in srgb, var(--line) 85%, transparent);
+  }
+  .tk-popover-wrap {
+    position: relative;
+    display: inline-flex;
+  }
+  .tk-popover-menu {
+    position: absolute;
+    top: calc(100% + 5px);
+    right: 0;
+    min-width: 186px;
+    padding: 5px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: 0 12px 32px color-mix(in srgb, #000 22%, transparent);
+    z-index: 65;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .tk-popover-item {
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--ink);
+    border-radius: 6px;
+    padding: 6px 9px;
+    font-size: 12px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    white-space: nowrap;
+    transition: background 120ms var(--tk-ease-out), color 120ms var(--tk-ease-out);
+  }
+  .tk-popover-item:hover:not(:disabled) {
+    background: var(--raised);
+  }
+  .tk-popover-item:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .tk-popover-sep {
+    height: 1px;
+    background: var(--line);
+    margin: 3px 4px;
+  }
+  .tk-toast-float {
+    position: fixed;
+    bottom: 16px;
+    right: 16px;
+    z-index: 68;
+    max-width: min(460px, 88vw);
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 13px;
+    border-radius: 99px;
+    border: 1px solid var(--line);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink);
+    box-shadow: 0 12px 30px color-mix(in srgb, #000 24%, transparent);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+  .tk-diff-card {
+    border-radius: 9px !important;
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 4%, transparent);
+    transition: border-color 140ms var(--tk-ease-out);
+  }
+  .tk-diff-card-actions {
+    opacity: 0.72;
+    transition: opacity 140ms var(--tk-ease-out);
+  }
+  .tk-diff-card:hover .tk-diff-card-actions,
+  .tk-diff-card:focus-within .tk-diff-card-actions {
+    opacity: 1;
+  }
+  .tk-shell ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .tk-shell ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .tk-shell ::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--ink-muted) 26%, transparent);
+    border-radius: 99px;
+  }
+  .tk-shell ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--ink-muted) 45%, transparent);
   }
   .tk-shell [data-slot='button']:is([data-pending], [data-busy]) {
     color: transparent !important;

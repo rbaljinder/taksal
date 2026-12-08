@@ -89,7 +89,7 @@ export function CheckpointsModal({
               Worktree Checkpoints &amp; Rewind
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {sessionTitle} · <code>{branchName}</code> · Every rewind saves an undo backup automatically.
+              <code>{branchName}</code> · Auto-saves an undo backup before every rewind
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
