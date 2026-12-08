@@ -131,6 +131,7 @@ import {
   deriveTurnTokenSplit,
   estimateSplitTokenCost,
   pruneStaleToolHistory,
+  recordCommandTelemetry,
   selectAccountForRole,
 } from './server/efficiency.ts';
 import {
@@ -7155,9 +7156,11 @@ export const probeExternalMcpServers = defineCommand({
 export const runSessionEvalBenchmark = defineCommand({
   source: home,
   target: 'session',
+  sources: { taksal: ['workspace', 'repository'] } as const,
   input: {
     trials: field.number({ optional: true, integer: true, min: 1, max: 3 }),
     max_cost_usd: field.number({ optional: true, min: 0.05, max: 25 }),
+    save_baseline: field.bool({ optional: true }),
   },
   output: shape({
     report_json: text({ max: 24000 }),
@@ -7167,16 +7170,33 @@ export const runSessionEvalBenchmark = defineCommand({
     mean_cost_usd: num(),
     message: text({ max: 240 }),
   }),
-  async prepare(_ctx, input) {
+  async prepare({ record, sources }, input) {
+    let repoPath: string | undefined;
+    if (record.workspace_id) {
+      const ws = await sources.taksal.workspace.get(record.workspace_id).catch(() => null);
+      if (ws?.repository_id) {
+        const repo = await sources.taksal.repository.get(ws.repository_id).catch(() => null);
+        if (repo?.local_path && existsSync(repo.local_path)) {
+          repoPath = repo.local_path;
+        }
+      }
+    }
     const summary = await runSessionEvalSuite({
       trials: input.trials ?? 1,
       maxCostUsd: input.max_cost_usd ?? 1.0,
+      repoPath,
+      saveBaseline: Boolean(input.save_baseline),
     });
     return { summary };
   },
   async handle({ prepared }) {
     const s = prepared.summary;
-    const msg = `Eval benchmark: ${s.passed}/${s.total} passed · pass@${s.trials}=${Math.round(s.passAtK * 100)}% · mean $${s.meanCostUsd.toFixed(4)} (${s.meanTokens} tok, pause/resume ${s.pausedAndResumed ? 'OK' : 'FAIL'}).`;
+    const cmpTag = s.baselineComparison
+      ? ` · baseline ${s.baselineComparison.ok ? 'OK' : `REGRESSED (${s.baselineComparison.regressedCases.length})`}`
+      : s.baselineSaved
+        ? ' · baseline saved'
+        : '';
+    const msg = `Eval benchmark: ${s.passed}/${s.total} passed · pass@${s.trials}=${Math.round(s.passAtK * 100)}% · mean $${s.meanCostUsd.toFixed(4)} (${s.meanTokens} tok, pause/resume ${s.pausedAndResumed ? 'OK' : 'FAIL'}${cmpTag}).`;
     return {
       report_json: JSON.stringify(s).slice(0, 24_000),
       passed: s.passed,
@@ -7708,4 +7728,16 @@ export default defineCommands({
   inspectCommitDiff,
   runCommitOp,
   blameWorkspaceFile,
+}, {
+  wrap: {
+    async aroundHandle(_ctx, _input, next, info) {
+      const started = Date.now();
+      const out = await next();
+      recordCommandTelemetry({ commandId: info.id, durationMs: Date.now() - started });
+      return out;
+    },
+    onRefuse(_err, _ctx, _input, info) {
+      recordCommandTelemetry({ commandId: info.id, durationMs: 0, refused: true });
+    },
+  },
 });

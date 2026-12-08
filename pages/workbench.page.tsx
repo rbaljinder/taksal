@@ -3306,14 +3306,14 @@ function TaksalIDE() {
     }
   }
 
-  async function handleRunEvalBenchmark(trials = 1) {
+  async function handleRunEvalBenchmark(trials = 1, saveBaseline = false) {
     if (!activeSession || runningEval) return;
     setRunningEval(true);
     try {
       const maxCostUsd = Math.max(0.5, Number(((activeSession.token_budget ?? 250_000) / 100_000).toFixed(2)));
       const res = await cmdRunEvalBenchmark.run(
         { id: activeSession.id },
-        { trials, max_cost_usd: maxCostUsd },
+        { trials, max_cost_usd: maxCostUsd, ...(saveBaseline ? { save_baseline: true } : {}) },
       );
       if (res.status === 'applied' && res.output) {
         try {
@@ -7702,7 +7702,7 @@ function TaksalIDE() {
             onProbeExternalMcp={() => void handleProbeExternalMcp()}
             evalReport={evalReport}
             runningEval={runningEval}
-            onRunEvalBenchmark={(trials) => void handleRunEvalBenchmark(trials)}
+            onRunEvalBenchmark={(trials, saveBaseline) => void handleRunEvalBenchmark(trials, saveBaseline)}
             busy={busy}
             initialTab={contextModalTab}
             onClose={() => setModal(null)}

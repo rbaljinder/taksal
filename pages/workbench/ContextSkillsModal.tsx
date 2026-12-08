@@ -107,6 +107,19 @@ export interface SessionEvalReportView {
   readonly meanSteps: number;
   readonly meanCostUsd: number;
   readonly pausedAndResumed: boolean;
+  readonly baselineSaved?: boolean;
+  readonly aiUsage?: {
+    readonly calls: number;
+    readonly totalTokens: number;
+    readonly estimatedCostUsd: number;
+  };
+  readonly baselineComparison?: {
+    readonly ok: boolean;
+    readonly passRateDelta: number;
+    readonly meanCostDeltaUsd: number;
+    readonly regressedCases: readonly string[];
+    readonly improvedCases: readonly string[];
+  } | null;
   readonly cases: readonly {
     readonly name: string;
     readonly passed: boolean;
@@ -139,7 +152,7 @@ export interface ContextSkillsModalProps {
   readonly onProbeExternalMcp?: () => void;
   readonly evalReport?: SessionEvalReportView | null;
   readonly runningEval?: boolean;
-  readonly onRunEvalBenchmark?: (trials: number) => void;
+  readonly onRunEvalBenchmark?: (trials: number, saveBaseline?: boolean) => void;
   readonly busy: boolean;
   readonly initialTab?: 'context' | 'prompt' | 'skills' | 'plugins';
   readonly onClose: () => void;
@@ -735,9 +748,9 @@ export function ContextSkillsModal({
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                     <div style={{ minWidth: 0 }}>
-                      <strong style={{ fontSize: 12 }}>Agent Eval &amp; USD Spend Guardrail (Mistri 1.6.0)</strong>
+                      <strong style={{ fontSize: 12 }}>Agent Eval, Baselines &amp; USD Guardrail (Mistri 1.7.0)</strong>
                       <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                        Hard USD turn cap derived from session budget (<code>${Math.max(0.5, Number(((efficiency?.tokenBudget ?? 250000) / 100000).toFixed(2))).toFixed(2)}</code>/turn) + sandboxed <code>pass@k</code> benchmark.
+                        Hard USD turn cap derived from session budget (<code>${Math.max(0.5, Number(((efficiency?.tokenBudget ?? 250000) / 100000).toFixed(2))).toFixed(2)}</code>/turn), sandboxed <code>pass@k</code> benchmark, and <code>.taksal/evals/baseline.json</code> regression gate.
                       </div>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -745,7 +758,7 @@ export function ContextSkillsModal({
                         type="button"
                         className="tk-btn-secondary"
                         disabled={busy || runningEval}
-                        onClick={() => onRunEvalBenchmark(1)}
+                        onClick={() => onRunEvalBenchmark(1, false)}
                       >
                         {runningEval ? 'Running Eval…' : 'Run pass@1 Eval'}
                       </button>
@@ -753,9 +766,18 @@ export function ContextSkillsModal({
                         type="button"
                         className="tk-ghost tk-ghost-sm"
                         disabled={busy || runningEval}
-                        onClick={() => onRunEvalBenchmark(2)}
+                        onClick={() => onRunEvalBenchmark(2, false)}
                       >
                         pass@2
+                      </button>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy || runningEval}
+                        onClick={() => onRunEvalBenchmark(1, true)}
+                        title="Run eval and save snapshot to .taksal/evals/baseline.json"
+                      >
+                        Save Baseline
                       </button>
                     </div>
                   </div>
@@ -769,6 +791,25 @@ export function ContextSkillsModal({
                         <span>mean {evalReport.meanTokens} tok</span>
                         <span>mean ${evalReport.meanCostUsd.toFixed(4)}</span>
                         <span>checkpoint resume: {evalReport.pausedAndResumed ? 'OK' : 'FAIL'}</span>
+                        {evalReport.aiUsage && (
+                          <span style={{ color: 'var(--ink-muted)' }}>
+                            metered {evalReport.aiUsage.calls} calls · {evalReport.aiUsage.totalTokens} tok
+                          </span>
+                        )}
+                        {evalReport.baselineSaved && (
+                          <span style={{ color: 'var(--status-good)' }}>baseline saved</span>
+                        )}
+                        {evalReport.baselineComparison && (
+                          <span
+                            style={{
+                              color: evalReport.baselineComparison.ok ? 'var(--status-good)' : 'var(--status-critical)',
+                              fontWeight: 600,
+                            }}
+                          >
+                            vs baseline: {evalReport.baselineComparison.ok ? 'PASS' : `REGRESSED (${evalReport.baselineComparison.regressedCases.length})`}
+                            {' '}({evalReport.baselineComparison.passRateDelta >= 0 ? '+' : ''}{Math.round(evalReport.baselineComparison.passRateDelta * 100)}%)
+                          </span>
+                        )}
                       </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                         {evalReport.cases.map((c) => (

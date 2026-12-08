@@ -43,13 +43,22 @@ import {
 import { launchDesktopAppWindow } from '../server/desktopApp.ts';
 import {
   analyzeUnifiedDiffForReview,
+  classifyDiffReviewEdit,
   mergeDiffReviewFindings,
   parseAddedDiffLines,
+  parseAndGroundLlmReviewFindings,
   parseLlmReviewFindingsJson,
   reviewWorktreeDiff,
 } from '../server/diffReview.ts';
 import { detectLocalCliAuth, launchCliSignInFlow, runEnvironmentDoctor } from '../server/doctor.ts';
-import { compareSessionEvalRuns, runSessionEvalSuite, runTaksalEvals } from '../server/evals.ts';
+import {
+  compareSessionEvalRuns,
+  evaluatePromptDiffGate,
+  loadEvalBaseline,
+  runSessionEvalSuite,
+  runTaksalEvals,
+  saveEvalBaseline,
+} from '../server/evals.ts';
 import {
   callExternalMcpTool,
   loadExternalMcpConfigs,
@@ -162,7 +171,9 @@ import {
   computeCacheHitPct,
   deriveTurnTokenSplit,
   estimateSplitTokenCost,
+  getCommandTelemetrySnapshot,
   pruneStaleToolHistory,
+  recordCommandTelemetry,
   selectAccountForRole,
 } from '../server/efficiency.ts';
 import { executeRoutineRun } from '../server/routines.ts';
@@ -2345,6 +2356,90 @@ test('Wave 17: live terminal SSE stream events, commit history/diff, squash_last
     assert.equal(squashed.ok, true);
     assert.equal(squashed.commits[0]?.subject, 'feat: combined alpha work');
     assert.equal(squashed.commits.length, commits.length - 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 18: verbatim-grounded LLM diff review, review edit classification, eval baselines, prompt diff gate, and command telemetry', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w18-'));
+  try {
+    // 1. Verbatim quote & file grounding drops hallucinated citations and preserves verified findings.
+    const diffText = [
+      'diff --git a/server/auth.ts b/server/auth.ts',
+      '+++ b/server/auth.ts',
+      '@@ -10,0 +11,2 @@',
+      '+const token = req.query.token;',
+      '+if (token == expected) return true;',
+    ].join('\n');
+    const llmRaw = JSON.stringify([
+      {
+        file: 'server/auth.ts',
+        line: 12,
+        severity: 'high',
+        category: 'security',
+        title: 'Non-constant-time token comparison',
+        detail: 'Use timingSafeEqual instead of ==.',
+        suggestedFix: 'Replace == with crypto.timingSafeEqual.',
+        quote: 'if (token == expected) return true;',
+      },
+      {
+        file: 'server/auth.ts',
+        line: 11,
+        severity: 'medium',
+        category: 'bug',
+        title: 'Hallucinated quote finding',
+        detail: 'Should be filtered because quote is not in diff.',
+        suggestedFix: 'None',
+        quote: 'const nonexistent = sql.raw(req.body);',
+      },
+      {
+        file: 'server/nonexistent.ts',
+        line: 1,
+        severity: 'low',
+        category: 'hygiene',
+        title: 'Out-of-diff file finding',
+        detail: 'Should be filtered by verifyFactsSubset.',
+        suggestedFix: 'None',
+      },
+    ]);
+    const grounded = parseAndGroundLlmReviewFindings(llmRaw, ['server/auth.ts'], diffText);
+    assert.equal(grounded.findings.length, 1);
+    assert.equal(grounded.findings[0]?.verified, true);
+    assert.equal(grounded.droppedUngroundedCount, 2);
+
+    // 2. classifyDiffReviewEdit tracks operator acceptance, rewrite, and rejection.
+    const accepted = classifyDiffReviewEdit('Replace == with timingSafeEqual.', 'Replace == with timingSafeEqual.');
+    assert.equal(accepted.outcome, 'accepted_unchanged');
+    const edited = classifyDiffReviewEdit('Replace == with timingSafeEqual.', 'Completely different operator review.');
+    assert.equal(edited.outcome, 'accepted_major_edit');
+    const rejected = classifyDiffReviewEdit('Replace == with timingSafeEqual.', null);
+    assert.equal(rejected.outcome, 'rejected');
+
+    // 3. Eval baseline snapshot save/load + automatic baseline comparison + prompt diff gate.
+    const savedRun = await runSessionEvalSuite({ trials: 1, repoPath: dir, saveBaseline: true });
+    assert.equal(savedRun.baselineSaved, true);
+    const loadedBaseline = await loadEvalBaseline(dir);
+    assert.ok(loadedBaseline && loadedBaseline.cases.length === savedRun.cases.length);
+    const secondRun = await runSessionEvalSuite({ trials: 1, repoPath: dir, saveBaseline: false });
+    assert.ok(secondRun.baselineComparison);
+    assert.equal(secondRun.baselineComparison!.ok, true);
+
+    const gateBlocked = evaluatePromptDiffGate({ changedFiles: ['server/agent.ts'] });
+    assert.equal(gateBlocked.required, true);
+    assert.equal(gateBlocked.ok, false);
+    const gatePassed = evaluatePromptDiffGate({
+      changedFiles: ['server/agent.ts'],
+      comparison: secondRun.baselineComparison!,
+    });
+    assert.equal(gatePassed.ok, true);
+
+    // 4. Zero-PII command telemetry records calls & refusals cleanly.
+    recordCommandTelemetry({ commandId: 'w18_probe', durationMs: 42 });
+    recordCommandTelemetry({ commandId: 'w18_probe', durationMs: 0, refused: true });
+    const snap = getCommandTelemetrySnapshot();
+    const entry = snap.commands.find((c) => c.commandId === 'w18_probe');
+    assert.ok(entry && entry.calls === 2 && entry.refusals === 1 && entry.totalDurationMs === 42);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

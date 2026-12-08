@@ -3,15 +3,25 @@
  *
  * Parses unified Git diffs into exact `(file, newLine, content)` hunks and produces
  * structured, low-noise pre-PR review findings (`security`, `bug`, `hygiene`, `test`)
- * that Taksal drops directly onto `@pierre/diffs` gutter comments with 1-click Fix actions.
+ * grounded with Mistri 1.7.0's `verifyVerbatimQuotes` & `verifyFactsSubset` so
+ * hallucinated file paths or unverified code citations are dropped before reaching
+ * `@pierre/diffs` gutter comments.
  */
 import { existsSync } from 'node:fs';
-import { defineAgent, runAgentTurn } from '@mistriwork/mistri/agents';
+import {
+  classifyReviewOutcome,
+  defineAgent,
+  runAgentTurn,
+  verifyFactsSubset,
+  verifyVerbatimQuotes,
+  type ReviewOutcomeClassification,
+} from '@mistriwork/mistri/agents';
 import type { ResolvedModelChain } from './providers.ts';
 import { inspectWorktreeDiff } from './worktree.ts';
 
 export type DiffReviewSeverity = 'high' | 'medium' | 'low';
 export type DiffReviewCategory = 'security' | 'bug' | 'hygiene' | 'test';
+export type DiffReviewVerdict = 'approve' | 'comment' | 'request_changes';
 
 export interface DiffReviewFinding {
   readonly file: string;
@@ -21,6 +31,8 @@ export interface DiffReviewFinding {
   readonly title: string;
   readonly detail: string;
   readonly suggestedFix: string;
+  readonly quote?: string;
+  readonly verified?: boolean;
 }
 
 export interface DiffReviewReport {
@@ -28,6 +40,9 @@ export interface DiffReviewReport {
   readonly highCount: number;
   readonly mediumCount: number;
   readonly lowCount: number;
+  readonly verdict: DiffReviewVerdict;
+  readonly groundedCount: number;
+  readonly droppedUngroundedCount: number;
   readonly findings: readonly DiffReviewFinding[];
   readonly summary: string;
 }
@@ -177,6 +192,12 @@ const REVIEW_RULES: readonly ReviewRule[] = [
 
 const SEVERITY_ORDER: Record<DiffReviewSeverity, number> = { high: 0, medium: 1, low: 2 };
 
+function deriveVerdict(highCount: number, mediumCount: number, totalFindings: number): DiffReviewVerdict {
+  if (highCount > 0) return 'request_changes';
+  if (mediumCount > 0 || totalFindings > 0) return 'comment';
+  return 'approve';
+}
+
 /** Analyze a unified diff string and return structured pre-PR review findings. */
 export function analyzeUnifiedDiffForReview(diffText: string): DiffReviewReport {
   const { files, addedLines } = parseAddedDiffLines(diffText);
@@ -206,6 +227,8 @@ export function analyzeUnifiedDiffForReview(diffText: string): DiffReviewReport 
         title: rule.title,
         detail: rule.detail,
         suggestedFix: rule.suggestedFix,
+        quote: trimmed.slice(0, 140),
+        verified: true,
       });
     }
   }
@@ -224,6 +247,7 @@ export function analyzeUnifiedDiffForReview(diffText: string): DiffReviewReport 
       title: 'No test changes accompany production edits',
       detail: `${prodFiles.length} production source file(s) changed (${prodFiles.slice(0, 3).join(', ')}) without matching test updates.`,
       suggestedFix: 'Add or update unit/integration tests covering the new behavior before opening a PR.',
+      verified: true,
     });
   }
 
@@ -245,6 +269,9 @@ export function analyzeUnifiedDiffForReview(diffText: string): DiffReviewReport 
     highCount,
     mediumCount,
     lowCount,
+    verdict: deriveVerdict(highCount, mediumCount, capped.length),
+    groundedCount: capped.length,
+    droppedUngroundedCount: 0,
     findings: capped,
     summary,
   };
@@ -252,25 +279,38 @@ export function analyzeUnifiedDiffForReview(diffText: string): DiffReviewReport 
 
 /**
  * Parse a structured JSON array of findings returned by a live LLM deep review pass.
- * Tolerates markdown code fences and silently skips malformed items.
+ * Grounded via Mistri 1.7.0 `verifyFactsSubset` (file allowlist) and `verifyVerbatimQuotes`
+ * (when a `quote` snippet and `sourceDiffText` are provided) so hallucinated citations are rejected.
  */
 export function parseLlmReviewFindingsJson(
   rawText: string,
   validFiles?: readonly string[],
+  sourceDiffText?: string,
 ): readonly DiffReviewFinding[] {
+  return parseAndGroundLlmReviewFindings(rawText, validFiles, sourceDiffText).findings;
+}
+
+export function parseAndGroundLlmReviewFindings(
+  rawText: string,
+  validFiles?: readonly string[],
+  sourceDiffText?: string,
+): { readonly findings: readonly DiffReviewFinding[]; readonly droppedUngroundedCount: number } {
   const cleaned = rawText
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
   const startIdx = cleaned.indexOf('[');
   const endIdx = cleaned.lastIndexOf(']');
-  if (startIdx === -1 || endIdx <= startIdx) return [];
+  if (startIdx === -1 || endIdx <= startIdx) {
+    return { findings: [], droppedUngroundedCount: 0 };
+  }
 
   try {
     const parsed = JSON.parse(cleaned.slice(startIdx, endIdx + 1)) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const allowed = validFiles && validFiles.length > 0 ? new Set(validFiles) : null;
+    if (!Array.isArray(parsed)) return { findings: [], droppedUngroundedCount: 0 };
     const out: DiffReviewFinding[] = [];
+    let droppedUngroundedCount = 0;
+
     for (const item of parsed) {
       if (!item || typeof item !== 'object') continue;
       const obj = item as Record<string, unknown>;
@@ -285,8 +325,30 @@ export function parseLlmReviewFindingsJson(
       const title = typeof obj.title === 'string' ? obj.title.trim().slice(0, 120) : '';
       const detail = typeof obj.detail === 'string' ? obj.detail.trim().slice(0, 320) : '';
       const suggestedFix = typeof obj.suggestedFix === 'string' ? obj.suggestedFix.trim().slice(0, 260) : '';
+      const quote = typeof obj.quote === 'string' ? obj.quote.trim().slice(0, 200) : '';
       if (!file || !title) continue;
-      if (allowed && !allowed.has(file)) continue;
+
+      if (validFiles && validFiles.length > 0) {
+        const factCheck = verifyFactsSubset([file], validFiles, { ignoreCase: false });
+        if (!factCheck.ok) {
+          droppedUngroundedCount += 1;
+          continue;
+        }
+      }
+
+      let verified = !quote;
+      if (quote && sourceDiffText) {
+        const quoteCheck = verifyVerbatimQuotes([quote], sourceDiffText, {
+          normalizeWhitespace: true,
+          minLength: 4,
+        });
+        if (!quoteCheck.ok) {
+          droppedUngroundedCount += 1;
+          continue;
+        }
+        verified = true;
+      }
+
       out.push({
         file,
         line,
@@ -295,13 +357,23 @@ export function parseLlmReviewFindingsJson(
         title,
         detail: detail || title,
         suggestedFix: suggestedFix || 'Review and fix this finding before merging.',
+        ...(quote ? { quote } : {}),
+        verified,
       });
       if (out.length >= 8) break;
     }
-    return out;
+    return { findings: out, droppedUngroundedCount };
   } catch {
-    return [];
+    return { findings: [], droppedUngroundedCount: 0 };
   }
+}
+
+/** Classify how much an operator accepted vs edited an AI-drafted review comment using Mistri 1.7.0 `classifyReviewOutcome`. */
+export function classifyDiffReviewEdit(
+  aiDraft: string,
+  operatorFinalText: string | null | undefined,
+): ReviewOutcomeClassification {
+  return classifyReviewOutcome(aiDraft, operatorFinalText);
 }
 
 /** Merge & deduplicate deterministic static findings with live LLM deep findings. */
@@ -309,6 +381,7 @@ export function mergeDiffReviewFindings(
   staticReport: DiffReviewReport,
   llmFindings: readonly DiffReviewFinding[],
   usedDeepLlm: boolean,
+  droppedUngroundedCount = 0,
 ): DiffReviewReport {
   const merged: DiffReviewFinding[] = [...staticReport.findings];
   const seen = new Set(staticReport.findings.map((f) => `${f.file}:${f.line}:${f.category}`));
@@ -327,20 +400,26 @@ export function mergeDiffReviewFindings(
   const highCount = capped.filter((f) => f.severity === 'high').length;
   const mediumCount = capped.filter((f) => f.severity === 'medium').length;
   const lowCount = capped.filter((f) => f.severity === 'low').length;
+  const groundedCount = capped.filter((f) => f.verified !== false).length;
+  const totalDropped = staticReport.droppedUngroundedCount + droppedUngroundedCount;
   const tag = usedDeepLlm ? 'Hybrid Deep + Static' : 'Pre-PR';
+  const dropNote = totalDropped > 0 ? ` (${totalDropped} ungrounded LLM citation(s) filtered)` : '';
 
   const summary =
     staticReport.filesReviewed === 0
       ? staticReport.summary
       : capped.length === 0
-        ? `${tag} Diff Review clean across ${staticReport.filesReviewed} changed file(s) — 0 security, bug, or hygiene findings.`
-        : `${tag} Diff Review scanned ${staticReport.filesReviewed} file(s): ${capped.length} finding(s) (${highCount} high, ${mediumCount} medium, ${lowCount} low).`;
+        ? `${tag} Diff Review clean across ${staticReport.filesReviewed} changed file(s) — 0 security, bug, or hygiene findings.${dropNote}`
+        : `${tag} Diff Review scanned ${staticReport.filesReviewed} file(s): ${capped.length} finding(s) (${highCount} high, ${mediumCount} medium, ${lowCount} low).${dropNote}`;
 
   return {
     filesReviewed: staticReport.filesReviewed,
     highCount,
     mediumCount,
     lowCount,
+    verdict: deriveVerdict(highCount, mediumCount, capped.length),
+    groundedCount,
+    droppedUngroundedCount: totalDropped,
     findings: capped,
     summary,
   };
@@ -379,7 +458,7 @@ export async function reviewWorktreeDiff(
         description: 'Read-only structured pre-PR diff reviewer.',
         model: options.liveModelId || 'claude-sonnet-4-6',
         instructions:
-          'You are a strict, concise code reviewer. Inspect the unified diff and output ONLY a JSON array (max 6 items) of concrete bugs, race conditions, or security defects with keys: file, line (integer), severity ("high"|"medium"|"low"), category ("security"|"bug"|"hygiene"|"test"), title, detail, suggestedFix. Output [] if clean.',
+          'You are a strict, concise code reviewer. Inspect the unified diff and output ONLY a JSON array (max 6 items) of concrete bugs, race conditions, or security defects with keys: file, line (integer), severity ("high"|"medium"|"low"), category ("security"|"bug"|"hygiene"|"test"), title, detail, suggestedFix, quote (exact verbatim line snippet from the diff). Output [] if clean.',
         tools: [],
         limits: { maxSteps: 1, maxOutputTokens: 1600 },
       });
@@ -394,8 +473,8 @@ export async function reviewWorktreeDiff(
       );
       raw = turn.text ?? '';
     }
-    const llmFindings = parseLlmReviewFindingsJson(raw, files);
-    return mergeDiffReviewFindings(staticReport, llmFindings, true);
+    const { findings: llmFindings, droppedUngroundedCount } = parseAndGroundLlmReviewFindings(raw, files, excerpt);
+    return mergeDiffReviewFindings(staticReport, llmFindings, true, droppedUngroundedCount);
   } catch {
     // Graceful offline / timeout fallback to deterministic static pass.
     return staticReport;

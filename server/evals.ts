@@ -3,10 +3,12 @@
  * with native `sandbox` injection, refusal-safe `withAiUsageTracking`, and
  * `compareEvalSummaries` regression gating) and `@mistriwork/acp` worktrees.
  */
-import { mkdtemp, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
+  checkPromptDiffGate,
   compareEvalSummaries,
   defineAgentEval,
   recordAiUsage,
@@ -16,6 +18,7 @@ import {
   type AgentEvalReport,
   type AiUsageSummary,
   type EvalSummaryComparison,
+  type PromptDiffGateResult,
 } from '@mistriwork/mistri/agents';
 import { buildCodingAgent, resumeCodingTurn, type PermissionMode } from './agent.ts';
 import { createLocalCodingModel } from './providers.ts';
@@ -195,6 +198,8 @@ export interface SessionBenchmarkSummary {
   readonly meanCostUsd: number;
   readonly pausedAndResumed: boolean;
   readonly aiUsage: AiUsageSummary;
+  readonly baselineSaved?: boolean;
+  readonly baselineComparison?: EvalSummaryComparison | null;
   readonly cases: readonly {
     readonly name: string;
     readonly passed: boolean;
@@ -205,13 +210,79 @@ export interface SessionBenchmarkSummary {
   }[];
 }
 
+const EVAL_BASELINE_REL = '.taksal/evals/baseline.json';
+
+/** Persist a deterministic eval baseline snapshot under `.taksal/evals/baseline.json`. */
+export async function saveEvalBaseline(
+  repoPath: string,
+  summary: SessionBenchmarkSummary,
+): Promise<{ readonly path: string; readonly savedAt: string }> {
+  const root = resolve(repoPath);
+  const outPath = resolve(root, EVAL_BASELINE_REL);
+  if (!outPath.startsWith(root + '/')) {
+    throw new Error('Eval baseline path escapes repository root.');
+  }
+  await mkdir(join(root, '.taksal', 'evals'), { recursive: true });
+  const savedAt = new Date().toISOString();
+  const payload = {
+    savedAt,
+    suite: summary.suite,
+    passRate: summary.passRate,
+    passAtK: summary.passAtK,
+    meanTokens: summary.meanTokens,
+    meanCostUsd: summary.meanCostUsd,
+    cases: summary.cases.map((c) => ({
+      name: c.name,
+      passed: c.passed,
+      totalTokens: c.totalTokens,
+      modelSteps: c.modelSteps,
+      estimatedCostUsd: c.estimatedCostUsd,
+      failures: c.failures,
+    })),
+  };
+  await writeFile(outPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+  return { path: EVAL_BASELINE_REL, savedAt };
+}
+
+/** Load the previously saved eval baseline snapshot if present. */
+export async function loadEvalBaseline(
+  repoPath: string,
+): Promise<Pick<AgentEvalReport, 'passRate' | 'passAtK' | 'meanTokens' | 'meanCostUsd' | 'cases'> | null> {
+  const root = resolve(repoPath);
+  const target = resolve(root, EVAL_BASELINE_REL);
+  if (!target.startsWith(root + '/') || !existsSync(target)) return null;
+  try {
+    const raw = await readFile(target, 'utf8');
+    const parsed = JSON.parse(raw) as {
+      passRate?: number;
+      passAtK?: number;
+      meanTokens?: number;
+      meanCostUsd?: number;
+      cases?: AgentEvalCaseResult[];
+    };
+    if (typeof parsed.passRate !== 'number' || !Array.isArray(parsed.cases)) return null;
+    return {
+      passRate: parsed.passRate,
+      passAtK: typeof parsed.passAtK === 'number' ? parsed.passAtK : parsed.passRate,
+      meanTokens: typeof parsed.meanTokens === 'number' ? parsed.meanTokens : 0,
+      meanCostUsd: typeof parsed.meanCostUsd === 'number' ? parsed.meanCostUsd : 0,
+      cases: parsed.cases,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Run Taksal's sandboxed multi-trial pass@k + USD cost ceiling benchmark suite
- * using Mistri 1.7.0's `runAgentEval` + refusal-safe `withAiUsageTracking` engine.
+ * using Mistri 1.7.0's `runAgentEval`, refusal-safe `withAiUsageTracking`,
+ * and optional `.taksal/evals/baseline.json` regression comparison.
  */
 export async function runSessionEvalSuite(options?: {
   readonly trials?: number;
   readonly maxCostUsd?: number;
+  readonly repoPath?: string;
+  readonly saveBaseline?: boolean;
 }): Promise<SessionBenchmarkSummary> {
   const trials = Math.max(1, Math.min(3, Math.round(options?.trials ?? 1)));
   const maxCostUsd = Math.max(0.01, Math.min(25, Number(options?.maxCostUsd ?? 1.0)));
@@ -223,7 +294,23 @@ export async function runSessionEvalSuite(options?: {
     if (lastResult.report.failed === 0 && lastResult.pausedAndResumed) passedRuns += 1;
   }
   const passAtK = Number((passedRuns / trials).toFixed(4));
-  return {
+  const currentForCompare = {
+    passRate: lastResult.report.passRate,
+    passAtK,
+    meanTokens: lastResult.report.meanTokens,
+    meanCostUsd: lastResult.report.meanCostUsd,
+    cases: lastResult.report.cases,
+  };
+
+  let baselineComparison: EvalSummaryComparison | null = null;
+  if (options?.repoPath && existsSync(options.repoPath)) {
+    const baseline = await loadEvalBaseline(options.repoPath);
+    if (baseline) {
+      baselineComparison = compareSessionEvalRuns(baseline, currentForCompare);
+    }
+  }
+
+  const baseSummary: SessionBenchmarkSummary = {
     suite: lastResult.report.suite,
     trials,
     maxCostUsd,
@@ -237,6 +324,7 @@ export async function runSessionEvalSuite(options?: {
     meanCostUsd: lastResult.report.meanCostUsd,
     pausedAndResumed: lastResult.pausedAndResumed,
     aiUsage: lastResult.aiUsage,
+    baselineComparison,
     cases: lastResult.report.cases.map((c) => ({
       name: c.name,
       passed: c.passed,
@@ -245,6 +333,17 @@ export async function runSessionEvalSuite(options?: {
       estimatedCostUsd: c.estimatedCostUsd ?? 0,
       failures: c.failures,
     })),
+  };
+
+  let baselineSaved = false;
+  if (options?.saveBaseline && options?.repoPath && existsSync(options.repoPath)) {
+    await saveEvalBaseline(options.repoPath, baseSummary);
+    baselineSaved = true;
+  }
+
+  return {
+    ...baseSummary,
+    baselineSaved,
   };
 }
 
@@ -262,4 +361,23 @@ export function compareSessionEvalRuns(
   },
 ): EvalSummaryComparison {
   return compareEvalSummaries(baseline, current, options);
+}
+
+/**
+ * CI / pre-PR prompt-diff gate backed by Mistri 1.7.0's `checkPromptDiffGate`.
+ * Requires passing eval comparison or updated `.taksal/evals/` artifacts whenever
+ * agent prompt/instructions files (`server/agent.ts`, `server/diffReview.ts`, `server/skills.ts`) change.
+ */
+export function evaluatePromptDiffGate(options: {
+  readonly changedFiles: readonly string[];
+  readonly comparison?: EvalSummaryComparison;
+  readonly report?: Pick<AgentEvalReport, 'passRate'>;
+}): PromptDiffGateResult {
+  return checkPromptDiffGate({
+    changedFiles: options.changedFiles,
+    promptPatterns: [/^server\/(?:agent|diffReview|skills|routines)\.ts$/, /SKILL\.md$/i],
+    evalArtifactPatterns: [/^\.taksal\/evals\//, /^server\/evals\.ts$/],
+    comparison: options.comparison,
+    report: options.report,
+  });
 }

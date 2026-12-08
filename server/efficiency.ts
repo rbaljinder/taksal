@@ -183,3 +183,41 @@ export function checkSessionBudget(opts: {
   const pct = Math.min(100, Math.round((used / budget) * 100));
   return { exceeded: used >= budget, remaining, pct };
 }
+
+export interface CommandTelemetryEntry {
+  readonly commandId: string;
+  readonly calls: number;
+  readonly refusals: number;
+  readonly totalDurationMs: number;
+  readonly lastRunAt: string;
+}
+
+const commandTelemetryMap = new Map<string, CommandTelemetryEntry>();
+
+/** Record strictly zero-PII command execution telemetry (command ID, latency, refusal count). */
+export function recordCommandTelemetry(input: {
+  readonly commandId: string;
+  readonly durationMs: number;
+  readonly refused?: boolean;
+}): void {
+  const id = input.commandId.slice(0, 64);
+  const prev = commandTelemetryMap.get(id);
+  commandTelemetryMap.set(id, {
+    commandId: id,
+    calls: (prev?.calls ?? 0) + 1,
+    refusals: (prev?.refusals ?? 0) + (input.refused ? 1 : 0),
+    totalDurationMs: (prev?.totalDurationMs ?? 0) + Math.max(0, Math.round(input.durationMs)),
+    lastRunAt: new Date().toISOString(),
+  });
+}
+
+export function getCommandTelemetrySnapshot(): {
+  readonly totalCalls: number;
+  readonly totalRefusals: number;
+  readonly commands: readonly CommandTelemetryEntry[];
+} {
+  const commands = [...commandTelemetryMap.values()].sort((a, b) => b.calls - a.calls);
+  const totalCalls = commands.reduce((s, c) => s + c.calls, 0);
+  const totalRefusals = commands.reduce((s, c) => s + c.refusals, 0);
+  return { totalCalls, totalRefusals, commands };
+}
