@@ -1072,15 +1072,16 @@ export const TAKSAL_CSS = `
   .tk-thread-scroll {
     flex: 1 1 0%;
     min-height: 0;
-    padding: 14px 18px 10px;
+    padding: 14px 18px 12px;
   }
-  /* Editorial, calm thread hierarchy (fine typography & quiet hairline chips) */
+  /* Editorial, high-signal thread hierarchy (zero redundant chrome, quiet inline reasoning, clean prose) */
   .tk-thread-scroll .kit-agent-msg {
     border: none;
     background: transparent;
-    padding: 6px 2px 13px;
+    padding: 8px 2px 14px;
     border-radius: 0;
     box-shadow: none;
+    gap: 6px;
     border-bottom: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
   }
   .tk-thread-scroll .kit-agent-msg:last-child {
@@ -1091,7 +1092,28 @@ export const TAKSAL_CSS = `
     border: 1px solid color-mix(in srgb, var(--accent) 14%, var(--line));
     border-radius: 10px;
     padding: 9px 13px;
-    margin-bottom: 4px;
+    margin: 2px 0 4px;
+  }
+  .tk-thread-scroll .kit-agent-msg[data-role="user"] .kit-agent-msg-head {
+    display: none;
+  }
+  .tk-thread-scroll .kit-agent-msg[data-role="steer"] {
+    background: color-mix(in srgb, var(--accent) 5%, var(--raised));
+    border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));
+    border-radius: 10px;
+    padding: 8px 13px;
+    margin: 2px 0 4px;
+  }
+  .tk-thread-scroll .kit-agent-msg[data-role="steer"] .kit-agent-msg-head {
+    margin-bottom: 0;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--accent);
+  }
+  .tk-thread-scroll .kit-agent-msg[data-role="steer"] .kit-agent-msg-role {
+    color: var(--accent);
+    font-weight: 600;
   }
   .tk-thread-scroll .kit-agent-msg[data-role="system"] {
     background: color-mix(in srgb, var(--raised) 50%, transparent);
@@ -1102,9 +1124,16 @@ export const TAKSAL_CSS = `
     color: var(--ink-muted);
   }
   .tk-thread-scroll .kit-agent-msg-head {
-    margin-bottom: 4px;
-    font-size: 11.5px;
+    margin-bottom: 1px;
+    font-size: 11px;
     gap: 6px;
+    color: var(--ink-muted);
+  }
+  .tk-thread-scroll .kit-agent-msg[data-role="assistant"] .kit-agent-msg-role {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-muted);
+    letter-spacing: 0.01em;
   }
   .tk-thread-scroll .kit-agent-msg-head span:not(:first-child) {
     font-size: 10.5px;
@@ -1113,12 +1142,69 @@ export const TAKSAL_CSS = `
     border: none !important;
     padding: 0 !important;
     color: var(--ink-muted);
-    opacity: 0.78;
+    opacity: 0.72;
+  }
+  /* Whisper-quiet collapsed reasoning disclosure (zero border box until expanded) */
+  .tk-thread-scroll .kit-agent-reasoning {
+    border: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    font-size: 11px;
+    color: var(--ink-muted);
+  }
+  .tk-thread-scroll .kit-agent-reasoning > summary {
+    list-style: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ink-muted);
+    opacity: 0.72;
+    transition: opacity 120ms var(--tk-ease-out), color 120ms var(--tk-ease-out);
+  }
+  .tk-thread-scroll .kit-agent-reasoning > summary::-webkit-details-marker {
+    display: none;
+  }
+  .tk-thread-scroll .kit-agent-reasoning > summary::before {
+    content: '▸';
+    font-size: 10px;
+    line-height: 1;
+    transition: transform 140ms var(--tk-ease-out);
+  }
+  .tk-thread-scroll .kit-agent-reasoning[open] > summary::before {
+    transform: rotate(90deg);
+  }
+  .tk-thread-scroll .kit-agent-reasoning > summary:hover {
+    opacity: 1;
+    color: var(--ink);
+  }
+  .tk-thread-scroll .kit-agent-reasoning[open] {
+    border-left: 2px solid var(--line) !important;
+    padding: 2px 0 2px 10px !important;
+    margin: 2px 0 4px !important;
+  }
+  .tk-thread-scroll .kit-agent-reasoning-body {
+    margin: 5px 0 0;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--ink-muted);
   }
   .tk-thread-scroll .kit-agent-msg-body {
-    line-height: 1.58;
+    line-height: 1.6;
     font-size: 13px;
     letter-spacing: -0.006em;
+    gap: 7px;
+  }
+  .tk-thread-scroll .kit-agent-msg-body strong {
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .tk-thread-scroll .kit-agent-msg-list {
+    gap: 4px;
+    padding-inline-start: 1.15rem;
   }
   .tk-thread-scroll .kit-agent-msg-body code:not(pre code) {
     font-size: 11.5px;
@@ -1130,7 +1216,14 @@ export const TAKSAL_CSS = `
   .tk-thread-scroll .kit-agent-tools,
   .tk-thread-scroll .kit-agent-msg-tools {
     gap: 5px;
-    margin-top: 7px;
+    margin-top: 4px;
+  }
+  .tk-thread-scroll .kit-agent-tool {
+    padding: 2px 7px !important;
+    font-size: 11px !important;
+    border-radius: 6px !important;
+    background: transparent !important;
+    border-color: color-mix(in srgb, var(--line) 70%, transparent) !important;
   }
   .tk-thread-scroll .kit-agent-tool-chip,
   .tk-thread-scroll [data-slot="tool-call"] {
@@ -1139,7 +1232,8 @@ export const TAKSAL_CSS = `
     border-radius: 6px !important;
     border-color: color-mix(in srgb, var(--line) 75%, transparent) !important;
   }
-  [data-theme="light"] .tk-thread-scroll .kit-agent-msg[data-role="user"] {
+  [data-theme="light"] .tk-thread-scroll .kit-agent-msg[data-role="user"],
+  [data-theme="light"] .tk-thread-scroll .kit-agent-msg[data-role="steer"] {
     background: color-mix(in srgb, var(--accent) 7%, var(--surface));
     border-color: color-mix(in srgb, var(--accent) 22%, var(--line));
   }

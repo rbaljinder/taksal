@@ -1764,27 +1764,37 @@ function TaksalIDE() {
   );
 
   // Thread messages merged with live SSE stream (active approvals are owned by the pinned ComposerDock banner).
+  const [showInlineTools, setShowInlineTools] = useState(false);
+
   const persistedThreadMessages = useMemo<AgentThreadMessage[]>(() => {
-    return messageList.map((m) => ({
-      id: String(m.id),
-      role: m.role === 'steer' ? 'user' : (m.role as AgentThreadMessage['role']),
-      content: m.role === 'steer' ? `[STEER] ${m.content}` : m.content,
-      reasoning: m.reasoning || undefined,
-      model: m.model_used || undefined,
-      createdAt: String(m.created_at),
-      toolCalls: m.tool_name
-        ? m.tool_name
-            .split(',')
-            .map((t) => t.trim())
-            .filter(Boolean)
-            .map((tool, tIdx) => ({
-              id: `${m.id}-t-${tIdx}`,
-              name: tool,
-              status: 'completed' as const,
-            }))
-        : undefined,
-    }));
-  }, [messageList]);
+    const primaryModel = activeSession?.model_override || 'claude-sonnet-4-6';
+    return messageList.map((m) => {
+      const isUserOrSteer = m.role === 'user' || m.role === 'steer';
+      const role: AgentThreadMessage['role'] =
+        m.role === 'steer' ? 'steer' : m.role === 'user' ? 'user' : m.role === 'system' ? 'system' : 'assistant';
+      const showModel = !isUserOrSteer && Boolean(m.model_used) && m.model_used !== primaryModel;
+      return {
+        id: String(m.id),
+        role,
+        content: m.content,
+        reasoning: !isUserOrSteer && m.reasoning ? m.reasoning : undefined,
+        model: showModel ? m.model_used || undefined : undefined,
+        createdAt: String(m.created_at),
+        toolCalls:
+          showInlineTools && !isUserOrSteer && m.tool_name
+            ? m.tool_name
+                .split(',')
+                .map((t) => t.trim())
+                .filter(Boolean)
+                .map((tool, tIdx) => ({
+                  id: `${m.id}-t-${tIdx}`,
+                  name: tool,
+                  status: 'completed' as const,
+                }))
+            : undefined,
+      };
+    });
+  }, [messageList, activeSession?.model_override, showInlineTools]);
 
   const threadMessages = useMemo(() => {
     const hasOptimistic = Boolean(optimisticTurn && activeSession && optimisticTurn.sessionId === activeSession.id);
@@ -1795,7 +1805,6 @@ function TaksalIDE() {
             id: `optimistic-user-${optimisticTurn!.sessionId}`,
             role: 'user' as const,
             content: optimisticTurn!.prompt,
-            model: optimisticTurn!.modelLabel,
           },
         ]
       : persistedThreadMessages;
@@ -5787,6 +5796,17 @@ function TaksalIDE() {
                                     className="tk-popover-item"
                                     onClick={() => {
                                       setChatMoreOpen(false);
+                                      setShowInlineTools((v) => !v);
+                                    }}
+                                  >
+                                    <span>{showInlineTools ? 'Hide Inline Tool Steps' : 'Show Inline Tool Steps'}</span>
+                                    {showInlineTools && <UiIcon name="check" size={11} />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="tk-popover-item"
+                                    onClick={() => {
+                                      setChatMoreOpen(false);
                                       handleExportSessionMarkdown();
                                     }}
                                   >
@@ -5929,6 +5949,12 @@ function TaksalIDE() {
                           <AgentThread
                             className="tk-thread-scroll"
                             messages={threadMessages}
+                            labels={{
+                              assistant: 'Taksal',
+                              user: 'You',
+                              steer: 'Follow-up',
+                              reasoning: 'Thought process',
+                            }}
                             initialVisibleCount={60}
                             loadMoreStep={60}
                             maxToolOutputChars={4000}

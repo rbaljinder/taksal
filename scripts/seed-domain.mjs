@@ -329,23 +329,41 @@ const insertMsg = db.prepare(`
   INSERT INTO message (session_id, role, content, reasoning, tool_name, model_used, tokens, created_at)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `);
-insertMsg.run(s1, 'user', 'Wire inline diff review comments into active agent sessions and migrate tool approvals to Mistri 1.4.0 native pause/resume.', null, null, 'claude-sonnet-4-6', 0, ago(88));
+insertMsg.run(s1, 'user', 'Wire inline diff review comments into active agent sessions and migrate tool approvals to native pause/resume.', null, null, null, 0, ago(88));
 insertMsg.run(
   s1,
   'assistant',
-  'Migrated `server/worktree.ts` onto `@mistriwork/acp` `createWorktreeSandbox` and moved `sendPrompt` / `approveRequest` into two-phase `prepare()` -> `handle()` hooks so SQLite write locks never block on model turns.\n\n```ts\nconst turn = await runAgentTurn(agent, prompt, {\n  model, sandbox, permissions, emit: bridge.onEvent,\n});\n```',
+  'Wired inline diff review comments into active sessions and moved tool approvals onto native pause/resume:\n\n- **Worktree sandbox** (`server/worktree.ts`): Switched to `@mistriwork/acp` `createWorktreeSandbox` so file writes and git diffs stay path-contained inside the branch worktree.\n- **Non-blocking turns** (`commands.ts`): Split `sendPrompt` and `approveRequest` into two-phase `prepare()` → `handle()` hooks so SQLite write locks never block while models stream.\n- **Inline gutter comments** (`packages/agent-ui/pierreAdapter.tsx`): Enabled Pierre `1.7.2` gutter actions to send line-level review feedback straight back to the session.',
   'Checked path traversal containment and two-phase prepare() transaction boundaries before editing commands.ts.',
   'list_files, git_diff, delegate',
   'claude-sonnet-4-6',
   5420,
   ago(60),
 );
-insertMsg.run(s1, 'steer', 'Also cap untracked file diff previews at 80 lines so generated assets never blow up context.', null, 'steer', 'claude-sonnet-4-6', 0, ago(30));
-insertMsg.run(s1, 'tool', `[Sub-agent #${s1Child} (reviewer)] Audited 3 changed files. Path containment verified via @mistriwork/acp; recommended running full node --test suite before commit.`, null, 'subagent:reviewer', 'gemini-2.5-pro', 4120, ago(18));
-insertMsg.run(s1, 'assistant', 'Paused for operator approval ("Needs You") to run `npm test` inside the isolated worktree under `ask` permission mode.', 'Under ask mode, beforeTool returns { pause } so resumeAgentTurn can continue cleanly after sign-off.', 'run_shell', 'claude-sonnet-4-6', 3280, ago(6));
-insertMsg.run(s1CoderChild, 'user', 'Sync GitHub PR #12 checks and generate cross-linked multi-repo PR bodies for taksal-core + mistri-platform.', null, null, 'claude-sonnet-4-6', 0, ago(11));
-insertMsg.run(s1CoderChild, 'assistant', 'Running `gh pr view` across both attached repos (`taksal-core` + `mistri-platform`) and verifying `buildLinkedPrBody` cross-references PR #12 <-> PR #190.', null, 'git_diff, run_shell', 'claude-sonnet-4-6', 1840, ago(2));
-insertMsg.run(s2, 'assistant', 'Implemented `withModelFallback(..., { onFallback })` cooldown tracking and added hermetic failover tests.', 'Verified 429 ModelUnavailable switches providers cleanly and records cooldown_until.', 'git_diff, write_file', 'claude-sonnet-4-6', 9840, ago(12));
+insertMsg.run(s1, 'steer', 'Also cap untracked file diff previews at 80 lines so generated assets never blow up context.', null, null, null, 0, ago(30));
+insertMsg.run(
+  s1,
+  'assistant',
+  '**Reviewer audit (3 files):** Path containment and untracked 80-line preview cap look clean — 0 security or secret-leak findings. Recommend running the full test suite before committing.',
+  null,
+  'subagent:reviewer',
+  'gemini-2.5-pro',
+  4120,
+  ago(18),
+);
+insertMsg.run(
+  s1,
+  'assistant',
+  'Applied the **80-line cap** for untracked previews in `server/worktree.ts` and folded in the reviewer check.\n\n**Next step:** Approve the shell check below so I can verify the worktree status and run tests before committing.',
+  'Waiting for operator approval before executing shell verification.',
+  'run_shell',
+  'claude-sonnet-4-6',
+  3280,
+  ago(6),
+);
+insertMsg.run(s1CoderChild, 'user', 'Sync GitHub PR #12 checks and generate cross-linked multi-repo PR bodies for taksal-core + mistri-platform.', null, null, null, 0, ago(11));
+insertMsg.run(s1CoderChild, 'assistant', 'Synced CI checks across `taksal-core` and `mistri-platform` and updated cross-linked PR descriptions (`#12 ↔ #190`).', null, 'git_diff, run_shell', 'claude-sonnet-4-6', 1840, ago(2));
+insertMsg.run(s2, 'assistant', 'Implemented `withModelFallback` cooldown tracking and added hermetic failover tests — 429 provider errors fail over cleanly and record `cooldown_until`.', 'Verified 429 ModelUnavailable switches providers cleanly and records cooldown_until.', 'git_diff, write_file', 'claude-sonnet-4-6', 9840, ago(12));
 
 const insertPlan = db.prepare(`
   INSERT INTO plan_step (session_id, position, title, status, detail, updated_at)
