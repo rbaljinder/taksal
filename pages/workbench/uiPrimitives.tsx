@@ -168,7 +168,9 @@ export type UiIconName =
   | 'copy'
   | 'bell'
   | 'alert'
-  | 'more';
+  | 'more'
+  | 'history'
+  | 'checklist';
 
 /**
  * Authored 1.5px-stroke SVG icon set in one consistent optical weight and grid
@@ -324,6 +326,22 @@ export function UiIcon({
           <circle cx="3.5" cy="8" r="1.25" />
           <circle cx="8" cy="8" r="1.25" />
           <circle cx="12.5" cy="8" r="1.25" />
+        </svg>
+      );
+    case 'history':
+      return (
+        <svg {...common}>
+          <path d="M2.75 4.5v2.75H5.5" />
+          <path d="M3.1 7.25A5.25 5.25 0 118 13.25a5.2 5.2 0 01-4.1-2" />
+          <path d="M8 5.25V8l2 1.25" />
+        </svg>
+      );
+    case 'checklist':
+      return (
+        <svg {...common}>
+          <rect x="2.25" y="2.75" width="4.5" height="4.5" rx="1" />
+          <path d="M9 5h4.75M9 11h4.75" />
+          <path d="M2.5 11.2l1.4 1.4 2.85-2.85" />
         </svg>
       );
   }
@@ -1524,6 +1542,49 @@ export const TAKSAL_CSS = `
     .tk-inbox-popover {
       transition: opacity 120ms ease;
     }
+  }
+  /* Unified ApprovalQueue surface & accent primary CTA (replaces stark unstyled white button in dark mode) */
+  .aui-approval-queue {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .aui-approval-queue .aui-approval-queue-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .aui-approval-queue .kit-agent-approval {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--raised);
+    padding: 10px 12px;
+    box-shadow: none;
+  }
+  .aui-approval-queue .kit-agent-approval-actions {
+    gap: 6px;
+  }
+  .aui-approval-queue .kit-agent-approval-actions button:first-child {
+    background: var(--accent) !important;
+    color: var(--surface) !important;
+    border-color: var(--accent) !important;
+    font-weight: 600;
+  }
+  .aui-approval-queue .kit-agent-approval-actions button:first-child:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+  .tk-repo-seg {
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tk-section-kicker {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--ink-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.055em;
   }
 `;
 

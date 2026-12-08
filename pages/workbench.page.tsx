@@ -975,7 +975,7 @@ function TaksalIDE() {
     },
     {
       slug: 'feature-parallel-swarm',
-      name: 'Feature Spec -> Parallel Code & Review',
+      name: 'Feature Spec → Parallel Code & Review',
       description: 'Research first, run parallel backend + UI coders on disjoint files, then run unified review.',
       source: 'builtin',
       nodes: [
@@ -3960,15 +3960,17 @@ function TaksalIDE() {
               {activeAttached.map((att) => {
                 const isScoped = scopedWorkspaceId === att.workspaceId || (!isMultiRepoSession && att.role === 'primary');
                 return (
-                  <div key={att.workspaceId} style={{ display: 'inline-flex', alignItems: 'center' }}>
+                  <div key={att.workspaceId} style={{ display: 'inline-flex', alignItems: 'center', minWidth: 0 }}>
                     <button
                       type="button"
-                      className="tk-seg"
+                      className="tk-seg tk-repo-seg"
                       data-active={isScoped ? 'true' : undefined}
                       onClick={() => setScopedWorkspaceId(att.workspaceId)}
                       title={`${att.alias} · branch ${att.branch} (+${att.insertions}/-${att.deletions})`}
                     >
-                      {att.shortLabel}
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block' }}>
+                        {att.shortLabel}
+                      </span>
                     </button>
                     {att.role === 'secondary' && activeSession && (
                       <button
@@ -4098,6 +4100,7 @@ function TaksalIDE() {
               <button
                 type="button"
                 className="tk-ghost tk-ghost-sm"
+                style={{ padding: '0 5px' }}
                 data-active={commitHistoryOpen ? 'true' : undefined}
                 disabled={busy}
                 onClick={() => {
@@ -4108,9 +4111,10 @@ function TaksalIDE() {
                     void handleLoadCommitHistory();
                   }
                 }}
-                title="Inspect branch commit history, commit diffs, cherry-pick, and squash"
+                title="Commit History — inspect commits, diffs, cherry-pick & squash"
+                aria-label="Commit History"
               >
-                History
+                <UiIcon name="history" size={12.5} />
               </button>
               <button
                 type="button"
@@ -4159,6 +4163,23 @@ function TaksalIDE() {
                 </button>
                 {diffMoreOpen && (
                   <div className="tk-popover-menu">
+                    <button
+                      type="button"
+                      className="tk-popover-item"
+                      disabled={busy}
+                      onClick={() => {
+                        setDiffMoreOpen(false);
+                        if (commitHistoryOpen) {
+                          setCommitHistoryOpen(false);
+                          setSelectedCommitDiff(null);
+                        } else {
+                          void handleLoadCommitHistory();
+                        }
+                      }}
+                    >
+                      <span>{commitHistoryOpen ? 'Hide Commit History' : 'Commit History…'}</span>
+                      <UiIcon name="history" size={11} />
+                    </button>
                     {focusedPrUrl && (
                       <a
                         href={focusedPrUrl}

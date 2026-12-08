@@ -597,156 +597,51 @@ export function GithubCockpitView({
                     border: '1px solid var(--line)',
                     borderRadius: 'var(--radius)',
                     background: 'var(--surface)',
-                    padding: '12px 14px',
+                    padding: '13px 15px',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: 10,
+                    gap: 9,
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                    <div style={{ minWidth: 0, flex: '1 1 360px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                        <span
-                          className="tk-dot"
-                          style={{ background: ciToneColor(pr.ci_status) }}
-                          title={`CI: ${pr.ci_status}`}
-                        />
-                        <span style={{ fontSize: 11.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-                          {pr.repo_slug}#{pr.pr_number}
-                        </span>
-                        <strong style={{ fontSize: 13 }}>{pr.title}</strong>
-                        <span
-                          style={{
-                            fontSize: 10.5,
-                            fontFamily: 'var(--mono)',
-                            padding: '1px 6px',
-                            borderRadius: 4,
-                            border: '1px solid var(--line)',
-                            color: isMerged ? 'var(--accent)' : reviewTone(pr.review_decision),
-                          }}
-                        >
-                          {isMerged ? 'Merged' : reviewLabel(pr.review_decision)}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: 10.5,
-                            fontFamily: 'var(--mono)',
-                            padding: '1px 6px',
-                            borderRadius: 4,
-                            background: 'var(--raised)',
-                            color: ciToneColor(pr.ci_status),
-                          }}
-                        >
-                          CI: {pr.ci_status}
-                        </span>
-                      </div>
-
-                      <div
-                        className="tk-num"
+                  {/* Zone 1: Eyebrow metadata + Primary CTAs */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', minWidth: 0 }}>
+                      <span
+                        className="tk-dot"
+                        style={{ background: ciToneColor(pr.ci_status) }}
+                        title={`CI: ${pr.ci_status}`}
+                      />
+                      <span style={{ fontSize: 11.5, fontFamily: 'var(--mono)', fontWeight: 600, color: 'var(--ink-muted)' }}>
+                        {pr.repo_slug}#{pr.pr_number}
+                      </span>
+                      <span
                         style={{
-                          marginTop: 5,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          flexWrap: 'wrap',
-                          fontSize: 11.5,
-                          color: 'var(--ink-muted)',
+                          fontSize: 10.5,
                           fontFamily: 'var(--mono)',
+                          padding: '1px 6px',
+                          borderRadius: 4,
+                          border: '1px solid var(--line)',
+                          color: isMerged ? 'var(--accent)' : reviewTone(pr.review_decision),
                         }}
                       >
-                        <span>@{pr.author}</span>
-                        <span>
-                          {pr.head_branch} → {pr.base_branch}
-                        </span>
-                        <span>
-                          <span style={{ color: 'var(--status-good)' }}>+{pr.additions ?? 0}</span>{' '}
-                          <span style={{ color: 'var(--status-critical)' }}>-{pr.deletions ?? 0}</span> · {pr.changed_files ?? 0} files
-                        </span>
-                        {unresolved > 0 && (
-                          <button
-                            type="button"
-                            className="tk-ghost tk-ghost-sm tk-num"
-                            style={{ padding: '1px 6px', color: 'var(--status-warning)', fontWeight: 600, fontSize: 11.5 }}
-                            onClick={() => setThreadsPrId(isThreadsOpen ? null : pr.id)}
-                            title={threads.length > 0 ? 'Click to expand inline PR review comments' : undefined}
-                          >
-                            {unresolved} unresolved comment{unresolved === 1 ? '' : 's'}
-                            {threads.length > 0 ? (isThreadsOpen ? ' ▾' : ' ▸') : ''}
-                          </button>
-                        )}
-                      </div>
-
-                      {isThreadsOpen && threads.length > 0 && (
-                        <div
-                          style={{
-                            marginTop: 8,
-                            border: '1px solid var(--line)',
-                            borderRadius: 'var(--radius)',
-                            background: 'var(--raised)',
-                            overflow: 'hidden',
-                          }}
-                        >
-                          {threads.map((th, idx) => (
-                            <div
-                              key={`${pr.id}-th-${idx}`}
-                              style={{
-                                padding: '7px 10px',
-                                borderBottom: idx < threads.length - 1 ? '1px solid var(--line)' : undefined,
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 3,
-                                fontSize: 11.5,
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: 'var(--mono)', fontSize: 11 }}>
-                                <span style={{ color: 'var(--accent)' }}>
-                                  {th.file}:{th.line}
-                                </span>
-                                <span style={{ color: 'var(--ink-muted)' }}>@{th.author}</span>
-                              </div>
-                              <div style={{ color: 'var(--ink)' }}>{th.body}</div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {checks.length > 0 && (
-                        <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          {checks.slice(0, 6).map((chk, i) => {
-                            const upper = chk.conclusion.toUpperCase();
-                            const fail = ['FAILURE', 'FAILED', 'FAILING', 'ERROR', 'TIMED_OUT', 'CANCELLED'].includes(upper);
-                            const pass = ['SUCCESS', 'PASSED', 'PASSING', 'NEUTRAL', 'SKIPPED'].includes(upper);
-                            return (
-                              <button
-                                key={`${pr.id}-chk-${i}`}
-                                type="button"
-                                onClick={() => {
-                                  setSubTab('actions');
-                                  setActionsRepoSlug(pr.repo_slug);
-                                  onListActionsRuns?.(pr.repository_id ?? defaultRepoId, pr.repo_slug, pr.head_branch);
-                                }}
-                                title={`Inspect Actions logs for "${chk.name}" (${pr.head_branch})`}
-                                style={{
-                                  fontSize: 10.5,
-                                  fontFamily: 'var(--mono)',
-                                  padding: '1px 6px',
-                                  borderRadius: 4,
-                                  border: '1px solid var(--line)',
-                                  background: 'var(--raised)',
-                                  cursor: 'pointer',
-                                  color: fail ? 'var(--status-critical)' : pass ? 'var(--status-good)' : 'var(--status-warning)',
-                                }}
-                              >
-                                {fail ? '×' : pass ? '✓' : '•'} {chk.name}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
+                        {isMerged ? 'Merged' : reviewLabel(pr.review_decision)}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          fontFamily: 'var(--mono)',
+                          padding: '1px 6px',
+                          borderRadius: 4,
+                          background: 'var(--raised)',
+                          color: ciToneColor(pr.ci_status),
+                        }}
+                      >
+                        CI: {pr.ci_status}
+                      </span>
                     </div>
 
-                    {/* Action Cluster */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', flexShrink: 0 }}>
+                    {/* Primary Action Cluster */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', flexShrink: 0 }}>
                       <button
                         type="button"
                         className="tk-primary-cta"
@@ -796,58 +691,9 @@ export function GithubCockpitView({
                             {isReviewOpen ? 'Close Review' : 'Review'}
                           </button>
 
-                          <span className="tk-sep" />
-
-                          {onTogglePrDraft && (
-                            <button
-                              type="button"
-                              className="tk-ghost tk-ghost-sm"
-                              disabled={busy}
-                              onClick={() => onTogglePrDraft(pr.id)}
-                              title="Flip PR between Draft and Ready for Review"
-                            >
-                              {pr.state === 'draft' ? 'Ready' : 'Draft'}
-                            </button>
-                          )}
-
-                          {onFixAllPrThreads && (pr.unresolved_comments ?? 0) > 0 && (
-                            <button
-                              type="button"
-                              className="tk-ghost tk-ghost-sm"
-                              style={{ color: 'var(--accent)', fontWeight: 600 }}
-                              disabled={busy}
-                              onClick={() => onFixAllPrThreads(pr.id)}
-                              title="Send all unresolved review threads on this PR to the active agent"
-                            >
-                              Fix Threads ({pr.unresolved_comments})
-                            </button>
-                          )}
-
-                          {onUpdatePrBranch && (
-                            <button
-                              type="button"
-                              className="tk-ghost tk-ghost-sm"
-                              disabled={busy}
-                              onClick={() => onUpdatePrBranch(pr.id)}
-                              title="Update PR head branch from base branch on GitHub"
-                            >
-                              Update
-                            </button>
-                          )}
-
                           <button
                             type="button"
-                            className="tk-ghost tk-ghost-sm"
-                            disabled={busy}
-                            onClick={() => onRerunChecks(pr.id)}
-                            title="Re-run failed GitHub Actions workflows for this PR"
-                          >
-                            Re-run CI
-                          </button>
-
-                          <button
-                            type="button"
-                            className="tk-ghost tk-ghost-sm"
+                            className="tk-btn-secondary"
                             style={{ color: 'var(--status-good)', fontWeight: 600 }}
                             disabled={busy}
                             onClick={() => onMergePr(pr.id, mergeMethod)}
@@ -873,6 +719,177 @@ export function GithubCockpitView({
                     </div>
                   </div>
 
+                  {/* Prominent Title & Branch/Diff Metadata */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.012em', lineHeight: 1.35 }}>
+                      {pr.title}
+                    </strong>
+
+                    <div
+                      className="tk-num"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                        fontSize: 11.5,
+                        color: 'var(--ink-muted)',
+                        fontFamily: 'var(--mono)',
+                      }}
+                    >
+                      <span>@{pr.author}</span>
+                      <span>·</span>
+                      <span>
+                        {pr.head_branch} → {pr.base_branch}
+                      </span>
+                      <span>·</span>
+                      <span>
+                        <span style={{ color: 'var(--status-good)' }}>+{pr.additions ?? 0}</span>{' '}
+                        <span style={{ color: 'var(--status-critical)' }}>-{pr.deletions ?? 0}</span> ({pr.changed_files ?? 0} files)
+                      </span>
+                      {unresolved > 0 && (
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-xs tk-num"
+                          style={{ padding: '0 6px', color: 'var(--status-warning)', fontWeight: 600, fontSize: 11 }}
+                          onClick={() => setThreadsPrId(isThreadsOpen ? null : pr.id)}
+                          title={threads.length > 0 ? 'Click to expand inline PR review comments' : undefined}
+                        >
+                          {unresolved} unresolved comment{unresolved === 1 ? '' : 's'}
+                          {threads.length > 0 ? (isThreadsOpen ? ' ▾' : ' ▸') : ''}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {isThreadsOpen && threads.length > 0 && (
+                    <div
+                      style={{
+                        border: '1px solid var(--line)',
+                        borderRadius: 'var(--radius)',
+                        background: 'var(--raised)',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {threads.map((th, idx) => (
+                        <div
+                          key={`${pr.id}-th-${idx}`}
+                          style={{
+                            padding: '7px 10px',
+                            borderBottom: idx < threads.length - 1 ? '1px solid var(--line)' : undefined,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 3,
+                            fontSize: 11.5,
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: 'var(--mono)', fontSize: 11 }}>
+                            <span style={{ color: 'var(--accent)' }}>
+                              {th.file}:{th.line}
+                            </span>
+                            <span style={{ color: 'var(--ink-muted)' }}>@{th.author}</span>
+                          </div>
+                          <div style={{ color: 'var(--ink)' }}>{th.body}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Zone 2: Checks + Secondary Utility Controls */}
+                  {(checks.length > 0 || !isMerged) && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                        paddingTop: 7,
+                        borderTop: '1px solid color-mix(in srgb, var(--line) 65%, transparent)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                        {checks.slice(0, 6).map((chk, i) => {
+                          const upper = chk.conclusion.toUpperCase();
+                          const fail = ['FAILURE', 'FAILED', 'FAILING', 'ERROR', 'TIMED_OUT', 'CANCELLED'].includes(upper);
+                          const pass = ['SUCCESS', 'PASSED', 'PASSING', 'NEUTRAL', 'SKIPPED'].includes(upper);
+                          return (
+                            <button
+                              key={`${pr.id}-chk-${i}`}
+                              type="button"
+                              onClick={() => {
+                                setSubTab('actions');
+                                setActionsRepoSlug(pr.repo_slug);
+                                onListActionsRuns?.(pr.repository_id ?? defaultRepoId, pr.repo_slug, pr.head_branch);
+                              }}
+                              title={`Inspect Actions logs for "${chk.name}" (${pr.head_branch})`}
+                              style={{
+                                fontSize: 10.5,
+                                fontFamily: 'var(--mono)',
+                                padding: '2px 6px',
+                                borderRadius: 4,
+                                border: '1px solid var(--line)',
+                                background: 'var(--raised)',
+                                cursor: 'pointer',
+                                color: fail ? 'var(--status-critical)' : pass ? 'var(--status-good)' : 'var(--status-warning)',
+                              }}
+                            >
+                              {fail ? '×' : pass ? '✓' : '•'} {chk.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {!isMerged && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'wrap' }}>
+                          {onFixAllPrThreads && (pr.unresolved_comments ?? 0) > 0 && (
+                            <button
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              style={{ color: 'var(--accent)', fontWeight: 600 }}
+                              disabled={busy}
+                              onClick={() => onFixAllPrThreads(pr.id)}
+                              title="Send all unresolved review threads on this PR to the active agent"
+                            >
+                              Fix Threads ({pr.unresolved_comments})
+                            </button>
+                          )}
+                          {onTogglePrDraft && (
+                            <button
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              disabled={busy}
+                              onClick={() => onTogglePrDraft(pr.id)}
+                              title="Flip PR between Draft and Ready for Review"
+                            >
+                              {pr.state === 'draft' ? 'Mark Ready' : 'Draft'}
+                            </button>
+                          )}
+                          {onUpdatePrBranch && (
+                            <button
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              disabled={busy}
+                              onClick={() => onUpdatePrBranch(pr.id)}
+                              title="Update PR head branch from base branch on GitHub"
+                            >
+                              Update Branch
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-sm"
+                            disabled={busy}
+                            onClick={() => onRerunChecks(pr.id)}
+                            title="Re-run failed GitHub Actions workflows for this PR"
+                          >
+                            Re-run CI
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Pre-Merge Gate Strip (GitHub CI + Review Decision + Unresolved Threads + Taksal SPEC Verify) */}
                   {!isMerged && (() => {
                     const ciOk = pr.ci_status === 'passing' || pr.ci_status === 'none';
@@ -894,35 +911,43 @@ export function GithubCockpitView({
                         style={{
                           display: 'flex',
                           alignItems: 'center',
-                          gap: 6,
+                          gap: 10,
                           flexWrap: 'wrap',
                           fontSize: 11,
-                          padding: '5px 9px',
+                          padding: '6px 10px',
                           borderRadius: 'var(--radius)',
-                          border: '1px solid var(--line)',
+                          border: '1px solid color-mix(in srgb, var(--line) 80%, transparent)',
                           background: 'var(--raised)',
                         }}
                       >
-                        <strong
+                        <span
                           style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
                             color: allGreen ? 'var(--status-good)' : 'var(--status-warning)',
                             fontSize: 10.5,
+                            fontWeight: 600,
                             textTransform: 'uppercase',
-                            letterSpacing: '0.03em',
+                            letterSpacing: '0.04em',
                           }}
                         >
-                          {allGreen ? 'Pre-Merge Gate: Ready' : 'Pre-Merge Gate'}
-                        </strong>
+                          <span className="tk-dot" style={{ background: allGreen ? 'var(--status-good)' : 'var(--status-warning)' }} />
+                          {allGreen ? 'Pre-Merge Gate · Ready' : 'Pre-Merge Gate'}
+                        </span>
                         {gateItems.map((g) => (
                           <span
                             key={g.label}
                             style={{
                               fontFamily: 'var(--mono)',
                               fontSize: 10.5,
-                              color: g.ok ? 'var(--status-good)' : 'var(--status-warning)',
+                              color: 'var(--ink-muted)',
                             }}
                           >
-                            {g.ok ? '✓' : '·'} {g.label}: {g.detail}
+                            <span style={{ color: g.ok ? 'var(--status-good)' : 'var(--status-warning)', fontWeight: 600 }}>
+                              {g.ok ? '✓' : '·'}
+                            </span>{' '}
+                            {g.label}: <span style={{ color: g.ok ? 'var(--ink)' : 'var(--status-warning)' }}>{g.detail}</span>
                           </span>
                         ))}
                       </div>

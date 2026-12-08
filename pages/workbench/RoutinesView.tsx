@@ -146,75 +146,6 @@ export function RoutinesView({
         </div>
       </div>
 
-      {/* Opt-in Background Scheduler Hint */}
-      <div
-        style={{
-          border: '1px solid var(--line)',
-          borderLeft: '2px solid var(--accent)',
-          borderRadius: 'var(--radius)',
-          background: 'var(--raised)',
-          padding: '8px 12px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 10,
-          flexWrap: 'wrap',
-          fontSize: 11.5,
-        }}
-      >
-        <div style={{ color: 'var(--ink-muted)' }}>
-          <strong style={{ color: 'var(--ink)' }}>Background Scheduler (Opt-in):</strong>{' '}
-          Run <code>npx taksal --scheduler --sync-github</code> or <code>TAKSAL_SCHEDULER=1</code> to evaluate cron,{' '}
-          <code>on_ci_fail</code>, and <code>on_pr_comment</code> triggers automatically under a 24h token cap (500K tok default).
-        </div>
-        <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)' }}>
-          Dry-run: npx taksal scheduler --once --dry-run
-        </span>
-      </div>
-
-      {workflowTemplates.length > 0 && onRunWorkflowTemplate && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-          {workflowTemplates.map((wf) => (
-            <div
-              key={wf.slug}
-              style={{
-                border: '1px solid var(--line)',
-                borderRadius: 'var(--radius)',
-                background: 'var(--surface)',
-                padding: '10px 12px',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                gap: 8,
-              }}
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                  <strong style={{ fontSize: 12 }}>{wf.name}</strong>
-                  <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10 }}>
-                    {wf.nodes.length} tasks · {wf.source}
-                  </span>
-                </div>
-                <div style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.4 }}>{wf.description}</div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                <span style={{ fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-                  {wf.nodes.map((n) => n.role).join(' -> ')}
-                </span>
-                <button
-                  type="button"
-                  className="tk-btn-secondary"
-                  disabled={busy}
-                  onClick={() => onRunWorkflowTemplate(wf.slug)}
-                >
-                  Run DAG
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
       {/* Compact Metrics Strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
         {[
@@ -316,81 +247,178 @@ export function RoutinesView({
         </form>
       )}
 
-      {/* Routines Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 10 }}>
-        {routines.map((rt) => {
-          const isEnabled = Boolean(rt.enabled);
-          const repo = repoById.get(rt.repository_id);
-          return (
-            <div
-              key={rt.id}
-              style={{
-                border: '1px solid var(--line)',
-                borderLeft: `2px solid ${isEnabled ? statusTone(rt.last_status) : 'var(--line)'}`,
-                borderRadius: 'var(--radius)',
-                background: 'var(--surface)',
-                padding: '11px 13px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 7,
-                opacity: isEnabled ? 1 : 0.72,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                  <span className="tk-dot" style={{ background: statusTone(rt.last_status) }} />
-                  <strong style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {rt.name}
-                  </strong>
+      {/* Multi-Agent Task DAG Workflow Templates */}
+      {workflowTemplates.length > 0 && onRunWorkflowTemplate && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <span className="tk-section-kicker">Multi-Agent Workflow Templates ({workflowTemplates.length})</span>
+            <span style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+              .taksal/workflows/*.json
+            </span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+            {workflowTemplates.map((wf) => (
+              <div
+                key={wf.slug}
+                style={{
+                  border: '1px solid var(--line)',
+                  borderRadius: 'var(--radius)',
+                  background: 'var(--surface)',
+                  padding: '11px 13px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <strong style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '-0.01em' }}>
+                      {wf.name.replace(/\s*->\s*/g, ' → ')}
+                    </strong>
+                    <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10, flexShrink: 0 }}>
+                      {wf.nodes.length} steps · {wf.source}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>{wf.description}</div>
                 </div>
-                <span className="tk-badge">{rt.kind}</span>
-              </div>
-
-              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                {rt.description || rt.prompt}
-              </div>
-
-              <div className="tk-num" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-                <span>{repo?.slug ?? `repo #${rt.repository_id}`}</span>
-                <span>{rt.cron_expr || rt.trigger_kind}</span>
-                <span>mode: {rt.permission_mode === 'plan' ? 'plan' : 'sandbox'}</span>
-                <span>cap: {formatTokens(rt.token_budget)}</span>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
-                <span style={{ fontSize: 11, color: statusTone(rt.last_status), fontWeight: 600 }}>
-                  Last: {rt.last_status}
-                </span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    paddingTop: 8,
+                    borderTop: '1px solid color-mix(in srgb, var(--line) 65%, transparent)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', minWidth: 0 }}>
+                    {wf.nodes.map((n, idx) => (
+                      <span
+                        key={`${wf.slug}-${n.id}-${idx}`}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}
+                      >
+                        <span
+                          style={{
+                            padding: '1px 5px',
+                            borderRadius: 4,
+                            background: 'var(--raised)',
+                            border: '1px solid var(--line)',
+                            color: 'var(--ink)',
+                          }}
+                        >
+                          {n.role}
+                        </span>
+                        {idx < wf.nodes.length - 1 && <span aria-hidden="true">→</span>}
+                      </span>
+                    ))}
+                  </div>
                   <button
                     type="button"
-                    className="tk-ghost tk-ghost-sm"
+                    className="tk-btn-secondary"
+                    style={{ height: 24, padding: '0 9px', fontSize: 11, flexShrink: 0 }}
                     disabled={busy}
-                    onClick={() => onToggleRoutine(rt.id)}
+                    onClick={() => onRunWorkflowTemplate(wf.slug)}
                   >
-                    {isEnabled ? 'Pause' : 'Enable'}
-                  </button>
-                  <button
-                    type="button"
-                    className="tk-primary-cta"
-                    style={{ padding: '3px 9px', fontSize: 11 }}
-                    disabled={busy}
-                    onClick={() => onRunRoutineNow(rt.id)}
-                  >
-                    Run Now
+                    Run DAG
                   </button>
                 </div>
               </div>
-            </div>
-          );
-        })}
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Scheduled & Event Routines */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <span className="tk-section-kicker">Scheduled &amp; Event Routines ({routines.length})</span>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 10 }}>
+          {routines.map((rt) => {
+            const isEnabled = Boolean(rt.enabled);
+            const repo = repoById.get(rt.repository_id);
+            return (
+              <div
+                key={rt.id}
+                style={{
+                  border: '1px solid var(--line)',
+                  borderRadius: 'var(--radius)',
+                  background: 'var(--surface)',
+                  padding: '12px 14px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  opacity: isEnabled ? 1 : 0.68,
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                      <span className="tk-dot" style={{ background: isEnabled ? statusTone(rt.last_status) : 'var(--ink-muted)' }} />
+                      <strong style={{ fontSize: 13, fontWeight: 600, letterSpacing: '-0.01em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {rt.name}
+                      </strong>
+                    </div>
+                    <span className="tk-badge" style={{ flexShrink: 0 }}>{rt.kind}</span>
+                  </div>
+
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+                    {rt.description || rt.prompt}
+                  </div>
+
+                  <div className="tk-num" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                    <span>{repo?.slug ?? `repo #${rt.repository_id}`}</span>
+                    <span>·</span>
+                    <span>{rt.cron_expr || rt.trigger_kind}</span>
+                    <span>·</span>
+                    <span>{rt.permission_mode === 'plan' ? 'plan' : 'sandbox'}</span>
+                    <span>·</span>
+                    <span>cap {formatTokens(rt.token_budget)}</span>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                    paddingTop: 8,
+                    borderTop: '1px solid color-mix(in srgb, var(--line) 65%, transparent)',
+                  }}
+                >
+                  <span style={{ fontSize: 11, fontFamily: 'var(--mono)', color: statusTone(rt.last_status), fontWeight: 600 }}>
+                    Last: {rt.last_status}
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      disabled={busy}
+                      onClick={() => onToggleRoutine(rt.id)}
+                    >
+                      {isEnabled ? 'Pause' : 'Enable'}
+                    </button>
+                    <button
+                      type="button"
+                      className="tk-primary-cta"
+                      style={{ height: 24, padding: '0 9px', fontSize: 11 }}
+                      disabled={busy}
+                      onClick={() => onRunRoutineNow(rt.id)}
+                    >
+                      Run Now
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Recent Routine Runs */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-          Recent Routine Runs ({runs.length})
-        </div>
+        <span className="tk-section-kicker">Recent Routine Runs ({runs.length})</span>
         {runs.slice(0, 12).map((run) => {
           const parent = routineById.get(run.routine_id);
           return (
@@ -398,10 +426,9 @@ export function RoutinesView({
               key={run.id}
               style={{
                 border: '1px solid var(--line)',
-                borderLeft: `2px solid ${statusTone(run.status)}`,
                 borderRadius: 'var(--radius)',
                 background: 'var(--surface)',
-                padding: '8px 12px',
+                padding: '9px 13px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -410,8 +437,9 @@ export function RoutinesView({
               }}
             >
               <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <strong>{parent?.name ?? `Routine #${run.routine_id}`}</strong>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                  <span className="tk-dot" style={{ background: statusTone(run.status) }} />
+                  <strong style={{ fontWeight: 600 }}>{parent?.name ?? `Routine #${run.routine_id}`}</strong>
                   <span className="tk-badge">{run.trigger_source}</span>
                   <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', color: statusTone(run.status), fontWeight: 600 }}>
                     {run.status}
@@ -436,6 +464,31 @@ export function RoutinesView({
             </div>
           );
         })}
+      </div>
+
+      {/* Sleek Opt-in Background Scheduler CLI Strip */}
+      <div
+        style={{
+          border: '1px solid var(--line)',
+          borderRadius: 'var(--radius)',
+          background: 'var(--raised)',
+          padding: '8px 12px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexWrap: 'wrap',
+          fontSize: 11.5,
+        }}
+      >
+        <div style={{ color: 'var(--ink-muted)' }}>
+          <strong style={{ color: 'var(--ink)', fontWeight: 600 }}>Opt-in Background Scheduler:</strong>{' '}
+          Run <code>npx taksal --scheduler --sync-github</code> or <code>TAKSAL_SCHEDULER=1</code> for automated cron,{' '}
+          <code>on_ci_fail</code>, and <code>on_pr_comment</code> execution (500K tok/24h cap).
+        </div>
+        <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)' }}>
+          Dry-run: npx taksal scheduler --once --dry-run
+        </span>
       </div>
     </div>
   );

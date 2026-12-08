@@ -420,7 +420,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: readonly WorkflowTemplate[] = [
   },
   {
     slug: 'feature-parallel-swarm',
-    name: 'Feature Spec -> Parallel Code & Review',
+    name: 'Feature Spec → Parallel Code & Review',
     description: 'Research codebase first, run parallel backend + UI coders on disjoint files, then run unified review.',
     source: 'builtin',
     nodes: [

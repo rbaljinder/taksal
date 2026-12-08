@@ -587,16 +587,18 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
           <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--ink-muted)' }}>
             Sessions
           </span>
-          <div style={{ display: 'flex', gap: 2 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
             {onToggleBulkMode && sidebarTree.totalCount > 1 && (
               <button
                 type="button"
                 className="tk-ghost tk-ghost-sm"
+                style={{ padding: bulkMode ? '0 6px' : '0 5px' }}
                 data-active={bulkMode ? 'true' : undefined}
                 onClick={onToggleBulkMode}
-                title="Multi-select sessions for bulk archive"
+                title={bulkMode ? 'Exit multi-select mode' : 'Multi-select sessions for bulk archive'}
+                aria-label={bulkMode ? 'Done selecting sessions' : 'Select sessions'}
               >
-                {bulkMode ? 'Done' : 'Select'}
+                {bulkMode ? 'Done' : <UiIcon name="checklist" size={12} />}
               </button>
             )}
             <button type="button" className="tk-ghost tk-ghost-sm" onClick={onNewSession}>

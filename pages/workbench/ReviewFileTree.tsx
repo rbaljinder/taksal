@@ -266,17 +266,17 @@ export function ReviewFileTree({
               Files
             </button>
           </div>
-          {fileBrowserTab === 'changed' && multiRepoFilePatches.length > 1 && onToggleBulkMode && (
+          {fileBrowserTab === 'changed' && bulkMode && onToggleBulkMode && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
               <button
                 type="button"
                 className="tk-ghost tk-ghost-sm"
-                data-active={bulkMode ? 'true' : undefined}
+                data-active="true"
                 onClick={onToggleBulkMode}
               >
-                {bulkMode ? `Done (${selectedFileKeys.length})` : 'Select'}
+                Done ({selectedFileKeys.length})
               </button>
-              {bulkMode && selectedFileKeys.length > 0 && (
+              {selectedFileKeys.length > 0 && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                   {onBulkStageSelected && (
                     <button
@@ -307,29 +307,45 @@ export function ReviewFileTree({
         {fileBrowserTab === 'changed' ? (
           <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '6px 6px', display: 'flex', flexDirection: 'column', gap: 3 }}>
             {multiRepoFilePatches.length > 1 && (
-              <button
-                type="button"
-                className="tk-file-row"
-                data-active={reviewPane === 'diff' && diffShowAllStacked ? 'true' : undefined}
-                style={{
-                  padding: '4px 6px',
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  fontSize: 11.5,
-                  fontWeight: reviewPane === 'diff' && diffShowAllStacked ? 600 : 500,
-                  color: reviewPane === 'diff' && diffShowAllStacked ? 'var(--ink)' : 'var(--ink-muted)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 6,
-                }}
-                onClick={onSelectAllChanged}
-              >
-                <span>All changed</span>
-                <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}>
-                  {viewedFileCount > 0 ? `${viewedFileCount}/${multiRepoFilePatches.length}` : multiRepoFilePatches.length}
-                </span>
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                <button
+                  type="button"
+                  className="tk-file-row"
+                  data-active={reviewPane === 'diff' && diffShowAllStacked ? 'true' : undefined}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    padding: '4px 6px',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    fontSize: 11.5,
+                    fontWeight: reviewPane === 'diff' && diffShowAllStacked ? 600 : 500,
+                    color: reviewPane === 'diff' && diffShowAllStacked ? 'var(--ink)' : 'var(--ink-muted)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                  }}
+                  onClick={onSelectAllChanged}
+                >
+                  <span>All changed</span>
+                  <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}>
+                    {viewedFileCount > 0 ? `${viewedFileCount}/${multiRepoFilePatches.length}` : multiRepoFilePatches.length}
+                  </span>
+                </button>
+                {!bulkMode && onToggleBulkMode && (
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-xs"
+                    style={{ padding: '0 4px', flexShrink: 0 }}
+                    onClick={onToggleBulkMode}
+                    title="Select multiple files to bulk stage or unstage"
+                    aria-label="Select files"
+                  >
+                    <UiIcon name="checklist" size={11} />
+                  </button>
+                )}
+              </div>
             )}
 
             {reviewFileTree.length === 0 ? (

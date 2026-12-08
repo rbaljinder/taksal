@@ -61,16 +61,27 @@ export function CommitHistoryPanel({
         gap: 8,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 12, fontWeight: 600 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'nowrap', minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: '1 1 auto' }}>
+          <span style={{ fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0 }}>
             Commit History ({commits.length})
           </span>
-          <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}>
+          <span
+            className="tk-badge"
+            style={{
+              fontFamily: 'var(--mono)',
+              fontSize: 10.5,
+              maxWidth: 180,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+            title={branch}
+          >
             {branch}
           </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
           <button
             type="button"
             className="tk-ghost tk-ghost-sm"
@@ -78,7 +89,7 @@ export function CommitHistoryPanel({
             onClick={onSquashLastTwo}
             title="Soft-squash the last 2 commits on this branch (requires clean working tree)"
           >
-            Squash last 2
+            Squash 2
           </button>
           <button type="button" className="tk-ghost tk-ghost-sm" disabled={loading} onClick={onRefresh}>
             {loading ? 'Loading…' : 'Refresh'}
@@ -94,7 +105,7 @@ export function CommitHistoryPanel({
           {loading ? 'Loading branch commits…' : 'No commits found in this worktree yet.'}
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 190, overflow: 'auto' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 220, overflow: 'auto' }}>
           {commits.map((c) => {
             const isSelected = selectedCommitDiff?.sha === c.sha;
             return (
@@ -105,7 +116,7 @@ export function CommitHistoryPanel({
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 8,
-                  padding: '4px 6px',
+                  padding: '6px 8px',
                   borderRadius: 'var(--radius)',
                   background: isSelected ? 'var(--surface)' : 'transparent',
                   border: `1px solid ${isSelected ? 'var(--line)' : 'transparent'}`,
@@ -113,23 +124,49 @@ export function CommitHistoryPanel({
               >
                 <button
                   type="button"
-                  className="tk-ghost tk-ghost-sm"
-                  style={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', textAlign: 'left' }}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'flex-start',
+                    gap: 2,
+                    border: 'none',
+                    background: 'transparent',
+                    padding: 0,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    color: 'var(--ink)',
+                  }}
                   onClick={() => onInspectCommit(c.sha)}
+                  title={`${c.shortSha} ${c.subject} — Click to inspect commit diff`}
                 >
-                  <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--accent)', flexShrink: 0 }}>
-                    {c.shortSha}
-                  </span>
-                  <span style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {c.subject}
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 7, width: '100%', minWidth: 0 }}>
+                    <span style={{ fontFamily: 'var(--mono)', fontSize: 11, fontWeight: 600, color: 'var(--accent)', flexShrink: 0 }}>
+                      {c.shortSha}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: isSelected ? 600 : 500,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        minWidth: 0,
+                        flex: 1,
+                      }}
+                    >
+                      {c.subject}
+                    </span>
+                  </div>
+                  <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', paddingLeft: 56 }}>
+                    {c.author} · {c.relativeDate}
                   </span>
                 </button>
-                <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap', flexShrink: 0 }}>
-                  {c.author} · {c.relativeDate}
-                </span>
                 <button
                   type="button"
-                  className="tk-ghost tk-ghost-sm"
+                  className="tk-btn-secondary"
+                  style={{ height: 22, padding: '0 7px', fontSize: 10.5, flexShrink: 0 }}
                   disabled={loading}
                   onClick={() => onCherryPick(c.sha)}
                   title={`Cherry-pick ${c.shortSha} onto current branch`}
