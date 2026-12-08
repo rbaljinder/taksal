@@ -26,6 +26,7 @@ import {
 } from '@mistriwork/mistri/commands';
 import type { Rows } from './mistri-schema.d.ts';
 import {
+  cancelActiveTurn,
   closePooledAcpRuntime,
   executeCodingTurn,
   executeStandaloneApprovedTool,
@@ -44,7 +45,7 @@ import {
   type ViewportCaptureResult,
 } from './server/agent.ts';
 import { launchDesktopAppWindow } from './server/desktopApp.ts';
-import { runEnvironmentDoctor } from './server/doctor.ts';
+import { launchCliSignInFlow, runEnvironmentDoctor, type CliSignInTarget } from './server/doctor.ts';
 import {
   buildFixAllThreadsPrompt,
   buildLinkedPrBody,
@@ -139,6 +140,7 @@ import {
   provisionWorktree,
   removeWorktree,
   revertWorktreeFile as revertWorktreeFileOnDisk,
+  runWorktreeGitOp,
   searchMultiWorktreeFiles,
   searchWorktreeFiles,
 } from './server/worktree.ts';
@@ -1796,6 +1798,7 @@ export const stopSession = defineCommand({
         kind: p.kind,
       });
     }
+    await cancelActiveTurn(record.id);
     await closePooledAcpRuntime(record.id);
     return { stoppedProcesses: active };
   },
@@ -6886,6 +6889,106 @@ export const inspectEnvironmentDoctor = defineCommand({
   },
 });
 
+/** 85. Cancel an in-flight coding turn immediately via AbortController + ACP runtime.cancel() without permanently stopping the session. */
+export const cancelActiveSessionTurn = defineCommand({
+  source: home,
+  target: 'session',
+  write: ['session'],
+  output: shape({
+    cancelled: bool(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record }) {
+    const res = await cancelActiveTurn(record.id);
+    return { res };
+  },
+  async handle({ db, record, prepared, now }) {
+    if (record.status === 'running') {
+      await db.session.update(record, { status: 'idle', updated_at: isoNow(now) });
+    }
+    return {
+      cancelled: prepared.res.cancelled,
+      message: prepared.res.message.slice(0, 240),
+    };
+  },
+});
+
+/** 86. Launch an allowlisted interactive CLI sign-in flow (`claude login`, `codex login`, `npx gemini`, `gh auth login --web`). */
+export const launchCliSignIn = defineCommand({
+  source: home,
+  target: 'repository',
+  input: {
+    target: field.choice(['acp_claude', 'acp_codex', 'acp_gemini', 'tool_gh'] as const),
+  },
+  output: shape({
+    launched: bool(),
+    command: text({ max: 120 }),
+    message: text({ max: 280 }),
+  }),
+  async prepare({ record }, input) {
+    const res = await launchCliSignInFlow(input.target as CliSignInTarget, { cwd: record.local_path });
+    return { res };
+  },
+  async handle({ prepared }) {
+    return {
+      launched: prepared.res.launched,
+      command: prepared.res.command.slice(0, 120),
+      message: prepared.res.message.slice(0, 280),
+    };
+  },
+});
+
+/** 87. Granular Git worktree operations: inspect, per-file stage/unstage, stash/pop, amend, and rebase onto base branch. */
+export const runGitWorktreeOp = defineCommand({
+  source: home,
+  target: 'workspace',
+  write: ['workspace'],
+  input: {
+    op: field.choice(['inspect', 'stage', 'unstage', 'stash', 'stash_pop', 'amend', 'rebase'] as const),
+    file_path: field.text({ optional: true, max: 300 }),
+    message: field.text({ optional: true, max: 200 }),
+    base_branch: field.text({ optional: true, max: 120 }),
+  },
+  output: shape({
+    ok: bool(),
+    op: text({ max: 32 }),
+    staged_json: text({ max: 8000 }),
+    stash_count: int(),
+    head_sha: text({ max: 32 }),
+    last_commit: text({ max: 200 }),
+    message: text({ max: 320 }),
+  }),
+  async prepare({ record }, input) {
+    const res = await runWorktreeGitOp(record.worktree_path, {
+      op: input.op,
+      filePath: input.file_path?.trim() || undefined,
+      message: input.message?.trim() || undefined,
+      baseBranch: input.base_branch?.trim() || record.base_branch || 'main',
+    });
+    const diff = input.op === 'inspect' ? null : await inspectWorktreeDiff(record.worktree_path);
+    return { res, diff };
+  },
+  async handle({ db, record, prepared }) {
+    if (prepared.diff) {
+      await db.workspace.update(record, {
+        files_changed: prepared.diff.filesChanged,
+        insertions: prepared.diff.insertions,
+        deletions: prepared.diff.deletions,
+        diff_summary: prepared.diff.diffSummary.slice(0, 24_000),
+      });
+    }
+    return {
+      ok: prepared.res.ok,
+      op: prepared.res.op,
+      staged_json: JSON.stringify(prepared.res.state.stagedFiles).slice(0, 8000),
+      stash_count: prepared.res.state.stashCount,
+      head_sha: prepared.res.state.headShortSha.slice(0, 32),
+      last_commit: prepared.res.state.lastCommitSubject.slice(0, 200),
+      message: prepared.res.message.slice(0, 320),
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -6972,4 +7075,7 @@ export default defineCommands({
   runWorktreeDbHook,
   adoptDiscoveredPort,
   inspectEnvironmentDoctor,
+  cancelActiveSessionTurn,
+  launchCliSignIn,
+  runGitWorktreeOp,
 });

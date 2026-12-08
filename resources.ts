@@ -508,6 +508,7 @@ export const resources = {
       upsertConnector: action('Configure connector', { command: 'upsertConnector' }),
       openDesktopAppWindow: action('Open as Standalone App Window', { command: 'openDesktopAppWindow' }),
       inspectEnvironmentDoctor: action('Environment & Provider Doctor', { command: 'inspectEnvironmentDoctor' }),
+      launchCliSignIn: action('Launch CLI Sign-In', { command: 'launchCliSignIn' }),
     },
   },
 
@@ -691,6 +692,7 @@ export const resources = {
       applySessionContextPack: action('Apply .taksal/packs context pack', { command: 'applySessionContextPack' }),
       runWorktreeDbHook: action('Run worktree DB seed/reset hook', { command: 'runWorktreeDbHook' }),
       adoptDiscoveredPort: action('Adopt listening local port', { command: 'adoptDiscoveredPort' }),
+      cancelActiveSessionTurn: action('Cancel active agent turn', { command: 'cancelActiveSessionTurn' }),
     },
   },
 
@@ -799,6 +801,7 @@ export const resources = {
       syncGithubPr: action('Sync GitHub PR & CI', { command: 'syncGithubPr' }),
       fetchFailedCi: action('Fetch failing CI logs', { command: 'fetchFailedCi' }),
       writeMcpConfigToRepo: action('Write .mcp.json to repo', { command: 'writeMcpConfigToRepo' }),
+      runGitWorktreeOp: action('Run worktree Git op (stage/unstage/stash/amend/rebase)', { command: 'runGitWorktreeOp' }),
     },
   },
 } satisfies Resources;

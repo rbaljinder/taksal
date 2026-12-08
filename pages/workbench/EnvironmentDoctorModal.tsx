@@ -30,13 +30,19 @@ export interface EnvironmentDoctorViewReport {
   readonly summary: string;
 }
 
+export type DoctorSignInTarget = 'acp_claude' | 'acp_codex' | 'acp_gemini' | 'tool_gh';
+
 export interface EnvironmentDoctorModalProps {
   readonly report: EnvironmentDoctorViewReport | null;
   readonly loading: boolean;
+  readonly signingInTarget?: string | null;
   readonly onClose: () => void;
   readonly onRefresh: () => void;
+  readonly onSignIn?: (target: DoctorSignInTarget) => void;
   readonly onCopyNotice?: (text: string) => void;
 }
+
+const SIGN_IN_ELIGIBLE = new Set<string>(['acp_claude', 'acp_codex', 'acp_gemini', 'tool_gh']);
 
 const SECTION_META: readonly {
   readonly id: 'ai_providers' | 'acp_workers' | 'toolchain';
@@ -63,8 +69,10 @@ const SECTION_META: readonly {
 export function EnvironmentDoctorModal({
   report,
   loading,
+  signingInTarget = null,
   onClose,
   onRefresh,
+  onSignIn,
   onCopyNotice,
 }: EnvironmentDoctorModalProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -247,7 +255,7 @@ export function EnvironmentDoctorModal({
                                 background: 'var(--surface)',
                                 border: '1px solid var(--line)',
                                 color: 'var(--ink)',
-                                maxWidth: 260,
+                                maxWidth: 220,
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
                                 whiteSpace: 'nowrap',
@@ -256,6 +264,18 @@ export function EnvironmentDoctorModal({
                             >
                               {item.setupCommand}
                             </code>
+                            {onSignIn && item.status !== 'ready' && SIGN_IN_ELIGIBLE.has(item.id) && (
+                              <button
+                                type="button"
+                                className="tk-primary-cta"
+                                style={{ padding: '3px 9px', fontSize: 11 }}
+                                disabled={signingInTarget === item.id}
+                                onClick={() => onSignIn(item.id as DoctorSignInTarget)}
+                                title={`Launch ${item.setupCommand} in Terminal`}
+                              >
+                                {signingInTarget === item.id ? 'Opening…' : 'Sign In'}
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="tk-ghost tk-ghost-sm"

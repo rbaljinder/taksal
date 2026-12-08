@@ -19,7 +19,7 @@ A local-first, assistant-first multi-repo coding IDE & orchestrator built on [**
 ## Architecture on Mistri `1.6.0`
 
 - **Single Consolidated Migration (`db/schema.sql`, `db/migrations/V1__create.sql`)**: 20 SQLite-first / Postgres-ready tables covering repositories, isolated worktrees, multi-repo sessions, messages, approvals, diff comments, processes, context items, visual snapshots, verification runs, routines, GitHub PRs, connectors, and external feed items.
-- **Two-Phase Transactional Commands (`commands.ts`)**: 84 commands using Mistri's non-transactional `prepare()` → transactional `handle()` so Git, `gh`, Playwright, REST/webhook, LLM, and ACP I/O never hold SQLite write locks.
+- **Two-Phase Transactional Commands (`commands.ts`)**: 87 commands using Mistri's non-transactional `prepare()` → transactional `handle()` so Git, `gh`, Playwright, REST/webhook, LLM, and ACP I/O never hold SQLite write locks.
 - **Full-Bleed IDE (`pages/workbench.page.tsx`, `pages/workbench/*.tsx`)**: Built on `@mistriwork/agent-ui` + `@mistriwork/agent-ui/pierre` with Rolldown code-split Shiki chunks and zero `check:design` warnings.
 - **Built-In HTTP & MCP API**: `/api/apps/taksal/v1/$mcp` plus scriptable `--json` CLI (`bin/taksal.mjs`).
 

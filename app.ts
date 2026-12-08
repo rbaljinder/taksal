@@ -100,6 +100,9 @@ const operatorCommands = [
   'runWorktreeDbHook',
   'adoptDiscoveredPort',
   'inspectEnvironmentDoctor',
+  'cancelActiveSessionTurn',
+  'launchCliSignIn',
+  'runGitWorktreeOp',
 ] as const;
 
 const operatorFields = {

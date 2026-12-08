@@ -734,3 +734,181 @@ export async function mergeWorktreeBranch(
     conflicts: [],
   };
 }
+
+export interface WorktreeGitState {
+  readonly stagedFiles: readonly string[];
+  readonly stashCount: number;
+  readonly headShortSha: string;
+  readonly lastCommitSubject: string;
+}
+
+/** Inspect staged file paths, stash count, and HEAD commit info inside an isolated worktree. */
+export async function inspectWorktreeGitState(worktreePath: string): Promise<WorktreeGitState> {
+  const root = resolve(worktreePath);
+  if (!existsSync(root)) {
+    return { stagedFiles: [], stashCount: 0, headShortSha: '', lastCommitSubject: '' };
+  }
+  const sandbox = createWorkspaceSandbox({ rootDir: root });
+  const [stagedRes, stashRes, headRes] = await Promise.all([
+    sandbox.exec('git diff --cached --name-only'),
+    sandbox.exec('git stash list'),
+    sandbox.exec('git log -n 1 --pretty=format:%h%x09%s'),
+  ]);
+  const stagedFiles = stagedRes.exitCode === 0
+    ? stagedRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean)
+    : [];
+  const stashCount = stashRes.exitCode === 0
+    ? stashRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean).length
+    : 0;
+  const [headShortSha = '', lastCommitSubject = ''] =
+    headRes.exitCode === 0 ? headRes.stdout.trim().split('\t') : ['', ''];
+  return { stagedFiles, stashCount, headShortSha, lastCommitSubject };
+}
+
+export type WorktreeGitOpKind = 'inspect' | 'stage' | 'unstage' | 'stash' | 'stash_pop' | 'amend' | 'rebase';
+
+export interface WorktreeGitOpResult {
+  readonly ok: boolean;
+  readonly op: WorktreeGitOpKind;
+  readonly message: string;
+  readonly conflicts: readonly string[];
+  readonly state: WorktreeGitState;
+}
+
+/**
+ * Execute granular Git staging / stash / amend / rebase operations strictly inside
+ * the worktree root (with traversal protection and clean conflict abort on rebase).
+ */
+export async function runWorktreeGitOp(
+  worktreePath: string,
+  input: {
+    readonly op: WorktreeGitOpKind;
+    readonly filePath?: string;
+    readonly message?: string;
+    readonly baseBranch?: string;
+  },
+): Promise<WorktreeGitOpResult> {
+  const root = resolve(worktreePath);
+  if (!existsSync(root)) {
+    throw new Error('Worktree directory does not exist on disk.');
+  }
+  const sandbox = createWorkspaceSandbox({ rootDir: root });
+
+  const resolveSafeRel = (raw?: string): string | null => {
+    const trimmed = raw?.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith('/') || trimmed.includes('..') || trimmed.includes('\0')) {
+      throw new Error(`Invalid relative file path: "${trimmed}"`);
+    }
+    const candidate = resolve(root, trimmed);
+    if (candidate !== root && !candidate.startsWith(`${root}/`)) {
+      throw new Error(`Path escapes worktree root: "${trimmed}"`);
+    }
+    return trimmed;
+  };
+
+  if (input.op === 'inspect') {
+    const state = await inspectWorktreeGitState(root);
+    return {
+      ok: true,
+      op: 'inspect',
+      message: `${state.stagedFiles.length} staged · ${state.stashCount} stash(es)`,
+      conflicts: [],
+      state,
+    };
+  }
+
+  if (input.op === 'stage') {
+    const rel = resolveSafeRel(input.filePath);
+    const res = await sandbox.exec(rel ? `git add -- ${shellQuote(rel)}` : 'git add -A');
+    const state = await inspectWorktreeGitState(root);
+    return {
+      ok: res.exitCode === 0,
+      op: 'stage',
+      message: res.exitCode === 0 ? (rel ? `Staged ${rel}` : 'Staged all changes') : (res.stderr || res.stdout).trim().slice(0, 240),
+      conflicts: [],
+      state,
+    };
+  }
+
+  if (input.op === 'unstage') {
+    const rel = resolveSafeRel(input.filePath);
+    const res = await sandbox.exec(rel ? `git reset HEAD -- ${shellQuote(rel)}` : 'git reset HEAD');
+    const state = await inspectWorktreeGitState(root);
+    return {
+      ok: res.exitCode === 0,
+      op: 'unstage',
+      message: res.exitCode === 0 ? (rel ? `Unstaged ${rel}` : 'Unstaged all changes') : (res.stderr || res.stdout).trim().slice(0, 240),
+      conflicts: [],
+      state,
+    };
+  }
+
+  if (input.op === 'stash') {
+    const label = (input.message?.trim() || 'taksal worktree stash').slice(0, 120);
+    const res = await sandbox.exec(`git stash push -u -m ${shellQuote(label)}`);
+    const state = await inspectWorktreeGitState(root);
+    return {
+      ok: res.exitCode === 0,
+      op: 'stash',
+      message: res.exitCode === 0 ? (res.stdout.trim() || 'Stashed worktree changes.') : (res.stderr || res.stdout).trim().slice(0, 240),
+      conflicts: [],
+      state,
+    };
+  }
+
+  if (input.op === 'stash_pop') {
+    const res = await sandbox.exec('git stash pop');
+    const state = await inspectWorktreeGitState(root);
+    return {
+      ok: res.exitCode === 0,
+      op: 'stash_pop',
+      message: res.exitCode === 0 ? 'Applied and popped latest stash.' : (res.stderr || res.stdout).trim().slice(0, 240),
+      conflicts: [],
+      state,
+    };
+  }
+
+  if (input.op === 'amend') {
+    const customMsg = input.message?.trim();
+    const cmd = customMsg
+      ? `git -c user.name="Taksal" -c user.email="taksal@local" commit --amend -m ${shellQuote(customMsg)}`
+      : 'git -c user.name="Taksal" -c user.email="taksal@local" commit --amend --no-edit';
+    const res = await sandbox.exec(cmd);
+    const state = await inspectWorktreeGitState(root);
+    return {
+      ok: res.exitCode === 0,
+      op: 'amend',
+      message: res.exitCode === 0 ? `Amended commit (${state.headShortSha}).` : (res.stderr || res.stdout).trim().slice(0, 240),
+      conflicts: [],
+      state,
+    };
+  }
+
+  // rebase
+  const target = (input.baseBranch?.trim() || 'main').replace(/[^A-Za-z0-9._/-]/g, '');
+  const res = await sandbox.exec(
+    `git -c user.name="Taksal" -c user.email="taksal@local" rebase ${shellQuote(target)}`,
+  );
+  if (res.exitCode !== 0) {
+    const confRes = await sandbox.exec('git diff --name-only --diff-filter=U');
+    const conflicts = confRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+    await sandbox.exec('git rebase --abort');
+    const state = await inspectWorktreeGitState(root);
+    return {
+      ok: false,
+      op: 'rebase',
+      message: `Rebase onto ${target} conflicted and was aborted cleanly: ${(res.stderr || res.stdout).trim().slice(0, 200)}`,
+      conflicts,
+      state,
+    };
+  }
+  const state = await inspectWorktreeGitState(root);
+  return {
+    ok: true,
+    op: 'rebase',
+    message: `Rebased cleanly onto ${target} (${state.headShortSha}).`,
+    conflicts: [],
+    state,
+  };
+}

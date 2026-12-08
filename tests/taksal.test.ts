@@ -15,16 +15,18 @@ import {
   assessRisk,
   buildAcpPromptWithHistory,
   buildCodingAgent,
+  cancelActiveTurn,
   closePooledAcpRuntime,
   createAcpRuntimeForKind,
   executeStandaloneApprovedTool,
   getPooledAcpRuntimeCount,
+  hasActiveTurn,
   redactSecrets,
   resolveAcpBinaryAvailability,
   resolveRepoTarget,
 } from '../server/agent.ts';
 import { launchDesktopAppWindow } from '../server/desktopApp.ts';
-import { detectLocalCliAuth, runEnvironmentDoctor } from '../server/doctor.ts';
+import { detectLocalCliAuth, launchCliSignInFlow, runEnvironmentDoctor } from '../server/doctor.ts';
 import { runTaksalEvals } from '../server/evals.ts';
 import {
   buildFixAllThreadsPrompt,
@@ -130,6 +132,7 @@ import {
   runSpecFlowJourney,
   runVerificationContract,
 } from '../server/verify.ts';
+import { runWorktreeGitOp } from '../server/worktree.ts';
 import {
   buildCompactReviewTree,
   detectRichPreviewKind,
@@ -1711,5 +1714,64 @@ test('ACP runtime pool and cold-start multi-turn history carryover stay bounded 
   } finally {
     if (prevOpenAi === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = prevOpenAi;
+  }
+});
+
+test('Wave 9A: mid-turn cancel registry, allowlisted CLI sign-in flow, and granular Git worktree stage/unstage/stash/amend ops', async () => {
+  // 1. Mid-turn cancel is safe when no turn is running
+  assert.equal(hasActiveTurn(424242), false);
+  const idleCancel = await cancelActiveTurn(424242);
+  assert.equal(idleCancel.cancelled, false);
+
+  // 2. Allowlisted CLI sign-in flow (dry-run + invalid target rejection)
+  const dryClaude = await launchCliSignInFlow('acp_claude', { dryRun: true });
+  assert.equal(dryClaude.ok, true);
+  assert.equal(dryClaude.command, 'claude login');
+  const dryGh = await launchCliSignInFlow('tool_gh', { dryRun: true });
+  assert.equal(dryGh.command, 'gh auth login --web');
+  await assert.rejects(() => launchCliSignInFlow('evil_cmd' as never, { dryRun: true }), /Unsupported sign-in target/);
+
+  // 3. Real Git worktree stage, unstage, path traversal guard, stash, stash_pop, and amend
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w9a-'));
+  try {
+    await execFileAsync('git', ['init', '-b', 'main', dir]);
+    await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: dir });
+    await execFileAsync('git', ['config', 'user.email', 'test@taksal.local'], { cwd: dir });
+    await writeFile(join(dir, 'a.ts'), 'export const a = 1;\n', 'utf8');
+    await execFileAsync('git', ['add', '-A'], { cwd: dir });
+    await execFileAsync('git', ['commit', '-m', 'init'], { cwd: dir });
+
+    await writeFile(join(dir, 'a.ts'), 'export const a = 2;\n', 'utf8');
+    await writeFile(join(dir, 'b.ts'), 'export const b = 1;\n', 'utf8');
+
+    // Stage single file
+    const staged = await runWorktreeGitOp(dir, { op: 'stage', filePath: 'a.ts' });
+    assert.equal(staged.ok, true);
+    assert.deepEqual(staged.state.stagedFiles, ['a.ts']);
+
+    // Traversal must be rejected
+    await assert.rejects(() => runWorktreeGitOp(dir, { op: 'stage', filePath: '../etc/passwd' }), /Invalid relative file path/);
+
+    // Unstage single file
+    const unstaged = await runWorktreeGitOp(dir, { op: 'unstage', filePath: 'a.ts' });
+    assert.equal(unstaged.ok, true);
+    assert.deepEqual(unstaged.state.stagedFiles, []);
+
+    // Stash and pop
+    const stashed = await runWorktreeGitOp(dir, { op: 'stash', message: 'wip check' });
+    assert.equal(stashed.ok, true);
+    assert.equal(stashed.state.stashCount, 1);
+
+    const popped = await runWorktreeGitOp(dir, { op: 'stash_pop' });
+    assert.equal(popped.ok, true);
+    assert.equal(popped.state.stashCount, 0);
+
+    // Stage all & amend commit message
+    await runWorktreeGitOp(dir, { op: 'stage' });
+    const amended = await runWorktreeGitOp(dir, { op: 'amend', message: 'init amended' });
+    assert.equal(amended.ok, true);
+    assert.equal(amended.state.lastCommitSubject, 'init amended');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

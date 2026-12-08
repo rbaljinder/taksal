@@ -249,6 +249,9 @@ const page = definePage({
     'runWorktreeDbHook',
     'adoptDiscoveredPort',
     'inspectEnvironmentDoctor',
+    'cancelActiveSessionTurn',
+    'launchCliSignIn',
+    'runGitWorktreeOp',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -853,14 +856,23 @@ function TaksalIDE() {
   const cmdRunWorktreeDbHook = page.useCommand('runWorktreeDbHook');
   const cmdAdoptDiscoveredPort = page.useCommand('adoptDiscoveredPort');
   const cmdInspectEnvironmentDoctor = page.useCommand('inspectEnvironmentDoctor');
+  const cmdCancelTurn = page.useCommand('cancelActiveSessionTurn');
+  const cmdLaunchSignIn = page.useCommand('launchCliSignIn');
+  const cmdRunGitOp = page.useCommand('runGitWorktreeOp');
   const [doctorOpen, setDoctorOpen] = useState(false);
   const [doctorLoading, setDoctorLoading] = useState(false);
+  const [signingInTarget, setSigningInTarget] = useState<string | null>(null);
   const [doctorReport, setDoctorReport] = useState<EnvironmentDoctorViewReport | null>(null);
   const [optimisticTurn, setOptimisticTurn] = useState<{
     readonly sessionId: number;
     readonly prompt: string;
     readonly modelLabel: string;
+    readonly startedAt: number;
   } | null>(null);
+  const [turnElapsedSec, setTurnElapsedSec] = useState(0);
+  const [stagedFilesByWs, setStagedFilesByWs] = useState<Record<number, readonly string[]>>({});
+  const [stashCountByWs, setStashCountByWs] = useState<Record<number, number>>({});
+  const [autoWatchDiff, setAutoWatchDiff] = useState(false);
   const doctorAutoCheckedRef = useRef(false);
 
   const [workflowDispatches, setWorkflowDispatches] = useState<
@@ -2367,13 +2379,26 @@ function TaksalIDE() {
         sessionId: activeSession.id,
         prompt: fullText,
         modelLabel: activeModelLabel,
+        startedAt: Date.now(),
       });
+      setTurnElapsedSec(0);
       try {
         await runAction(() => cmdSendPrompt.run({ id: activeSession.id }, { prompt: fullText }));
       } finally {
         setOptimisticTurn(null);
+        setTurnElapsedSec(0);
       }
     }
+  }
+
+  async function handleCancelActiveTurn() {
+    if (!activeSession) return;
+    const out = await cmdCancelTurn.run({ id: activeSession.id }, {});
+    if (out.status === 'applied') {
+      notify('info', out.output?.message || 'Cancelled active turn.');
+    }
+    setOptimisticTurn(null);
+    setTurnElapsedSec(0);
   }
 
   async function handleRunDoctor(silent = false) {
@@ -2394,6 +2419,75 @@ function TaksalIDE() {
       setDoctorLoading(false);
     }
   }
+
+  async function handleLaunchCliSignIn(target: 'acp_claude' | 'acp_codex' | 'acp_gemini' | 'tool_gh') {
+    const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!targetRepoId) return;
+    setSigningInTarget(target);
+    try {
+      const out = await cmdLaunchSignIn.run({ id: targetRepoId }, { target });
+      if (out.status === 'applied' && out.output) {
+        if (!out.output.launched && out.output.command) {
+          void navigator.clipboard?.writeText(out.output.command);
+        }
+        notify('info', out.output.message);
+      }
+    } finally {
+      setSigningInTarget(null);
+    }
+  }
+
+  async function handleGitWorktreeOp(
+    workspaceId: number,
+    op: 'inspect' | 'stage' | 'unstage' | 'stash' | 'stash_pop' | 'amend' | 'rebase',
+    opts?: { readonly filePath?: string; readonly message?: string; readonly baseBranch?: string; readonly silent?: boolean },
+  ) {
+    const out = await cmdRunGitOp.run(
+      { id: workspaceId },
+      {
+        op,
+        ...(opts?.filePath ? { file_path: opts.filePath } : {}),
+        ...(opts?.message ? { message: opts.message } : {}),
+        ...(opts?.baseBranch ? { base_branch: opts.baseBranch } : {}),
+      },
+    );
+    if (out.status === 'applied' && out.output) {
+      try {
+        const parsedStaged = JSON.parse(out.output.staged_json) as string[];
+        if (Array.isArray(parsedStaged)) {
+          setStagedFilesByWs((prev) => ({ ...prev, [workspaceId]: parsedStaged }));
+        }
+      } catch {
+        // ignore malformed staged_json
+      }
+      setStashCountByWs((prev) => ({ ...prev, [workspaceId]: out.output?.stash_count ?? 0 }));
+      if (!opts?.silent && out.output.message) {
+        notify(out.output.ok ? 'good' : 'bad', out.output.message);
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!optimisticTurn) {
+      setTurnElapsedSec(0);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setTurnElapsedSec(Math.max(0, (Date.now() - optimisticTurn.startedAt) / 1000));
+    }, 200);
+    return () => window.clearInterval(id);
+  }, [optimisticTurn]);
+
+  useEffect(() => {
+    if (!autoWatchDiff || !focusedWorkspace?.id || busy) return;
+    const wsId = focusedWorkspace.id;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void cmdRefreshDiff.run({ id: wsId }, {});
+      }
+    }, 6000);
+    return () => window.clearInterval(id);
+  }, [autoWatchDiff, focusedWorkspace?.id, busy]);
 
   useEffect(() => {
     if (doctorAutoCheckedRef.current) return;
@@ -3198,6 +3292,21 @@ function TaksalIDE() {
               >
                 {syncingPr ? '…' : <UiIcon name="refresh" size={12} />}
               </button>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                data-active={autoWatchDiff ? 'true' : undefined}
+                style={{ padding: '3px 6px', fontSize: 10.5 }}
+                onClick={() => {
+                  const next = !autoWatchDiff;
+                  setAutoWatchDiff(next);
+                  if (next) void handleGitWorktreeOp(focusedWorkspace.id, 'inspect', { silent: true });
+                }}
+                title={autoWatchDiff ? 'Auto-refreshing worktree diff every 6s (click to pause)' : 'Auto-watch worktree edits and refresh diff automatically'}
+              >
+                <span className="tk-dot" style={{ background: autoWatchDiff ? 'var(--status-good)' : 'var(--line)' }} />
+                <span>Watch</span>
+              </button>
             </>
           )}
 
@@ -3609,7 +3718,9 @@ function TaksalIDE() {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: 10,
+                  flexWrap: 'wrap',
+                  rowGap: 4,
+                  columnGap: 10,
                   padding: '6px 12px',
                   minHeight: 36,
                   borderBottom: isCollapsed ? 'none' : '1px solid var(--line)',
@@ -3617,7 +3728,7 @@ function TaksalIDE() {
                   fontSize: 12,
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 160px', minWidth: 0, overflow: 'hidden' }}>
                   <button
                     type="button"
                     className="tk-tree-caret"
@@ -3658,6 +3769,29 @@ function TaksalIDE() {
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                  {(() => {
+                    const isStaged = (stagedFilesByWs[fileItem.workspaceId] ?? []).includes(fileItem.path);
+                    return (
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        data-active={isStaged ? 'true' : undefined}
+                        disabled={busy}
+                        onClick={() =>
+                          void handleGitWorktreeOp(
+                            fileItem.workspaceId,
+                            isStaged ? 'unstage' : 'stage',
+                            { filePath: fileItem.path },
+                          )
+                        }
+                        title={isStaged ? `Unstage ${fileItem.path}` : `Stage ${fileItem.path} for commit`}
+                      >
+                        <span style={{ color: isStaged ? 'var(--accent)' : undefined }}>
+                          {isStaged ? 'Staged' : 'Stage'}
+                        </span>
+                      </button>
+                    );
+                  })()}
                   <button
                     type="button"
                     className="tk-ghost tk-ghost-sm"
@@ -4870,16 +5004,32 @@ function TaksalIDE() {
                           style={{
                             display: 'flex',
                             alignItems: 'center',
+                            justifyContent: 'space-between',
                             gap: 8,
                             padding: '6px 14px 2px',
                             fontSize: 12,
                             color: 'var(--ink-muted)',
                           }}
                         >
-                          <span className="tk-thinking-dot" aria-hidden="true" />
-                          <span>
-                            Thinking with <strong style={{ color: 'var(--ink)', fontWeight: 500 }}>{optimisticTurn.modelLabel}</strong>…
-                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                            <span className="tk-thinking-dot" aria-hidden="true" />
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              Thinking with <strong style={{ color: 'var(--ink)', fontWeight: 500 }}>{optimisticTurn.modelLabel}</strong>
+                              {stream.toolCalls.length > 0 ? ` · ${stream.toolCalls[stream.toolCalls.length - 1]!.name}` : '…'}
+                            </span>
+                            <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
+                              {turnElapsedSec.toFixed(1)}s
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-sm"
+                            style={{ color: 'var(--status-critical)', fontWeight: 600 }}
+                            onClick={() => void handleCancelActiveTurn()}
+                            title="Cancel this in-flight turn immediately"
+                          >
+                            Stop
+                          </button>
                         </div>
                       )}
                       <ComposerDock
@@ -4906,10 +5056,7 @@ function TaksalIDE() {
                         onCycleReasoning={cycleReasoningEffort}
                         onTogglePlan={togglePlanMode}
                         onToggleFullAccess={toggleFullAccess}
-                        onStopSession={() => {
-                          if (!activeSession) return;
-                          void runAction(() => cmdStopSession.run({ id: activeSession.id }, {}));
-                        }}
+                        onStopSession={() => void handleCancelActiveTurn()}
                         onApprove={(id) =>
                           void runAction(() => cmdApprove.run({ id }, { decision_note: 'Approved from Chat composer' }))
                         }
@@ -6810,8 +6957,10 @@ function TaksalIDE() {
           <EnvironmentDoctorModal
             report={doctorReport}
             loading={doctorLoading}
+            signingInTarget={signingInTarget}
             onClose={() => setDoctorOpen(false)}
             onRefresh={() => void handleRunDoctor()}
+            onSignIn={(target) => void handleLaunchCliSignIn(target)}
             onCopyNotice={(msg) => notify('good', msg)}
           />
         )}
@@ -7328,6 +7477,60 @@ function TaksalIDE() {
               onValueChange={setCommitMsg}
               placeholder="feat: implement isolated worktree diff review"
             />
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                disabled={busy}
+                onClick={() => void handleGitWorktreeOp(focusedWorkspace.id, 'stage')}
+              >
+                Stage All
+              </button>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                disabled={busy}
+                onClick={() => void handleGitWorktreeOp(focusedWorkspace.id, 'unstage')}
+              >
+                Unstage All
+              </button>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                disabled={busy}
+                onClick={() => void handleGitWorktreeOp(focusedWorkspace.id, 'stash', { message: commitMsg.trim() || undefined })}
+              >
+                Stash
+              </button>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                disabled={busy}
+                onClick={() => void handleGitWorktreeOp(focusedWorkspace.id, 'stash_pop')}
+              >
+                Pop Stash{(stashCountByWs[focusedWorkspace.id] ?? 0) > 0 ? ` (${stashCountByWs[focusedWorkspace.id]})` : ''}
+              </button>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                disabled={busy}
+                onClick={() => void handleGitWorktreeOp(focusedWorkspace.id, 'amend', { message: commitMsg.trim() || undefined })}
+              >
+                Amend Last
+              </button>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                disabled={busy}
+                onClick={() =>
+                  void handleGitWorktreeOp(focusedWorkspace.id, 'rebase', {
+                    baseBranch: focusedWorkspace.base_branch || 'main',
+                  })
+                }
+              >
+                Rebase onto {focusedWorkspace.base_branch || 'main'}
+              </button>
+            </div>
             <ModalFooter
               busy={busy}
               confirmLabel="Commit"

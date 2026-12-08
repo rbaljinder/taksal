@@ -306,3 +306,70 @@ export async function runEnvironmentDoctor(opts?: {
     summary,
   };
 }
+
+export type CliSignInTarget = 'acp_claude' | 'acp_codex' | 'acp_gemini' | 'tool_gh';
+
+export interface CliSignInResult {
+  readonly ok: boolean;
+  readonly launched: boolean;
+  readonly target: CliSignInTarget;
+  readonly command: string;
+  readonly message: string;
+}
+
+const SIGN_IN_SPECS: Record<CliSignInTarget, { readonly label: string; readonly command: string }> = {
+  acp_claude: { label: 'Claude Code CLI', command: 'claude login' },
+  acp_codex: { label: 'OpenAI Codex CLI', command: 'codex login' },
+  acp_gemini: { label: 'Gemini CLI', command: 'npx gemini' },
+  tool_gh: { label: 'GitHub CLI', command: 'gh auth login --web' },
+};
+
+/**
+ * Launch an allowlisted interactive CLI login command in the user's native Terminal
+ * (macOS Terminal.app via osascript) or return the exact copyable command on headless Linux.
+ * Strictly allowlisted to the 4 known auth targets — never executes arbitrary shell input.
+ */
+export async function launchCliSignInFlow(
+  target: CliSignInTarget,
+  options?: { readonly dryRun?: boolean; readonly cwd?: string },
+): Promise<CliSignInResult> {
+  const spec = SIGN_IN_SPECS[target];
+  if (!spec) {
+    throw new Error(`Unsupported sign-in target: ${String(target)}`);
+  }
+  if (options?.dryRun) {
+    return {
+      ok: true,
+      launched: false,
+      target,
+      command: spec.command,
+      message: `Dry-run: would run \`${spec.command}\` to sign in to ${spec.label}.`,
+    };
+  }
+  if (process.platform === 'darwin') {
+    const safeCmd = spec.command.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    try {
+      await execFileAsync(
+        'osascript',
+        ['-e', `tell application "Terminal" to do script "${safeCmd}"`, '-e', 'tell application "Terminal" to activate'],
+        { timeout: 5000 },
+      );
+      return {
+        ok: true,
+        launched: true,
+        target,
+        command: spec.command,
+        message: `Opened Terminal running \`${spec.command}\` — complete sign-in there, then click Re-check.`,
+      };
+    } catch {
+      // fall through to manual copyable command
+    }
+  }
+  return {
+    ok: true,
+    launched: false,
+    target,
+    command: spec.command,
+    message: `Run \`${spec.command}\` in your terminal to sign in to ${spec.label}, then click Re-check.`,
+  };
+}
