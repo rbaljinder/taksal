@@ -202,7 +202,17 @@ export function EnvironmentDoctorModal({
                 <div key={sec.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div>
                     <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink)' }}>{sec.title}</div>
-                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{sec.subtitle}</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                      {sec.subtitle.split(/(`[^`]+`)/g).map((seg, i) =>
+                        seg.startsWith('`') && seg.endsWith('`') ? (
+                          <code key={i} style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink)' }}>
+                            {seg.slice(1, -1)}
+                          </code>
+                        ) : (
+                          seg
+                        ),
+                      )}
+                    </div>
                   </div>
                   <div
                     style={{
@@ -228,7 +238,9 @@ export function EnvironmentDoctorModal({
                         <div style={{ minWidth: 0, flex: '1 1 260px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
                             <span className="tk-dot" style={{ background: statusColor(item.status) }} />
-                            <strong style={{ fontSize: 12 }}>{item.name}</strong>
+                            <strong style={{ fontSize: 12 }}>
+                              {item.name.replace(/`/g, '')}
+                            </strong>
                             <span
                               style={{
                                 fontSize: 10,
@@ -240,7 +252,15 @@ export function EnvironmentDoctorModal({
                             </span>
                           </div>
                           <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2, paddingLeft: 13 }}>
-                            {item.detail}
+                            {item.detail.split(/(`[^`]+`)/g).map((seg, i) =>
+                              seg.startsWith('`') && seg.endsWith('`') ? (
+                                <code key={i} style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink)' }}>
+                                  {seg.slice(1, -1)}
+                                </code>
+                              ) : (
+                                seg
+                              ),
+                            )}
                           </div>
                         </div>
 

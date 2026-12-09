@@ -131,10 +131,10 @@ export function RoutinesView({
             className="tk-ghost tk-ghost-sm"
             title="Copy opt-in background scheduler command"
             onClick={() => {
-              void navigator.clipboard?.writeText('npx taksal --scheduler --sync-github');
+              void navigator.clipboard?.writeText('npx taksal daemon start --scheduler --sync-github');
             }}
           >
-            Copy Scheduler CLI
+            Copy Daemon CLI
           </button>
           <button
             type="button"
@@ -466,7 +466,7 @@ export function RoutinesView({
         })}
       </div>
 
-      {/* Sleek Opt-in Background Scheduler CLI Strip */}
+      {/* Sleek Opt-in Background Daemon & Scheduler CLI Strip */}
       <div
         style={{
           border: '1px solid var(--line)',
@@ -482,12 +482,12 @@ export function RoutinesView({
         }}
       >
         <div style={{ color: 'var(--ink-muted)' }}>
-          <strong style={{ color: 'var(--ink)', fontWeight: 600 }}>Opt-in Background Scheduler:</strong>{' '}
-          Run <code>npx taksal --scheduler --sync-github</code> or <code>TAKSAL_SCHEDULER=1</code> for automated cron,{' '}
-          <code>on_ci_fail</code>, and <code>on_pr_comment</code> execution (500K tok/24h cap).
+          <strong style={{ color: 'var(--ink)', fontWeight: 600 }}>Background Daemon &amp; OS Alerts:</strong>{' '}
+          Run <code>npx taksal daemon start --scheduler --sync-github</code> to evaluate cron, <code>on_ci_fail</code>, and{' '}
+          <code>on_pr_comment</code> triggers unattended (500K tok/24h cap) with desktop + inbox notifications.
         </div>
         <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)' }}>
-          Dry-run: npx taksal scheduler --once --dry-run
+          taksal daemon status | logs | stop
         </span>
       </div>
     </div>

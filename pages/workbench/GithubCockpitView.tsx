@@ -573,12 +573,31 @@ export function GithubCockpitView({
                 border: '1px solid var(--line)',
                 borderRadius: 'var(--radius)',
                 background: 'var(--surface)',
-                padding: '24px 18px',
-                color: 'var(--ink-muted)',
+                padding: '20px 18px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
                 fontSize: 12.5,
               }}
             >
-              No {subTab === 'inbound' ? 'inbound review requests' : 'outbound pull requests'} matched. Click <strong>Sync GitHub</strong> or enable watching on additional repositories.
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                <strong style={{ fontSize: 13 }}>
+                  No {subTab === 'inbound' ? 'inbound review requests' : 'open pull requests'} synced yet
+                </strong>
+                <span style={{ color: 'var(--ink-muted)', fontSize: 12 }}>
+                  Click <strong>Sync GitHub</strong> to pull PRs &amp; CI checks from watched repos. If unauthenticated, run <code>gh auth login</code> or set <code>GITHUB_TOKEN</code>.
+                </span>
+              </div>
+              <button
+                type="button"
+                className="tk-primary-cta"
+                disabled={busy}
+                onClick={onSyncCockpit}
+              >
+                Sync GitHub Now
+              </button>
             </div>
           ) : (
             activePrList.map((pr) => {

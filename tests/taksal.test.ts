@@ -2676,3 +2676,159 @@ test('Wave 21: CLI parity subcommands (taksal doctor, review, workflows --json) 
   assert.ok(wfJson.some((w) => w.slug === 'fix-ci-and-pr'));
   assert.ok(wfJson.some((w) => w.slug === 'feature-parallel-swarm'));
 });
+
+test('Wave 24: clickable inline thread file-reference parser accepts repo paths & file:line and rejects non-files', async () => {
+  const { extractFileRefFromCodeSpan } = await import('../pages/workbenchHelpers.ts');
+
+  assert.deepEqual(extractFileRefFromCodeSpan('server/worktree.ts'), { path: 'server/worktree.ts' });
+  assert.deepEqual(extractFileRefFromCodeSpan('commands.ts:418'), { path: 'commands.ts', line: 418 });
+  assert.deepEqual(extractFileRefFromCodeSpan('./packages/agent-ui/pierreAdapter.tsx:42:5'), {
+    path: 'packages/agent-ui/pierreAdapter.tsx',
+    line: 42,
+  });
+  assert.deepEqual(extractFileRefFromCodeSpan('SPEC.md'), { path: 'SPEC.md' });
+  assert.deepEqual(extractFileRefFromCodeSpan('.taksal/workflows/fix-ci.json'), {
+    path: '.taksal/workflows/fix-ci.json',
+  });
+
+  // Must reject packages, semvers, function calls, URLs, flags, and path traversal.
+  assert.equal(extractFileRefFromCodeSpan('@mistriwork/acp'), null);
+  assert.equal(extractFileRefFromCodeSpan('1.7.2'), null);
+  assert.equal(extractFileRefFromCodeSpan('prepare()'), null);
+  assert.equal(extractFileRefFromCodeSpan('createWorktreeSandbox'), null);
+  assert.equal(extractFileRefFromCodeSpan('https://github.com/a/b.ts'), null);
+  assert.equal(extractFileRefFromCodeSpan('../outside.ts'), null);
+  assert.equal(extractFileRefFromCodeSpan('--fail-on-high'), null);
+});
+
+test('Wave 26: persistent background daemon lifecycle (start/status/logs/stop) & desktop/inbox alert bridge', async () => {
+  const { canDeliverDesktopNotification, recordBackgroundAlert, sendDesktopNotification } = await import(
+    '../server/notifications.ts'
+  );
+  const { getDaemonStatus, readDaemonLogs, startDaemon, stopDaemon } = await import('../server/daemon.ts');
+  const { DatabaseSync } = await import('node:sqlite');
+  const { createServer } = await import('node:net');
+
+  // 1. Desktop notification gating & SQLite inbox persistence.
+  assert.equal(canDeliverDesktopNotification('linux', { DISPLAY: '' }).ok, false);
+  assert.equal(canDeliverDesktopNotification('darwin', { CI: 'true' }).ok, false);
+  assert.equal(canDeliverDesktopNotification('darwin', { TAKSAL_DESKTOP_NOTIFY: '0' }).ok, false);
+  assert.equal(canDeliverDesktopNotification('darwin', {}).ok, true);
+  const noop = await sendDesktopNotification({ title: 'Taksal', body: 'Test', enabled: false });
+  assert.equal(noop.delivered, false);
+  assert.equal(noop.backend, 'noop');
+
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w26-'));
+  try {
+    const dbPath = join(dir, 'alerts.db');
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE notification (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        session_id INTEGER,
+        read INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+    `);
+    db.close();
+
+    const alertRes = await recordBackgroundAlert(dbPath, {
+      kind: 'routine',
+      severity: 'warning',
+      title: 'Nightly QA Flagged',
+      body: '1 visual diff warning detected.',
+      desktopNotify: false,
+    });
+    assert.equal(alertRes.persisted, true);
+    const verifyDb = new DatabaseSync(dbPath);
+    const rows = verifyDb.prepare('SELECT kind, severity, title, read FROM notification').all() as Array<{
+      kind: string;
+      severity: string;
+      title: string;
+      read: number;
+    }>;
+    verifyDb.close();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.title, 'Nightly QA Flagged');
+    assert.equal(rows[0]?.read, 0);
+
+    // 2. Real detached background daemon start -> status -> idempotent start -> logs -> stop + CLI check.
+    const freePort = await new Promise<number>((resolvePort, rejectPort) => {
+      const srv = createServer();
+      srv.listen(0, '127.0.0.1', () => {
+        const addr = srv.address();
+        const p = typeof addr === 'object' && addr ? addr.port : 0;
+        srv.close((e) => (e ? rejectPort(e) : resolvePort(p)));
+      });
+    });
+
+    const stateDir = join(dir, 'state');
+    const serverScript = `
+      const http = require('node:http');
+      const s = http.createServer((_req, res) => { res.writeHead(200); res.end('ok'); });
+      s.listen(${freePort}, '127.0.0.1', () => console.log('DAEMON_READY_PORT_${freePort}'));
+      process.on('SIGTERM', () => { s.close(() => process.exit(0)); });
+    `;
+
+    const started = await startDaemon({
+      taksalRoot: process.cwd(),
+      port: freePort,
+      dbPath,
+      scheduler: true,
+      syncGithub: false,
+      desktopNotify: false,
+      stateDir,
+      waitReadyMs: 5000,
+      customCommand: { bin: process.execPath, args: ['-e', serverScript] },
+    });
+    assert.equal(started.ok, true);
+    assert.equal(started.alreadyRunning, false);
+    assert.equal(started.healthy, true);
+
+    // Idempotent second start returns alreadyRunning: true with same PID.
+    const second = await startDaemon({
+      taksalRoot: process.cwd(),
+      port: freePort,
+      dbPath,
+      stateDir,
+      waitReadyMs: 2000,
+      customCommand: { bin: process.execPath, args: ['-e', serverScript] },
+    });
+    assert.equal(second.alreadyRunning, true);
+    assert.equal(second.state.pid, started.state.pid);
+
+    const status = await getDaemonStatus({ stateDir, probeHttp: true });
+    assert.equal(status.running, true);
+    assert.equal(status.healthy, true);
+    assert.equal(status.state?.scheduler, true);
+
+    const logs = readDaemonLogs({ stateDir, lines: 20 });
+    assert.equal(logs.exists, true);
+    assert.ok(logs.lines.some((l) => l.includes(`DAEMON_READY_PORT_${freePort}`)));
+
+    // Verify `taksal daemon status --state-dir ... --json` CLI reports live daemon cleanly.
+    const execFileAsync = promisify(execFile);
+    const cliPath = join(process.cwd(), 'bin', 'taksal.mjs');
+    const cliStatus = await execFileAsync(process.execPath, [cliPath, 'daemon', 'status', '--state-dir', stateDir, '--json'], {
+      cwd: process.cwd(),
+    });
+    const cliJson = JSON.parse(cliStatus.stdout) as { running: boolean; healthy: boolean };
+    assert.equal(cliJson.running, true);
+    assert.equal(cliJson.healthy, true);
+
+    const stopped = await stopDaemon({ stateDir });
+    assert.equal(stopped.ok, true);
+    assert.equal(stopped.stopped, true);
+
+    const afterStop = await getDaemonStatus({ stateDir, probeHttp: false });
+    assert.equal(afterStop.running, false);
+    assert.equal(afterStop.state, null);
+  } finally {
+    await stopDaemon({ stateDir: join(dir, 'state') }).catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  }
+});

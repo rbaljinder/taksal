@@ -55,6 +55,7 @@ import {
   buildCompactReviewTree,
   buildSessionMarkdownExport,
   detectRichPreviewKind,
+  extractFileRefFromCodeSpan,
   extractGitStatusMap,
   extractPatchFromDiffSummary,
   extractPrNumber,
@@ -1765,6 +1766,8 @@ function TaksalIDE() {
 
   // Thread messages merged with live SSE stream (active approvals are owned by the pinned ComposerDock banner).
   const [showInlineTools, setShowInlineTools] = useState(false);
+  const [streamStepsExpanded, setStreamStepsExpanded] = useState(false);
+  const threadContainerRef = useRef<HTMLDivElement | null>(null);
 
   const persistedThreadMessages = useMemo<AgentThreadMessage[]>(() => {
     const primaryModel = activeSession?.model_override || 'claude-sonnet-4-6';
@@ -1819,6 +1822,52 @@ function TaksalIDE() {
       model: activeSession?.model_override || undefined,
     });
   }, [persistedThreadMessages, optimisticTurn, stream, activeSession?.id, activeSession?.status, activeSession?.model_override]);
+
+  useEffect(() => {
+    const root = threadContainerRef.current;
+    if (!root) return;
+    const nodes = root.querySelectorAll<HTMLElement>('.kit-agent-msg-body code:not(pre code)');
+    for (const el of nodes) {
+      const ref = extractFileRefFromCodeSpan(el.textContent ?? '');
+      if (ref) {
+        el.setAttribute('data-file-ref', 'true');
+        el.setAttribute('data-file-path', ref.path);
+        if (ref.line) el.setAttribute('data-file-line', String(ref.line));
+        else el.removeAttribute('data-file-line');
+        el.setAttribute('title', `Open ${ref.path}${ref.line ? `:${ref.line}` : ''} in Diff / Code pane`);
+      } else {
+        el.removeAttribute('data-file-ref');
+        el.removeAttribute('data-file-path');
+        el.removeAttribute('data-file-line');
+      }
+    }
+  }, [threadMessages, chatSubTab]);
+
+  function handleOpenThreadFileRef(filePath: string, line?: number) {
+    const normalized = filePath.replace(/^\.\//, '');
+    const matchedPatch = multiRepoFilePatches.find(
+      (p) => p.path === normalized || p.path.endsWith(`/${normalized}`),
+    );
+    setMainTab('workspace');
+    setShowDiffPane(true);
+    if (matchedPatch && !line) {
+      setScopedWorkspaceId(matchedPatch.workspaceId);
+      setReviewPane('diff');
+      setSelectedDiffFile(matchedPatch.key);
+      setDiffShowAllStacked(false);
+      notify('info', `Focused ${matchedPatch.path} in Diff`);
+      return;
+    }
+    const targetWsId = matchedPatch?.workspaceId ?? focusedWorkspace?.id;
+    const resolvedPath = matchedPatch?.path ?? normalized;
+    if (targetWsId) {
+      setScopedWorkspaceId(targetWsId);
+      setFileBrowserTab('all');
+      setReviewPane('code');
+      void loadWorkspaceFile(targetWsId, resolvedPath);
+      notify('info', `Opened ${resolvedPath}${line ? `:${line}` : ''} in Code`);
+    }
+  }
 
   const planViewSteps = useMemo<PlanStep[]>(
     () =>
@@ -5839,6 +5888,16 @@ function TaksalIDE() {
                     {/* Chat / Plan / Tools Body (Front & Center, 820px editorial reading width when focused) */}
                     {chatSubTab === 'chat' ? (
                       <div
+                        ref={threadContainerRef}
+                        onClick={(ev) => {
+                          const target = ev.target instanceof HTMLElement ? ev.target.closest<HTMLElement>('code[data-file-ref="true"]') : null;
+                          if (!target) return;
+                          const fp = target.getAttribute('data-file-path');
+                          if (!fp) return;
+                          const lnRaw = target.getAttribute('data-file-line');
+                          const ln = lnRaw ? Number.parseInt(lnRaw, 10) : undefined;
+                          handleOpenThreadFileRef(fp, Number.isFinite(ln) ? ln : undefined);
+                        }}
                         style={{
                           flex: '1 1 0%',
                           minHeight: 0,
@@ -5876,6 +5935,33 @@ function TaksalIDE() {
                                 >
                                   {focusedRepo?.name ?? 'workspace'} · {focusedWorkspace?.branch ?? 'main'}
                                 </span>
+                                <button
+                                  type="button"
+                                  className="tk-ghost tk-ghost-sm"
+                                  style={{
+                                    fontSize: 11,
+                                    color: doctorReport && !doctorReport.canRunLiveAi ? 'var(--status-warning)' : 'var(--status-good)',
+                                  }}
+                                  onClick={() => {
+                                    setDoctorOpen(true);
+                                    void handleRunDoctor();
+                                  }}
+                                  title="Inspect API keys, bundled ACP harnesses, and CLI login status"
+                                >
+                                  <span
+                                    className="tk-dot"
+                                    style={{
+                                      background: doctorReport && !doctorReport.canRunLiveAi ? 'var(--status-warning)' : 'var(--status-good)',
+                                    }}
+                                  />
+                                  <span>
+                                    {doctorReport
+                                      ? doctorReport.canRunLiveAi
+                                        ? `Live AI ready (${doctorReport.readyCount}/${doctorReport.totalCount})`
+                                        : 'Configure API Key or Sign In →'
+                                      : 'Env & Keys'}
+                                  </span>
+                                </button>
                                 <button
                                   type="button"
                                   className="tk-ghost tk-ghost-sm"
@@ -5938,6 +6024,36 @@ function TaksalIDE() {
                                 </button>
                               ))}
                             </div>
+
+                            {doctorReport && !doctorReport.canRunLiveAi && (
+                              <div
+                                style={{
+                                  border: '1px solid color-mix(in srgb, var(--status-warning) 35%, var(--line))',
+                                  borderRadius: 'var(--radius)',
+                                  background: 'color-mix(in srgb, var(--status-warning) 7%, var(--surface))',
+                                  padding: '9px 12px',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 10,
+                                  fontSize: 12,
+                                }}
+                              >
+                                <span style={{ color: 'var(--ink-muted)' }}>
+                                  <strong style={{ color: 'var(--ink)' }}>Offline sandbox mode:</strong> Export an LLM API key or sign in to a bundled ACP worker (Claude Code / Codex / Gemini CLI) for live edits.
+                                </span>
+                                <button
+                                  type="button"
+                                  className="tk-btn-secondary"
+                                  onClick={() => {
+                                    setDoctorOpen(true);
+                                    void handleRunDoctor();
+                                  }}
+                                >
+                                  Open Env &amp; Keys
+                                </button>
+                              </div>
+                            )}
 
                             {threadMessages.length > 0 && (
                               <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontFamily: 'var(--mono)' }}>
@@ -6014,62 +6130,68 @@ function TaksalIDE() {
                         ((optimisticTurn && optimisticTurn.sessionId === activeSession.id) ||
                           stream.turnStatus === 'streaming') && (() => {
                           const runningTool = [...stream.toolCalls].reverse().find((t) => t.status === 'running');
-                          const modelName =
-                            (optimisticTurn && optimisticTurn.sessionId === activeSession.id
-                              ? optimisticTurn.modelLabel
-                              : activeSession.model_override) || 'agent';
                           const phaseLabel = runningTool
                             ? `Running ${runningTool.name}`
                             : stream.text
-                              ? `Streaming (${stream.text.length} chars)`
+                              ? 'Writing response'
                               : stream.reasoning
-                                ? 'Reasoning…'
-                                : 'Thinking';
+                                ? 'Thinking'
+                                : 'Working';
                           return (
                             <div
                               style={{
                                 display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                gap: 8,
-                                padding: '6px 14px 2px',
-                                fontSize: 12,
+                                flexDirection: 'column',
+                                gap: 4,
+                                padding: '5px 14px 2px',
+                                fontSize: 11.5,
                                 color: 'var(--ink-muted)',
-                                flexWrap: 'wrap',
                               }}
                             >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
-                                <span className="tk-thinking-dot" aria-hidden="true" />
-                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                  {phaseLabel} with <strong style={{ color: 'var(--ink)', fontWeight: 500 }}>{modelName}</strong>
-                                </span>
-                                {stream.toolCalls.slice(-3).map((tc) => (
-                                  <span
-                                    key={tc.id}
-                                    className="tk-badge"
-                                    style={{
-                                      fontFamily: 'var(--mono)',
-                                      fontSize: 10,
-                                      borderColor: tc.status === 'running' ? 'var(--accent)' : 'var(--status-good)',
-                                      color: tc.status === 'running' ? 'var(--accent)' : 'var(--status-good)',
-                                    }}
-                                  >
-                                    {tc.status === 'running' ? '●' : '✓'} {tc.name}
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                                  <span className="tk-thinking-dot" aria-hidden="true" />
+                                  <span style={{ color: 'var(--ink)', fontWeight: 500, whiteSpace: 'nowrap' }}>
+                                    {phaseLabel}
                                   </span>
-                                ))}
-                                <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
-                                  {turnElapsedSec.toFixed(1)}s
-                                </span>
+                                  {stream.toolCalls.length > 0 && (
+                                    <button
+                                      type="button"
+                                      className="tk-ghost tk-ghost-xs"
+                                      style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}
+                                      onClick={() => setStreamStepsExpanded((v) => !v)}
+                                    >
+                                      {stream.toolCalls.length} step{stream.toolCalls.length === 1 ? '' : 's'} {streamStepsExpanded ? '▾' : '▸'}
+                                    </button>
+                                  )}
+                                  <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                                    {turnElapsedSec.toFixed(1)}s
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="tk-ghost tk-ghost-sm"
+                                  style={{ color: 'var(--status-critical)', fontWeight: 600 }}
+                                  onClick={() => void handleCancelActiveTurn()}
+                                  title="Cancel this in-flight turn immediately"
+                                >
+                                  Stop
+                                </button>
                               </div>
-                              <button
-                                type="button"
-                                className="tk-ghost tk-ghost-sm"
-                                style={{ color: 'var(--status-critical)', fontWeight: 600 }}
-                                onClick={() => void handleCancelActiveTurn()}
-                                title="Cancel this in-flight turn immediately"
-                              >
-                                Stop
-                              </button>
+                              {streamStepsExpanded && stream.toolCalls.length > 0 && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, paddingLeft: 14, fontFamily: 'var(--mono)', fontSize: 10.5 }}>
+                                  {stream.toolCalls.map((tc) => (
+                                    <span
+                                      key={tc.id}
+                                      style={{
+                                        color: tc.status === 'running' ? 'var(--accent)' : tc.status === 'failed' ? 'var(--status-critical)' : 'var(--ink-muted)',
+                                      }}
+                                    >
+                                      {tc.status === 'running' ? '●' : tc.status === 'failed' ? '×' : '✓'} {tc.name}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           );
                         })()}

@@ -549,3 +549,55 @@ export function buildSessionMarkdownExport(input: {
   }
   return lines.join('\n');
 }
+
+const KNOWN_FILE_EXTS = new Set([
+  'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'json', 'md', 'mdx', 'css', 'scss', 'html', 'sql',
+  'yml', 'yaml', 'toml', 'sh', 'bash', 'py', 'go', 'rs', 'java', 'kt', 'rb', 'php', 'c', 'h',
+  'cpp', 'hpp', 'env', 'txt', 'svg', 'xml', 'prisma', 'graphql', 'gql', 'lock',
+]);
+
+/**
+ * Parse an inline code token into a repository-relative `{ path, line? }` reference
+ * when it looks like a real source/config file (and reject packages, versions, URLs, or calls).
+ */
+export function extractFileRefFromCodeSpan(raw: string): { readonly path: string; readonly line?: number } | null {
+  const trimmed = raw.trim().replace(/^["'`(]+|["'`.,;)]+$/g, '');
+  if (!trimmed || trimmed.length > 220) return null;
+  if (
+    trimmed.includes(' ') ||
+    trimmed.includes('://') ||
+    trimmed.startsWith('@') ||
+    trimmed.startsWith('-') ||
+    trimmed.startsWith('$') ||
+    trimmed.includes('(') ||
+    trimmed.includes(')') ||
+    trimmed.includes('*') ||
+    trimmed.includes('..')
+  ) {
+    return null;
+  }
+
+  let candidate = trimmed;
+  let line: number | undefined;
+  const lineMatch = candidate.match(/^(.*?):(\d+)(?::\d+)?$/);
+  if (lineMatch) {
+    candidate = lineMatch[1]!;
+    const parsedLine = Number.parseInt(lineMatch[2]!, 10);
+    if (Number.isFinite(parsedLine) && parsedLine > 0) line = parsedLine;
+  }
+
+  candidate = candidate.replace(/^\.\//, '');
+  if (!candidate || candidate.startsWith('/') || candidate.endsWith('/')) return null;
+
+  const base = candidate.split('/').pop() ?? '';
+  if (!base) return null;
+  const dotIdx = base.lastIndexOf('.');
+  if (dotIdx <= 0 || dotIdx === base.length - 1) return null;
+
+  const ext = base.slice(dotIdx + 1).toLowerCase();
+  if (!KNOWN_FILE_EXTS.has(ext)) return null;
+  // Reject pure semver like 1.7.2 or numeric tokens
+  if (/^\d+(?:\.\d+)+$/.test(base)) return null;
+
+  return line !== undefined ? { path: candidate, line } : { path: candidate };
+}

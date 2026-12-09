@@ -422,7 +422,6 @@ export function ConnectorsView({
                 key={item.id}
                 style={{
                   border: '1px solid var(--line)',
-                  borderLeft: `3px solid ${priorityTone(item.priority)}`,
                   borderRadius: 'var(--radius)',
                   background: 'var(--surface)',
                   padding: '11px 14px',
@@ -434,6 +433,11 @@ export function ConnectorsView({
                 <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
                   <div style={{ minWidth: 0, flex: '1 1 340px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                      <span
+                        className="tk-dot"
+                        style={{ background: priorityTone(item.priority) }}
+                        title={item.priority ? `Priority: ${item.priority}` : undefined}
+                      />
                       <span
                         style={{
                           fontSize: 10.5,
@@ -479,7 +483,7 @@ export function ConnectorsView({
                     {activeSessionId && (
                       <button
                         type="button"
-                        className="tk-btn-secondary"
+                        className="tk-ghost tk-ghost-sm"
                         disabled={busy}
                         onClick={() => onPinItemToSession(item.id, activeSessionId)}
                       >
@@ -490,7 +494,8 @@ export function ConnectorsView({
                     {item.session_id ? (
                       <button
                         type="button"
-                        className="tk-primary-cta"
+                        className="tk-btn-secondary"
+                        style={{ color: 'var(--accent)', fontWeight: 600 }}
                         onClick={() => onJumpToSession(item.session_id!)}
                       >
                         Open Linked Session
@@ -498,7 +503,7 @@ export function ConnectorsView({
                     ) : (
                       <button
                         type="button"
-                        className="tk-primary-cta"
+                        className="tk-btn-secondary"
                         disabled={busy}
                         onClick={() => onStartSessionFromItem(item.id, repoNum)}
                       >

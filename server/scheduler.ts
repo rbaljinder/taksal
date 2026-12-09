@@ -17,6 +17,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { recordBackgroundAlert } from './notifications.ts';
 
 export interface SchedulableRoutineRow {
   readonly id: number;
@@ -441,16 +442,31 @@ export async function runSchedulerTick(opts: SchedulerTickOptions): Promise<Sche
         { id: item.routineId },
         { trigger_source: item.triggerSource },
       );
+      const status = String(res.result?.status ?? 'applied');
+      const message = String(res.result?.message ?? `Ran routine #${item.routineId}`);
       triggered.push({
         routineId: item.routineId,
         routineName: item.routineName,
         triggerSource: item.triggerSource,
         reason: item.reason,
-        status: String(res.result?.status ?? 'applied'),
-        message: String(res.result?.message ?? `Ran routine #${item.routineId}`),
+        status,
+        message,
+      });
+      await recordBackgroundAlert(opts.dbPath, {
+        kind: 'routine',
+        severity: status === 'failed' ? 'critical' : status === 'warning' ? 'warning' : 'good',
+        title: `Taksal Routine: ${item.routineName}`,
+        body: `${message} (${item.reason})`,
       });
     } catch (err) {
-      errors.push(`routine #${item.routineId}: ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      errors.push(`routine #${item.routineId}: ${msg}`);
+      await recordBackgroundAlert(opts.dbPath, {
+        kind: 'routine',
+        severity: 'critical',
+        title: `Taksal Routine Error: ${item.routineName}`,
+        body: msg,
+      });
     }
   }
 

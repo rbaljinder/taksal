@@ -57,6 +57,9 @@ const VALUE_FLAGS = new Set([
   '--search',
   '--status',
   '--interval',
+  '--state-dir',
+  '--lines',
+  '--trials',
 ]);
 const BOOL_FLAGS = new Set([
   '--json',
@@ -71,6 +74,11 @@ const BOOL_FLAGS = new Set([
   '--scheduler',
   '--dry-run',
   '--sync-github',
+  '--no-notify',
+  '--no-open',
+  '--fail-on-high',
+  '--save-baseline',
+  '--gate',
 ]);
 const positionals = [];
 for (let i = 0; i < rawArgs.length; i += 1) {
@@ -88,8 +96,13 @@ const KNOWN_SUBCOMMANDS = new Set([
   'start',
   'dev',
   'up',
+  'daemon',
   'bootstrap',
   'scheduler',
+  'doctor',
+  'review',
+  'eval',
+  'workflows',
   'mcp',
   'mcp-config',
   'help',
@@ -506,6 +519,74 @@ if (cmd === 'workflows') {
       console.log(`- ${wf.slug} [${wf.source}] (${wf.nodes.length} tasks): ${wf.name} — ${wf.description}`);
     }
   }
+  process.exit(0);
+}
+
+if (cmd === 'daemon') {
+  const sub = (positionals[1] || 'status').toLowerCase();
+  const stateDir = getFlagValue('--state-dir');
+  const { startDaemon, stopDaemon, getDaemonStatus, readDaemonLogs } = await import(
+    new URL('../server/daemon.ts', import.meta.url).href,
+  );
+
+  if (sub === 'start') {
+    const portNum = Number.parseInt(String(port), 10) || 4111;
+    const scheduler = rawArgs.includes('--scheduler') || process.env.TAKSAL_SCHEDULER === '1';
+    const syncGithub = rawArgs.includes('--sync-github') || process.env.TAKSAL_SCHEDULER_SYNC_GITHUB === '1';
+    const intervalSec = Math.max(10, Number(getFlagValue('--interval') ?? '60') || 60);
+    const desktopNotify = !rawArgs.includes('--no-notify');
+    const result = await startDaemon({
+      taksalRoot,
+      port: portNum,
+      dbPath,
+      scheduler,
+      syncGithub,
+      intervalSec,
+      desktopNotify,
+      stateDir,
+    });
+    print(result, (r) => {
+      console.log(r.message);
+      console.log(`  url: ${r.state.url} · log: ${r.state.logPath}`);
+    });
+    process.exit(result.ok ? 0 : 1);
+  }
+
+  if (sub === 'stop') {
+    const result = await stopDaemon({ stateDir });
+    print(result, (r) => console.log(r.message));
+    process.exit(result.ok ? 0 : 1);
+  }
+
+  if (sub === 'logs') {
+    const lineCount = Math.max(1, Number(getFlagValue('--lines') ?? '50') || 50);
+    const result = readDaemonLogs({ stateDir, lines: lineCount });
+    print(result, (r) => {
+      if (!r.exists || r.lines.length === 0) {
+        console.log(`No daemon logs yet (${r.logPath}).`);
+        return;
+      }
+      console.log(r.lines.join('\n'));
+    });
+    process.exit(0);
+  }
+
+  // Default: status
+  const status = await getDaemonStatus({ stateDir, probeHttp: true });
+  print(status, (s) => {
+    if (!s.running) {
+      console.log(
+        s.stale
+          ? `Taksal daemon is not running (stale pid ${s.state?.pid ?? '?'} — run \`taksal daemon stop\` or \`start\`).`
+          : 'Taksal daemon is stopped.',
+      );
+      return;
+    }
+    console.log(
+      `Taksal daemon running (pid ${s.state?.pid}) on ${s.state?.url} [${s.healthy ? 'healthy' : 'unhealthy'}] · uptime ${s.uptimeSec}s · scheduler=${s.state?.scheduler ? 'on' : 'off'}`,
+    );
+    console.log(`  log: ${s.logPath}`);
+  });
   process.exit(0);
 }
 

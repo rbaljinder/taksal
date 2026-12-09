@@ -1213,6 +1213,18 @@ export const TAKSAL_CSS = `
     background: color-mix(in srgb, var(--raised) 82%, transparent);
     border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
   }
+  .tk-thread-scroll .kit-agent-msg-body code[data-file-ref="true"] {
+    cursor: pointer;
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+    transition: background 120ms var(--tk-ease-out), border-color 120ms var(--tk-ease-out);
+  }
+  .tk-thread-scroll .kit-agent-msg-body code[data-file-ref="true"]:hover {
+    background: color-mix(in srgb, var(--accent) 12%, var(--raised));
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
   .tk-thread-scroll .kit-agent-tools,
   .tk-thread-scroll .kit-agent-msg-tools {
     gap: 5px;

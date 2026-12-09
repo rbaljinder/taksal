@@ -732,12 +732,11 @@ export function ContextSkillsModal({
                 </div>
               )}
 
-              {/* Mistri 1.6.0 Eval Benchmark (pass@k & USD Spend Ceiling) */}
+              {/* Mistri 1.7.0 Eval Benchmark (pass@k & USD Spend Ceiling) */}
               {onRunEvalBenchmark && (
                 <div
                   style={{
                     border: '1px solid var(--line)',
-                    borderLeft: '3px solid var(--status-good)',
                     borderRadius: 'var(--radius)',
                     background: 'var(--raised)',
                     padding: '10px 12px',
@@ -748,8 +747,11 @@ export function ContextSkillsModal({
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                     <div style={{ minWidth: 0 }}>
-                      <strong style={{ fontSize: 12 }}>Agent Eval, Baselines &amp; USD Guardrail (Mistri 1.7.0)</strong>
-                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span className="tk-dot" style={{ background: 'var(--status-good)' }} />
+                        <strong style={{ fontSize: 12 }}>Agent Eval, Baselines &amp; USD Guardrail</strong>
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
                         Hard USD turn cap derived from session budget (<code>${Math.max(0.5, Number(((efficiency?.tokenBudget ?? 250000) / 100000).toFixed(2))).toFixed(2)}</code>/turn), sandboxed <code>pass@k</code> benchmark, and <code>.taksal/evals/baseline.json</code> regression gate.
                       </div>
                     </div>

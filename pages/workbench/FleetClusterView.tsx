@@ -705,13 +705,13 @@ export function FleetClusterView({
         if (!ptA || !ptB) continue;
 
         const ctrlX = (ptA.x + ptB.x) / 2;
-        const ctrlY = Math.min(ptA.y, ptB.y) - 72 * scale;
+        const ctrlY = Math.max(ptA.y, ptB.y) + 44 * scale;
         const pulse = 0.68 + 0.32 * Math.sin(t * 4.5);
 
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(ptA.x, ptA.y - 20);
-        ctx.quadraticCurveTo(ctrlX, ctrlY, ptB.x, ptB.y - 20);
+        ctx.moveTo(ptA.x, ptA.y + 8);
+        ctx.quadraticCurveTo(ctrlX, ctrlY, ptB.x, ptB.y + 8);
         ctx.strokeStyle = pal.critical;
         ctx.globalAlpha = pulse;
         ctx.lineWidth = 2.2;
@@ -721,9 +721,9 @@ export function FleetClusterView({
         ctx.setLineDash([]);
         ctx.restore();
 
-        // Quadratic Bézier midpoint at u = 0.5
+        // Quadratic Bézier midpoint at u = 0.5 (positioned cleanly below bay titles)
         const mx = 0.25 * ptA.x + 0.5 * ctrlX + 0.25 * ptB.x;
-        const my = 0.25 * (ptA.y - 20) + 0.5 * ctrlY + 0.25 * (ptB.y - 20);
+        const my = 0.25 * (ptA.y + 8) + 0.5 * ctrlY + 0.25 * (ptB.y + 8);
         const firstFile = ov.files[0]?.split('/').pop() ?? 'file';
         const badgeText =
           ov.files.length > 1
@@ -763,7 +763,20 @@ export function FleetClusterView({
       const hits: HitTarget[] = [];
       ctx.clearRect(0, 0, w, h);
 
-      const leftPad = Math.min(228, w * 0.28);
+      const fitLabel = (text: string, maxPx: number): string => {
+        if (maxPx <= 12) return '';
+        if (ctx.measureText(text).width <= maxPx) return text;
+        let lo = 1;
+        let hi = text.length;
+        while (lo < hi) {
+          const mid = Math.ceil((lo + hi) / 2);
+          if (ctx.measureText(`${text.slice(0, mid)}…`).width <= maxPx) lo = mid;
+          else hi = mid - 1;
+        }
+        return `${text.slice(0, lo).trimEnd()}…`;
+      };
+
+      const leftPad = Math.min(240, w * 0.28);
       const rightPad = 20;
       const topPad = 34;
       const trackW = Math.max(160, w - leftPad - rightPad);
@@ -820,27 +833,27 @@ export function FleetClusterView({
           ctx.globalAlpha = 1;
         }
 
-        // Left lane header
+        // Left lane header (pixel-fitted with crisp ellipsis)
         ctx.beginPath();
         ctx.arc(16, yCenter - 7, 3.8, 0, Math.PI * 2);
         ctx.fillStyle = col;
         ctx.fill();
 
+        const railMaxPx = leftPad - 34;
         const titlePrefix = s.parent_session_id ? '↳ ' : '';
-        const cleanTitle = `${titlePrefix}#${s.id} ${s.title}`.slice(0, 22);
         ctx.font = '700 11.5px ui-monospace, SFMono-Regular, monospace';
         ctx.fillStyle = pal.ink;
         ctx.textAlign = 'left';
-        ctx.fillText(cleanTitle, 25, yCenter - 3);
+        ctx.fillText(fitLabel(`${titlePrefix}#${s.id} ${s.title}`, railMaxPx), 25, yCenter - 3);
 
         const sessionOverlaps = overlapsBySession.get(s.id) ?? [];
         ctx.font = '500 11px ui-monospace, SFMono-Regular, monospace';
         ctx.fillStyle = sessionOverlaps.length > 0 ? pal.critical : pal.muted;
         const metaText =
           sessionOverlaps.length > 0
-            ? `${s.agent_role} · ! overlap (${sessionOverlaps[0]!.files[0]?.split('/').pop() ?? 'file'})`
+            ? `${s.agent_role} · overlap: ${sessionOverlaps[0]!.files[0]?.split('/').pop() ?? 'file'}`
             : `${s.agent_role} · ${formatTokens(s.tokens_used ?? 0)}`;
-        ctx.fillText(metaText.slice(0, 30), 25, yCenter + 13);
+        ctx.fillText(fitLabel(metaText, railMaxPx), 25, yCenter + 13);
 
         hits.push({ kind: 'agent', sessionId: s.id, x: leftPad / 2, y: yCenter, r: rowH * 0.45 });
 
@@ -881,12 +894,12 @@ export function FleetClusterView({
           ctx.stroke();
 
           ctx.font = '600 11px ui-monospace, SFMono-Regular, monospace';
-          const tw = ctx.measureText(blk.label).width;
-          if (bw >= tw + 10) {
+          const fitted = fitLabel(blk.label, bw - 12);
+          if (fitted) {
             ctx.fillStyle = blk.kind === 'hold' ? pal.bg : pal.ink;
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
-            ctx.fillText(blk.label, x + 6, yCenter + 0.5);
+            ctx.fillText(fitted, x + 6, yCenter + 0.5);
             ctx.textBaseline = 'alphabetic';
           }
 
@@ -1095,7 +1108,7 @@ export function FleetClusterView({
             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {pendingForSelected
                 ? `Needs You: ${pendingForSelected.tool_name} — ${pendingForSelected.command_preview}`
-                : selectedSession.lastMessagePreview || 'Ready in isolated worktree.'}
+                : (selectedSession.lastMessagePreview || 'Ready in isolated worktree.').replace(/`/g, '')}
             </div>
           </div>
 
