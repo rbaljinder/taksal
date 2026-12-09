@@ -644,3 +644,36 @@ export function extractCodeOutlineSymbols(content: string, maxSymbols = 24): rea
   }
   return out;
 }
+
+const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+export function validateImageAttachment(input: {
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly maxBytes?: number;
+}): { readonly ok: boolean; readonly safeName: string; readonly reason?: string } {
+  const maxBytes = input.maxBytes ?? 2 * 1024 * 1024;
+  const mime = input.mimeType.trim().toLowerCase();
+  const safeName =
+    input.name
+      .trim()
+      .replace(/[^A-Za-z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64) || 'screenshot.png';
+
+  if (!ALLOWED_IMAGE_MIMES.has(mime)) {
+    return { ok: false, safeName, reason: `Unsupported image type "${mime || 'unknown'}" (use PNG, JPEG, WebP, or GIF).` };
+  }
+  if (!Number.isFinite(input.sizeBytes) || input.sizeBytes <= 0) {
+    return { ok: false, safeName, reason: 'Empty image attachment.' };
+  }
+  if (input.sizeBytes > maxBytes) {
+    return {
+      ok: false,
+      safeName,
+      reason: `Image "${safeName}" exceeds ${(maxBytes / (1024 * 1024)).toFixed(1)} MB cap.`,
+    };
+  }
+  return { ok: true, safeName };
+}

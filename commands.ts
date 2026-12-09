@@ -206,6 +206,7 @@ import {
   saveRepoWorkflowTemplate,
   type TaskDagNodeInput,
 } from './server/workflows.ts';
+import { emitWorkflowEvent } from './server/workflowStream.ts';
 
 const home = defineSource<Rows>('taksal');
 
@@ -7867,6 +7868,14 @@ export const runWorkflowDag = defineCommand({
 
     const result = await executeTaskDag({
       nodes,
+      onEvent(ev) {
+        emitWorkflowEvent(record.id, {
+          ...ev,
+          sessionId: record.id,
+          label,
+          ts: Date.now(),
+        });
+      },
       async runTask(node, upstream) {
         const upstreamKeys = Object.keys(upstream);
         const contextNote = upstreamKeys.length > 0 ? ` (handoff from ${upstreamKeys.join(', ')})` : '';

@@ -4,20 +4,28 @@
  * - Docked ModelPicker + Think effort + tabular session token/cost telemetry
  * - Minimal Plan (Shift+Tab) + Sandbox / Full Access permission switch beside Send/Steer
  */
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AgentComposer,
   ModelPicker,
   type ComposerAttachment,
   type ModelOption,
 } from '@mistriwork/agent-ui';
-import { formatTokens } from '../workbenchHelpers.ts';
+import { formatTokens, validateImageAttachment } from '../workbenchHelpers.ts';
 import {
   estimateSessionCost,
   SLASH_COMMANDS,
   type AttachedWorkspaceItem,
   type ReasoningEffort,
 } from './uiPrimitives.tsx';
+
+export interface ComposerImageAttachment {
+  readonly id: string;
+  readonly label: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly dataUrl: string;
+}
 
 export interface ComposerApprovalBannerItem {
   readonly id: string;
@@ -53,11 +61,15 @@ export interface ComposerDockProps {
   readonly isStreamingTurn: boolean;
   readonly composerText: string;
   readonly attachments: readonly ComposerAttachment[];
+  readonly imageAttachments?: readonly ComposerImageAttachment[];
   readonly mentionCandidates?: readonly ComposerMentionCandidate[];
   readonly busy: boolean;
   readonly onComposerTextChange: (value: string) => void;
   readonly onSubmit: (text: string) => Promise<void>;
   readonly onRemoveAttachment: (id: string) => void;
+  readonly onAddImageAttachments?: (images: readonly ComposerImageAttachment[]) => void;
+  readonly onRemoveImageAttachment?: (id: string) => void;
+  readonly onImageError?: (reason: string) => void;
   readonly onPickMention?: (candidate: ComposerMentionCandidate) => void;
   readonly onSwitchModel: (accountId: number) => void;
   readonly onCycleReasoning: () => void;
@@ -91,11 +103,15 @@ export function ComposerDock({
   isStreamingTurn,
   composerText,
   attachments,
+  imageAttachments = [],
   mentionCandidates = [],
   busy,
   onComposerTextChange,
   onSubmit,
   onRemoveAttachment,
+  onAddImageAttachments,
+  onRemoveImageAttachment,
+  onImageError,
   onPickMention,
   onSwitchModel,
   onCycleReasoning,
@@ -110,9 +126,56 @@ export function ComposerDock({
   onRetryLastTurn,
   onResumeInterruptedTurn,
 }: ComposerDockProps) {
+  const [dragOverImage, setDragOverImage] = useState(false);
   const isPlanMode = activeSession?.permission_mode === 'plan';
   const isFullAccess = !isPlanMode && Boolean(activeSession?.full_access);
   const isActiveRunning = activeSession?.status === 'running' || isStreamingTurn;
+
+  const ingestImageFiles = (files: readonly File[]) => {
+    if (!onAddImageAttachments || files.length === 0) return;
+    const accepted: File[] = [];
+    for (const f of files.slice(0, 4)) {
+      const check = validateImageAttachment({ name: f.name || 'pasted-screenshot.png', mimeType: f.type, sizeBytes: f.size });
+      if (!check.ok) {
+        onImageError?.(check.reason ?? 'Invalid image attachment.');
+        continue;
+      }
+      accepted.push(f);
+    }
+    if (accepted.length === 0) return;
+    Promise.all(
+      accepted.map(
+        (file) =>
+          new Promise<ComposerImageAttachment | null>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+              if (!dataUrl.startsWith('data:image/')) {
+                resolve(null);
+                return;
+              }
+              const check = validateImageAttachment({
+                name: file.name || 'screenshot.png',
+                mimeType: file.type,
+                sizeBytes: file.size,
+              });
+              resolve({
+                id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                label: check.safeName,
+                mimeType: file.type,
+                sizeBytes: file.size,
+                dataUrl,
+              });
+            };
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(file);
+          }),
+      ),
+    ).then((loaded) => {
+      const valid = loaded.filter((x): x is ComposerImageAttachment => x !== null);
+      if (valid.length > 0) onAddImageAttachments(valid);
+    });
+  };
 
   const activeMentionQuery = useMemo(() => {
     const m = /(?:^|\s)@([A-Za-z0-9_./:-]*)$/.exec(composerText);
@@ -322,8 +385,82 @@ export function ComposerDock({
         </div>
       )}
 
+      {imageAttachments.length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: '0 2px' }}>
+          {imageAttachments.map((img) => (
+            <div
+              key={img.id}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '3px 7px 3px 4px',
+                borderRadius: 7,
+                border: '1px solid var(--line)',
+                background: 'var(--raised)',
+                fontSize: 11,
+              }}
+            >
+              <img
+                src={img.dataUrl}
+                alt={img.label}
+                style={{ width: 22, height: 22, objectFit: 'cover', borderRadius: 4, display: 'block' }}
+              />
+              <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {img.label}
+              </span>
+              <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
+                {Math.max(1, Math.round(img.sizeBytes / 1024))}KB
+              </span>
+              {onRemoveImageAttachment && (
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  style={{ padding: '0 3px', height: 18 }}
+                  aria-label={`Remove ${img.label}`}
+                  onClick={() => onRemoveImageAttachment(img.id)}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       <div
         className="tk-composer-card"
+        style={
+          dragOverImage
+            ? { borderColor: 'var(--accent)', boxShadow: '0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent)' }
+            : undefined
+        }
+        onPaste={(ev) => {
+          const items = Array.from(ev.clipboardData?.items ?? []);
+          const imgFiles = items
+            .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+            .map((item) => item.getAsFile())
+            .filter((f): f is File => f !== null);
+          if (imgFiles.length > 0) {
+            ev.preventDefault();
+            ingestImageFiles(imgFiles);
+          }
+        }}
+        onDragOver={(ev) => {
+          if (Array.from(ev.dataTransfer?.items ?? []).some((i) => i.kind === 'file')) {
+            ev.preventDefault();
+            setDragOverImage(true);
+          }
+        }}
+        onDragLeave={() => setDragOverImage(false)}
+        onDrop={(ev) => {
+          setDragOverImage(false);
+          const files = Array.from(ev.dataTransfer?.files ?? []).filter((f) => f.type.startsWith('image/'));
+          if (files.length > 0) {
+            ev.preventDefault();
+            ingestImageFiles(files);
+          }
+        }}
         onKeyDownCapture={(ev) => {
           const trimmed = composerText.trim();
           const isExactZeroArgSlash = SLASH_COMMANDS.some(
@@ -340,7 +477,7 @@ export function ComposerDock({
             !ev.nativeEvent.isComposing &&
             filteredMentions.length === 0 &&
             !isIncompleteSlashMenu &&
-            (trimmed.length > 0 || attachments.length > 0) &&
+            (trimmed.length > 0 || attachments.length > 0 || imageAttachments.length > 0) &&
             !busy &&
             activeSession &&
             activeSession.status !== 'stopped'

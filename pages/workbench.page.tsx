@@ -74,7 +74,7 @@ import {
   type WorktreeCheckpointView,
 } from './workbench/CheckpointsModal.tsx';
 import { CodeOutlineStrip } from './workbench/CodeOutlineStrip.tsx';
-import { ComposerDock, type ComposerMentionCandidate } from './workbench/ComposerDock.tsx';
+import { ComposerDock, type ComposerImageAttachment, type ComposerMentionCandidate } from './workbench/ComposerDock.tsx';
 import { ConflictResolverPanel, type ConflictedFileView } from './workbench/ConflictResolverPanel.tsx';
 import {
   ContextSkillsModal,
@@ -443,6 +443,8 @@ function TaksalIDE() {
     savedLayout?.reasoningEffort ?? 'medium',
   );
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [imageAttachments, setImageAttachments] = useState<ComposerImageAttachment[]>([]);
+  const [dagRunning, setDagRunning] = useState(false);
 
   // Diff review & Pierre code viewer/editor state.
   const [diffStyle, setDiffStyle] = useState<DiffStyleMode>(savedLayout?.diffStyle ?? 'unified');
@@ -2806,10 +2808,17 @@ function TaksalIDE() {
             .map((a) => `- ${a.label}${a.text ? `\n\`\`\`\n${a.text}\n\`\`\`` : ''}`)
             .join('\n')}`
         : '';
-    const fullText = `${text}${attachmentContext}`.trim();
+    const imageContext =
+      imageAttachments.length > 0
+        ? `\n\nAttached screenshots/images (${imageAttachments.length}):\n${imageAttachments
+            .map((img) => `- ${img.label} (${img.mimeType}, ${Math.max(1, Math.round(img.sizeBytes / 1024))} KB)`)
+            .join('\n')}`
+        : '';
+    const fullText = `${text}${attachmentContext}${imageContext}`.trim();
 
     setComposerText('');
     setAttachments([]);
+    setImageAttachments([]);
     // Smart auto-steer: if the agent is actively running, sending steers mid-flight!
     if (activeSession.status === 'running' || isStreamingTurn) {
       await runAction(() => cmdSteerSession.run({ id: activeSession.id }, { directive: fullText }));
@@ -6409,11 +6418,20 @@ function TaksalIDE() {
                         isStreamingTurn={isStreamingTurn}
                         composerText={composerText}
                         attachments={attachments}
+                        imageAttachments={imageAttachments}
                         mentionCandidates={composerMentionCandidates}
                         busy={busy}
                         onComposerTextChange={setComposerText}
                         onSubmit={handleComposerSubmit}
                         onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+                        onAddImageAttachments={(imgs) => {
+                          setImageAttachments((prev) => [...prev, ...imgs].slice(-4));
+                          notify('good', `Attached ${imgs.length} image(s) to composer.`);
+                        }}
+                        onRemoveImageAttachment={(id) =>
+                          setImageAttachments((prev) => prev.filter((img) => img.id !== id))
+                        }
+                        onImageError={(reason) => notify('bad', reason)}
                         onPickMention={handlePickMention}
                         onSwitchModel={(accountId) => {
                           if (!activeSession) return;
@@ -6840,38 +6858,51 @@ function TaksalIDE() {
                   setReviewPane('diff');
                 }}
                 workflowTemplates={workflowTemplates}
+                activeSessionId={activeSession?.id}
+                dagRunning={dagRunning}
                 latestDagRun={latestDagRun}
                 onCloseDagRun={() => setLatestDagRun(null)}
+                onSendDagSummaryToThread={(summaryText) => {
+                  setComposerText(summaryText);
+                  setMainTab('workspace');
+                  setShowChatPane(true);
+                  notify('good', 'Loaded DAG Mission Control summary into composer.');
+                }}
                 onRunWorkflowTemplate={(slug) => {
                   if (!activeSession) {
                     notify('info', 'Select or start a session first to run a Workflow DAG.');
                     return;
                   }
                   void runAction(async () => {
-                    const out = await cmdRunWorkflowDag.run(
-                      { id: activeSession.id },
-                      { template_slug: slug },
-                    );
-                    if (out.status === 'applied' && out.output) {
-                      let outcomes: DagNodeOutcomeView[] = [];
-                      try {
-                        const parsed = JSON.parse(out.output.outcomes_json || '[]') as unknown;
-                        if (Array.isArray(parsed)) outcomes = parsed as DagNodeOutcomeView[];
-                      } catch {
-                        // ignore parse error
+                    setDagRunning(true);
+                    try {
+                      const out = await cmdRunWorkflowDag.run(
+                        { id: activeSession.id },
+                        { template_slug: slug },
+                      );
+                      if (out.status === 'applied' && out.output) {
+                        let outcomes: DagNodeOutcomeView[] = [];
+                        try {
+                          const parsed = JSON.parse(out.output.outcomes_json || '[]') as unknown;
+                          if (Array.isArray(parsed)) outcomes = parsed as DagNodeOutcomeView[];
+                        } catch {
+                          // ignore parse error
+                        }
+                        const tpl = workflowTemplates.find((w) => w.slug === slug);
+                        setLatestDagRun({
+                          label: tpl?.name ?? slug,
+                          ok: Boolean(out.output.ok),
+                          summary: out.output.summary,
+                          wavesCount: out.output.waves_count ?? 1,
+                          outcomes,
+                          ranAt: new Date().toISOString(),
+                        });
+                        notify(out.output.ok ? 'good' : 'bad', out.output.summary);
                       }
-                      const tpl = workflowTemplates.find((w) => w.slug === slug);
-                      setLatestDagRun({
-                        label: tpl?.name ?? slug,
-                        ok: Boolean(out.output.ok),
-                        summary: out.output.summary,
-                        wavesCount: out.output.waves_count ?? 1,
-                        outcomes,
-                        ranAt: new Date().toISOString(),
-                      });
-                      notify(out.output.ok ? 'good' : 'bad', out.output.summary);
+                      return out;
+                    } finally {
+                      setDagRunning(false);
                     }
-                    return out;
                   });
                 }}
                 onSaveWorkflowTemplate={(payload) => {

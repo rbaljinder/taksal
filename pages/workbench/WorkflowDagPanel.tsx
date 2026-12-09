@@ -7,7 +7,7 @@
  * - Includes an inline Visual Workflow Template Builder to author and save `.taksal/workflows/<slug>.json`
  *   without hand-editing JSON.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Select, TextField } from '@mistriwork/mistri/page';
 import { formatTokens } from '../workbenchHelpers.ts';
 
@@ -47,18 +47,24 @@ function nodeStatusColor(status: string): string {
 }
 
 export function WorkflowDagPanel({
+  sessionId,
+  dagRunning = false,
   latestRun,
   builderOpen,
   busy,
   onCloseRun,
   onCloseBuilder,
+  onSendSummaryToThread,
   onSaveTemplate,
 }: {
+  readonly sessionId?: number;
+  readonly dagRunning?: boolean;
   readonly latestRun: DagRunSnapshotView | null;
   readonly builderOpen: boolean;
   readonly busy: boolean;
   readonly onCloseRun?: () => void;
   readonly onCloseBuilder?: () => void;
+  readonly onSendSummaryToThread?: (summaryText: string) => void;
   readonly onSaveTemplate?: (input: {
     name: string;
     description: string;
@@ -66,6 +72,9 @@ export function WorkflowDagPanel({
   }) => void;
 }) {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [liveNodes, setLiveNodes] = useState<Record<string, DagNodeOutcomeView>>({});
+  const [liveLabel, setLiveLabel] = useState<string>('');
+  const [liveWavesCount, setLiveWavesCount] = useState<number>(1);
   const [wfName, setWfName] = useState('');
   const [wfDesc, setWfDesc] = useState('');
   const [steps, setSteps] = useState<readonly DraftWorkflowStep[]>([
@@ -74,23 +83,86 @@ export function WorkflowDagPanel({
     { id: 'review', title: 'Grounded diff review', role: 'reviewer', prompt: 'Verify correctness, security, and test coverage.', dependsOn: 'impl' },
   ]);
 
-  if (!latestRun && !builderOpen) return null;
+  useEffect(() => {
+    if (!dagRunning || !sessionId || typeof window === 'undefined' || typeof EventSource === 'undefined') {
+      if (!dagRunning) setLiveNodes({});
+      return;
+    }
+    const es = new EventSource(`/taksal/workflow-stream?sessionId=${sessionId}`);
+    const handleNode = (ev: Event) => {
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data) as {
+          label?: string;
+          wavesCount?: number;
+          node?: {
+            id: string;
+            title: string;
+            role: string;
+            waveIndex: number;
+            status: DagNodeOutcomeView['status'];
+            summary?: string;
+            tokensUsed?: number;
+            durationMs?: number;
+          };
+        };
+        if (parsed.label) setLiveLabel(parsed.label);
+        if (parsed.wavesCount) setLiveWavesCount(parsed.wavesCount);
+        if (parsed.node) {
+          const n = parsed.node;
+          setLiveNodes((prev) => ({
+            ...prev,
+            [n.id]: {
+              id: n.id,
+              title: n.title,
+              role: n.role,
+              waveIndex: n.waveIndex,
+              status: n.status,
+              summary: n.summary ?? 'Running in worktree…',
+              tokensUsed: n.tokensUsed ?? 0,
+              durationMs: n.durationMs ?? 0,
+            },
+          }));
+        }
+      } catch {
+        // ignore malformed SSE event
+      }
+    };
+    es.addEventListener('dag_start', handleNode);
+    es.addEventListener('node_start', handleNode);
+    es.addEventListener('node_done', handleNode);
+    return () => es.close();
+  }, [dagRunning, sessionId]);
+
+  const liveNodeList = Object.values(liveNodes);
+  const displayRun: DagRunSnapshotView | null =
+    dagRunning && liveNodeList.length > 0
+      ? {
+          label: liveLabel || 'Running DAG…',
+          ok: true,
+          summary: `Streaming live wave execution (${liveNodeList.filter((n) => n.status === 'completed').length}/${liveNodeList.length} completed)…`,
+          wavesCount: liveWavesCount,
+          outcomes: liveNodeList,
+          ranAt: new Date().toISOString(),
+        }
+      : latestRun;
+
+  if (!displayRun && !builderOpen) return null;
 
   // Group outcomes by waveIndex for left-to-right Mission Control view
   const waves = new Map<number, DagNodeOutcomeView[]>();
-  if (latestRun) {
-    for (const o of latestRun.outcomes) {
+  if (displayRun) {
+    for (const o of displayRun.outcomes) {
       const list = waves.get(o.waveIndex) ?? [];
       list.push(o);
       waves.set(o.waveIndex, list);
     }
   }
   const sortedWaveKeys = [...waves.keys()].sort((a, b) => a - b);
-  const selectedOutcome = latestRun?.outcomes.find((o) => o.id === selectedNodeId) ?? latestRun?.outcomes[0] ?? null;
+  const selectedOutcome = displayRun?.outcomes.find((o) => o.id === selectedNodeId) ?? displayRun?.outcomes[0] ?? null;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {latestRun && (
+      {displayRun && (
         <div
           style={{
             border: '1px solid var(--line)',
@@ -106,23 +178,47 @@ export function WorkflowDagPanel({
             <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
               <span
                 className="tk-dot"
-                style={{ background: latestRun.ok ? 'var(--status-good)' : 'var(--status-critical)' }}
+                style={{
+                  background: dagRunning
+                    ? 'var(--accent)'
+                    : displayRun.ok
+                      ? 'var(--status-good)'
+                      : 'var(--status-critical)',
+                }}
               />
               <strong style={{ fontSize: 12.5, fontWeight: 600 }}>
-                DAG Mission Control · {latestRun.label}
+                DAG Mission Control · {displayRun.label}
               </strong>
               <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10 }}>
-                {latestRun.wavesCount} wave{latestRun.wavesCount === 1 ? '' : 's'} · {latestRun.outcomes.length} tasks
+                {displayRun.wavesCount} wave{displayRun.wavesCount === 1 ? '' : 's'} · {displayRun.outcomes.length} tasks
+                {dagRunning ? ' · LIVE' : ''}
               </span>
             </div>
-            {onCloseRun && (
-              <button type="button" className="tk-ghost tk-ghost-sm" onClick={onCloseRun}>
-                Hide Graph
-              </button>
-            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {!dagRunning && onSendSummaryToThread && (
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  onClick={() => {
+                    const summaryLines = [
+                      `DAG Run "${displayRun.label}" (${displayRun.wavesCount} waves): ${displayRun.summary}`,
+                      ...displayRun.outcomes.map((o) => `- [${o.status}] (${o.role}) ${o.title}: ${o.summary}`),
+                    ].join('\n');
+                    onSendSummaryToThread(summaryLines);
+                  }}
+                >
+                  Send to Thread
+                </button>
+              )}
+              {onCloseRun && (
+                <button type="button" className="tk-ghost tk-ghost-sm" onClick={onCloseRun}>
+                  Hide Graph
+                </button>
+              )}
+            </div>
           </div>
 
-          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{latestRun.summary}</div>
+          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{displayRun.summary}</div>
 
           {/* Left-to-Right Topological Wave Columns */}
           <div

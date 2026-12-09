@@ -3414,3 +3414,48 @@ test('Wave 33: live Smart Routing tier selection in resolveProviderChain & crims
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Wave 34: live DAG SSE progress stream lifecycle and Composer image attachment validation', async () => {
+  const { executeTaskDag } = await import('../server/workflows.ts');
+  const { emitWorkflowEvent, subscribeSessionWorkflow } = await import('../server/workflowStream.ts');
+  const { validateImageAttachment } = await import('../pages/workbenchHelpers.ts');
+
+  // 1. Live DAG SSE pub/sub emits dag_start -> wave_start -> node_start -> node_done -> dag_done in order.
+  const seen: Array<{ type: string; nodeId?: string; status?: string }> = [];
+  const unsub = subscribeSessionWorkflow(7734, (ev) => {
+    seen.push({ type: ev.type, nodeId: ev.node?.id, status: ev.node?.status });
+  });
+  const res = await executeTaskDag({
+    nodes: [
+      { id: 'plan', title: 'Plan', role: 'researcher', prompt: 'Inspect files' },
+      { id: 'code', title: 'Code', role: 'coder', prompt: 'Write code', dependsOn: ['plan'] },
+    ],
+    onEvent(ev) {
+      emitWorkflowEvent(7734, { ...ev, sessionId: 7734, label: 'Test DAG', ts: Date.now() });
+    },
+    async runTask(node) {
+      return { ok: true, summary: `Done ${node.id}`, tokensUsed: 150 };
+    },
+  });
+  unsub();
+
+  assert.equal(res.ok, true);
+  assert.equal(seen[0]?.type, 'dag_start');
+  assert.ok(seen.some((e) => e.type === 'node_start' && e.nodeId === 'plan' && e.status === 'running'));
+  assert.ok(seen.some((e) => e.type === 'node_done' && e.nodeId === 'code' && e.status === 'completed'));
+  assert.equal(seen[seen.length - 1]?.type, 'dag_done');
+
+  // 2. Multimodal image attachment validation accepts PNG/WebP <= 2MB and rejects SVG/oversized/empty files.
+  const goodPng = validateImageAttachment({ name: 'Bug Shot (1).png', mimeType: 'image/png', sizeBytes: 120_000 });
+  assert.equal(goodPng.ok, true);
+  assert.equal(goodPng.safeName, 'Bug-Shot-1-.png');
+
+  const badMime = validateImageAttachment({ name: 'xss.svg', mimeType: 'image/svg+xml', sizeBytes: 512 });
+  assert.equal(badMime.ok, false);
+
+  const tooLarge = validateImageAttachment({ name: 'huge.png', mimeType: 'image/png', sizeBytes: 4 * 1024 * 1024 });
+  assert.equal(tooLarge.ok, false);
+
+  const emptyFile = validateImageAttachment({ name: 'empty.webp', mimeType: 'image/webp', sizeBytes: 0 });
+  assert.equal(emptyFile.ok, false);
+});

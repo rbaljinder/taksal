@@ -75,7 +75,10 @@ export interface RoutinesViewProps {
   }[];
   readonly onRunWorkflowTemplate?: (slug: string) => void;
   readonly latestDagRun?: DagRunSnapshotView | null;
+  readonly activeSessionId?: number;
+  readonly dagRunning?: boolean;
   readonly onCloseDagRun?: () => void;
+  readonly onSendDagSummaryToThread?: (summaryText: string) => void;
   readonly onSaveWorkflowTemplate?: (input: {
     name: string;
     description: string;
@@ -95,7 +98,10 @@ export function RoutinesView({
   workflowTemplates = [],
   onRunWorkflowTemplate,
   latestDagRun = null,
+  activeSessionId,
+  dagRunning = false,
   onCloseDagRun,
+  onSendDagSummaryToThread,
   onSaveWorkflowTemplate,
 }: RoutinesViewProps) {
   const [showCreate, setShowCreate] = useState(false);
@@ -353,10 +359,13 @@ export function RoutinesView({
 
       {/* Live Multi-Agent DAG Mission Control & Visual Workflow Builder */}
       <WorkflowDagPanel
+        sessionId={activeSessionId}
+        dagRunning={dagRunning}
         latestRun={latestDagRun}
         builderOpen={showWorkflowBuilder}
         busy={busy}
         onCloseRun={onCloseDagRun}
+        onSendSummaryToThread={onSendDagSummaryToThread}
         onCloseBuilder={() => setShowWorkflowBuilder(false)}
         onSaveTemplate={onSaveWorkflowTemplate}
       />

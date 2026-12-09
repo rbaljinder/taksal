@@ -153,8 +153,27 @@ export interface TaskDagExecutionResult {
  * Execute a compiled Task DAG wave-by-wave in parallel, forwarding parent task summaries
  * to dependent child tasks and short-circuiting downstream dependents if an ancestor fails.
  */
+export interface TaskDagProgressEvent {
+  readonly type: 'dag_start' | 'wave_start' | 'node_start' | 'node_done' | 'dag_done';
+  readonly wavesCount?: number;
+  readonly waveIndex?: number;
+  readonly node?: {
+    readonly id: string;
+    readonly title: string;
+    readonly role: string;
+    readonly waveIndex: number;
+    readonly status: 'queued' | 'running' | 'completed' | 'failed' | 'skipped';
+    readonly summary?: string;
+    readonly tokensUsed?: number;
+    readonly durationMs?: number;
+  };
+  readonly ok?: boolean;
+  readonly summary?: string;
+}
+
 export async function executeTaskDag(options: {
   readonly nodes: readonly TaskDagNodeInput[];
+  readonly onEvent?: (event: TaskDagProgressEvent) => void;
   readonly runTask: (
     node: TaskDagNodeInput,
     upstreamContext: Readonly<Record<string, string>>,
@@ -171,6 +190,8 @@ export async function executeTaskDag(options: {
     };
   }
 
+  options.onEvent?.({ type: 'dag_start', wavesCount: plan.waves.length });
+
   const outcomes: TaskDagNodeOutcome[] = [];
   const summaryById = new Map<string, string>();
   const failedIds = new Set<string>();
@@ -178,13 +199,14 @@ export async function executeTaskDag(options: {
 
   for (let waveIndex = 0; waveIndex < plan.waves.length; waveIndex += 1) {
     const wave = plan.waves[waveIndex]!;
+    options.onEvent?.({ type: 'wave_start', waveIndex, wavesCount: plan.waves.length });
     const waveResults = await Promise.all(
       wave.map(async (node): Promise<TaskDagNodeOutcome> => {
         const deps = (node.dependsOn ?? []).map((d) => d.trim());
         const failedDep = deps.find((d) => failedIds.has(d));
         if (failedDep) {
           failedIds.add(node.id);
-          return {
+          const skipped: TaskDagNodeOutcome = {
             id: node.id,
             title: node.title,
             role: node.role,
@@ -194,6 +216,8 @@ export async function executeTaskDag(options: {
             tokensUsed: 0,
             durationMs: 0,
           };
+          options.onEvent?.({ type: 'node_done', waveIndex, node: skipped });
+          return skipped;
         }
 
         const upstream: Record<string, string> = {};
@@ -202,13 +226,18 @@ export async function executeTaskDag(options: {
           if (text) upstream[dep] = text;
         }
 
+        options.onEvent?.({
+          type: 'node_start',
+          waveIndex,
+          node: { id: node.id, title: node.title, role: node.role, waveIndex, status: 'running' },
+        });
         const started = Date.now();
         try {
           const res = await options.runTask(node, upstream);
           const tokens = Math.max(0, Math.round(res.tokensUsed ?? 0));
           if (!res.ok) failedIds.add(node.id);
           else summaryById.set(node.id, res.summary);
-          return {
+          const outcome: TaskDagNodeOutcome = {
             id: node.id,
             title: node.title,
             role: node.role,
@@ -218,9 +247,11 @@ export async function executeTaskDag(options: {
             tokensUsed: tokens,
             durationMs: Math.max(0, Date.now() - started),
           };
+          options.onEvent?.({ type: 'node_done', waveIndex, node: outcome });
+          return outcome;
         } catch (err) {
           failedIds.add(node.id);
-          return {
+          const failedOutcome: TaskDagNodeOutcome = {
             id: node.id,
             title: node.title,
             role: node.role,
@@ -230,6 +261,8 @@ export async function executeTaskDag(options: {
             tokensUsed: 0,
             durationMs: Math.max(0, Date.now() - started),
           };
+          options.onEvent?.({ type: 'node_done', waveIndex, node: failedOutcome });
+          return failedOutcome;
         }
       }),
     );
@@ -245,6 +278,7 @@ export async function executeTaskDag(options: {
   const skippedCount = outcomes.filter((o) => o.status === 'skipped').length;
   const ok = failedCount === 0 && skippedCount === 0;
   const summary = `Task DAG (${plan.waves.length} wave(s)): ${completedCount}/${outcomes.length} completed${failedCount ? `, ${failedCount} failed` : ''}${skippedCount ? `, ${skippedCount} skipped` : ''}${plan.collisions.length ? ` · ${plan.collisions.length} file overlap warning(s)` : ''}.`;
+  options.onEvent?.({ type: 'dag_done', ok, summary, wavesCount: plan.waves.length });
 
   return { ok, plan, outcomes, totalTokens, summary };
 }
