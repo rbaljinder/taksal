@@ -118,6 +118,8 @@ const operatorCommands = [
   'draftPrProofBody',
   'listWorkflowTemplates',
   'runWorkflowDag',
+  'manageRepoMemory',
+  'manageRepoPersonas',
 ] as const;
 
 const operatorFields = {

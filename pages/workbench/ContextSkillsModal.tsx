@@ -9,9 +9,29 @@
  * - Plugins & MCP tab: built-in Taksal toolkits + discovered .mcp.json servers.
  */
 import { useEffect, useState } from 'react';
-import { TextField } from '@mistriwork/mistri/page';
+import { Select, TextField } from '@mistriwork/mistri/page';
 import { formatTokens } from '../workbenchHelpers.ts';
 import { UiIcon } from './uiPrimitives.tsx';
+
+export interface RepoMemoryEntryView {
+  readonly id: string;
+  readonly category: 'architecture' | 'testing' | 'pitfall' | 'style' | 'decision';
+  readonly title: string;
+  readonly content: string;
+  readonly tags: readonly string[];
+  readonly updatedAt: string;
+}
+
+export interface AgentPersonaView {
+  readonly slug: string;
+  readonly name: string;
+  readonly role: 'lead' | 'researcher' | 'coder' | 'reviewer';
+  readonly summary: string;
+  readonly instructions: string;
+  readonly recommendedTier: 'flagship' | 'balanced' | 'fast';
+  readonly source: 'builtin' | 'repo';
+  readonly filePath?: string;
+}
 
 export interface SessionContextItemRow {
   readonly id: number;
@@ -153,8 +173,14 @@ export interface ContextSkillsModalProps {
   readonly evalReport?: SessionEvalReportView | null;
   readonly runningEval?: boolean;
   readonly onRunEvalBenchmark?: (trials: number, saveBaseline?: boolean) => void;
+  readonly repoMemory?: readonly RepoMemoryEntryView[];
+  readonly repoPersonas?: readonly AgentPersonaView[];
+  readonly onLoadMemoryAndPersonas?: () => void;
+  readonly onAddRepoMemory?: (input: { category: string; title: string; content: string }) => void;
+  readonly onRemoveRepoMemory?: (entryId: string) => void;
+  readonly onApplyPersona?: (persona: AgentPersonaView) => void;
   readonly busy: boolean;
-  readonly initialTab?: 'context' | 'prompt' | 'skills' | 'plugins';
+  readonly initialTab?: 'context' | 'prompt' | 'skills' | 'plugins' | 'memory';
   readonly onClose: () => void;
   readonly onSyncCatalog: () => void;
   readonly onInspectPrompt?: () => void;
@@ -191,6 +217,12 @@ export function ContextSkillsModal({
   evalReport = null,
   runningEval = false,
   onRunEvalBenchmark,
+  repoMemory = [],
+  repoPersonas = [],
+  onLoadMemoryAndPersonas,
+  onAddRepoMemory,
+  onRemoveRepoMemory,
+  onApplyPersona,
   busy,
   initialTab = 'context',
   onClose,
@@ -204,10 +236,13 @@ export function ContextSkillsModal({
   onWriteMcpJson,
   onOpenFile,
 }: ContextSkillsModalProps) {
-  const [tab, setTab] = useState<'context' | 'prompt' | 'skills' | 'plugins'>(initialTab);
+  const [tab, setTab] = useState<'context' | 'prompt' | 'skills' | 'plugins' | 'memory'>(initialTab);
   const [pinPath, setPinPath] = useState(activeFilePath || 'SPEC.md');
   const [noteText, setNoteText] = useState('');
   const [packNameInput, setPackNameInput] = useState('');
+  const [memCategory, setMemCategory] = useState<'architecture' | 'testing' | 'pitfall' | 'style' | 'decision'>('architecture');
+  const [memTitle, setMemTitle] = useState('');
+  const [memContent, setMemContent] = useState('');
   const [budgetCapInput, setBudgetCapInput] = useState(String(efficiency?.tokenBudget ?? 250000));
   const [autoCompactInput, setAutoCompactInput] = useState(String(efficiency?.autoCompactPct ?? 70));
 
@@ -273,7 +308,7 @@ export function ContextSkillsModal({
         aria-label="Skills, Plugins and Context Management"
         className="tk-modal-card"
         style={{
-          width: 'min(680px, 94vw)',
+          width: 'min(720px, 94vw)',
           maxHeight: '86vh',
           borderRadius: 'var(--radius)',
           border: '1px solid var(--line)',
@@ -287,7 +322,7 @@ export function ContextSkillsModal({
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink)' }}>
-              Context, Token Efficiency, Skills &amp; Plugins
+              Context, Memory, Skills &amp; Plugins
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {sessionTitle} · {modelLabel}
@@ -304,14 +339,25 @@ export function ContextSkillsModal({
           </div>
         </div>
 
-        <div className="tk-seg-track" style={{ alignSelf: 'flex-start' }}>
+        <div className="tk-seg-track" style={{ alignSelf: 'flex-start', maxWidth: '100%', overflowX: 'auto' }}>
           <button
             type="button"
             className="tk-seg"
             data-active={tab === 'context' ? 'true' : undefined}
             onClick={() => setTab('context')}
           >
-            Context &amp; Efficiency ({budget.utilizationPct}%)
+            Context ({budget.utilizationPct}%)
+          </button>
+          <button
+            type="button"
+            className="tk-seg"
+            data-active={tab === 'memory' ? 'true' : undefined}
+            onClick={() => {
+              setTab('memory');
+              if (onLoadMemoryAndPersonas) onLoadMemoryAndPersonas();
+            }}
+          >
+            Memory &amp; Personas ({repoMemory.length})
           </button>
           <button
             type="button"
@@ -343,6 +389,187 @@ export function ContextSkillsModal({
         </div>
 
         <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {tab === 'memory' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {/* Add Repo Memory Form */}
+              {onAddRepoMemory && (
+                <form
+                  style={{
+                    border: '1px solid var(--line)',
+                    borderRadius: 'var(--radius)',
+                    background: 'var(--raised)',
+                    padding: '10px 12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!memTitle.trim() || !memContent.trim()) return;
+                    onAddRepoMemory({
+                      category: memCategory,
+                      title: memTitle.trim(),
+                      content: memContent.trim(),
+                    });
+                    setMemTitle('');
+                    setMemContent('');
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span className="tk-section-kicker">Project Memory (.taksal/memory.md)</span>
+                    <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                      auto-injected in beforeTurn() · zero-secret redacted
+                    </span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: 6 }}>
+                    <div className="tk-toolbar-select">
+                      <Select
+                        label="Memory category"
+                        labelHidden
+                        value={memCategory}
+                        onValueChange={(v) => setMemCategory(v as typeof memCategory)}
+                        options={[
+                          { value: 'architecture', label: 'Architecture' },
+                          { value: 'testing', label: 'Testing' },
+                          { value: 'pitfall', label: 'Pitfall' },
+                          { value: 'style', label: 'Style' },
+                          { value: 'decision', label: 'Decision' },
+                        ]}
+                      />
+                    </div>
+                    <div className="tk-compact-field">
+                      <TextField
+                        label="Learning title"
+                        labelHidden
+                        value={memTitle}
+                        onValueChange={setMemTitle}
+                        placeholder="Short title (e.g. Always keep single SQLite migration)…"
+                      />
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <div className="tk-compact-field" style={{ flex: 1 }}>
+                      <TextField
+                        label="Learning detail"
+                        labelHidden
+                        value={memContent}
+                        onValueChange={setMemContent}
+                        placeholder="Concise repo invariant or quirk future sessions should remember…"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="tk-primary-cta"
+                      disabled={busy || !memTitle.trim() || !memContent.trim()}
+                    >
+                      Save Memory
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Saved Memory Entries */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span className="tk-section-kicker">Saved Project Learnings ({repoMemory.length})</span>
+                {repoMemory.length === 0 ? (
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '6px 2px' }}>
+                    No persistent learnings saved in <code>.taksal/memory.json</code> yet. Add one above so every future session starts with repo-specific wisdom.
+                  </div>
+                ) : (
+                  repoMemory.map((entry) => (
+                    <div
+                      key={entry.id}
+                      style={{
+                        border: '1px solid var(--line)',
+                        borderRadius: 'var(--radius)',
+                        background: 'var(--surface)',
+                        padding: '8px 11px',
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10 }}>
+                            {entry.category}
+                          </span>
+                          <strong style={{ fontSize: 12 }}>{entry.title}</strong>
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 3, lineHeight: 1.45 }}>
+                          {entry.content}
+                        </div>
+                      </div>
+                      {onRemoveRepoMemory && (
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          disabled={busy}
+                          onClick={() => onRemoveRepoMemory(entry.id)}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Agent Personas */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span className="tk-section-kicker">Agent Personas ({repoPersonas.length})</span>
+                  <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                    .taksal/personas/*.json
+                  </span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 8 }}>
+                  {repoPersonas.map((p) => (
+                    <div
+                      key={p.slug}
+                      style={{
+                        border: '1px solid var(--line)',
+                        borderRadius: 'var(--radius)',
+                        background: 'var(--raised)',
+                        padding: '9px 11px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        gap: 6,
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                          <strong style={{ fontSize: 12 }}>{p.name}</strong>
+                          <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10 }}>
+                            {p.role} · {p.recommendedTier}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3, lineHeight: 1.4 }}>
+                          {p.summary}
+                        </div>
+                      </div>
+                      {onApplyPersona && (
+                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                          <button
+                            type="button"
+                            className="tk-btn-secondary"
+                            style={{ height: 22, padding: '0 8px', fontSize: 11 }}
+                            disabled={busy}
+                            onClick={() => onApplyPersona(p)}
+                          >
+                            Apply to Session
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           {tab === 'prompt' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>

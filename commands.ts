@@ -61,6 +61,14 @@ import { launchCliSignInFlow, runEnvironmentDoctor, type CliSignInTarget } from 
 import { runSessionEvalSuite } from './server/evals.ts';
 import { probeWorktreeMcpServers } from './server/mcpClient.ts';
 import {
+  addRepoMemoryEntry,
+  discoverRepoPersonas,
+  loadRepoMemory,
+  removeRepoMemoryEntry,
+  saveRepoPersona,
+  type MemoryCategory,
+} from './server/memory.ts';
+import {
   buildAutoPrProofBundle,
   buildFixAllThreadsPrompt,
   buildLinkedPrBody,
@@ -7863,6 +7871,124 @@ export const runWorkflowDag = defineCommand({
   },
 });
 
+/** Wave 27: Repo-native persistent project memory (`.taksal/memory.json` + `.taksal/memory.md`). */
+export const manageRepoMemory = defineCommand({
+  source: home,
+  target: 'repository',
+  read: ['repository'],
+  write: [],
+  input: {
+    action: field.text({ min: 1, max: 16 }), // list | add | remove
+    category: field.text({ max: 24, optional: true }),
+    title: field.text({ max: 140, optional: true }),
+    content: field.text({ max: 1400, optional: true }),
+    tags: field.text({ max: 240, optional: true }),
+    entry_id: field.text({ max: 48, optional: true }),
+  },
+  output: shape({
+    entries_json: text({ max: 40_000 }),
+    count: int(),
+    message: text({ max: 300 }),
+  }),
+  async prepare({ record }, input) {
+    const repoPath = record.local_path;
+    const action = (input.action || 'list').trim().toLowerCase();
+    if (action === 'add') {
+      const title = input.title?.trim() ?? '';
+      const content = input.content?.trim() ?? '';
+      if (!title || !content) refuse('Memory entry requires both title and content.');
+      const tags = (input.tags ?? '')
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const res = addRepoMemoryEntry(repoPath, {
+        category: (input.category?.trim().toLowerCase() as MemoryCategory | undefined) || 'architecture',
+        title,
+        content,
+        tags,
+        source: 'workbench',
+      });
+      return { entries: res.entries, message: `Saved project memory "${res.entry.title}" (.taksal/memory.md synced).` };
+    }
+    if (action === 'remove') {
+      const entryId = input.entry_id?.trim() ?? '';
+      if (!entryId) refuse('entry_id is required to remove a memory entry.');
+      const res = removeRepoMemoryEntry(repoPath, entryId);
+      return {
+        entries: res.entries,
+        message: res.removed ? `Removed memory entry ${entryId}.` : `Memory entry ${entryId} not found.`,
+      };
+    }
+    const entries = loadRepoMemory(repoPath);
+    return { entries, message: `Loaded ${entries.length} repo memory entries.` };
+  },
+  async handle({ prepared }) {
+    return {
+      entries_json: JSON.stringify(prepared.entries).slice(0, 39_500),
+      count: prepared.entries.length,
+      message: prepared.message.slice(0, 290),
+    };
+  },
+});
+
+/** Wave 27: Built-in + repo-native custom agent personas (`.taksal/personas/*.json`). */
+export const manageRepoPersonas = defineCommand({
+  source: home,
+  target: 'repository',
+  read: ['repository'],
+  write: [],
+  input: {
+    action: field.text({ min: 1, max: 16 }), // list | save
+    slug: field.text({ max: 60, optional: true }),
+    name: field.text({ max: 90, optional: true }),
+    role: field.text({ max: 24, optional: true }),
+    summary: field.text({ max: 240, optional: true }),
+    instructions: field.text({ max: 2200, optional: true }),
+    recommended_tier: field.text({ max: 24, optional: true }),
+  },
+  output: shape({
+    personas_json: text({ max: 40_000 }),
+    count: int(),
+    message: text({ max: 300 }),
+  }),
+  async prepare({ record }, input) {
+    const repoPath = record.local_path;
+    const action = (input.action || 'list').trim().toLowerCase();
+    if (action === 'save') {
+      const name = input.name?.trim() ?? '';
+      const instructions = input.instructions?.trim() ?? '';
+      if (!name || !instructions) refuse('Persona requires both name and instructions.');
+      const roleRaw = input.role?.trim().toLowerCase();
+      const role =
+        roleRaw === 'lead' || roleRaw === 'researcher' || roleRaw === 'coder' || roleRaw === 'reviewer'
+          ? roleRaw
+          : 'coder';
+      const tierRaw = input.recommended_tier?.trim().toLowerCase();
+      const recommendedTier =
+        tierRaw === 'flagship' || tierRaw === 'balanced' || tierRaw === 'fast' ? tierRaw : 'balanced';
+      const saved = saveRepoPersona(repoPath, {
+        slug: input.slug?.trim() || undefined,
+        name,
+        role,
+        summary: input.summary?.trim() || undefined,
+        instructions,
+        recommendedTier,
+      });
+      const personas = discoverRepoPersonas(repoPath);
+      return { personas, message: `Saved persona "${saved.name}" to ${saved.filePath}.` };
+    }
+    const personas = discoverRepoPersonas(repoPath);
+    return { personas, message: `Loaded ${personas.length} agent personas.` };
+  },
+  async handle({ prepared }) {
+    return {
+      personas_json: JSON.stringify(prepared.personas).slice(0, 39_500),
+      count: prepared.personas.length,
+      message: prepared.message.slice(0, 290),
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -7967,6 +8093,8 @@ export default defineCommands({
   draftPrProofBody,
   listWorkflowTemplates,
   runWorkflowDag,
+  manageRepoMemory,
+  manageRepoPersonas,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {

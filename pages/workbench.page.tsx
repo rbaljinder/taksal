@@ -77,11 +77,13 @@ import {
 import { ComposerDock, type ComposerMentionCandidate } from './workbench/ComposerDock.tsx';
 import {
   ContextSkillsModal,
+  type AgentPersonaView,
   type ContextBudgetView,
   type DiscoveredPluginEntry,
   type DiscoveredSkillEntry,
   type ExternalMcpProbeView,
   type PromptInspectorViewData,
+  type RepoMemoryEntryView,
   type SessionContextItemRow,
   type SessionEvalReportView,
 } from './workbench/ContextSkillsModal.tsx';
@@ -304,6 +306,8 @@ const page = definePage({
     'draftPrProofBody',
     'listWorkflowTemplates',
     'runWorkflowDag',
+    'manageRepoMemory',
+    'manageRepoPersonas',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -954,6 +958,10 @@ function TaksalIDE() {
   const cmdDraftPrProofBody = page.useCommand('draftPrProofBody');
   const cmdListWorkflowTemplates = page.useCommand('listWorkflowTemplates');
   const cmdRunWorkflowDag = page.useCommand('runWorkflowDag');
+  const cmdManageRepoMemory = page.useCommand('manageRepoMemory');
+  const cmdManageRepoPersonas = page.useCommand('manageRepoPersonas');
+  const [repoMemoryEntries, setRepoMemoryEntries] = useState<readonly RepoMemoryEntryView[]>([]);
+  const [repoPersonas, setRepoPersonas] = useState<readonly AgentPersonaView[]>([]);
   const [workflowTemplates, setWorkflowTemplates] = useState<
     readonly {
       readonly slug: string;
@@ -7798,6 +7806,78 @@ function TaksalIDE() {
             evalReport={evalReport}
             runningEval={runningEval}
             onRunEvalBenchmark={(trials, saveBaseline) => void handleRunEvalBenchmark(trials, saveBaseline)}
+            repoMemory={repoMemoryEntries}
+            repoPersonas={repoPersonas}
+            onLoadMemoryAndPersonas={() => {
+              const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+              if (!targetRepoId) return;
+              void (async () => {
+                const [memOut, perOut] = await Promise.all([
+                  cmdManageRepoMemory.run({ id: targetRepoId }, { action: 'list' }),
+                  cmdManageRepoPersonas.run({ id: targetRepoId }, { action: 'list' }),
+                ]);
+                if (memOut.status === 'applied') {
+                  try {
+                    setRepoMemoryEntries(JSON.parse(memOut.output.entries_json) as RepoMemoryEntryView[]);
+                  } catch {
+                    // ignore
+                  }
+                }
+                if (perOut.status === 'applied') {
+                  try {
+                    setRepoPersonas(JSON.parse(perOut.output.personas_json) as AgentPersonaView[]);
+                  } catch {
+                    // ignore
+                  }
+                }
+              })();
+            }}
+            onAddRepoMemory={(payload) => {
+              const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+              if (!targetRepoId) return;
+              void runAction(async () => {
+                const out = await cmdManageRepoMemory.run(
+                  { id: targetRepoId },
+                  { action: 'add', category: payload.category, title: payload.title, content: payload.content },
+                );
+                if (out.status === 'applied') {
+                  try {
+                    setRepoMemoryEntries(JSON.parse(out.output.entries_json) as RepoMemoryEntryView[]);
+                  } catch {
+                    // ignore
+                  }
+                }
+                return out;
+              });
+            }}
+            onRemoveRepoMemory={(entryId) => {
+              const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+              if (!targetRepoId) return;
+              void runAction(async () => {
+                const out = await cmdManageRepoMemory.run(
+                  { id: targetRepoId },
+                  { action: 'remove', entry_id: entryId },
+                );
+                if (out.status === 'applied') {
+                  try {
+                    setRepoMemoryEntries(JSON.parse(out.output.entries_json) as RepoMemoryEntryView[]);
+                  } catch {
+                    // ignore
+                  }
+                }
+                return out;
+              });
+            }}
+            onApplyPersona={(persona) => {
+              void handleUpsertContext({
+                kind: 'note',
+                ref: `persona:${persona.slug}`,
+                title: `Persona · ${persona.name} (${persona.role})`,
+                content: persona.instructions,
+                enabled: true,
+              });
+              notify('good', `Applied "${persona.name}" persona to session context.`);
+            }}
             busy={busy}
             initialTab={contextModalTab}
             onClose={() => setModal(null)}

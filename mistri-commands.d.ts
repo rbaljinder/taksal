@@ -50,6 +50,8 @@ export type Commands = {
   listGithubActionsRuns: { target: "repository"; targets: "one"; input: "repo_slug" | "branch" | "limit"; output: CommandOutput<CommandModule["listGithubActionsRuns"]> };
   listSessionCheckpoints: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["listSessionCheckpoints"]> };
   listWorkflowTemplates: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["listWorkflowTemplates"]> };
+  manageRepoMemory: { target: "repository"; targets: "one"; input: "action" | "category" | "title" | "content" | "tags" | "entry_id"; output: CommandOutput<CommandModule["manageRepoMemory"]> };
+  manageRepoPersonas: { target: "repository"; targets: "one"; input: "action" | "slug" | "name" | "role" | "summary" | "instructions" | "recommended_tier"; output: CommandOutput<CommandModule["manageRepoPersonas"]> };
   mergeGithubPullRequest: { target: "github_pr"; targets: "one"; input: "method"; output: CommandOutput<CommandModule["mergeGithubPullRequest"]> };
   mergePrTrain: { target: "repository"; targets: "one"; input: "strategy" | "pr_ids_csv"; output: CommandOutput<CommandModule["mergePrTrain"]> };
   mergeWorkspace: { target: "workspace"; targets: "one"; input: "target_branch" | "commit_message"; output: CommandOutput<CommandModule["mergeWorkspace"]> };

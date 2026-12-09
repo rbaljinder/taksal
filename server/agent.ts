@@ -52,6 +52,7 @@ import {
   searchWorktreeFiles,
 } from './worktree.ts';
 import { buildCompactRepoMap, discoverRepoRules, discoverRepoSkills } from './skills.ts';
+import { buildMemoryPromptBlock } from './memory.ts';
 import {
   captureViewportMatrix,
   runVerificationContract,
@@ -971,6 +972,10 @@ export function buildCodingAgent(ctx: CodingAgentRunContext): AgentDefinition {
             'Repository rules (auto-discovered from worktree):',
             ...repoRules.map((r) => `--- [RULES: ${r.path}] ---\n${r.content.slice(0, 3500)}`),
           );
+        }
+        const projectMemory = buildMemoryPromptBlock(ctx.worktreePath, { maxChars: 2400, maxEntries: 16 });
+        if (projectMemory.text) {
+          extra.push(projectMemory.text);
         }
         if (ctx.pinnedContext && ctx.pinnedContext.length > 0) {
           extra.push(

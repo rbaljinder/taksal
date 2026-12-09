@@ -2832,3 +2832,60 @@ test('Wave 26: persistent background daemon lifecycle (start/status/logs/stop) &
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Wave 27: persistent project memory (.taksal/memory.json + .md), secret redaction, custom personas, and CLI parity', async () => {
+  const {
+    addRepoMemoryEntry,
+    buildMemoryPromptBlock,
+    discoverRepoPersonas,
+    loadRepoMemory,
+    removeRepoMemoryEntry,
+    saveRepoPersona,
+  } = await import('../server/memory.ts');
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w27-'));
+  try {
+    // 1. Add memory with embedded secret — must redact cleanly and mirror to .taksal/memory.md.
+    const added = addRepoMemoryEntry(dir, {
+      category: 'pitfall',
+      title: 'Never leak API tokens in logs',
+      content: 'Use env presence checks only; rejected sample sk-ant-api03-1234567890abcdefghijklmnop.',
+      tags: ['security', 'logging'],
+    });
+    assert.equal(added.entries.length, 1);
+    assert.equal(added.entry.content.includes('sk-ant-api03'), false);
+
+    const mdContent = await readFile(join(dir, '.taksal', 'memory.md'), 'utf8');
+    assert.match(mdContent, /Never leak API tokens in logs/);
+    assert.equal(mdContent.includes('sk-ant-api03'), false);
+
+    const promptBlock = buildMemoryPromptBlock(dir, { maxChars: 1200 });
+    assert.equal(promptBlock.count, 1);
+    assert.match(promptBlock.text, /\[pitfall\] Never leak API tokens/);
+
+    // 2. Remove entry cleanly.
+    const removed = removeRepoMemoryEntry(dir, added.entry.id);
+    assert.equal(removed.removed, true);
+    assert.equal(loadRepoMemory(dir).length, 0);
+
+    // 3. Built-in + repo-native custom personas.
+    const savedPersona = saveRepoPersona(dir, {
+      name: 'Database Migration Specialist',
+      role: 'reviewer',
+      instructions: 'Verify SQLite migrations remain backwards-compatible and indexed.',
+      recommendedTier: 'flagship',
+    });
+    assert.equal(savedPersona.slug, 'database-migration-specialist');
+    const personas = discoverRepoPersonas(dir);
+    assert.ok(personas.some((p) => p.slug === 'staff-architect' && p.source === 'builtin'));
+    assert.ok(personas.some((p) => p.slug === 'database-migration-specialist' && p.source === 'repo'));
+
+    // 4. Standalone CLI parity: taksal personas --json.
+    const execFileAsync = promisify(execFile);
+    const cliPath = join(process.cwd(), 'bin', 'taksal.mjs');
+    const out = await execFileAsync(process.execPath, [cliPath, 'personas', dir, '--json'], { cwd: process.cwd() });
+    const parsed = JSON.parse(out.stdout) as Array<{ slug: string }>;
+    assert.ok(parsed.some((p) => p.slug === 'database-migration-specialist'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

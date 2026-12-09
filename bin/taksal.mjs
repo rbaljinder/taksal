@@ -60,6 +60,10 @@ const VALUE_FLAGS = new Set([
   '--state-dir',
   '--lines',
   '--trials',
+  '--category',
+  '--format',
+  '--out',
+  '--days',
 ]);
 const BOOL_FLAGS = new Set([
   '--json',
@@ -103,6 +107,11 @@ const KNOWN_SUBCOMMANDS = new Set([
   'review',
   'eval',
   'workflows',
+  'workflow',
+  'memory',
+  'personas',
+  'export',
+  'stats',
   'mcp',
   'mcp-config',
   'help',
@@ -586,6 +595,56 @@ if (cmd === 'daemon') {
       `Taksal daemon running (pid ${s.state?.pid}) on ${s.state?.url} [${s.healthy ? 'healthy' : 'unhealthy'}] · uptime ${s.uptimeSec}s · scheduler=${s.state?.scheduler ? 'on' : 'off'}`,
     );
     console.log(`  log: ${s.logPath}`);
+  });
+  process.exit(0);
+}
+
+if (cmd === 'memory') {
+  const { loadRepoMemory, addRepoMemoryEntry, removeRepoMemoryEntry } = await import(
+    new URL('../server/memory.ts', import.meta.url).href,
+  );
+  const sub = (positionals[1] || 'list').toLowerCase();
+  const repoDir = process.cwd();
+  if (sub === 'add') {
+    const title = getFlagValue('--title') || positionals[2] || '';
+    const content = positionals.slice(getFlagValue('--title') ? 2 : 3).join(' ').trim();
+    const category = getFlagValue('--category') || 'architecture';
+    if (!title || !content) {
+      console.error('Usage: taksal memory add "<title>" "<content>" [--category architecture|testing|pitfall|style|decision]');
+      process.exit(1);
+    }
+    const res = addRepoMemoryEntry(repoDir, { category, title, content, source: 'cli' });
+    print(res, (r) => console.log(`Saved memory ${r.entry.id} [${r.entry.category}]: ${r.entry.title}`));
+    process.exit(0);
+  }
+  if (sub === 'remove' || sub === 'rm') {
+    const entryId = positionals[2] || '';
+    if (!entryId) {
+      console.error('Usage: taksal memory remove <entryId>');
+      process.exit(1);
+    }
+    const res = removeRepoMemoryEntry(repoDir, entryId);
+    print(res, (r) => console.log(r.removed ? `Removed ${entryId}.` : `Entry ${entryId} not found.`));
+    process.exit(0);
+  }
+  const entries = loadRepoMemory(repoDir);
+  print(entries, (list) => {
+    if (!list.length) return console.log('No repo memory entries in .taksal/memory.json.');
+    for (const e of list) {
+      console.log(`- ${e.id} [${e.category}] ${e.title}: ${e.content}`);
+    }
+  });
+  process.exit(0);
+}
+
+if (cmd === 'personas') {
+  const { discoverRepoPersonas } = await import(new URL('../server/memory.ts', import.meta.url).href);
+  const targetDir = resolve(positionals[1] || process.cwd());
+  const personas = discoverRepoPersonas(targetDir);
+  print(personas, (list) => {
+    for (const p of list) {
+      console.log(`- ${p.slug} [${p.source}/${p.role}/${p.recommendedTier}]: ${p.name} — ${p.summary}`);
+    }
   });
   process.exit(0);
 }
