@@ -19,9 +19,10 @@ A local-first, assistant-first multi-repo coding IDE & orchestrator built on [**
 ## Architecture on Mistri `1.7.0`
 
 - **Single Consolidated Migration (`db/schema.sql`, `db/migrations/V1__create.sql`)**: 20 SQLite-first / Postgres-ready tables covering repositories, isolated worktrees, multi-repo sessions, messages, approvals, diff comments, processes, context items, visual snapshots, verification runs, routines, GitHub PRs, connectors, and external feed items.
-- **Two-Phase Transactional Commands & Custom Routes (`commands.ts`, `routes/`)**: 102 commands wrapped in Mistri `1.7.0` `defineCommands({ wrap })` zero-PII telemetry middleware, plus custom SSE (`routes/terminal-stream.route.ts`) and HMAC-SHA256 webhook (`routes/webhooks/github.route.ts`) routes.
-- **Modular Full-Bleed IDE (`pages/workbench.page.tsx`, `pages/workbench/*.tsx`)**: Built on `@mistriwork/agent-ui` + `@mistriwork/agent-ui/pierre` with Rolldown code-split Shiki chunks, zero `--design --security --indexes` warnings (`npm run check:all`), GitHub Actions CI (`.github/workflows/ci.yml`), and automated Playwright E2E checks (`npm run qa:e2e`).
-- **Built-In HTTP, MCP & CI CLI**: `/api/apps/taksal/v1/$mcp` plus scriptable `--json` CLI (`taksal doctor`, `taksal review --fail-on-high`, `taksal eval --gate`, `taksal workflows`).
+- **Two-Phase Transactional Commands & Custom Routes (`commands.ts`, `routes/`)**: 111 commands wrapped in Mistri `1.7.0` `defineCommands({ wrap })` zero-PII telemetry middleware, plus custom SSE (`routes/terminal-stream.route.ts`) and HMAC-SHA256 webhook (`routes/webhooks/github.route.ts`) routes.
+- **Modular Full-Bleed IDE (`pages/workbench.page.tsx`, `pages/workbench/*.tsx`)**: Built on `@mistriwork/agent-ui` + `@mistriwork/agent-ui/pierre` with Rolldown code-split Shiki chunks, zero `--design --security --indexes` warnings (`npm run check:all`), GitHub Actions CI (`.github/workflows/ci.yml`), and 3-viewport automated Playwright E2E checks (`npm run qa:e2e` across 1440px dark, 1280px light, and 1024px compact).
+- **Repo-Native Intelligence & Persistence (`.taksal/`)**: Persistent project memory (`.taksal/memory.md` + `memory.json`, secret-redacted and auto-injected into turns), custom agent personas (`.taksal/personas/*.json`), visual workflow DAG templates (`.taksal/workflows/*.json`), pure-Node PNG visual QA baselines (`.taksal/baselines/*.png`), and Smart Routing budget policies (`.taksal/routing.json`).
+- **Built-In HTTP, MCP, Daemon & CI CLI**: `/api/apps/taksal/v1/$mcp`, persistent background daemon (`taksal daemon start|status|logs|stop`) + OS alert bridge, and scriptable `--json` CLI (`doctor`, `review`, `eval`, `workflows`, `workflow run`, `memory`, `personas`, `export`, `stats`).
 
 ## Quick Start (Node >= 24)
 
@@ -31,7 +32,7 @@ cd taksal
 npm install
 npx taksal --app                    # opens Taksal in a frameless desktop app window (Chrome/Brave/Edge)
 npx taksal                          # or opens in your default browser tab (--no-open for headless)
-npx taksal --scheduler --sync-github # optional: also run background routines & GitHub PR sync
+npx taksal daemon start --scheduler --sync-github  # persistent detached daemon + background routines
 ```
 
 Want a guided tour with sample multi-repo diffs, PRs, connectors, and routines?
@@ -75,6 +76,15 @@ Taksal exposes its entire control plane (220+ tools across worktrees, sessions, 
 ### Scriptable CLI (`bin/taksal.mjs`)
 
 ```bash
+# Background daemon & repo-native workflows / intelligence
+node bin/taksal.mjs daemon start --port 4111 --scheduler --sync-github
+node bin/taksal.mjs daemon status --json
+node bin/taksal.mjs memory list --json
+node bin/taksal.mjs personas list --json
+node bin/taksal.mjs workflow run feature-parallel-swarm --dry-run --json
+node bin/taksal.mjs export 1 --format html --out session-1-replay.html
+node bin/taksal.mjs stats --days 7 --json
+
 # Offline SQLite inspection
 node bin/taksal.mjs status --json
 node bin/taksal.mjs prs --json

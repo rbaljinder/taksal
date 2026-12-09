@@ -24,6 +24,7 @@ export type Commands = {
   cascadeRebasePrStack: { target: "repository"; targets: "one"; input: "pr_ids_json" | "dry_run"; output: CommandOutput<CommandModule["cascadeRebasePrStack"]> };
   commitWorkspace: { target: "workspace"; targets: "one"; input: "commit_message"; output: CommandOutput<CommandModule["commitWorkspace"]> };
   compactSessionContext: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["compactSessionContext"]> };
+  compareVisualBaselineCmd: { target: "session"; targets: "one"; input: "viewport" | "update_baseline" | "max_diff_pct"; output: CommandOutput<CommandModule["compareVisualBaselineCmd"]> };
   createMultiRepoPRs: { target: "session"; targets: "one"; input: "title" | "body" | "draft" | "auto_commit"; output: CommandOutput<CommandModule["createMultiRepoPRs"]> };
   createPullRequest: { target: "workspace"; targets: "one"; input: "title" | "body" | "base_branch" | "draft" | "auto_commit"; output: CommandOutput<CommandModule["createPullRequest"]> };
   createRoutine: { target: "repository"; targets: "one"; input: "name" | "kind" | "trigger_kind" | "cron_expr" | "prompt" | "permission_mode" | "token_budget" | "description"; output: CommandOutput<CommandModule["createRoutine"]> };
@@ -34,6 +35,7 @@ export type Commands = {
   discoverSessionServices: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["discoverSessionServices"]> };
   dispatchGithubWorkflowCmd: { target: "repository"; targets: "one"; input: "repo_slug" | "workflow_file" | "ref" | "inputs_json"; output: CommandOutput<CommandModule["dispatchGithubWorkflowCmd"]> };
   draftPrProofBody: { target: "workspace"; targets: "one"; input: "ticket_refs_json"; output: CommandOutput<CommandModule["draftPrProofBody"]> };
+  exportSessionReplayCmd: { target: "session"; targets: "one"; input: "format"; output: CommandOutput<CommandModule["exportSessionReplayCmd"]> };
   fetchFailedCi: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["fetchFailedCi"]> };
   fixAllPrThreads: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["fixAllPrThreads"]> };
   forkSession: { target: "session"; targets: "one"; input: "title" | "create_worktree" | "branch_name" | "provider_account_id" | "model_override" | "runtime_kind" | "permission_mode"; output: CommandOutput<CommandModule["forkSession"]> };
@@ -44,6 +46,7 @@ export type Commands = {
   inspectGithubPr: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectGithubPr"]> };
   inspectPreviewApp: { target: "session"; targets: "one"; input: "url" | "path" | "capture_screenshot" | "viewport_width"; output: CommandOutput<CommandModule["inspectPreviewApp"]> };
   inspectSessionPrompt: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectSessionPrompt"]> };
+  inspectWorkspaceAnalytics: { target: "repository"; targets: "one"; input: "days"; output: CommandOutput<CommandModule["inspectWorkspaceAnalytics"]> };
   inspectWorktreeConflicts: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectWorktreeConflicts"]> };
   interactPreviewApp: { target: "session"; targets: "one"; input: "url" | "path" | "action" | "x" | "y" | "selector" | "value" | "viewport_width" | "viewport_height"; output: CommandOutput<CommandModule["interactPreviewApp"]> };
   launchCliSignIn: { target: "repository"; targets: "one"; input: "target"; output: CommandOutput<CommandModule["launchCliSignIn"]> };
@@ -83,6 +86,7 @@ export type Commands = {
   runWorkflowDag: { target: "session"; targets: "one"; input: "template_slug" | "nodes_json" | "goal"; output: CommandOutput<CommandModule["runWorkflowDag"]> };
   runWorktreeDbHook: { target: "session"; targets: "one"; input: "command" | "name"; output: CommandOutput<CommandModule["runWorktreeDbHook"]> };
   saveSessionContextPack: { target: "session"; targets: "one"; input: "name" | "description"; output: CommandOutput<CommandModule["saveSessionContextPack"]> };
+  saveWorkflowTemplateCmd: { target: "repository"; targets: "one"; input: "name" | "description" | "nodes_json"; output: CommandOutput<CommandModule["saveWorkflowTemplateCmd"]> };
   saveWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path" | "content"; output: CommandOutput<CommandModule["saveWorktreeFile"]> };
   searchSessionWorkspaces: { target: "session"; targets: "one"; input: "query" | "max_hits" | "regex" | "case_sensitive" | "glob" | "scope"; output: CommandOutput<CommandModule["searchSessionWorkspaces"]> };
   searchSessions: { target: "session"; targets: "one"; input: "query" | "status" | "repository_id" | "include_archived"; output: CommandOutput<CommandModule["searchSessions"]> };
@@ -112,6 +116,7 @@ export type Commands = {
   toggleRoutine: { target: "routine"; targets: "one"; input: never; output: CommandOutput<CommandModule["toggleRoutine"]> };
   toggleWatchRepository: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["toggleWatchRepository"]> };
   updatePrBranchFromBase: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["updatePrBranchFromBase"]> };
+  updateRoutingPolicyCmd: { target: "repository"; targets: "one"; input: "preset" | "daily_usd_cap" | "budget_step_down_pct"; output: CommandOutput<CommandModule["updateRoutingPolicyCmd"]> };
   updateSessionBudget: { target: "session"; targets: "one"; input: "token_budget" | "auto_compact_pct"; output: CommandOutput<CommandModule["updateSessionBudget"]> };
   upsertConnector: { target: "repository"; targets: "one"; input: "provider" | "name" | "base_url" | "credential_env" | "channel_or_project" | "notify_approvals" | "notify_routines" | "notify_prs" | "enabled"; output: CommandOutput<CommandModule["upsertConnector"]> };
   upsertSessionContext: { target: "session"; targets: "one"; input: "kind" | "ref" | "title" | "content" | "enabled" | "remove"; output: CommandOutput<CommandModule["upsertSessionContext"]> };

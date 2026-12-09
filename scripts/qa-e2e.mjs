@@ -85,19 +85,21 @@ try {
     topbar: (document.querySelector('.tk-topbar')?.scrollWidth ?? 0) - (document.querySelector('.tk-topbar')?.clientWidth ?? 0),
     docX: document.documentElement.scrollWidth - window.innerWidth,
   }));
+  assertions.clickableThreadFileRefs = await page.locator('code[data-file-ref="true"]').count();
   await maybeShot(page, '01-workspace-split-dark-1440.png');
 
-  // Click-outside popover dismissal
+  // Click-outside popover dismissal + Wave 30 HTML Replay Export check
   const chatMoreBtn = page.getByRole('button', { name: 'More session actions' }).first();
   if (await chatMoreBtn.isVisible().catch(() => false)) {
     await chatMoreBtn.click();
     await page.waitForTimeout(200);
     const openBefore = await page.locator('.tk-popover-menu').first().isVisible().catch(() => false);
     const hasMdExport = await page.getByText('Export Session (.md)').first().isVisible().catch(() => false);
+    const hasHtmlReplay = await page.getByText('Export Replay Report (.html)').first().isVisible().catch(() => false);
     await page.mouse.click(720, 420);
     await page.waitForTimeout(200);
     const openAfter = await page.locator('.tk-popover-menu').first().isVisible().catch(() => false);
-    assertions.chatPopover = { openBefore, openAfter, hasMdExport };
+    assertions.chatPopover = { openBefore, openAfter, hasMdExport, hasHtmlReplay };
   }
 
   // '?' Keyboard Shortcuts Modal (must open cleanly without Mistri table dialog)
@@ -109,7 +111,7 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(200);
 
-  // Diff Hunks toggle + Pre-PR Review + j/k navigation + Terminal drawer
+  // Diff Hunks toggle + Pre-PR Review + Terminal drawer
   const hunksBtn = page.locator('button').filter({ hasText: /^Hunks \(\d+\)$/ }).first();
   if (await hunksBtn.isVisible().catch(() => false)) {
     await hunksBtn.click();
@@ -134,6 +136,19 @@ try {
   await page.keyboard.press('Control+j');
   await page.waitForTimeout(200);
 
+  // Wave 28: Code view + CodeOutlineStrip check
+  const codeTabBtn = page.getByRole('button', { name: 'Code', exact: true }).first();
+  if (await codeTabBtn.isVisible().catch(() => false)) {
+    await codeTabBtn.click();
+    await page.waitForTimeout(600);
+    await maybeShot(page, '13-code-outline-dark.png');
+    const diffTabBtn = page.getByRole('button', { name: 'Diff', exact: true }).first();
+    if (await diffTabBtn.isVisible().catch(() => false)) {
+      await diffTabBtn.click();
+      await page.waitForTimeout(250);
+    }
+  }
+
   // Rewind Checkpoints modal
   const rewindBtn = page.getByRole('button', { name: 'Rewind', exact: true }).first();
   if (await rewindBtn.isVisible().catch(() => false)) {
@@ -144,18 +159,36 @@ try {
     await page.waitForTimeout(200);
   }
 
-  // Context & Eval modal
+  // Context & Eval modal + Wave 27 Memory & Personas tab
   const ctxBtn = page.locator('button').filter({ hasText: /^Ctx\s/i }).first();
   if (await ctxBtn.isVisible().catch(() => false)) {
     await ctxBtn.click();
     await page.waitForTimeout(500);
     await maybeShot(page, '05-context-eval-modal-dark.png');
+    const memTab = page.getByRole('button', { name: /Memory & Personas/i }).first();
+    if (await memTab.isVisible().catch(() => false)) {
+      await memTab.click();
+      await page.waitForTimeout(400);
+      assertions.memoryPersonasVisible = await page.getByText(/Project Memory/i).first().isVisible().catch(() => false);
+      await maybeShot(page, '14-memory-personas-modal-dark.png');
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+  }
+
+  // Wave 31: Cost, Efficiency & Smart Routing Analytics modal
+  const statsBtn = page.locator('aside button').filter({ hasText: /^Stats$/i }).first();
+  if (await statsBtn.isVisible().catch(() => false)) {
+    await statsBtn.click();
+    await page.waitForTimeout(700);
+    assertions.analyticsModalVisible = await page.getByText(/Smart Routing Policy/i).first().isVisible().catch(() => false);
+    await maybeShot(page, '15-analytics-routing-modal-dark.png');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
   }
 
   // Environment Doctor modal
-  const envBtn = page.locator('aside button').filter({ hasText: /Env\s/i }).first();
+  const envBtn = page.locator('aside button').filter({ hasText: /Env\s|Setup AI/i }).first();
   if (await envBtn.isVisible().catch(() => false)) {
     await envBtn.click();
     await page.waitForTimeout(800);
@@ -164,7 +197,7 @@ try {
     await page.waitForTimeout(200);
   }
 
-  // Cluster Studio, GitHub Cockpit, Connectors, Routines, Search
+  // Cluster Studio, GitHub Cockpit, Connectors, Routines (+ Wave 29 Visual DAG Builder), Search
   for (const [label, shot] of [
     [/Cluster/i, '07-cluster-studio-dark.png'],
     [/GitHub/i, '08-github-cockpit-dark.png'],
@@ -177,6 +210,13 @@ try {
       await page.waitForTimeout(600);
       await maybeShot(page, shot);
     }
+  }
+  const newDagBtn = page.getByRole('button', { name: /\+ New Workflow DAG/i }).first();
+  if (await newDagBtn.isVisible().catch(() => false)) {
+    await newDagBtn.click();
+    await page.waitForTimeout(300);
+    assertions.dagBuilderVisible = await page.getByText(/Visual Workflow DAG Builder/i).first().isVisible().catch(() => false);
+    await maybeShot(page, '16-dag-builder-dark.png');
   }
   const searchBtn = page.getByRole('button', { name: 'Search code' }).first();
   if (await searchBtn.isVisible().catch(() => false)) {
@@ -202,6 +242,22 @@ try {
   await maybeShot(pageLight, '12-workspace-split-light-1280.png');
   await ctxLight.close();
 
+  // === COMPACT 1024x700 (DARK) ===
+  const ctxCompact = await browser.newContext({ viewport: { width: 1024, height: 700 }, colorScheme: 'dark' });
+  const pageCompact = await ctxCompact.newPage();
+  pageCompact.on('pageerror', (e) => errors.push(`compact-pageerror: ${e.message}`));
+  pageCompact.on('console', (m) => {
+    if (m.type() === 'error') errors.push(`compact-console: ${m.text()}`);
+  });
+  await pageCompact.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+  await pageCompact.waitForTimeout(2000);
+  assertions.compactOverflow = await pageCompact.evaluate(() => ({
+    topbar: (document.querySelector('.tk-topbar')?.scrollWidth ?? 0) - (document.querySelector('.tk-topbar')?.clientWidth ?? 0),
+    docX: document.documentElement.scrollWidth - window.innerWidth,
+  }));
+  await maybeShot(pageCompact, '17-workspace-compact-1024.png');
+  await ctxCompact.close();
+
   const failed = [];
   if (errors.length > 0) failed.push(`console/page errors: ${errors.join('; ')}`);
   if ((assertions.darkOverflow?.topbar ?? 0) > 0 || (assertions.darkOverflow?.docX ?? 0) > 0) {
@@ -210,11 +266,25 @@ try {
   if ((assertions.lightOverflow?.topbar ?? 0) > 0 || (assertions.lightOverflow?.docX ?? 0) > 0) {
     failed.push(`light overflow: ${JSON.stringify(assertions.lightOverflow)}`);
   }
-  if (assertions.chatPopover && (!assertions.chatPopover.openBefore || assertions.chatPopover.openAfter || !assertions.chatPopover.hasMdExport)) {
+  if ((assertions.compactOverflow?.topbar ?? 0) > 0 || (assertions.compactOverflow?.docX ?? 0) > 0) {
+    failed.push(`compact overflow: ${JSON.stringify(assertions.compactOverflow)}`);
+  }
+  if ((assertions.clickableThreadFileRefs ?? 0) < 1) {
+    failed.push(`Expected clickable inline thread file refs > 0, got ${assertions.clickableThreadFileRefs}`);
+  }
+  if (
+    assertions.chatPopover &&
+    (!assertions.chatPopover.openBefore ||
+      assertions.chatPopover.openAfter ||
+      !assertions.chatPopover.hasMdExport ||
+      !assertions.chatPopover.hasHtmlReplay)
+  ) {
     failed.push(`chatPopover check failed: ${JSON.stringify(assertions.chatPopover)}`);
   }
   if (!assertions.shortcutsModal) failed.push('Shortcuts modal did not open on ?');
   if (assertions.terminalInputHeight !== 26) failed.push(`Expected 26px terminal input, got ${assertions.terminalInputHeight}`);
+  if (!assertions.analyticsModalVisible) failed.push('Analytics & Smart Routing modal did not render');
+  if (!assertions.dagBuilderVisible) failed.push('Visual Workflow DAG Builder did not open');
 
   console.log(JSON.stringify({ ok: failed.length === 0, assertions, errors, failed }, null, 2));
   if (failed.length > 0) process.exitCode = 1;

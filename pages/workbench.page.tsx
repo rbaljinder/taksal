@@ -18,7 +18,6 @@ import {
   PlanView,
   RaceCompare,
   TabStrip,
-  TerminalOutput,
   ToolCallInspector,
   mergeStreamingTurn,
   streamStateToApprovals,
@@ -156,6 +155,8 @@ import { AgentCodeBlockRenderer, RichPreviewSurface } from './workbench/RichPrev
 import { ReviewFileTree } from './workbench/ReviewFileTree.tsx';
 import { RoutinesView, type RoutineRow, type RoutineRunRow } from './workbench/RoutinesView.tsx';
 import { type DagNodeOutcomeView, type DagRunSnapshotView } from './workbench/WorkflowDagPanel.tsx';
+import { ProcessesDrawerPanel } from './workbench/ProcessesDrawerPanel.tsx';
+import { VerifyDrawerPanel } from './workbench/VerifyDrawerPanel.tsx';
 import { SessionTreeSidebar } from './workbench/SessionTreeSidebar.tsx';
 import {
   ciToneColor,
@@ -7504,503 +7505,79 @@ function TaksalIDE() {
                     }}
                   />
                 ) : bottomTab === 'verify' ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0 }}>
-                    {visualDiffStatus && (
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 8,
-                          padding: '6px 10px',
-                          borderRadius: 'var(--radius)',
-                          border: '1px solid var(--line)',
-                          background: 'var(--raised)',
-                          fontSize: 11.5,
-                        }}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                          <span
-                            className="tk-dot"
-                            style={{ background: visualDiffStatus.matched ? 'var(--status-good)' : 'var(--status-critical)' }}
-                          />
-                          <strong>{visualDiffStatus.diffPct.toFixed(2)}% pixel diff</strong>
-                          <span style={{ color: 'var(--ink-muted)' }}>{visualDiffStatus.summary}</span>
-                        </span>
-                        <code style={{ fontSize: 10.5 }}>{visualDiffStatus.baselinePath}</code>
-                      </div>
-                    )}
-                    {!latestVerification ? (
-                      <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '6px 2px' }}>
-                        No verification run yet. Click <strong>Run Verify (SPEC.md)</strong> to verify modified code diffs, secret hygiene, shell checks, and multi-viewport screenshots.
-                      </div>
-                    ) : (() => {
-                      let parsedChecks: Array<{
-                        kind: string;
-                        name: string;
-                        status: string;
-                        detail: string;
-                        durationMs: number;
-                        files?: string[];
-                      }> = [];
-                      try {
-                        parsedChecks = JSON.parse(latestVerification.checks_json || '[]');
-                      } catch {
-                        parsedChecks = [];
-                      }
-                      return (
-                        <>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                              <span
-                                className="tk-dot"
-                                style={{
-                                  background:
-                                    latestVerification.status === 'passed'
-                                      ? 'var(--status-good)'
-                                      : latestVerification.status === 'failed'
-                                        ? 'var(--status-critical)'
-                                        : 'var(--status-warning)',
-                                }}
-                              />
-                              <strong>{latestVerification.spec_path}</strong>
-                              <span style={{ color: 'var(--ink-muted)' }}>{latestVerification.summary}</span>
-                            </div>
-                            <button
-                              type="button"
-                              className="tk-ghost tk-ghost-sm"
-                              onClick={() => {
-                                if (focusedWorkspace) {
-                                  setMainTab('workspace');
-                                  setShowDiffPane(true);
-                                  setReviewPane('code');
-                                  void loadWorkspaceFile(focusedWorkspace.id, latestVerification.spec_path);
-                                }
-                              }}
-                            >
-                              Open {latestVerification.spec_path}
-                            </button>
-                          </div>
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 8 }}>
-                            {parsedChecks.map((chk, idx) => (
-                              <div
-                                key={`${chk.name}-${idx}`}
-                                style={{
-                                  border: '1px solid var(--line)',
-                                  borderLeft: `2px solid ${
-                                    chk.status === 'passed'
-                                      ? 'var(--status-good)'
-                                      : chk.status === 'failed'
-                                        ? 'var(--status-critical)'
-                                        : 'var(--status-warning)'
-                                  }`,
-                                  borderRadius: 'var(--radius)',
-                                  background: 'var(--raised)',
-                                  padding: '7px 10px',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: 4,
-                                  fontSize: 11.5,
-                                }}
-                              >
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                    <span className="tk-badge">{chk.kind}</span>
-                                    <strong>{chk.name}</strong>
-                                  </div>
-                                  <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                                    {chk.durationMs}ms
-                                  </span>
-                                </div>
-                                <div style={{ color: 'var(--ink-muted)' }}>{chk.detail}</div>
-                                {chk.files && chk.files.length > 0 && focusedWorkspace && (
-                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 2 }}>
-                                    {chk.files.slice(0, 6).map((fp) => (
-                                      <button
-                                        key={fp}
-                                        type="button"
-                                        className="tk-ghost tk-ghost-sm"
-                                        style={{ fontFamily: 'var(--mono)', fontSize: 10.5, padding: '1px 6px' }}
-                                        onClick={() => {
-                                          setMainTab('workspace');
-                                          setShowDiffPane(true);
-                                          setReviewPane('code');
-                                          void loadWorkspaceFile(focusedWorkspace.id, fp);
-                                        }}
-                                        title={`Inspect ${fp} in Code view`}
-                                      >
-                                        {fp}
-                                      </button>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        </>
-                      );
-                    })()}
-                  </div>
+                  <VerifyDrawerPanel
+                    visualDiffStatus={visualDiffStatus}
+                    latestVerification={latestVerification ?? null}
+                    hasFocusedWorkspace={Boolean(focusedWorkspace)}
+                    onOpenFile={(fp) => {
+                      if (!focusedWorkspace) return;
+                      setMainTab('workspace');
+                      setShowDiffPane(true);
+                      setReviewPane('code');
+                      void loadWorkspaceFile(focusedWorkspace.id, fp);
+                    }}
+                  />
                 ) : bottomTab === 'processes' ? (
-                  <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <form
-                      style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (!serviceCmdInput.trim()) return;
-                        void handleStartService({
-                          name: serviceNameInput.trim() || 'service',
-                          command: serviceCmdInput.trim(),
-                        });
-                        setServiceCmdInput('');
-                      }}
-                    >
-                      <div className="tk-compact-field" style={{ width: 130 }}>
-                        <TextField
-                          label="Service name"
-                          labelHidden
-                          value={serviceNameInput}
-                          onValueChange={setServiceNameInput}
-                          placeholder="web-app"
-                        />
-                      </div>
-                      <div className="tk-compact-field" style={{ flex: 1, minWidth: 220 }}>
-                        <TextField
-                          label="Service command"
-                          labelHidden
-                          value={serviceCmdInput}
-                          onValueChange={setServiceCmdInput}
-                          placeholder="npm run dev  ·  docker compose up -d  ·  docker run -d -p 4212:5432 postgres:16"
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        className="tk-primary-cta"
-                        disabled={busy || !activeSession || !serviceCmdInput.trim()}
-                      >
-                        Start
-                      </button>
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        disabled={busy || !activeSession}
-                        onClick={() => void handleDiscoverServices()}
-                        title="Auto-detect dev servers and services from package.json, docker-compose.yml, Makefile, and .taksal/services.json"
-                      >
-                        Discover Presets
-                      </button>
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        disabled={busy || !activeSession}
-                        onClick={() =>
-                          void handleStartService({
-                            name: 'test-http',
-                            command: 'taksal:demo-http',
-                            openPreview: true,
-                          })
-                        }
-                      >
-                        + Demo HTTP App
-                      </button>
-                    </form>
-
-                    {servicePresets.length > 0 && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', fontSize: 11.5 }}>
-                        <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>Detected presets:</span>
-                        {servicePresets.map((preset) => {
-                          const pPort = preset.defaultPort ?? preset.port;
-                          return (
-                            <button
-                              key={`${preset.source}:${preset.name}`}
-                              type="button"
-                              className="tk-ghost tk-ghost-sm"
-                              style={{ fontFamily: 'var(--mono)', fontSize: 11 }}
-                              disabled={busy}
-                              onClick={() =>
-                                void handleStartService({
-                                  name: preset.name,
-                                  command: preset.command,
-                                  ...(pPort ? { port: pPort } : {}),
-                                  openPreview: preset.kind === 'process',
-                                })
-                              }
-                              title={`${preset.command} (${preset.source})`}
-                            >
-                              + {preset.name}
-                              {pPort ? ` :${pPort}` : ''}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {(discoveredDbHooks.length > 0 || discoveredPorts.length > 0) && activeSession && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5 }}>
-                        {discoveredDbHooks.length > 0 && (
-                          <>
-                            <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>DB Hooks:</span>
-                            {discoveredDbHooks.map((hk) => (
-                              <button
-                                key={`${hk.source}:${hk.command}`}
-                                type="button"
-                                className="tk-ghost tk-ghost-sm"
-                                style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}
-                                disabled={busy}
-                                onClick={() =>
-                                  void runAction(() =>
-                                    cmdRunWorktreeDbHook.run(
-                                      { id: activeSession.id },
-                                      { name: hk.name, command: hk.command },
-                                    ),
-                                  )
-                                }
-                                title={`Run ${hk.command} inside isolated worktree`}
-                              >
-                                ↻ {hk.name}
-                              </button>
-                            ))}
-                          </>
-                        )}
-                        {discoveredPorts.length > 0 && (
-                          <>
-                            <span style={{ color: 'var(--ink-muted)', fontWeight: 600, marginLeft: 4 }}>Adopt Local Port:</span>
-                            {discoveredPorts.slice(0, 4).map((dp) => (
-                              <button
-                                key={dp.port}
-                                type="button"
-                                className="tk-ghost tk-ghost-sm"
-                                style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--accent)' }}
-                                disabled={busy}
-                                onClick={() =>
-                                  void runAction(() =>
-                                    cmdAdoptDiscoveredPort.run(
-                                      { id: activeSession.id },
-                                      {
-                                        port: dp.port,
-                                        name: dp.processName,
-                                        ...(dp.pid ? { pid: dp.pid } : {}),
-                                      },
-                                    ),
-                                  )
-                                }
-                                title={`Adopt ${dp.processName} listening on ${dp.previewUrl}`}
-                              >
-                                + Adopt :{dp.port} ({dp.processName})
-                              </button>
-                            ))}
-                          </>
-                        )}
-                      </div>
-                    )}
-
-                    {(() => {
-                      const allFleetProcs = (fleetProcesses.data ?? []) as typeof sessionProcessList;
-                      const visibleProcesses = processScope === 'fleet' ? allFleetProcs : sessionProcessList;
-                      const activeByPort = new Map<number, Array<(typeof allFleetProcs)[number]>>();
-                      for (const fp of allFleetProcs) {
-                        if (!fp.port || !['healthy', 'running', 'starting'].includes(fp.status)) continue;
-                        const arr = activeByPort.get(fp.port) ?? [];
-                        arr.push(fp);
-                        activeByPort.set(fp.port, arr);
-                      }
-                      const portCollisions = Array.from(activeByPort.entries()).filter(([, arr]) => arr.length >= 2);
-                      return (
-                        <>
-                          {portCollisions.length > 0 && (
-                            <div
-                              style={{
-                                padding: '5px 10px',
-                                borderRadius: 'var(--radius)',
-                                border: '1px solid var(--status-warning)',
-                                background: 'color-mix(in srgb, var(--status-warning) 10%, var(--surface))',
-                                fontSize: 11.5,
-                                color: 'var(--status-warning)',
-                                fontFamily: 'var(--mono)',
-                              }}
-                            >
-                              Port collision detected:{' '}
-                              {portCollisions
-                                .map(([port, arr]) => `:${port} (${arr.map((x) => `${x.name} #S${x.session_id}`).join(' vs ')})`)
-                                .join(' · ')}
-                            </div>
-                          )}
-                          {visibleProcesses.length === 0 ? (
-                      <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '8px 4px' }}>
-                        No tracked processes or Docker containers {processScope === 'fleet' ? 'across any worktree' : 'in this session'} yet. Click <strong>Discover Presets</strong> or start a dev server / Compose stack above (auto-injected with isolated <code>PORT</code>, <code>TAKSAL_SVC_*_URL</code> &amp; <code>COMPOSE_PROJECT_NAME</code>).
-                      </div>
-                    ) : (
-                      <div style={{ display: 'grid', gridTemplateColumns: selectedLogProcId ? 'minmax(0, 1.15fr) minmax(0, 1fr)' : 'minmax(0, 1fr)', gap: 8, flex: 1, minHeight: 0 }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflow: 'auto' }}>
-                          {visibleProcesses.map((proc) => {
-                            const active = proc.status === 'healthy' || proc.status === 'running' || proc.status === 'starting';
-                            const isLogOpen = selectedLogProcId === proc.id;
-                            const telem = proc.pid ? procTelemetry[proc.pid] : undefined;
-                            return (
-                              <div
-                                key={proc.id}
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'space-between',
-                                  gap: 8,
-                                  padding: '6px 10px',
-                                  borderRadius: 'var(--radius)',
-                                  border: '1px solid var(--line)',
-                                  background: isLogOpen ? 'var(--raised)' : 'var(--surface)',
-                                  fontSize: 12,
-                                }}
-                              >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                                  <span
-                                    style={{
-                                      width: 7,
-                                      height: 7,
-                                      borderRadius: 'var(--radius)',
-                                      background:
-                                        proc.status === 'healthy'
-                                          ? 'var(--status-good)'
-                                          : proc.status === 'running' || proc.status === 'starting'
-                                            ? 'var(--status-info)'
-                                            : statusDotColor(proc.status),
-                                      flexShrink: 0,
-                                    }}
-                                  />
-                                  <strong style={{ fontSize: 12 }}>{proc.name}</strong>
-                                  <span
-                                    style={{
-                                      fontSize: 10,
-                                      fontFamily: 'var(--mono)',
-                                      padding: '1px 5px',
-                                      borderRadius: 'var(--radius)',
-                                      border: '1px solid var(--line)',
-                                      color: 'var(--ink-muted)',
-                                    }}
-                                  >
-                                    {proc.kind}
-                                  </span>
-                                  {proc.port ? (
-                                    <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--accent)' }}>
-                                      :{proc.port}
-                                    </span>
-                                  ) : null}
-                                  {telem && (
-                                    <span className="tk-num" style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-                                      {telem.cpuPct}% · {telem.memMb}MB
-                                    </span>
-                                  )}
-                                  <span style={{ fontSize: 11, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                    {proc.status} · {proc.command}
-                                  </span>
-                                </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
-                                  {(proc.preview_url || proc.port) && (
-                                    <button
-                                      type="button"
-                                      className="tk-ghost tk-ghost-sm"
-                                      onClick={() => {
-                                        setSelectedProcessId(proc.id);
-                                        setMainTab('workspace');
-                                        setShowDiffPane(true);
-                                        setReviewPane('preview');
-                                        if (active) {
-                                          void handleInspectPreview(proc.preview_url || `http://127.0.0.1:${proc.port}`);
-                                        }
-                                      }}
-                                    >
-                                      Preview
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    className="tk-ghost tk-ghost-sm"
-                                    data-active={isLogOpen ? 'true' : undefined}
-                                    onClick={() => setSelectedLogProcId(isLogOpen ? undefined : proc.id)}
-                                  >
-                                    Logs
-                                  </button>
-                                  {active ? (
-                                    <button
-                                      type="button"
-                                      className="tk-ghost tk-ghost-sm"
-                                      disabled={busy}
-                                      onClick={() => void handleStopService(proc.id)}
-                                    >
-                                      Stop
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      className="tk-ghost tk-ghost-sm"
-                                      style={{ color: 'var(--accent)', fontWeight: 600 }}
-                                      disabled={busy}
-                                      onClick={() =>
-                                        void handleStartService({
-                                          name: proc.name,
-                                          command: proc.command,
-                                          port: proc.port ?? undefined,
-                                          processId: proc.id,
-                                        })
-                                      }
-                                    >
-                                      Start
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                        {selectedLogProcId && (() => {
-                          const targetProc = visibleProcesses.find((p) => p.id === selectedLogProcId);
-                          if (!targetProc) return null;
-                          const isErrorState =
-                            targetProc.status === 'failed' ||
-                            targetProc.status === 'unhealthy' ||
-                            targetProc.status === 'stopped';
-                          return (
-                            <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', gap: 4, overflow: 'hidden' }}>
-                              {targetProc.log_tail && (
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
-                                  <button
-                                    type="button"
-                                    className="tk-ghost tk-ghost-sm"
-                                    style={{
-                                      color: isErrorState ? 'var(--status-critical)' : 'var(--accent)',
-                                      fontWeight: 600,
-                                    }}
-                                    onClick={() => {
-                                      const tail = (targetProc.log_tail || '').slice(-2200);
-                                      setComposerText(
-                                        `Investigate ${targetProc.status} service \`${targetProc.name}\` (\`${targetProc.command}\`):\n\`\`\`\n${tail}\n\`\`\`\nIdentify the root cause and fix it.`,
-                                      );
-                                      setMainTab('workspace');
-                                      setShowChatPane(true);
-                                      notify('info', `Loaded ${targetProc.name} logs into chat composer.`);
-                                    }}
-                                  >
-                                    {isErrorState ? 'Send Crash Logs to Agent' : 'Send Logs to Agent'}
-                                  </button>
-                                </div>
-                              )}
-                              <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-                                <TerminalOutput
-                                  title={`${targetProc.name} (${targetProc.kind}${targetProc.port ? ` :${targetProc.port}` : ''})`}
-                                  text={targetProc.log_tail || 'No log output captured yet.'}
-                                  searchable
-                                  autoFollow
-                                  virtualizeThreshold={200}
-                                />
-                              </div>
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    )}
-                        </>
+                  <ProcessesDrawerPanel
+                    hasActiveSession={Boolean(activeSession)}
+                    busy={busy}
+                    processScope={processScope}
+                    sessionProcesses={sessionProcessList}
+                    allFleetProcesses={(fleetProcesses.data ?? []) as typeof sessionProcessList}
+                    serviceNameInput={serviceNameInput}
+                    serviceCmdInput={serviceCmdInput}
+                    servicePresets={servicePresets}
+                    discoveredDbHooks={discoveredDbHooks}
+                    discoveredPorts={discoveredPorts}
+                    selectedLogProcId={selectedLogProcId}
+                    procTelemetry={procTelemetry}
+                    onServiceNameChange={setServiceNameInput}
+                    onServiceCmdChange={setServiceCmdInput}
+                    onStartService={(opts) => void handleStartService(opts)}
+                    onStopService={(id) => void handleStopService(id)}
+                    onDiscoverServices={() => void handleDiscoverServices()}
+                    onRunDbHook={(hk) => {
+                      if (!activeSession) return;
+                      void runAction(() =>
+                        cmdRunWorktreeDbHook.run(
+                          { id: activeSession.id },
+                          { name: hk.name, command: hk.command },
+                        ),
                       );
-                    })()}
-                  </div>
+                    }}
+                    onAdoptPort={(dp) => {
+                      if (!activeSession) return;
+                      void runAction(() =>
+                        cmdAdoptDiscoveredPort.run(
+                          { id: activeSession.id },
+                          {
+                            port: dp.port,
+                            name: dp.processName,
+                            ...(dp.pid ? { pid: dp.pid } : {}),
+                          },
+                        ),
+                      );
+                    }}
+                    onOpenPreview={(proc, active) => {
+                      setSelectedProcessId(proc.id);
+                      setMainTab('workspace');
+                      setShowDiffPane(true);
+                      setReviewPane('preview');
+                      if (active) {
+                        void handleInspectPreview(proc.preview_url || `http://127.0.0.1:${proc.port}`);
+                      }
+                    }}
+                    onToggleLogProc={setSelectedLogProcId}
+                    onSendLogsToAgent={(targetProc) => {
+                      const tail = (targetProc.log_tail || '').slice(-2200);
+                      setComposerText(
+                        `Investigate ${targetProc.status} service \`${targetProc.name}\` (\`${targetProc.command}\`):\n\`\`\`\n${tail}\n\`\`\`\nIdentify the root cause and fix it.`,
+                      );
+                      setMainTab('workspace');
+                      setShowChatPane(true);
+                      notify('info', `Loaded ${targetProc.name} logs into chat composer.`);
+                    }}
+                  />
                 ) : (
                   <TerminalPanel
                     workspaceId={focusedWorkspace?.id}
