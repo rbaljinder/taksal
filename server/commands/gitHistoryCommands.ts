@@ -1,0 +1,402 @@
+/**
+ * Modular Git Hunk, Commit History, Blame & PR Stack Commands (`server/commands/gitHistoryCommands.ts`).
+ *
+ * Wave 36 architectural decomposition out of `commands.ts`:
+ * - `runGitHunkOp`, `cancelTerminalCommand`, `inspectCommitHistory`, `inspectCommitDiff`,
+ *   `runCommitOp`, `blameWorkspaceFile`, `cascadeRebasePrStack`, `draftPrProofBody`.
+ */
+import { existsSync } from 'node:fs';
+import {
+  bool,
+  defineCommand,
+  defineSource,
+  field,
+  int,
+  refuse,
+  shape,
+  text,
+} from '@mistriwork/mistri/commands';
+import type { Rows } from '../../mistri-schema.d.ts';
+import { reviewWorktreeDiff } from '../diffReview.ts';
+import {
+  buildAutoPrProofBundle,
+  executeLocalCascadeRebase,
+  planStackedPrCascadeRebase,
+} from '../github.ts';
+import { cancelWorkspaceTerminalCommand } from '../terminalRunner.ts';
+import {
+  blameWorktreeFile,
+  inspectWorktreeCommitDiff,
+  inspectWorktreeDiff,
+  listWorktreeCommits,
+  runWorktreeCommitOp,
+  runWorktreeHunkOp,
+  type WorktreeCommitOpKind,
+  type WorktreeHunkOpKind,
+} from '../worktree.ts';
+
+const home = defineSource<Rows>('taksal');
+
+export const runGitHunkOp = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  sources: { taksal: ['repository'] } as const,
+  read: ['workspace'],
+  write: ['workspace'],
+  input: {
+    op: field.choice(['stage_hunk', 'unstage_hunk', 'revert_hunk', 'check_patch', 'apply_patch'] as const),
+    patch_text: field.text({ min: 8, max: 65_536 }),
+  },
+  output: shape({
+    ok: bool(),
+    op: text({ max: 32 }),
+    message: text({ max: 320 }),
+    staged_files_json: text({ max: 12_000 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const rootDir = existsSync(record.worktree_path) ? record.worktree_path : repo.local_path;
+    if (!existsSync(rootDir)) {
+      refuse('Worktree path is not materialized on disk yet.');
+    }
+    const op = input.op as WorktreeHunkOpKind;
+    const result = await runWorktreeHunkOp(rootDir, {
+      op,
+      patchText: input.patch_text,
+    });
+    const refreshedDiff =
+      result.ok && (op === 'revert_hunk' || op === 'apply_patch') && existsSync(record.worktree_path)
+        ? await inspectWorktreeDiff(record.worktree_path)
+        : null;
+    return {
+      ok: result.ok,
+      op: result.op,
+      message: result.message,
+      stagedFiles: [...result.state.stagedFiles],
+      diff: refreshedDiff
+        ? {
+            filesChanged: refreshedDiff.filesChanged,
+            insertions: refreshedDiff.insertions,
+            deletions: refreshedDiff.deletions,
+            diffSummary: refreshedDiff.diffSummary,
+          }
+        : null,
+    };
+  },
+  async handle({ db, record, prepared }) {
+    if (prepared.diff) {
+      await db.workspace.update(record, {
+        files_changed: prepared.diff.filesChanged,
+        insertions: prepared.diff.insertions,
+        deletions: prepared.diff.deletions,
+        diff_summary: prepared.diff.diffSummary,
+      });
+    }
+    return {
+      ok: prepared.ok,
+      op: prepared.op,
+      message: prepared.message.slice(0, 320),
+      staged_files_json: JSON.stringify(prepared.stagedFiles).slice(0, 12_000),
+    };
+  },
+});
+
+export const cancelTerminalCommand = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  read: ['workspace'],
+  write: [],
+  input: {},
+  output: shape({
+    cancelled: bool(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record }) {
+    const res = cancelWorkspaceTerminalCommand(record.id);
+    return {
+      cancelled: res.cancelled,
+      message: res.cancelled
+        ? `Stopped "${(res.command ?? 'command').slice(0, 80)}" after ${(res.elapsedMs / 1000).toFixed(1)}s.`
+        : 'No active terminal command is currently running in this worktree.',
+    };
+  },
+  async handle({ prepared }) {
+    return prepared;
+  },
+});
+
+export const inspectCommitHistory = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  sources: { taksal: ['repository'] } as const,
+  read: ['workspace'],
+  write: [],
+  input: {
+    limit: field.int({ min: 1, max: 50, optional: true }),
+  },
+  output: shape({
+    commits_json: text({ max: 40_000 }),
+    count: int(),
+  }),
+  async prepare({ sources, record }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const rootDir = existsSync(record.worktree_path) ? record.worktree_path : repo?.local_path ?? '';
+    if (!rootDir || !existsSync(rootDir)) {
+      return { commits: [] };
+    }
+    const commits = await listWorktreeCommits(rootDir, input.limit ?? 20);
+    return { commits };
+  },
+  async handle({ prepared }) {
+    return {
+      commits_json: JSON.stringify(prepared.commits).slice(0, 40_000),
+      count: prepared.commits.length,
+    };
+  },
+});
+
+export const inspectCommitDiff = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  sources: { taksal: ['repository'] } as const,
+  read: ['workspace'],
+  write: [],
+  input: {
+    sha: field.text({ min: 7, max: 40 }),
+  },
+  output: shape({
+    ok: bool(),
+    sha: text({ max: 48 }),
+    subject: text({ max: 300 }),
+    stat: text({ max: 4000 }),
+    patch: text({ max: 120_000 }),
+    error: text({ max: 300 }),
+  }),
+  async prepare({ sources, record }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const rootDir = existsSync(record.worktree_path) ? record.worktree_path : repo?.local_path ?? '';
+    if (!rootDir || !existsSync(rootDir)) {
+      return { ok: false, sha: input.sha, subject: '', stat: '', patch: '', error: 'Worktree path is not materialized on disk.' };
+    }
+    return await inspectWorktreeCommitDiff(rootDir, input.sha);
+  },
+  async handle({ prepared }) {
+    return {
+      ok: prepared.ok,
+      sha: prepared.sha.slice(0, 48),
+      subject: prepared.subject.slice(0, 300),
+      stat: prepared.stat.slice(0, 4000),
+      patch: prepared.patch.slice(0, 120_000),
+      error: (prepared.error ?? '').slice(0, 300),
+    };
+  },
+});
+
+export const runCommitOp = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  sources: { taksal: ['repository'] } as const,
+  read: ['workspace'],
+  write: ['workspace'],
+  input: {
+    op: field.choice(['cherry_pick', 'squash_last'] as const),
+    sha: field.text({ min: 7, max: 40, optional: true }),
+    count: field.int({ min: 2, max: 20, optional: true }),
+    message: field.text({ max: 240, optional: true }),
+  },
+  output: shape({
+    ok: bool(),
+    op: text({ max: 32 }),
+    message: text({ max: 320 }),
+    commits_json: text({ max: 40_000 }),
+  }),
+  async prepare({ sources, record }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const rootDir = existsSync(record.worktree_path) ? record.worktree_path : repo?.local_path ?? '';
+    if (!rootDir || !existsSync(rootDir)) {
+      refuse('Worktree path is not materialized on disk yet.');
+    }
+    const res = await runWorktreeCommitOp({
+      worktreePath: rootDir,
+      op: input.op as WorktreeCommitOpKind,
+      sha: input.sha,
+      count: input.count,
+      message: input.message,
+    });
+    const diff = res.ok && existsSync(record.worktree_path) ? await inspectWorktreeDiff(record.worktree_path) : null;
+    return { res, diff };
+  },
+  async handle({ db, record, prepared }) {
+    if (prepared.diff) {
+      await db.workspace.update(record, {
+        files_changed: prepared.diff.filesChanged,
+        insertions: prepared.diff.insertions,
+        deletions: prepared.diff.deletions,
+        diff_summary: prepared.diff.diffSummary,
+      });
+    }
+    return {
+      ok: prepared.res.ok,
+      op: prepared.res.op,
+      message: prepared.res.message.slice(0, 320),
+      commits_json: JSON.stringify(prepared.res.commits).slice(0, 40_000),
+    };
+  },
+});
+
+export const blameWorkspaceFile = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  sources: { taksal: ['repository'] } as const,
+  read: ['workspace'],
+  write: [],
+  input: {
+    path: field.text({ min: 1, max: 500 }),
+  },
+  output: shape({
+    ok: bool(),
+    path: text({ max: 500 }),
+    lines_json: text({ max: 90_000 }),
+    error: text({ max: 300 }),
+  }),
+  async prepare({ sources, record }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const rootDir = existsSync(record.worktree_path) ? record.worktree_path : repo?.local_path ?? '';
+    if (!rootDir || !existsSync(rootDir)) {
+      return { ok: false, path: input.path, lines: [], error: 'Worktree path is not materialized on disk.' };
+    }
+    return await blameWorktreeFile(rootDir, input.path);
+  },
+  async handle({ prepared }) {
+    return {
+      ok: prepared.ok,
+      path: prepared.path.slice(0, 500),
+      lines_json: JSON.stringify(prepared.lines).slice(0, 90_000),
+      error: (prepared.error ?? '').slice(0, 300),
+    };
+  },
+});
+
+export const cascadeRebasePrStack = defineCommand({
+  source: home,
+  target: 'repository',
+  sources: { taksal: ['github_pr'] } as const,
+  read: ['repository'],
+  write: [],
+  input: {
+    pr_ids_json: field.text({ max: 4000, optional: true }),
+    dry_run: field.bool({ optional: true }),
+  },
+  output: shape({
+    ok: bool(),
+    dry_run: bool(),
+    summary: text({ max: 320 }),
+    outcomes_json: text({ max: 16_000 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const allPrs = await sources.taksal.github_pr.where({ repository_id: record.id });
+    let filterIds: Set<number> | null = null;
+    if (input.pr_ids_json) {
+      try {
+        const parsed = JSON.parse(input.pr_ids_json) as unknown;
+        if (Array.isArray(parsed)) {
+          filterIds = new Set(parsed.map((x) => Number(x)).filter((n) => Number.isFinite(n)));
+        }
+      } catch {
+        // ignore invalid json filter
+      }
+    }
+    const candidates = allPrs.filter((p) => !filterIds || filterIds.has(p.id));
+    const plan = planStackedPrCascadeRebase(candidates);
+    if (plan.hasCycle) {
+      return {
+        ok: false,
+        dryRun: input.dry_run !== false,
+        summary: 'Cannot cascade rebase: PR dependency cycle detected.',
+        outcomes: [],
+      };
+    }
+    if (!existsSync(record.local_path)) {
+      return {
+        ok: false,
+        dryRun: input.dry_run !== false,
+        summary: 'Repository local path is not materialized on disk.',
+        outcomes: [],
+      };
+    }
+    return await executeLocalCascadeRebase({
+      repoPath: record.local_path,
+      steps: plan.steps,
+      dryRun: input.dry_run !== false,
+    });
+  },
+  async handle({ prepared }) {
+    return {
+      ok: prepared.ok,
+      dry_run: prepared.dryRun,
+      summary: prepared.summary.slice(0, 320),
+      outcomes_json: JSON.stringify(prepared.outcomes).slice(0, 16_000),
+    };
+  },
+});
+
+export const draftPrProofBody = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  sources: { taksal: ['repository', 'verification_run'] } as const,
+  read: ['workspace'],
+  write: [],
+  input: {
+    ticket_refs_json: field.text({ max: 2000, optional: true }),
+  },
+  output: shape({
+    markdown: text({ max: 24_000 }),
+    summary: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const rootDir = existsSync(record.worktree_path) ? record.worktree_path : repo?.local_path ?? '';
+    const commits = rootDir && existsSync(rootDir) ? await listWorktreeCommits(rootDir, 10) : [];
+    const diffReview = rootDir && existsSync(rootDir)
+      ? await reviewWorktreeDiff(rootDir, record.diff_summary, { mode: 'fast' })
+      : null;
+    const verRuns = await sources.taksal.verification_run.where({ workspace_id: record.id });
+    const latestVer = [...verRuns].sort((a, b) => b.id - a.id)[0];
+    let ticketRefs: string[] = [];
+    if (input.ticket_refs_json) {
+      try {
+        const parsed = JSON.parse(input.ticket_refs_json) as unknown;
+        if (Array.isArray(parsed)) ticketRefs = parsed.map(String).filter(Boolean).slice(0, 8);
+      } catch {
+        // ignore
+      }
+    }
+    const markdown = buildAutoPrProofBundle({
+      branch: record.branch,
+      baseBranch: record.base_branch || 'main',
+      commits,
+      filesChanged: record.files_changed ?? 0,
+      insertions: record.insertions ?? 0,
+      deletions: record.deletions ?? 0,
+      reviewVerdict: diffReview?.verdict,
+      reviewSummary: diffReview?.summary,
+      verificationStatus: latestVer?.status,
+      verificationSummary: latestVer?.summary ?? undefined,
+      ticketRefs,
+    });
+    return { markdown, commitCount: commits.length };
+  },
+  async handle({ prepared }) {
+    return {
+      markdown: prepared.markdown.slice(0, 24_000),
+      summary: `Generated PR proof body (${prepared.commitCount} commit(s)).`,
+    };
+  },
+});

@@ -1,0 +1,295 @@
+/**
+ * Live Cluster Studio Tab (`pages/workbench/ClusterStudioTab.tsx`).
+ *
+ * Extracted from `pages/workbench.page.tsx` in Wave 36 to keep the main
+ * workbench page modular while preserving Isometric Forge, Execution Stream,
+ * and multiplexed ObservedSessionCard views.
+ */
+import { extractPatchFromDiffSummary, splitUnifiedPatchByFile } from '../workbenchHelpers.ts';
+import {
+  FleetClusterView,
+  type FleetClusterMode,
+  type FleetSessionNode,
+} from './FleetClusterView.tsx';
+import { ObservedSessionCard } from './ObservedSessionCard.tsx';
+import {
+  EMPTY_LIVE_STREAM_SNAPSHOT,
+  UiIcon,
+  type LiveStreamSnapshot,
+} from './uiPrimitives.tsx';
+
+export type ObserveViewMode = 'split' | 'forge' | 'stream' | 'cards';
+
+export interface ClusterStudioSessionItem {
+  readonly id: number;
+  readonly parent_session_id: number | null;
+  readonly title: string;
+  readonly agent_role: string;
+  readonly runtime_kind: string;
+  readonly permission_mode: string;
+  readonly model_override: string | null;
+  readonly status: string;
+  readonly turns_count: number | null;
+  readonly tokens_used: number | null;
+  readonly estimated_cost_usd: number | null;
+  readonly archived: boolean;
+}
+
+export interface ClusterStudioAttachedWorkspace {
+  readonly repositoryId: number;
+  readonly workspaceId: number;
+  readonly shortLabel: string;
+  readonly branch: string;
+  readonly diffSummary: string | null;
+  readonly filesChanged: number;
+  readonly insertions: number;
+  readonly deletions: number;
+}
+
+export interface ClusterStudioMessageItem {
+  readonly id: number;
+  readonly role: string;
+  readonly content: string;
+  readonly tool_name: string | null;
+}
+
+export interface ClusterStudioToolItem {
+  readonly id: number;
+  readonly session_id: number;
+  readonly tool_name: string;
+  readonly label: string | null;
+  readonly status: string;
+  readonly duration_ms: number | null;
+  readonly created_at: string | number | Date;
+}
+
+export interface ClusterStudioApprovalItem {
+  readonly id: number;
+  readonly session_id: number;
+  readonly tool_name: string;
+  readonly command_preview: string;
+  readonly risk_level: string;
+}
+
+export interface ClusterStudioProcessItem {
+  readonly id: number;
+  readonly session_id: number;
+  readonly kind: string;
+  readonly name: string;
+  readonly port: number | null;
+  readonly status: string;
+}
+
+export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
+  observeViewMode,
+  onChangeViewMode,
+  themeMode,
+  busy,
+  sessionList,
+  observedSessions,
+  observedStreamsStatus,
+  observedStreamsMap,
+  attachedBySession,
+  messagesBySession,
+  toolsBySession,
+  latestToolBySession,
+  pendingApprovalList,
+  processesBySession,
+  onToggleWatchSession,
+  onApprove,
+  onDeny,
+  onSteer,
+  onOpenDiff,
+  onOpenChat,
+  onFocusSession,
+  onRenameSession,
+  onStopSession,
+}: {
+  readonly observeViewMode: ObserveViewMode;
+  readonly onChangeViewMode: (mode: ObserveViewMode) => void;
+  readonly themeMode: 'dark' | 'light';
+  readonly busy: boolean;
+  readonly sessionList: readonly TSession[];
+  readonly observedSessions: readonly TSession[];
+  readonly observedStreamsStatus: string;
+  readonly observedStreamsMap: Readonly<Record<string, LiveStreamSnapshot | undefined>>;
+  readonly attachedBySession: ReadonlyMap<number, readonly ClusterStudioAttachedWorkspace[]>;
+  readonly messagesBySession: ReadonlyMap<number, readonly ClusterStudioMessageItem[]>;
+  readonly toolsBySession: ReadonlyMap<number, readonly ClusterStudioToolItem[]>;
+  readonly latestToolBySession: ReadonlyMap<number, ClusterStudioToolItem>;
+  readonly pendingApprovalList: readonly ClusterStudioApprovalItem[];
+  readonly processesBySession: ReadonlyMap<number, readonly ClusterStudioProcessItem[]>;
+  readonly onToggleWatchSession: (sessionId: number) => void;
+  readonly onApprove: (approvalId: number, note: string) => void;
+  readonly onDeny: (approvalId: number, note: string) => void;
+  readonly onSteer: (sessionId: number, directive: string) => Promise<void> | void;
+  readonly onOpenDiff: (sessionId: number) => void;
+  readonly onOpenChat: (sessionId: number) => void;
+  readonly onFocusSession: (sessionId: number) => void;
+  readonly onRenameSession: (session: TSession) => void;
+  readonly onStopSession: (sessionId: number) => void;
+}) {
+  const activeSessions = sessionList.filter((s) => !s.archived);
+
+  return (
+    <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <strong style={{ fontSize: 14 }}>Live Cluster Studio</strong>
+          <div className="tk-seg-track">
+            {(
+              [
+                ['split', 'Forge + Stream'],
+                ['forge', 'Isometric Forge'],
+                ['stream', 'Execution Stream'],
+                ['cards', `Cards (${observedSessions.length})`],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className="tk-seg"
+                data-active={observeViewMode === id ? 'true' : undefined}
+                onClick={() => onChangeViewMode(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <span className="tk-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+            {activeSessions.length} active · {observedStreamsStatus}
+          </span>
+        </div>
+        {observeViewMode === 'cards' && (
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+            {activeSessions
+              .filter((s) => !observedSessions.some((o) => o.id === s.id))
+              .slice(0, 4)
+              .map((s) => (
+                <button key={s.id} type="button" className="tk-ghost tk-ghost-sm" onClick={() => onToggleWatchSession(s.id)}>
+                  <UiIcon name="plus" size={11} />
+                  <span>Watch {s.title.slice(0, 22)}</span>
+                </button>
+              ))}
+          </div>
+        )}
+      </div>
+
+      {observeViewMode !== 'cards' ? (
+        <FleetClusterView
+          mode={observeViewMode as FleetClusterMode}
+          themeMode={themeMode}
+          busy={busy}
+          sessions={activeSessions.map((s): FleetSessionNode => {
+            const att = attachedBySession.get(s.id) ?? [];
+            const primary = att[0];
+            const msgs = messagesBySession.get(s.id) ?? [];
+            const lastMsg = msgs[msgs.length - 1];
+            const modifiedFiles = att.flatMap((a) => {
+              const raw = extractPatchFromDiffSummary(a.diffSummary);
+              const sliced = splitUnifiedPatchByFile(raw);
+              return sliced.map((fp) => ({
+                repoId: a.repositoryId,
+                repoLabel: a.shortLabel,
+                workspaceId: a.workspaceId,
+                path: fp.path,
+              }));
+            });
+            return {
+              id: s.id,
+              parent_session_id: s.parent_session_id,
+              title: s.title,
+              agent_role: s.agent_role,
+              model_override: s.model_override,
+              status: s.status,
+              tokens_used: s.tokens_used,
+              estimated_cost_usd: s.estimated_cost_usd,
+              branch: primary?.branch ?? 'main',
+              repos: att.map((a) => a.shortLabel),
+              filesChanged: att.reduce((acc, a) => acc + a.filesChanged, 0),
+              insertions: att.reduce((acc, a) => acc + a.insertions, 0),
+              deletions: att.reduce((acc, a) => acc + a.deletions, 0),
+              modifiedFiles,
+              stream: observedStreamsMap[String(s.id)] ?? EMPTY_LIVE_STREAM_SNAPSHOT,
+              tools: (toolsBySession.get(s.id) ?? []).map((t) => ({
+                id: t.id,
+                session_id: t.session_id,
+                tool_name: t.tool_name,
+                label: t.label,
+                status: t.status,
+                duration_ms: t.duration_ms,
+                created_at: String(t.created_at),
+              })),
+              pendingApprovals: pendingApprovalList
+                .filter((a) => a.session_id === s.id)
+                .map((a) => ({
+                  id: a.id,
+                  session_id: a.session_id,
+                  tool_name: a.tool_name,
+                  command_preview: a.command_preview,
+                  risk_level: a.risk_level,
+                })),
+              processes: (processesBySession.get(s.id) ?? []).map((p) => ({
+                id: p.id,
+                session_id: p.session_id,
+                kind: p.kind,
+                name: p.name,
+                port: p.port,
+                status: p.status,
+              })),
+              lastMessagePreview: lastMsg
+                ? `${lastMsg.role}: ${lastMsg.content.replace(/\s+/g, ' ').slice(0, 120)}`
+                : null,
+            };
+          })}
+          onApprove={(id) => onApprove(id, 'Approved in Cluster Studio')}
+          onDeny={(id) => onDeny(id, 'Denied in Cluster Studio')}
+          onSteer={(sessionId, directive) => void onSteer(sessionId, directive)}
+          onOpenDiff={onOpenDiff}
+          onOpenChat={onOpenChat}
+        />
+      ) : (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns:
+              observedSessions.length <= 1 ? 'minmax(0, 1fr)' : 'repeat(2, minmax(0, 1fr))',
+            gap: 14,
+          }}
+        >
+          {observedSessions.map((obs) => {
+            const att = attachedBySession.get(obs.id) ?? [];
+            const primary = att[0];
+            return (
+              <ObservedSessionCard
+                key={obs.id}
+                session={obs}
+                stream={observedStreamsMap[String(obs.id)] ?? EMPTY_LIVE_STREAM_SNAPSHOT}
+                attachedRepos={att.map((a) => a.shortLabel)}
+                workspaceBranch={primary?.branch ?? 'main'}
+                diffStats={{
+                  files: att.reduce((acc, a) => acc + a.filesChanged, 0),
+                  insertions: att.reduce((acc, a) => acc + a.insertions, 0),
+                  deletions: att.reduce((acc, a) => acc + a.deletions, 0),
+                }}
+                recentMessages={messagesBySession.get(obs.id) ?? []}
+                latestTool={latestToolBySession.get(obs.id)}
+                pendingApprovals={pendingApprovalList.filter((a) => a.session_id === obs.id)}
+                busy={busy}
+                onFocus={() => onFocusSession(obs.id)}
+                onUnwatch={() => onToggleWatchSession(obs.id)}
+                onRename={() => onRenameSession(obs)}
+                onStop={() => onStopSession(obs.id)}
+                onApprove={(id) => onApprove(id, 'Approved in Live Fleet')}
+                onDeny={(id) => onDeny(id, 'Denied in Live Fleet')}
+                onSteer={async (directive) => {
+                  await onSteer(obs.id, directive);
+                }}
+              />
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
