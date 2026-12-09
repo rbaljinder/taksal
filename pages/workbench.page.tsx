@@ -314,6 +314,8 @@ const page = definePage({
     'manageRepoPersonas',
     'inspectWorktreeConflicts',
     'resolveWorktreeConflictCmd',
+    'compareVisualBaselineCmd',
+    'exportSessionReplayCmd',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -969,11 +971,20 @@ function TaksalIDE() {
   const cmdManageRepoPersonas = page.useCommand('manageRepoPersonas');
   const cmdInspectConflicts = page.useCommand('inspectWorktreeConflicts');
   const cmdResolveConflict = page.useCommand('resolveWorktreeConflictCmd');
+  const cmdCompareVisualBaseline = page.useCommand('compareVisualBaselineCmd');
+  const cmdExportSessionReplay = page.useCommand('exportSessionReplayCmd');
   const [repoMemoryEntries, setRepoMemoryEntries] = useState<readonly RepoMemoryEntryView[]>([]);
   const [repoPersonas, setRepoPersonas] = useState<readonly AgentPersonaView[]>([]);
   const [worktreeConflicts, setWorktreeConflicts] = useState<readonly ConflictedFileView[]>([]);
   const [conflictsPanelOpen, setConflictsPanelOpen] = useState(false);
   const [latestDagRun, setLatestDagRun] = useState<DagRunSnapshotView | null>(null);
+  const [visualDiffStatus, setVisualDiffStatus] = useState<{
+    readonly matched: boolean;
+    readonly baselineSaved: boolean;
+    readonly diffPct: number;
+    readonly baselinePath: string;
+    readonly summary: string;
+  } | null>(null);
   const [workflowTemplates, setWorkflowTemplates] = useState<
     readonly {
       readonly slug: string;
@@ -5962,6 +5973,32 @@ function TaksalIDE() {
                                   >
                                     <span>Export Session (.md)</span>
                                   </button>
+                                  <button
+                                    type="button"
+                                    className="tk-popover-item"
+                                    onClick={() => {
+                                      setChatMoreOpen(false);
+                                      void runAction(async () => {
+                                        const out = await cmdExportSessionReplay.run(
+                                          { id: activeSession.id },
+                                          { format: 'html' },
+                                        );
+                                        if (out.status === 'applied' && out.output) {
+                                          const blob = new Blob([out.output.content], { type: out.output.mime_type });
+                                          const url = URL.createObjectURL(blob);
+                                          const a = document.createElement('a');
+                                          a.href = url;
+                                          a.download = out.output.filename;
+                                          a.click();
+                                          URL.revokeObjectURL(url);
+                                          notify('good', out.output.summary);
+                                        }
+                                        return out;
+                                      });
+                                    }}
+                                  >
+                                    <span>Export Replay Report (.html)</span>
+                                  </button>
                                   {showDiffPane && (
                                     <>
                                       <div className="tk-popover-sep" />
@@ -7263,6 +7300,60 @@ function TaksalIDE() {
                       >
                         Capture 3 Viewports
                       </button>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy}
+                        title="Save latest viewport PNG as repo visual baseline (.taksal/baselines/*.png)"
+                        onClick={() => {
+                          void runAction(async () => {
+                            const out = await cmdCompareVisualBaseline.run(
+                              { id: activeSession.id },
+                              { update_baseline: true },
+                            );
+                            if (out.status === 'applied' && out.output) {
+                              setVisualDiffStatus({
+                                matched: out.output.matched,
+                                baselineSaved: out.output.baseline_saved,
+                                diffPct: out.output.diff_pct,
+                                baselinePath: out.output.baseline_path,
+                                summary: out.output.summary,
+                              });
+                              notify('good', out.output.summary);
+                            }
+                            return out;
+                          });
+                        }}
+                      >
+                        Save Baseline
+                      </button>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy}
+                        title="Compare latest viewport PNG pixel-by-pixel against saved baseline"
+                        onClick={() => {
+                          void runAction(async () => {
+                            const out = await cmdCompareVisualBaseline.run(
+                              { id: activeSession.id },
+                              { update_baseline: false },
+                            );
+                            if (out.status === 'applied' && out.output) {
+                              setVisualDiffStatus({
+                                matched: out.output.matched,
+                                baselineSaved: out.output.baseline_saved,
+                                diffPct: out.output.diff_pct,
+                                baselinePath: out.output.baseline_path,
+                                summary: out.output.summary,
+                              });
+                              notify(out.output.matched ? 'good' : 'bad', out.output.summary);
+                            }
+                            return out;
+                          });
+                        }}
+                      >
+                        Diff Baseline
+                      </button>
                       {latestVerification && (
                         <button
                           type="button"
@@ -7342,6 +7433,31 @@ function TaksalIDE() {
                   />
                 ) : bottomTab === 'verify' ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0 }}>
+                    {visualDiffStatus && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '6px 10px',
+                          borderRadius: 'var(--radius)',
+                          border: '1px solid var(--line)',
+                          background: 'var(--raised)',
+                          fontSize: 11.5,
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <span
+                            className="tk-dot"
+                            style={{ background: visualDiffStatus.matched ? 'var(--status-good)' : 'var(--status-critical)' }}
+                          />
+                          <strong>{visualDiffStatus.diffPct.toFixed(2)}% pixel diff</strong>
+                          <span style={{ color: 'var(--ink-muted)' }}>{visualDiffStatus.summary}</span>
+                        </span>
+                        <code style={{ fontSize: 10.5 }}>{visualDiffStatus.baselinePath}</code>
+                      </div>
+                    )}
                     {!latestVerification ? (
                       <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '6px 2px' }}>
                         No verification run yet. Click <strong>Run Verify (SPEC.md)</strong> to verify modified code diffs, secret hygiene, shell checks, and multi-viewport screenshots.

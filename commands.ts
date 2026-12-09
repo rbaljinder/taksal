@@ -74,6 +74,12 @@ import {
   type MemoryCategory,
 } from './server/memory.ts';
 import {
+  buildSessionReplayHtml,
+  buildSessionReplayMarkdown,
+  type ReplayVerificationCheck,
+} from './server/replayReport.ts';
+import { compareAgainstViewportBaseline, decodeDataUrlPng } from './server/visualDiff.ts';
+import {
   buildAutoPrProofBundle,
   buildFixAllThreadsPrompt,
   buildLinkedPrBody,
@@ -8115,6 +8121,176 @@ export const saveWorkflowTemplateCmd = defineCommand({
   },
 });
 
+export const compareVisualBaselineCmd = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['workspace', 'repository', 'visual_snapshot'] } as const,
+  read: ['session'],
+  write: [],
+  input: {
+    viewport: field.text({ max: 48, optional: true }),
+    update_baseline: field.bool({ optional: true }),
+    max_diff_pct: field.number({ min: 0, max: 100, optional: true }),
+  },
+  output: shape({
+    ok: bool(),
+    matched: bool(),
+    baseline_saved: bool(),
+    diff_pct: num(),
+    changed_pixels: int(),
+    total_pixels: int(),
+    baseline_path: text({ max: 200 }),
+    summary: text({ max: 320 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const ws = await sources.taksal.workspace.get(record.workspace_id).catch(() => null);
+    if (!ws) refuse('Session workspace not found.');
+    const repo = await sources.taksal.repository.get(ws.repository_id).catch(() => null);
+    if (!repo) refuse('Workspace repository not found.');
+    const allShots = await sources.taksal.visual_snapshot.where({ session_id: record.id });
+    const sorted = [...allShots].sort((a, b) => b.id - a.id);
+    const wantedVp = input.viewport?.trim().toLowerCase() || null;
+    const shot = (wantedVp ? sorted.find((s) => s.viewport === wantedVp) : sorted[0]) ?? sorted[0];
+    if (!shot?.image_data_url) {
+      refuse('No visual PNG snapshot captured yet. Click "Capture 3 Viewports" first.');
+    }
+    const pngBuf = decodeDataUrlPng(shot.image_data_url);
+    if (!pngBuf) {
+      refuse('Latest snapshot is not a PNG data URL suitable for pixel-diff.');
+    }
+    const res = await compareAgainstViewportBaseline(repo.local_path, wantedVp ?? shot.viewport, pngBuf, {
+      updateBaseline: Boolean(input.update_baseline),
+      ...(typeof input.max_diff_pct === 'number' ? { maxDiffPct: input.max_diff_pct } : {}),
+    });
+    return { res };
+  },
+  async handle({ prepared }) {
+    const r = prepared.res;
+    return {
+      ok: r.matched,
+      matched: r.matched,
+      baseline_saved: r.baselineSaved,
+      diff_pct: r.diffPct,
+      changed_pixels: r.changedPixels,
+      total_pixels: r.totalPixels,
+      baseline_path: r.baselinePath,
+      summary: r.summary.slice(0, 315),
+    };
+  },
+});
+
+export const exportSessionReplayCmd = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['workspace', 'repository', 'message', 'plan_step', 'verification_run', 'visual_snapshot'] } as const,
+  read: ['session'],
+  write: [],
+  input: {
+    format: field.text({ max: 16, optional: true }),
+  },
+  output: shape({
+    filename: text({ max: 120 }),
+    mime_type: text({ max: 64 }),
+    content: text({ max: 600_000 }),
+    summary: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const ws = await sources.taksal.workspace.get(record.workspace_id).catch(() => null);
+    const repo = ws ? await sources.taksal.repository.get(ws.repository_id).catch(() => null) : null;
+    const [messages, planSteps, verRuns, shots] = await Promise.all([
+      sources.taksal.message.where({ session_id: record.id }),
+      sources.taksal.plan_step.where({ session_id: record.id }),
+      sources.taksal.verification_run.where({ session_id: record.id }),
+      sources.taksal.visual_snapshot.where({ session_id: record.id }),
+    ]);
+
+    const replayInput = {
+      sessionId: record.id,
+      title: record.title,
+      status: record.status,
+      agentRole: record.agent_role,
+      runtimeKind: record.runtime_kind,
+      repoName: repo?.name ?? 'repository',
+      branch: ws?.branch ?? 'main',
+      baseBranch: ws?.base_branch ?? 'main',
+      prUrl: ws?.pr_url ?? null,
+      filesChanged: ws?.files_changed ?? 0,
+      insertions: ws?.insertions ?? 0,
+      deletions: ws?.deletions ?? 0,
+      turnsCount: record.turns_count ?? 0,
+      tokensUsed: record.tokens_used ?? 0,
+      cachedTokens: record.cached_tokens ?? 0,
+      estimatedCostUsd: record.estimated_cost_usd ?? 0,
+      createdAt: String(record.created_at ?? ''),
+      updatedAt: String(record.updated_at ?? ''),
+      messages: [...messages]
+        .sort((a, b) => a.id - b.id)
+        .slice(-120)
+        .map((m) => ({
+          role: m.role,
+          content: m.content,
+          modelUsed: m.model_used,
+          tokens: m.tokens,
+          createdAt: String(m.created_at ?? ''),
+        })),
+      planSteps: [...planSteps]
+        .sort((a, b) => a.position - b.position)
+        .map((p) => ({
+          position: p.position,
+          title: p.title,
+          status: p.status,
+          detail: p.detail,
+        })),
+      verificationRuns: [...verRuns]
+        .sort((a, b) => b.id - a.id)
+        .slice(0, 3)
+        .map((v) => {
+          let checks: ReplayVerificationCheck[] = [];
+          try {
+            const parsed = JSON.parse(v.checks_json || '[]') as unknown;
+            if (Array.isArray(parsed)) checks = parsed as ReplayVerificationCheck[];
+          } catch {
+            checks = [];
+          }
+          return {
+            specPath: v.spec_path,
+            status: v.status,
+            passedChecks: v.passed_checks ?? 0,
+            totalChecks: v.total_checks ?? 0,
+            consoleErrors: v.console_errors ?? 0,
+            summary: v.summary ?? '',
+            checks,
+            createdAt: String(v.created_at ?? ''),
+          };
+        }),
+      snapshots: [...shots]
+        .sort((a, b) => b.id - a.id)
+        .slice(0, 3)
+        .map((s) => ({
+          label: s.label,
+          viewport: s.viewport,
+          width: s.width,
+          height: s.height,
+          url: s.url,
+          imageDataUrl: s.image_data_url,
+        })),
+    };
+
+    const fmt = input.format?.trim().toLowerCase() === 'md' ? 'md' : 'html';
+    const content =
+      fmt === 'md' ? buildSessionReplayMarkdown(replayInput) : buildSessionReplayHtml(replayInput);
+    return {
+      filename: `taksal-replay-${record.id}.${fmt}`,
+      mime_type: fmt === 'md' ? 'text/markdown;charset=utf-8' : 'text/html;charset=utf-8',
+      content: content.slice(0, 595_000),
+      summary: `Exported ${fmt.toUpperCase()} replay report for session #${record.id} (${replayInput.messages.length} messages).`,
+    };
+  },
+  async handle({ prepared }) {
+    return prepared;
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -8224,6 +8400,8 @@ export default defineCommands({
   inspectWorktreeConflicts,
   resolveWorktreeConflictCmd,
   saveWorkflowTemplateCmd,
+  compareVisualBaselineCmd,
+  exportSessionReplayCmd,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {

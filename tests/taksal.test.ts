@@ -3010,3 +3010,168 @@ test('Wave 29: headless taksal workflow run CLI (--dry-run & live) compiles and 
   assert.equal(liveJson.result.outcomes.length, 3);
   assert.equal(liveJson.result.outcomes.every((o) => o.status === 'completed'), true);
 });
+
+test('Wave 30: pure-Node PNG pixel-diff baselines, XSS-safe HTML session replay reports, and taksal export CLI', async () => {
+  const { compareAgainstViewportBaseline, comparePngBuffers, encodePng } = await import('../server/visualDiff.ts');
+  const { buildSessionReplayHtml, buildSessionReplayMarkdown } = await import('../server/replayReport.ts');
+  const { DatabaseSync } = await import('node:sqlite');
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w30-'));
+  try {
+    // 1. Synthetic 10x10 PNG encode + identical comparison (0% diff) + 10px modified (10% diff) + dimension mismatch.
+    const w = 10;
+    const h = 10;
+    const rgbaA = new Uint8Array(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      rgbaA[i * 4] = 30;
+      rgbaA[i * 4 + 1] = 60;
+      rgbaA[i * 4 + 2] = 90;
+      rgbaA[i * 4 + 3] = 255;
+    }
+    const pngA = encodePng(w, h, rgbaA);
+    const sameDiff = comparePngBuffers(pngA, pngA);
+    assert.equal(sameDiff.matched, true);
+    assert.equal(sameDiff.diffPct, 0);
+    assert.equal(sameDiff.changedPixels, 0);
+    assert.equal(sameDiff.boundingBox, null);
+
+    const rgbaB = new Uint8Array(rgbaA);
+    // Change row y=2, x=0..9 (10 pixels out of 100 = 10%)
+    for (let x = 0; x < w; x++) {
+      const idx = (2 * w + x) * 4;
+      rgbaB[idx] = 250;
+    }
+    const pngB = encodePng(w, h, rgbaB);
+    const modDiff = comparePngBuffers(pngA, pngB, { maxDiffPct: 1 });
+    assert.equal(modDiff.matched, false);
+    assert.equal(modDiff.changedPixels, 10);
+    assert.equal(modDiff.diffPct, 10);
+    assert.deepEqual(modDiff.boundingBox, { x: 0, y: 2, width: 10, height: 1 });
+
+    const pngSmall = encodePng(4, 4, new Uint8Array(4 * 4 * 4));
+    const dimDiff = comparePngBuffers(pngA, pngSmall);
+    assert.equal(dimDiff.dimensionMismatch, true);
+    assert.equal(dimDiff.matched, false);
+
+    // 2. Repo-native baseline lifecycle (.taksal/baselines/desktop.png)
+    const first = await compareAgainstViewportBaseline(dir, 'desktop', pngA);
+    assert.equal(first.baselineSaved, true);
+    assert.equal(first.matched, true);
+    const second = await compareAgainstViewportBaseline(dir, 'desktop', pngA);
+    assert.equal(second.baselineSaved, false);
+    assert.equal(second.matched, true);
+    assert.equal(second.diffPct, 0);
+    const regressed = await compareAgainstViewportBaseline(dir, 'desktop', pngB, { maxDiffPct: 1 });
+    assert.equal(regressed.matched, false);
+    assert.equal(regressed.diffPct, 10);
+
+    // 3. XSS-safe self-contained HTML replay report + Markdown variant
+    const html = buildSessionReplayHtml({
+      sessionId: 42,
+      title: 'Fix <script>alert(1)</script> auth bug',
+      status: 'completed',
+      agentRole: 'coder',
+      runtimeKind: 'native',
+      repoName: 'taksal',
+      branch: 'fix/auth',
+      baseBranch: 'main',
+      prUrl: 'javascript:alert(1)',
+      filesChanged: 2,
+      insertions: 18,
+      deletions: 4,
+      turnsCount: 2,
+      tokensUsed: 12000,
+      cachedTokens: 6000,
+      estimatedCostUsd: 0.042,
+      createdAt: '2026-12-08T10:00:00Z',
+      updatedAt: '2026-12-08T10:05:00Z',
+      messages: [
+        { role: 'user', content: 'Harden <img src=x onerror=alert(1)>' },
+        { role: 'assistant', content: 'Escaped safely in server/replayReport.ts', modelUsed: 'claude-sonnet-4-5' },
+      ],
+      planSteps: [{ position: 1, title: 'Escape HTML entities', status: 'completed' }],
+      verificationRuns: [
+        {
+          specPath: 'SPEC.md',
+          status: 'passed',
+          passedChecks: 3,
+          totalChecks: 3,
+          consoleErrors: 0,
+          summary: 'All checks passed',
+          checks: [{ kind: 'shell', name: 'npm test', status: 'passed', detail: 'ok' }],
+        },
+      ],
+      snapshots: [
+        {
+          label: 'desktop-dark',
+          viewport: 'desktop',
+          width: 10,
+          height: 10,
+          url: 'http://localhost:4111',
+          imageDataUrl: `data:image/png;base64,${pngA.toString('base64')}`,
+        },
+      ],
+    });
+    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(!html.includes('<script>alert(1)</script>'));
+    assert.ok(!html.includes('javascript:alert(1)'));
+    assert.ok(html.includes('data:image/png;base64,'));
+    const md = buildSessionReplayMarkdown({
+      sessionId: 42,
+      title: 'Fix auth bug',
+      status: 'completed',
+      agentRole: 'coder',
+      runtimeKind: 'native',
+      repoName: 'taksal',
+      branch: 'fix/auth',
+      baseBranch: 'main',
+      filesChanged: 2,
+      insertions: 18,
+      deletions: 4,
+      turnsCount: 2,
+      tokensUsed: 12000,
+      cachedTokens: 6000,
+      estimatedCostUsd: 0.042,
+      createdAt: '2026-12-08T10:00:00Z',
+      updatedAt: '2026-12-08T10:05:00Z',
+      messages: [{ role: 'assistant', content: 'Done.' }],
+      planSteps: [],
+      verificationRuns: [],
+      snapshots: [],
+    });
+    assert.ok(md.includes('# Taksal Session Replay · #42 Fix auth bug'));
+
+    // 4. Standalone CLI `taksal export 1 --format html --out <path> --json`
+    const testDb = join(dir, 'replay.db');
+    const schemaSql = await readFile(join(process.cwd(), 'db', 'migrations', 'V1__create.sql'), 'utf8');
+    const db = new DatabaseSync(testDb);
+    db.exec(schemaSql);
+    db.exec(`
+      INSERT INTO repository (id, name, slug, local_path) VALUES (1, 'demo', 'demo', '${dir.replace(/'/g, "''")}');
+      INSERT INTO workspace (id, repository_id, name, branch, worktree_path, files_changed, insertions, deletions, created_at)
+        VALUES (1, 1, 'ws', 'feat/replay', '${dir.replace(/'/g, "''")}', 3, 25, 4, '2026-12-08T00:00:00Z');
+      INSERT INTO session (id, workspace_id, title, status, turns_count, tokens_used, cached_tokens, estimated_cost_usd, created_at, updated_at)
+        VALUES (1, 1, 'CLI Replay Test', 'completed', 2, 5000, 2500, 0.015, '2026-12-08T00:00:00Z', '2026-12-08T00:02:00Z');
+      INSERT INTO message (session_id, role, content, created_at)
+        VALUES (1, 'assistant', 'Verified CLI replay output.', '2026-12-08T00:01:00Z');
+    `);
+    db.close();
+
+    const outHtmlPath = join(dir, 'session-1.html');
+    const execFileAsync = promisify(execFile);
+    const cliOut = await execFileAsync(
+      process.execPath,
+      [join(process.cwd(), 'bin', 'taksal.mjs'), 'export', '1', '--format', 'html', '--out', outHtmlPath, '--json'],
+      { cwd: process.cwd(), env: { ...process.env, TAKSAL_DB: testDb } },
+    );
+    const cliJson = JSON.parse(cliOut.stdout) as { ok: boolean; sessionId: number; format: string; bytes: number };
+    assert.equal(cliJson.ok, true);
+    assert.equal(cliJson.sessionId, 1);
+    assert.equal(cliJson.format, 'html');
+    assert.ok(cliJson.bytes > 500);
+    const exportedHtml = await readFile(outHtmlPath, 'utf8');
+    assert.ok(exportedHtml.includes('CLI Replay Test'));
+    assert.ok(exportedHtml.includes('Verified CLI replay output.'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -23,7 +23,7 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { basename, join, resolve } from 'node:path';
@@ -1377,6 +1377,30 @@ try {
         console.log(`#${r.id} [${r.enabled ? r.last_status : 'paused'}] ${r.name} (${r.kind}/${r.trigger_kind} · budget=${r.token_budget})`);
       }
     });
+  } else if (cmd === 'export') {
+    const sessionId = requireInt(positionals[1], 'sessionId');
+    const format = (getFlagValue('--format') ?? 'html').trim().toLowerCase() === 'md' ? 'md' : 'html';
+    const outPath = getFlagValue('--out');
+    const { buildSessionReplayHtml, buildSessionReplayMarkdown, loadSessionReplayFromSqlite } = await import(
+      '../server/replayReport.ts'
+    );
+    const replay = loadSessionReplayFromSqlite(dbPath, sessionId);
+    if (!replay) {
+      throw new Error(`Session #${sessionId} not found in ${dbPath}.`);
+    }
+    const content = format === 'md' ? buildSessionReplayMarkdown(replay) : buildSessionReplayHtml(replay);
+    if (outPath) {
+      const absOut = resolve(process.cwd(), outPath);
+      writeFileSync(absOut, content, 'utf8');
+      print(
+        { ok: true, sessionId, format, outPath: absOut, bytes: Buffer.byteLength(content, 'utf8') },
+        (r) => console.log(`Exported ${r.format.toUpperCase()} replay for session #${r.sessionId} → ${r.outPath} (${r.bytes} bytes)`),
+      );
+    } else if (asJson) {
+      console.log(JSON.stringify({ ok: true, sessionId, format, bytes: Buffer.byteLength(content, 'utf8'), content }, null, 2));
+    } else {
+      process.stdout.write(content);
+    }
   } else {
     console.error(`Unknown command "${cmd}". Run "taksal --help" for read and control subcommands.`);
     process.exitCode = 1;

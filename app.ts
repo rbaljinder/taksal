@@ -123,6 +123,8 @@ const operatorCommands = [
   'inspectWorktreeConflicts',
   'resolveWorktreeConflictCmd',
   'saveWorkflowTemplateCmd',
+  'compareVisualBaselineCmd',
+  'exportSessionReplayCmd',
 ] as const;
 
 const operatorFields = {
