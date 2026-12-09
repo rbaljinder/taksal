@@ -1453,6 +1453,7 @@ export const TAKSAL_CSS = `
     -webkit-backdrop-filter: blur(8px);
   }
   .tk-diff-card {
+    container-type: inline-size;
     border-radius: 9px !important;
     box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 4%, transparent);
     transition: border-color 140ms var(--tk-ease-out);
@@ -1464,6 +1465,14 @@ export const TAKSAL_CSS = `
   .tk-diff-card:hover .tk-diff-card-actions,
   .tk-diff-card:focus-within .tk-diff-card-actions {
     opacity: 1;
+  }
+  @container (max-width: 440px) {
+    .tk-diff-card .tk-diff-secondary-action {
+      display: none !important;
+    }
+    .tk-diff-card:hover .tk-diff-secondary-action {
+      display: inline-flex !important;
+    }
   }
   .tk-shell ::-webkit-scrollbar {
     width: 6px;

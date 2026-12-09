@@ -3459,3 +3459,47 @@ test('Wave 34: live DAG SSE progress stream lifecycle and Composer image attachm
   const emptyFile = validateImageAttachment({ name: 'empty.webp', mimeType: 'image/webp', sizeBytes: 0 });
   assert.equal(emptyFile.ok, false);
 });
+
+test('Wave 35: worktree code diagnostics parser (TS/Mistri/ESLint) and zero-secret .taksal/checks.json runner', async () => {
+  const { detectDiagnosticCommand, parseDiagnosticOutput, runWorktreeDiagnostics } = await import(
+    '../server/diagnostics.ts'
+  );
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w35-'));
+  try {
+    // 1. Multi-format diagnostic parser (Mistri brief, tsc default, pretty tsc/eslint)
+    const sample = [
+      'TS2339 commands.ts:8113 Property name does not exist on type SaveResult.',
+      'src/auth.ts(42,10): error TS2322: Type string is not assignable to number.',
+      'src/ui.tsx:18:4 - warning TS6133: unused variable foo',
+      'node_modules/foo/bar.ts:1:1 - error TS1000: should be ignored',
+    ].join('\n');
+    const parsed = parseDiagnosticOutput(sample);
+    assert.equal(parsed.length, 3);
+    assert.equal(parsed[0]?.severity, 'error');
+    assert.equal(parsed[0]?.file, 'commands.ts');
+    assert.equal(parsed[0]?.line, 8113);
+    assert.equal(parsed[1]?.file, 'src/auth.ts');
+    assert.equal(parsed[1]?.line, 42);
+    assert.equal(parsed[2]?.severity, 'warning');
+    assert.equal(parsed[2]?.file, 'src/ui.tsx');
+
+    // 2. .taksal/checks.json detection & zero-secret runner execution
+    await mkdir(join(dir, '.taksal'), { recursive: true });
+    await writeFile(
+      join(dir, '.taksal', 'checks.json'),
+      JSON.stringify({ command: 'printf "src/broken.ts(7,2): error TS2304: Cannot find name x\\n"; exit 1' }),
+      'utf8',
+    );
+    const detected = detectDiagnosticCommand(dir);
+    assert.equal(detected?.label, '.taksal/checks.json');
+
+    const report = await runWorktreeDiagnostics(dir);
+    assert.equal(report.ok, false);
+    assert.equal(report.errorCount, 1);
+    assert.equal(report.items[0]?.file, 'src/broken.ts');
+    assert.equal(report.items[0]?.line, 7);
+    assert.equal(report.items[0]?.code, 'TS2304');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

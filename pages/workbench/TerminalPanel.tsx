@@ -29,6 +29,12 @@ export interface ParsedTerminalLocation {
 
 export interface TerminalPanelProps {
   readonly workspaceId?: number;
+  readonly attachedWorkspaces?: readonly {
+    readonly workspaceId: number;
+    readonly shortLabel: string;
+    readonly branch: string;
+  }[];
+  readonly onSwitchWorkspace?: (workspaceId: number) => void;
   readonly title: string;
   readonly branchLabel: string;
   readonly cwdRel: string;
@@ -47,6 +53,8 @@ export interface TerminalPanelProps {
 
 export function TerminalPanel({
   workspaceId,
+  attachedWorkspaces = [],
+  onSwitchWorkspace,
   title,
   branchLabel,
   cwdRel,
@@ -174,6 +182,24 @@ export function TerminalPanel({
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {attachedWorkspaces.length > 1 && onSwitchWorkspace && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', fontWeight: 600 }}>Worktree:</span>
+          {attachedWorkspaces.map((aw) => (
+            <button
+              key={aw.workspaceId}
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              data-active={aw.workspaceId === workspaceId ? 'true' : undefined}
+              style={{ fontFamily: 'var(--mono)', fontSize: 10.5, padding: '1px 7px' }}
+              onClick={() => onSwitchWorkspace(aw.workspaceId)}
+              title={`Switch terminal target to ${aw.shortLabel} (${aw.branch})`}
+            >
+              {aw.shortLabel}
+            </button>
+          ))}
+        </div>
+      )}
       {(parsedLocations.length > 0 || latestFailed || running) && (
         <div
           style={{

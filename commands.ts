@@ -61,6 +61,7 @@ import {
   scanWorktreeConflicts,
   type ConflictResolutionStrategy,
 } from './server/conflicts.ts';
+import { runWorktreeDiagnostics } from './server/diagnostics.ts';
 import { reviewWorktreeDiff } from './server/diffReview.ts';
 import { launchCliSignInFlow, runEnvironmentDoctor, type CliSignInTarget } from './server/doctor.ts';
 import { runSessionEvalSuite } from './server/evals.ts';
@@ -8441,6 +8442,43 @@ export const updateRoutingPolicyCmd = defineCommand({
   },
 });
 
+export const inspectWorktreeDiagnosticsCmd = defineCommand({
+  source: home,
+  target: 'workspace',
+  read: ['workspace'],
+  write: [],
+  input: {
+    command: field.text({ max: 240, optional: true }),
+  },
+  output: shape({
+    ok: bool(),
+    command: text({ max: 240 }),
+    exit_code: int(),
+    duration_ms: int(),
+    error_count: int(),
+    warning_count: int(),
+    items_json: text({ max: 32_000 }),
+    summary: text({ max: 300 }),
+  }),
+  async prepare({ record }, input) {
+    const report = await runWorktreeDiagnostics(record.worktree_path, input.command);
+    return { report };
+  },
+  async handle({ prepared }) {
+    const r = prepared.report;
+    return {
+      ok: r.ok,
+      command: r.command.slice(0, 235),
+      exit_code: r.exitCode,
+      duration_ms: r.durationMs,
+      error_count: r.errorCount,
+      warning_count: r.warningCount,
+      items_json: JSON.stringify(r.items).slice(0, 31_500),
+      summary: r.summary.slice(0, 295),
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -8554,6 +8592,7 @@ export default defineCommands({
   exportSessionReplayCmd,
   inspectWorkspaceAnalytics,
   updateRoutingPolicyCmd,
+  inspectWorktreeDiagnosticsCmd,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {

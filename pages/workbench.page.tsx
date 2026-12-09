@@ -157,6 +157,11 @@ import { RoutinesView, type RoutineRow, type RoutineRunRow } from './workbench/R
 import { type DagNodeOutcomeView, type DagRunSnapshotView } from './workbench/WorkflowDagPanel.tsx';
 import { ProcessesDrawerPanel } from './workbench/ProcessesDrawerPanel.tsx';
 import { VerifyDrawerPanel, type VisualDiffStatusView } from './workbench/VerifyDrawerPanel.tsx';
+import {
+  DiagnosticsStrip,
+  type DiagnosticItemView,
+  type DiagnosticsReportView,
+} from './workbench/DiagnosticsStrip.tsx';
 import { SessionTreeSidebar } from './workbench/SessionTreeSidebar.tsx';
 import {
   ciToneColor,
@@ -325,6 +330,7 @@ const page = definePage({
     'exportSessionReplayCmd',
     'inspectWorkspaceAnalytics',
     'updateRoutingPolicyCmd',
+    'inspectWorktreeDiagnosticsCmd',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -986,6 +992,37 @@ function TaksalIDE() {
   const cmdExportSessionReplay = page.useCommand('exportSessionReplayCmd');
   const cmdInspectAnalytics = page.useCommand('inspectWorkspaceAnalytics');
   const cmdUpdateRoutingPolicy = page.useCommand('updateRoutingPolicyCmd');
+  const cmdInspectDiagnostics = page.useCommand('inspectWorktreeDiagnosticsCmd');
+  const [diagnosticsByWs, setDiagnosticsByWs] = useState<Record<number, DiagnosticsReportView>>({});
+  const handleRunDiagnostics = async (workspaceId: number) => {
+    await runAction(async () => {
+      const out = await cmdInspectDiagnostics.run({ id: workspaceId }, {});
+      if (out.status === 'applied' && out.output) {
+        let items: DiagnosticItemView[] = [];
+        try {
+          const parsed = JSON.parse(out.output.items_json || '[]') as unknown;
+          if (Array.isArray(parsed)) items = parsed as DiagnosticItemView[];
+        } catch {
+          items = [];
+        }
+        setDiagnosticsByWs((prev) => ({
+          ...prev,
+          [workspaceId]: {
+            ok: Boolean(out.output.ok),
+            command: out.output.command,
+            exitCode: out.output.exit_code,
+            durationMs: out.output.duration_ms,
+            errorCount: out.output.error_count,
+            warningCount: out.output.warning_count,
+            items,
+            summary: out.output.summary,
+          },
+        }));
+        notify(out.output.ok ? 'good' : 'bad', out.output.summary);
+      }
+      return out;
+    });
+  };
   const [repoMemoryEntries, setRepoMemoryEntries] = useState<readonly RepoMemoryEntryView[]>([]);
   const [repoPersonas, setRepoPersonas] = useState<readonly AgentPersonaView[]>([]);
   const [worktreeConflicts, setWorktreeConflicts] = useState<readonly ConflictedFileView[]>([]);
@@ -4347,6 +4384,17 @@ function TaksalIDE() {
                       disabled={busy}
                       onClick={() => {
                         setDiffMoreOpen(false);
+                        void handleRunDiagnostics(focusedWorkspace.id);
+                      }}
+                    >
+                      <span>Run Code Diagnostics (tsc/lint)</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="tk-popover-item"
+                      disabled={busy}
+                      onClick={() => {
+                        setDiffMoreOpen(false);
                         setConflictsPanelOpen(true);
                         void (async () => {
                           const out = await cmdInspectConflicts.run({ id: focusedWorkspace.id }, {});
@@ -4835,7 +4883,7 @@ function TaksalIDE() {
                     return (
                       <button
                         type="button"
-                        className="tk-ghost tk-ghost-xs"
+                        className="tk-ghost tk-ghost-xs tk-diff-secondary-action"
                         data-active={isStaged ? 'true' : undefined}
                         disabled={busy}
                         onClick={() =>
@@ -4855,7 +4903,7 @@ function TaksalIDE() {
                   })()}
                   <button
                     type="button"
-                    className="tk-ghost tk-ghost-xs"
+                    className="tk-ghost tk-ghost-xs tk-diff-secondary-action"
                     data-active={isViewed ? 'true' : undefined}
                     onClick={() => toggleViewedFile(fileItem.key)}
                     title={isViewed ? 'Mark file unviewed and expand' : 'Mark file viewed and collapse'}
@@ -4867,7 +4915,7 @@ function TaksalIDE() {
                   </button>
                   <button
                     type="button"
-                    className="tk-ghost tk-ghost-xs"
+                    className="tk-ghost tk-ghost-xs tk-diff-secondary-action"
                     onClick={() => {
                       setPendingComment({ workspaceId: fileItem.workspaceId, file: fileItem.path, line: 1, code: '' });
                       setCommentBody('');
@@ -5485,6 +5533,33 @@ function TaksalIDE() {
                                 }}
                                 onClose={() => setConflictsPanelOpen(false)}
                               />
+                            )}
+
+                            {focusedWorkspace && diagnosticsByWs[focusedWorkspace.id] && (
+                              <div style={{ marginBottom: 10 }}>
+                                <DiagnosticsStrip
+                                  report={diagnosticsByWs[focusedWorkspace.id]!}
+                                  busy={busy}
+                                  onRerun={() => void handleRunDiagnostics(focusedWorkspace.id)}
+                                  onOpenFileLine={(file, line) => {
+                                    setReviewPane('code');
+                                    void loadWorkspaceFile(focusedWorkspace.id, file);
+                                    notify('info', `Opened ${file}:${line} from diagnostics.`);
+                                  }}
+                                  onFixAllWithAgent={(prompt) => {
+                                    setComposerText(prompt);
+                                    setShowChatPane(true);
+                                    notify('info', 'Loaded diagnostics into chat composer — press Enter to fix.');
+                                  }}
+                                  onDismiss={() =>
+                                    setDiagnosticsByWs((prev) => {
+                                      const next = { ...prev };
+                                      delete next[focusedWorkspace.id];
+                                      return next;
+                                    })
+                                  }
+                                />
+                              </div>
                             )}
 
                             {focusedWorkspace && aiReviewByWs[focusedWorkspace.id] && (() => {
@@ -7612,6 +7687,12 @@ function TaksalIDE() {
                 ) : (
                   <TerminalPanel
                     workspaceId={focusedWorkspace?.id}
+                    attachedWorkspaces={activeAttached.map((a) => ({
+                      workspaceId: a.workspaceId,
+                      shortLabel: a.shortLabel,
+                      branch: a.branch,
+                    }))}
+                    onSwitchWorkspace={(wsId) => setScopedWorkspaceId(wsId)}
                     title={focusedWorkspace ? `${shortRepoLabel(focusedRepo?.slug)} (${focusedWorkspace.branch})` : 'Worktree Terminal'}
                     branchLabel={focusedWorkspace?.branch ?? 'worktree'}
                     cwdRel={focusedWorkspace ? (termCwdByWs[focusedWorkspace.id] ?? '') : ''}

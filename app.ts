@@ -127,6 +127,7 @@ const operatorCommands = [
   'exportSessionReplayCmd',
   'inspectWorkspaceAnalytics',
   'updateRoutingPolicyCmd',
+  'inspectWorktreeDiagnosticsCmd',
 ] as const;
 
 const operatorFields = {

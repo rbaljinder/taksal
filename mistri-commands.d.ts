@@ -48,6 +48,7 @@ export type Commands = {
   inspectSessionPrompt: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectSessionPrompt"]> };
   inspectWorkspaceAnalytics: { target: "repository"; targets: "one"; input: "days"; output: CommandOutput<CommandModule["inspectWorkspaceAnalytics"]> };
   inspectWorktreeConflicts: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectWorktreeConflicts"]> };
+  inspectWorktreeDiagnosticsCmd: { target: "workspace"; targets: "one"; input: "command"; output: CommandOutput<CommandModule["inspectWorktreeDiagnosticsCmd"]> };
   interactPreviewApp: { target: "session"; targets: "one"; input: "url" | "path" | "action" | "x" | "y" | "selector" | "value" | "viewport_width" | "viewport_height"; output: CommandOutput<CommandModule["interactPreviewApp"]> };
   launchCliSignIn: { target: "repository"; targets: "one"; input: "target"; output: CommandOutput<CommandModule["launchCliSignIn"]> };
   launchRace: { target: "repository"; targets: "one"; input: "title" | "prompt" | "permission_mode"; output: CommandOutput<CommandModule["launchRace"]> };
