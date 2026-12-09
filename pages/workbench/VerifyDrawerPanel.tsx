@@ -6,12 +6,17 @@
  * - Displays SPEC.md verification run summary and clickable check cards that jump straight to affected files.
  */
 
+import { useState } from 'react';
+
 export interface VisualDiffStatusView {
   readonly matched: boolean;
   readonly baselineSaved: boolean;
   readonly diffPct: number;
   readonly baselinePath: string;
   readonly summary: string;
+  readonly baselineDataUrl?: string;
+  readonly currentDataUrl?: string;
+  readonly diffOverlayDataUrl?: string;
 }
 
 export interface VerificationRunView {
@@ -47,6 +52,9 @@ export function VerifyDrawerPanel({
   hasFocusedWorkspace,
   onOpenFile,
 }: VerifyDrawerPanelProps) {
+  const [diffViewMode, setDiffViewMode] = useState<'overlay' | 'current' | 'baseline'>('overlay');
+  const [showVisualPreview, setShowVisualPreview] = useState(true);
+
   let parsedChecks: ParsedVerificationCheck[] = [];
   if (latestVerification?.checks_json) {
     try {
@@ -57,31 +65,112 @@ export function VerifyDrawerPanel({
     }
   }
 
+  const activePreviewUrl =
+    diffViewMode === 'overlay'
+      ? (visualDiffStatus?.diffOverlayDataUrl || visualDiffStatus?.currentDataUrl)
+      : diffViewMode === 'baseline'
+        ? visualDiffStatus?.baselineDataUrl
+        : visualDiffStatus?.currentDataUrl;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0 }}>
       {visualDiffStatus && (
         <div
           style={{
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
+            flexDirection: 'column',
             gap: 8,
-            padding: '6px 10px',
+            padding: '7px 10px',
             borderRadius: 'var(--radius)',
             border: '1px solid var(--line)',
             background: 'var(--raised)',
             fontSize: 11.5,
           }}
         >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <span
-              className="tk-dot"
-              style={{ background: visualDiffStatus.matched ? 'var(--status-good)' : 'var(--status-critical)' }}
-            />
-            <strong>{visualDiffStatus.diffPct.toFixed(2)}% pixel diff</strong>
-            <span style={{ color: 'var(--ink-muted)' }}>{visualDiffStatus.summary}</span>
-          </span>
-          <code style={{ fontSize: 10.5 }}>{visualDiffStatus.baselinePath}</code>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span
+                className="tk-dot"
+                style={{ background: visualDiffStatus.matched ? 'var(--status-good)' : 'var(--status-critical)' }}
+              />
+              <strong>{visualDiffStatus.diffPct.toFixed(2)}% pixel diff</strong>
+              <span style={{ color: 'var(--ink-muted)' }}>{visualDiffStatus.summary}</span>
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <code style={{ fontSize: 10.5 }}>{visualDiffStatus.baselinePath}</code>
+              {activePreviewUrl && (
+                <>
+                  <div className="tk-seg-track">
+                    {visualDiffStatus.diffOverlayDataUrl && (
+                      <button
+                        type="button"
+                        className="tk-seg"
+                        data-active={diffViewMode === 'overlay' ? 'true' : undefined}
+                        onClick={() => {
+                          setDiffViewMode('overlay');
+                          setShowVisualPreview(true);
+                        }}
+                      >
+                        Diff Overlay
+                      </button>
+                    )}
+                    {visualDiffStatus.currentDataUrl && (
+                      <button
+                        type="button"
+                        className="tk-seg"
+                        data-active={diffViewMode === 'current' ? 'true' : undefined}
+                        onClick={() => {
+                          setDiffViewMode('current');
+                          setShowVisualPreview(true);
+                        }}
+                      >
+                        Current
+                      </button>
+                    )}
+                    {visualDiffStatus.baselineDataUrl && (
+                      <button
+                        type="button"
+                        className="tk-seg"
+                        data-active={diffViewMode === 'baseline' ? 'true' : undefined}
+                        onClick={() => {
+                          setDiffViewMode('baseline');
+                          setShowVisualPreview(true);
+                        }}
+                      >
+                        Baseline
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    onClick={() => setShowVisualPreview((v) => !v)}
+                  >
+                    {showVisualPreview ? 'Hide Image' : 'Show Image'}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+          {showVisualPreview && activePreviewUrl && (
+            <div
+              style={{
+                borderRadius: 6,
+                overflow: 'hidden',
+                border: '1px solid var(--line)',
+                background: 'var(--surface)',
+                maxHeight: 200,
+                display: 'flex',
+                justifyContent: 'center',
+              }}
+            >
+              <img
+                src={activePreviewUrl}
+                alt={`Visual QA ${diffViewMode} preview`}
+                style={{ maxWidth: '100%', maxHeight: 200, objectFit: 'contain', display: 'block' }}
+              />
+            </div>
+          )}
         </div>
       )}
 

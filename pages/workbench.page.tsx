@@ -156,7 +156,7 @@ import { ReviewFileTree } from './workbench/ReviewFileTree.tsx';
 import { RoutinesView, type RoutineRow, type RoutineRunRow } from './workbench/RoutinesView.tsx';
 import { type DagNodeOutcomeView, type DagRunSnapshotView } from './workbench/WorkflowDagPanel.tsx';
 import { ProcessesDrawerPanel } from './workbench/ProcessesDrawerPanel.tsx';
-import { VerifyDrawerPanel } from './workbench/VerifyDrawerPanel.tsx';
+import { VerifyDrawerPanel, type VisualDiffStatusView } from './workbench/VerifyDrawerPanel.tsx';
 import { SessionTreeSidebar } from './workbench/SessionTreeSidebar.tsx';
 import {
   ciToneColor,
@@ -1047,13 +1047,7 @@ function TaksalIDE() {
       setSavingRoutingPolicy(false);
     }
   };
-  const [visualDiffStatus, setVisualDiffStatus] = useState<{
-    readonly matched: boolean;
-    readonly baselineSaved: boolean;
-    readonly diffPct: number;
-    readonly baselinePath: string;
-    readonly summary: string;
-  } | null>(null);
+  const [visualDiffStatus, setVisualDiffStatus] = useState<VisualDiffStatusView | null>(null);
   const [workflowTemplates, setWorkflowTemplates] = useState<
     readonly {
       readonly slug: string;
@@ -7391,6 +7385,9 @@ function TaksalIDE() {
                                 diffPct: out.output.diff_pct,
                                 baselinePath: out.output.baseline_path,
                                 summary: out.output.summary,
+                                baselineDataUrl: out.output.baseline_data_url || undefined,
+                                currentDataUrl: out.output.current_data_url || undefined,
+                                diffOverlayDataUrl: out.output.diff_overlay_data_url || undefined,
                               });
                               notify('good', out.output.summary);
                             }
@@ -7418,6 +7415,9 @@ function TaksalIDE() {
                                 diffPct: out.output.diff_pct,
                                 baselinePath: out.output.baseline_path,
                                 summary: out.output.summary,
+                                baselineDataUrl: out.output.baseline_data_url || undefined,
+                                currentDataUrl: out.output.current_data_url || undefined,
+                                diffOverlayDataUrl: out.output.diff_overlay_data_url || undefined,
                               });
                               notify(out.output.matched ? 'good' : 'bad', out.output.summary);
                             }

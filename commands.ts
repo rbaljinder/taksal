@@ -76,6 +76,7 @@ import {
 import {
   computeWorkspaceAnalyticsFromRows,
   loadRoutingPolicy,
+  resolveRoutedTierForTurn,
   saveRoutingPolicy,
   type RoutingPreset,
 } from './server/analytics.ts';
@@ -1088,9 +1089,23 @@ export const sendPrompt = defineCommand({
 
     const failedModels: string[] = [];
     const stamp = isoNow(now);
+    const routingRepoPath = primaryRepo?.local_path ?? ws.worktree_path;
+    const routingPolicy = await loadRoutingPolicy(routingRepoPath).catch(() => null);
+    const routed = routingPolicy
+      ? resolveRoutedTierForTurn({
+          policy: routingPolicy,
+          role: record.agent_role,
+          sessionTokensUsed: record.tokens_used ?? 0,
+          sessionTokenBudget: record.token_budget ?? 250_000,
+          dailySpendUsd: record.estimated_cost_usd ?? 0,
+        })
+      : null;
+
     const chain = resolveProviderChain({
       accounts: accounts as unknown as ProviderAccountRecord[],
       preferredAccountId: record.provider_account_id,
+      preferredTier: routed?.tier ?? null,
+      enforceTierStepDown: routed?.steppedDown ?? false,
       modelOverride: record.model_override,
       worktreePath: ws.worktree_path,
       nowIso: stamp,
@@ -1117,6 +1132,10 @@ export const sendPrompt = defineCommand({
     }
 
     let stepCounter = 0;
+    const budgetCeilingUsd = Math.max(0.5, Number(((record.token_budget ?? 250_000) / 100_000).toFixed(2)));
+    const effectiveMaxCostUsd = routingPolicy
+      ? Math.min(budgetCeilingUsd, Math.max(0.5, routingPolicy.dailyUsdCap))
+      : budgetCeilingUsd;
     const turn = await executeCodingTurn({
       context: {
         sessionId: record.id,
@@ -1128,7 +1147,7 @@ export const sendPrompt = defineCommand({
         permissionMode: record.permission_mode as PermissionMode,
         fullAccess: Boolean(record.full_access),
         modelId: chain.modelId,
-        maxCostUsd: Math.max(0.5, Number(((record.token_budget ?? 250_000) / 100_000).toFixed(2))),
+        maxCostUsd: effectiveMaxCostUsd,
         steeringNotes,
         previewUrl: activePreviewUrl,
         pinnedContext,
@@ -8147,6 +8166,9 @@ export const compareVisualBaselineCmd = defineCommand({
     total_pixels: int(),
     baseline_path: text({ max: 200 }),
     summary: text({ max: 320 }),
+    baseline_data_url: text({ max: 450_000 }),
+    current_data_url: text({ max: 450_000 }),
+    diff_overlay_data_url: text({ max: 450_000 }),
   }),
   async prepare({ record, sources }, input) {
     const ws = await sources.taksal.workspace.get(record.workspace_id).catch(() => null);
@@ -8172,6 +8194,7 @@ export const compareVisualBaselineCmd = defineCommand({
   },
   async handle({ prepared }) {
     const r = prepared.res;
+    const capUrl = (u?: string) => (u && u.length <= 445_000 ? u : '');
     return {
       ok: r.matched,
       matched: r.matched,
@@ -8181,6 +8204,9 @@ export const compareVisualBaselineCmd = defineCommand({
       total_pixels: r.totalPixels,
       baseline_path: r.baselinePath,
       summary: r.summary.slice(0, 315),
+      baseline_data_url: capUrl(r.baselineDataUrl),
+      current_data_url: capUrl(r.currentDataUrl),
+      diff_overlay_data_url: capUrl(r.diffOverlayDataUrl),
     };
   },
 });

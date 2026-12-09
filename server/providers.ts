@@ -33,6 +33,7 @@ export interface ProviderAccountRecord {
   readonly base_url: string | null;
   readonly api_key_env: string;
   readonly priority: number;
+  readonly tier?: string | null;
   readonly status: string;
   readonly cooldown_until: string | null;
 }
@@ -300,6 +301,8 @@ function buildLiveAdapter(account: ProviderAccountRecord, worktreePath?: string)
 export function resolveProviderChain(options: {
   readonly accounts: readonly ProviderAccountRecord[];
   readonly preferredAccountId?: number | null;
+  readonly preferredTier?: 'flagship' | 'balanced' | 'fast' | null;
+  readonly enforceTierStepDown?: boolean;
   readonly modelOverride?: string | null;
   readonly worktreePath?: string;
   readonly nowIso?: string;
@@ -311,9 +314,25 @@ export function resolveProviderChain(options: {
     .sort((a, b) => a.priority - b.priority);
 
   const ordered: ProviderAccountRecord[] = [];
+  // When Smart Routing steps down for budget/cap safety (or when no explicit account is pinned),
+  // prioritize accounts matching the routed tier first.
+  if (options.preferredTier && (options.enforceTierStepDown || options.preferredAccountId == null)) {
+    for (const acc of eligible) {
+      if (acc.tier === options.preferredTier) ordered.push(acc);
+    }
+  }
   if (options.preferredAccountId != null) {
     const preferred = eligible.find((acc) => acc.id === options.preferredAccountId);
-    if (preferred) ordered.push(preferred);
+    if (preferred && !ordered.some((existing) => existing.id === preferred.id)) {
+      ordered.push(preferred);
+    }
+  }
+  if (options.preferredTier) {
+    for (const acc of eligible) {
+      if (acc.tier === options.preferredTier && !ordered.some((existing) => existing.id === acc.id)) {
+        ordered.push(acc);
+      }
+    }
   }
   for (const acc of eligible) {
     if (!ordered.some((existing) => existing.id === acc.id)) {
@@ -325,8 +344,8 @@ export function resolveProviderChain(options: {
   for (const account of ordered) {
     const adapter = buildLiveAdapter(account, options.worktreePath);
     if (adapter) {
-      const modelId =
-        liveEntries.length === 0 && options.modelOverride?.trim() ? options.modelOverride.trim() : account.model_id;
+      const useOverride = !options.enforceTierStepDown && liveEntries.length === 0 && options.modelOverride?.trim();
+      const modelId = useOverride ? options.modelOverride!.trim() : account.model_id;
       liveEntries.push({ account, adapter, modelId });
     }
   }

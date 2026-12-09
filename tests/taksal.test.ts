@@ -3309,3 +3309,108 @@ test('Wave 31: workspace analytics rollups, .taksal/routing.json smart routing s
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Wave 33: live Smart Routing tier selection in resolveProviderChain & crimson PNG pixel-diff highlight overlay', async () => {
+  const { resolveProviderChain } = await import('../server/providers.ts');
+  const { compareAgainstViewportBaseline, decodeDataUrlPng, decodePng, encodePng, renderDiffOverlayPng } = await import(
+    '../server/visualDiff.ts'
+  );
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w33-'));
+  try {
+    // 1. Live Smart Routing tier selection & budget step-down overrides preferred flagship account cleanly.
+    const accounts = [
+      {
+        id: 1,
+        name: 'Flagship Opus',
+        provider: 'anthropic',
+        model_id: 'claude-opus-4-6',
+        base_url: null,
+        api_key_env: 'TAKSAL_TEST_MISSING_KEY',
+        priority: 1,
+        tier: 'flagship',
+        status: 'ready',
+        cooldown_until: null,
+      },
+      {
+        id: 2,
+        name: 'Balanced Sonnet',
+        provider: 'anthropic',
+        model_id: 'claude-sonnet-4-6',
+        base_url: null,
+        api_key_env: 'TAKSAL_TEST_MISSING_KEY',
+        priority: 2,
+        tier: 'balanced',
+        status: 'ready',
+        cooldown_until: null,
+      },
+      {
+        id: 3,
+        name: 'Fast Haiku',
+        provider: 'anthropic',
+        model_id: 'claude-haiku-4-5',
+        base_url: null,
+        api_key_env: 'TAKSAL_TEST_MISSING_KEY',
+        priority: 3,
+        tier: 'fast',
+        status: 'ready',
+        cooldown_until: null,
+      },
+    ];
+
+    const fastRouted = resolveProviderChain({
+      accounts,
+      preferredAccountId: null,
+      preferredTier: 'fast',
+    });
+    assert.equal(fastRouted.modelId, 'claude-haiku-4-5');
+
+    const steppedDown = resolveProviderChain({
+      accounts,
+      preferredAccountId: 1,
+      preferredTier: 'balanced',
+      enforceTierStepDown: true,
+    });
+    assert.equal(steppedDown.modelId, 'claude-sonnet-4-6');
+
+    // 2. Crimson pixel-diff overlay PNG paints changed pixels crimson (244,63,94) and dims unchanged pixels.
+    const w = 12;
+    const h = 12;
+    const baseRgba = new Uint8Array(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      baseRgba[i * 4] = 200;
+      baseRgba[i * 4 + 1] = 200;
+      baseRgba[i * 4 + 2] = 200;
+      baseRgba[i * 4 + 3] = 255;
+    }
+    const currRgba = new Uint8Array(baseRgba);
+    // Mutate pixel (5, 5)
+    const mutIdx = (5 * w + 5) * 4;
+    currRgba[mutIdx] = 10;
+    currRgba[mutIdx + 1] = 20;
+    currRgba[mutIdx + 2] = 30;
+
+    const basePng = encodePng(w, h, baseRgba);
+    const currPng = encodePng(w, h, currRgba);
+    const overlayPng = renderDiffOverlayPng(basePng, currPng);
+    const decoded = decodePng(overlayPng);
+    assert.equal(decoded.width, w);
+    assert.equal(decoded.height, h);
+    // Changed pixel (5,5) must be vivid crimson (244, 63, 94)
+    assert.equal(decoded.rgba[mutIdx], 244);
+    assert.equal(decoded.rgba[mutIdx + 1], 63);
+    assert.equal(decoded.rgba[mutIdx + 2], 94);
+    // Far unchanged pixel (0,0) must be dimmed grayscale (< 100)
+    assert.ok((decoded.rgba[0] ?? 255) < 100);
+
+    // 3. compareAgainstViewportBaseline emits valid baseline, current, and diffOverlay data URLs.
+    await compareAgainstViewportBaseline(dir, 'desktop', basePng, { updateBaseline: true });
+    const compared = await compareAgainstViewportBaseline(dir, 'desktop', currPng, { maxDiffPct: 0.1 });
+    assert.equal(compared.matched, false);
+    assert.ok(compared.baselineDataUrl?.startsWith('data:image/png;base64,'));
+    assert.ok(compared.currentDataUrl?.startsWith('data:image/png;base64,'));
+    assert.ok(compared.diffOverlayDataUrl?.startsWith('data:image/png;base64,'));
+    assert.ok(decodeDataUrlPng(compared.diffOverlayDataUrl!) !== null);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

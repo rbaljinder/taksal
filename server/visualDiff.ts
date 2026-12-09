@@ -44,6 +44,9 @@ export interface BaselineCompareResult extends PixelDiffResult {
   readonly baselinePath: string;
   readonly baselineSaved: boolean;
   readonly summary: string;
+  readonly baselineDataUrl?: string;
+  readonly currentDataUrl?: string;
+  readonly diffOverlayDataUrl?: string;
 }
 
 function paethPredictor(a: number, b: number, c: number): number {
@@ -333,6 +336,98 @@ export async function saveViewportBaseline(
   };
 }
 
+export function encodePngDataUrl(buf: Buffer): string {
+  return `data:image/png;base64,${buf.toString('base64')}`;
+}
+
+/**
+ * Render a visual highlight overlay PNG where unchanged pixels are softly dimmed
+ * and changed pixels (delta > tolerance) glow crimson, framed by an amber bounding box.
+ */
+export function renderDiffOverlayPng(
+  baselineBuf: Buffer,
+  currentBuf: Buffer,
+  opts?: { tolerance?: number },
+): Buffer {
+  const tolerance = Math.max(0, opts?.tolerance ?? 8);
+  const base = decodePng(baselineBuf);
+  const curr = decodePng(currentBuf);
+
+  const width = curr.width;
+  const height = curr.height;
+  const out = new Uint8Array(width * height * 4);
+
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const cIdx = (y * width + x) * 4;
+      const cr = curr.rgba[cIdx] ?? 0;
+      const cg = curr.rgba[cIdx + 1] ?? 0;
+      const cb = curr.rgba[cIdx + 2] ?? 0;
+      const ca = curr.rgba[cIdx + 3] ?? 255;
+
+      let changed = false;
+      if (x < base.width && y < base.height) {
+        const bIdx = (y * base.width + x) * 4;
+        const dr = Math.abs((base.rgba[bIdx] ?? 0) - cr);
+        const dg = Math.abs((base.rgba[bIdx + 1] ?? 0) - cg);
+        const db = Math.abs((base.rgba[bIdx + 2] ?? 0) - cb);
+        const da = Math.abs((base.rgba[bIdx + 3] ?? 255) - ca);
+        changed = dr > tolerance || dg > tolerance || db > tolerance || da > tolerance;
+      } else {
+        changed = true;
+      }
+
+      if (changed) {
+        out[cIdx] = 244;
+        out[cIdx + 1] = 63;
+        out[cIdx + 2] = 94;
+        out[cIdx + 3] = 255;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      } else {
+        const luma = Math.round(0.299 * cr + 0.587 * cg + 0.114 * cb);
+        const dimmed = Math.round(luma * 0.34 + 14);
+        out[cIdx] = dimmed;
+        out[cIdx + 1] = dimmed;
+        out[cIdx + 2] = Math.min(255, dimmed + 6);
+        out[cIdx + 3] = 255;
+      }
+    }
+  }
+
+  // Draw 1px amber bounding-box frame around changed region when present and non-full-frame.
+  if (maxX >= minX && maxY >= minY && (maxX - minX + 1 < width || maxY - minY + 1 < height)) {
+    const x0 = Math.max(0, minX - 1);
+    const y0 = Math.max(0, minY - 1);
+    const x1 = Math.min(width - 1, maxX + 1);
+    const y1 = Math.min(height - 1, maxY + 1);
+    const paintAmber = (px: number, py: number) => {
+      const idx = (py * width + px) * 4;
+      out[idx] = 245;
+      out[idx + 1] = 158;
+      out[idx + 2] = 11;
+      out[idx + 3] = 255;
+    };
+    for (let x = x0; x <= x1; x++) {
+      paintAmber(x, y0);
+      paintAmber(x, y1);
+    }
+    for (let y = y0; y <= y1; y++) {
+      paintAmber(x0, y);
+      paintAmber(x1, y);
+    }
+  }
+
+  return encodePng(width, height, out);
+}
+
 export async function compareAgainstViewportBaseline(
   repoDir: string,
   viewport: string,
@@ -350,6 +445,7 @@ export async function compareAgainstViewportBaseline(
   if (opts?.updateBaseline || !exists) {
     const saved = await saveViewportBaseline(repoDir, slug, currentPng);
     const totalPixels = Math.max(1, saved.width * saved.height);
+    const currentDataUrl = encodePngDataUrl(currentPng);
     return {
       viewport: slug,
       baselinePath: saved.baselinePath,
@@ -364,6 +460,8 @@ export async function compareAgainstViewportBaseline(
       totalPixels,
       diffPct: 0,
       boundingBox: null,
+      baselineDataUrl: currentDataUrl,
+      currentDataUrl,
       summary: opts?.updateBaseline
         ? `Updated visual baseline ${saved.baselinePath} (${saved.width}x${saved.height}).`
         : `Saved initial visual baseline ${saved.baselinePath} (${saved.width}x${saved.height}).`,
@@ -372,6 +470,7 @@ export async function compareAgainstViewportBaseline(
 
   const baselineBuf = await readFile(absPath);
   const diff = comparePngBuffers(baselineBuf, currentPng, opts);
+  const overlayPng = renderDiffOverlayPng(baselineBuf, currentPng, opts);
   const summary = diff.dimensionMismatch
     ? `Viewport size changed for ${slug}: baseline ${diff.baselineWidth}x${diff.baselineHeight} vs current ${diff.width}x${diff.height}.`
     : diff.matched
@@ -383,6 +482,9 @@ export async function compareAgainstViewportBaseline(
     viewport: slug,
     baselinePath: relPath,
     baselineSaved: false,
+    baselineDataUrl: encodePngDataUrl(baselineBuf),
+    currentDataUrl: encodePngDataUrl(currentPng),
+    diffOverlayDataUrl: encodePngDataUrl(overlayPng),
     summary,
   };
 }
