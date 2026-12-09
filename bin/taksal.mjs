@@ -1124,6 +1124,54 @@ if (WRITE_COMMANDS.has(cmd)) {
   process.exit();
 }
 
+if (!existsSync(dbPath)) {
+  if (cmd === 'status') {
+    const summary = {
+      db: dbPath,
+      initialized: false,
+      needsYouApprovals: 0,
+      activeWorkspaces: 0,
+      openSessions: 0,
+      multiRepoSessions: 0,
+      readyProviders: 0,
+      totalTokens: 0,
+    };
+    print(summary, (s) => {
+      console.log('Taksal Control Plane (not initialized yet — run "taksal start" or "taksal bootstrap")');
+      console.log(`  Database : ${s.db}`);
+    });
+    process.exit(0);
+  }
+  if (cmd === 'stats') {
+    const days = Math.min(90, Math.max(1, Number(getFlagValue('--days') ?? 7) || 7));
+    const repoDir = positionals[1] ? resolve(process.cwd(), positionals[1]) : process.cwd();
+    const { computeWorkspaceAnalyticsFromRows, loadRoutingPolicy } = await import('../server/analytics.ts');
+    const report = computeWorkspaceAnalyticsFromRows({
+      days,
+      sessions: [],
+      messages: [],
+      providers: [],
+      routineRunsCount: 0,
+      toolCallsCount: 0,
+      pendingApprovalsCount: 0,
+    });
+    const policy = await loadRoutingPolicy(repoDir);
+    print({ report, policy, initialized: false }, ({ report: r, policy: p }) => {
+      console.log(`Taksal Cost & Efficiency Intelligence (${r.days}d · clean state)`);
+      console.log(`  Sessions         : 0 (run "taksal start" to begin tracking)`);
+      console.log(`  Routing policy   : ${p.preset} (cap $${p.dailyUsdCap}/day · step-down ≥${p.budgetStepDownPct}%)`);
+    });
+    process.exit(0);
+  }
+  const msg = `No Taksal database found at ${dbPath}. Run "taksal start" or "taksal bootstrap" first.`;
+  if (asJson) {
+    console.error(JSON.stringify({ ok: false, error: msg, db: dbPath }));
+  } else {
+    console.error(msg);
+  }
+  process.exit(1);
+}
+
 const db = new DatabaseSync(dbPath, { readOnly: true });
 
 try {

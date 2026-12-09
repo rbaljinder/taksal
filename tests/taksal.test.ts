@@ -3503,3 +3503,211 @@ test('Wave 35: worktree code diagnostics parser (TS/Mistri/ESLint) and zero-secr
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Wave 37: end-to-end dogfooding workflow (worktree -> memory -> routing step-down -> conflict -> live SSE DAG -> visual overlay -> HTML replay) and clean-machine npm pack verification', async () => {
+  const { addRepoMemoryEntry, buildMemoryPromptBlock } = await import('../server/memory.ts');
+  const { resolveRoutedTierForTurn, saveRoutingPolicy } = await import('../server/analytics.ts');
+  const { resolveProviderChain } = await import('../server/providers.ts');
+  const { resolveWorktreeConflict, scanWorktreeConflicts } = await import('../server/conflicts.ts');
+  const { executeTaskDag } = await import('../server/workflows.ts');
+  const { emitWorkflowEvent, subscribeSessionWorkflow } = await import('../server/workflowStream.ts');
+  const { compareAgainstViewportBaseline, decodeDataUrlPng, encodePng } = await import('../server/visualDiff.ts');
+  const { buildSessionReplayHtml } = await import('../server/replayReport.ts');
+
+  const root = await mkdtemp(join(tmpdir(), 'taksal-w37-'));
+  const repoDir = join(root, 'repo');
+  const wtDir = join(root, 'wt-feat');
+  try {
+    // 1. Initialize real Git repo and provision isolated worktree
+    await mkdir(repoDir, { recursive: true });
+    await execFileAsync('git', ['init', '-b', 'main'], { cwd: repoDir });
+    await execFileAsync('git', ['config', 'user.email', 'dogfood@taksal.dev'], { cwd: repoDir });
+    await execFileAsync('git', ['config', 'user.name', 'Taksal Dogfood'], { cwd: repoDir });
+    await writeFile(join(repoDir, 'app.ts'), 'export const version = "v1";\n', 'utf8');
+    await execFileAsync('git', ['add', '.'], { cwd: repoDir });
+    await execFileAsync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+
+    const wt = await provisionWorktree({
+      repoPath: repoDir,
+      repoSlug: 'dogfood-repo',
+      branch: 'feat/w37-dogfood',
+      baseBranch: 'main',
+      worktreePath: wtDir,
+    });
+    assert.equal(wt.branch, 'feat/w37-dogfood');
+
+    // 2. Persistent repo memory with automatic secret redaction
+    addRepoMemoryEntry(wtDir, {
+      category: 'architecture',
+      title: 'Zero-secret prompt hygiene',
+      content: 'Keep API keys out of prompts (never paste sk-ant-api03-secretvalue1234567890).',
+      tags: ['security'],
+    });
+    const memBlock = buildMemoryPromptBlock(wtDir);
+    assert.ok(memBlock.text.includes('Keep API keys out of prompts'));
+    assert.ok(!memBlock.text.includes('sk-ant-api03-secretvalue1234567890'));
+
+    // 3. Smart Routing budget step-down wired into resolveProviderChain
+    const savedRouting = await saveRoutingPolicy(wtDir, {
+      preset: 'max_quality',
+      dailyUsdCap: 2.0,
+      budgetStepDownPct: 80,
+    });
+    const route = resolveRoutedTierForTurn({
+      policy: savedRouting.policy,
+      role: 'coder',
+      sessionTokensUsed: 185_000,
+      sessionTokenBudget: 200_000,
+      dailySpendUsd: 2.5,
+    });
+    assert.equal(route.tier, 'balanced');
+    assert.equal(route.steppedDown, true);
+    const routed = resolveProviderChain({
+      accounts: [
+        {
+          id: 1,
+          name: 'Flagship Opus',
+          provider: 'anthropic',
+          model_id: 'claude-opus-4-6',
+          base_url: null,
+          api_key_env: 'TAKSAL_TEST_MISSING_KEY',
+          priority: 1,
+          tier: 'flagship',
+          status: 'ready',
+          cooldown_until: null,
+        },
+        {
+          id: 2,
+          name: 'Balanced Sonnet',
+          provider: 'anthropic',
+          model_id: 'claude-sonnet-4-6',
+          base_url: null,
+          api_key_env: 'TAKSAL_TEST_MISSING_KEY',
+          priority: 2,
+          tier: 'balanced',
+          status: 'ready',
+          cooldown_until: null,
+        },
+      ],
+      preferredAccountId: 1,
+      preferredTier: route.tier,
+      enforceTierStepDown: true,
+    });
+    assert.equal(routed.modelId, 'claude-sonnet-4-6');
+
+    // 4. Introduce & resolve a real Git merge conflict inside the worktree
+    await writeFile(join(wtDir, 'app.ts'), 'export const version = "feat-v2";\n', 'utf8');
+    await execFileAsync('git', ['add', 'app.ts'], { cwd: wtDir });
+    await execFileAsync('git', ['commit', '-m', 'feat change'], { cwd: wtDir });
+
+    await writeFile(join(repoDir, 'app.ts'), 'export const version = "main-v2";\n', 'utf8');
+    await execFileAsync('git', ['add', 'app.ts'], { cwd: repoDir });
+    await execFileAsync('git', ['commit', '-m', 'main change'], { cwd: repoDir });
+
+    await assert.rejects(execFileAsync('git', ['merge', 'main'], { cwd: wtDir }));
+    const scan = await scanWorktreeConflicts(wtDir);
+    assert.equal(scan.length, 1);
+    assert.equal(scan[0]?.path, 'app.ts');
+
+    const resolved = await resolveWorktreeConflict({
+      worktreePath: wtDir,
+      filePath: 'app.ts',
+      blockIndex: 0,
+      strategy: 'ours',
+      stageWhenClean: true,
+    });
+    assert.equal(resolved.remainingCount, 0);
+    assert.equal(resolved.staged, true);
+
+    // 5. Execute live SSE Multi-Agent DAG
+    const sseTypes: string[] = [];
+    const unsub = subscribeSessionWorkflow(9937, (ev) => sseTypes.push(ev.type));
+    const dagRes = await executeTaskDag({
+      nodes: [
+        { id: 'analyze', title: 'Analyze', role: 'researcher', prompt: 'Inspect app.ts' },
+        { id: 'verify', title: 'Verify', role: 'reviewer', prompt: 'Check diff', dependsOn: ['analyze'] },
+      ],
+      onEvent(ev) {
+        emitWorkflowEvent(9937, { ...ev, sessionId: 9937, label: 'Dogfood DAG', ts: Date.now() });
+      },
+      async runTask(node) {
+        return { ok: true, summary: `Completed ${node.id}`, tokensUsed: 120 };
+      },
+    });
+    unsub();
+    assert.equal(dagRes.ok, true);
+    assert.equal(sseTypes[0], 'dag_start');
+    assert.equal(sseTypes[sseTypes.length - 1], 'dag_done');
+
+    // 6. Visual baseline save + crimson pixel-diff overlay
+    const w = 10;
+    const h = 10;
+    const baseRgba = new Uint8Array(w * h * 4).fill(180);
+    const currRgba = new Uint8Array(baseRgba);
+    currRgba[0] = 15;
+    currRgba[1] = 25;
+    currRgba[2] = 35;
+    currRgba[3] = 255;
+    await compareAgainstViewportBaseline(wtDir, 'desktop', encodePng(w, h, baseRgba), { updateBaseline: true });
+    const vis = await compareAgainstViewportBaseline(wtDir, 'desktop', encodePng(w, h, currRgba), { maxDiffPct: 0.1 });
+    assert.equal(vis.matched, false);
+    assert.ok(vis.diffOverlayDataUrl && decodeDataUrlPng(vis.diffOverlayDataUrl));
+
+    // 7. XSS-safe self-contained HTML session replay report
+    const html = buildSessionReplayHtml({
+      sessionId: 9937,
+      title: 'Dogfood <script>alert(1)</script>',
+      status: 'completed',
+      agentRole: 'coder',
+      runtimeKind: 'native',
+      repoName: 'dogfood/repo',
+      branch: wt.branch,
+      baseBranch: 'main',
+      prUrl: 'https://github.com/rbaljinder/taksal/pull/37',
+      filesChanged: 1,
+      insertions: 1,
+      deletions: 1,
+      turnsCount: 2,
+      tokensUsed: 1200,
+      cachedTokens: 400,
+      estimatedCostUsd: 0.004,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      messages: [{ role: 'assistant', content: 'Resolved conflict & passed DAG.', modelUsed: 'claude-haiku-4-5' }],
+      planSteps: [{ position: 1, title: 'Resolve conflict & verify', status: 'completed' }],
+      verificationRuns: [
+        {
+          specPath: 'SPEC.md',
+          status: 'passed',
+          passedChecks: 1,
+          totalChecks: 1,
+          consoleErrors: 0,
+          summary: 'All packed checks passed',
+          checks: [{ kind: 'shell', name: 'verify-pack', status: 'passed', detail: 'ok' }],
+        },
+      ],
+      snapshots: [],
+    });
+    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(!html.includes('<script>alert(1)</script>'));
+    assert.ok(html.includes('Resolved conflict &amp; passed DAG.'));
+
+    // 8. Clean-machine npm pack & isolated CLI verification
+    const packExec = await execFileAsync(process.execPath, [join(process.cwd(), 'scripts', 'verify-pack.mjs'), '--json'], {
+      cwd: process.cwd(),
+      timeout: 30_000,
+    });
+    const packReport = JSON.parse(packExec.stdout.trim()) as {
+      ok: boolean;
+      fileCount: number;
+      verifiedCommands: string[];
+    };
+    assert.equal(packReport.ok, true);
+    assert.ok(packReport.fileCount >= 80);
+    assert.ok(packReport.verifiedCommands.includes('status --json'));
+    assert.ok(packReport.verifiedCommands.includes('stats --json'));
+  } finally {
+    await removeWorktree(repoDir, wtDir).catch(() => {});
+    await rm(root, { recursive: true, force: true });
+  }
+});
