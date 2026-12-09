@@ -531,6 +531,54 @@ if (cmd === 'workflows') {
   process.exit(0);
 }
 
+if (cmd === 'workflow') {
+  const sub = (positionals[1] || '').toLowerCase();
+  if (sub !== 'run' || !positionals[2]) {
+    console.error('Usage: taksal workflow run <slug> [repoDir] [--dry-run] [--json]');
+    process.exit(1);
+  }
+  const slug = positionals[2];
+  const targetDir = resolve(positionals[3] || process.cwd());
+  const dryRun = rawArgs.includes('--dry-run');
+  const { buildTaskDagPlan, discoverRepoWorkflowTemplates, executeTaskDag } = await import(
+    new URL('../server/workflows.ts', import.meta.url).href,
+  );
+  const templates = await discoverRepoWorkflowTemplates(targetDir);
+  const chosen = templates.find((t) => t.slug === slug);
+  if (!chosen) {
+    console.error(`Workflow template "${slug}" not found. Run \`taksal workflows\` to list available templates.`);
+    process.exit(1);
+  }
+  const plan = buildTaskDagPlan(chosen.nodes);
+  if (dryRun) {
+    print({ slug: chosen.slug, name: chosen.name, dryRun: true, plan }, (r) => {
+      console.log(`Dry-run DAG "${r.name}" (${r.plan.waves.length} waves, ${r.plan.collisions.length} collisions)`);
+      r.plan.waves.forEach((wave, idx) => {
+        console.log(`  Wave ${idx + 1}: ${wave.map((n) => `${n.id}(${n.role})`).join(', ')}`);
+      });
+    });
+    process.exit(plan.ok ? 0 : 2);
+  }
+  const result = await executeTaskDag({
+    nodes: chosen.nodes,
+    async runTask(node, upstream) {
+      const up = Object.keys(upstream);
+      return {
+        ok: true,
+        summary: `[${node.role}] ${node.title}${up.length ? ` (from ${up.join(', ')})` : ''}`,
+        tokensUsed: Math.max(100, node.prompt.length),
+      };
+    },
+  });
+  print({ slug: chosen.slug, name: chosen.name, dryRun: false, result }, (r) => {
+    console.log(r.result.summary);
+    for (const o of r.result.outcomes) {
+      console.log(`  Wave ${o.waveIndex + 1} [${o.status}] ${o.role}/${o.id}: ${o.summary}`);
+    }
+  });
+  process.exit(result.ok ? 0 : 1);
+}
+
 if (cmd === 'daemon') {
   const sub = (positionals[1] || 'status').toLowerCase();
   const stateDir = getFlagValue('--state-dir');

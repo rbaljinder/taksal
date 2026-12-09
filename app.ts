@@ -122,6 +122,7 @@ const operatorCommands = [
   'manageRepoPersonas',
   'inspectWorktreeConflicts',
   'resolveWorktreeConflictCmd',
+  'saveWorkflowTemplateCmd',
 ] as const;
 
 const operatorFields = {

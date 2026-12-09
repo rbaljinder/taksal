@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import { Select, TextField } from '@mistriwork/mistri/page';
 import { formatTokens } from '../workbenchHelpers.ts';
+import { WorkflowDagPanel, type DagRunSnapshotView } from './WorkflowDagPanel.tsx';
 
 export interface RoutineRow {
   readonly id: number;
@@ -73,6 +74,13 @@ export interface RoutinesViewProps {
     readonly nodes: readonly { readonly id: string; readonly title: string; readonly role: string }[];
   }[];
   readonly onRunWorkflowTemplate?: (slug: string) => void;
+  readonly latestDagRun?: DagRunSnapshotView | null;
+  readonly onCloseDagRun?: () => void;
+  readonly onSaveWorkflowTemplate?: (input: {
+    name: string;
+    description: string;
+    nodes: readonly { id: string; title: string; role: 'researcher' | 'coder' | 'reviewer'; prompt: string; dependsOn?: string[] }[];
+  }) => void;
 }
 
 export function RoutinesView({
@@ -86,8 +94,12 @@ export function RoutinesView({
   onInspectSessionDiff,
   workflowTemplates = [],
   onRunWorkflowTemplate,
+  latestDagRun = null,
+  onCloseDagRun,
+  onSaveWorkflowTemplate,
 }: RoutinesViewProps) {
   const [showCreate, setShowCreate] = useState(false);
+  const [showWorkflowBuilder, setShowWorkflowBuilder] = useState(false);
   const [repoId, setRepoId] = useState(String(repositories[0]?.id ?? 1));
   const [name, setName] = useState('');
   const [kind, setKind] = useState<'visual_qa' | 'ci_triage' | 'security_audit' | 'cleanup' | 'custom'>('visual_qa');
@@ -136,6 +148,16 @@ export function RoutinesView({
           >
             Copy Daemon CLI
           </button>
+          {onSaveWorkflowTemplate && (
+            <button
+              type="button"
+              className="tk-btn-secondary"
+              style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+              onClick={() => setShowWorkflowBuilder((v) => !v)}
+            >
+              {showWorkflowBuilder ? 'Close DAG Builder' : '+ New Workflow DAG'}
+            </button>
+          )}
           <button
             type="button"
             className="tk-primary-cta"
@@ -328,6 +350,16 @@ export function RoutinesView({
           </div>
         </div>
       )}
+
+      {/* Live Multi-Agent DAG Mission Control & Visual Workflow Builder */}
+      <WorkflowDagPanel
+        latestRun={latestDagRun}
+        builderOpen={showWorkflowBuilder}
+        busy={busy}
+        onCloseRun={onCloseDagRun}
+        onCloseBuilder={() => setShowWorkflowBuilder(false)}
+        onSaveTemplate={onSaveWorkflowTemplate}
+      />
 
       {/* Scheduled & Event Routines */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

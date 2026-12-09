@@ -190,6 +190,7 @@ import {
 import {
   discoverRepoWorkflowTemplates,
   executeTaskDag,
+  saveRepoWorkflowTemplate,
   type TaskDagNodeInput,
 } from './server/workflows.ts';
 
@@ -8065,6 +8066,55 @@ export const resolveWorktreeConflictCmd = defineCommand({
   },
 });
 
+/** Wave 29: Save a custom multi-agent DAG workflow template to `.taksal/workflows/<slug>.json`. */
+export const saveWorkflowTemplateCmd = defineCommand({
+  source: home,
+  target: 'repository',
+  read: ['repository'],
+  write: [],
+  input: {
+    name: field.text({ min: 1, max: 120 }),
+    description: field.text({ max: 320, optional: true }),
+    nodes_json: field.text({ min: 2, max: 24_000 }),
+  },
+  output: shape({
+    templates_json: text({ max: 32_000 }),
+    file_path: text({ max: 180 }),
+    message: text({ max: 300 }),
+  }),
+  async prepare({ record }, input) {
+    let nodes: TaskDagNodeInput[] = [];
+    try {
+      const parsed = JSON.parse(input.nodes_json) as unknown;
+      if (!Array.isArray(parsed) || parsed.length === 0) refuse('Workflow template requires at least 1 task node.');
+      nodes = parsed as TaskDagNodeInput[];
+    } catch (err) {
+      refuse(`Invalid workflow nodes_json: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const slug = input.name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'custom-workflow';
+    const saved = await saveRepoWorkflowTemplate(record.local_path, {
+      slug,
+      name: input.name.trim(),
+      description: input.description?.trim() || `Custom ${nodes.length}-step multi-agent DAG.`,
+      nodes,
+    });
+    const templates = await discoverRepoWorkflowTemplates(record.local_path);
+    return { saved, templates, workflowName: input.name.trim() };
+  },
+  async handle({ prepared }) {
+    return {
+      templates_json: JSON.stringify(prepared.templates).slice(0, 31_500),
+      file_path: prepared.saved.filePath ?? `.taksal/workflows/${prepared.saved.slug}.json`,
+      message: `Saved workflow "${prepared.workflowName}" to ${prepared.saved.filePath}.`,
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -8173,6 +8223,7 @@ export default defineCommands({
   manageRepoPersonas,
   inspectWorktreeConflicts,
   resolveWorktreeConflictCmd,
+  saveWorkflowTemplateCmd,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {

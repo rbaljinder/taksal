@@ -149,6 +149,7 @@ import { ObservedSessionCard } from './workbench/ObservedSessionCard.tsx';
 import { AgentCodeBlockRenderer, RichPreviewSurface } from './workbench/RichPreviewSurface.tsx';
 import { ReviewFileTree } from './workbench/ReviewFileTree.tsx';
 import { RoutinesView, type RoutineRow, type RoutineRunRow } from './workbench/RoutinesView.tsx';
+import { type DagNodeOutcomeView, type DagRunSnapshotView } from './workbench/WorkflowDagPanel.tsx';
 import { SessionTreeSidebar } from './workbench/SessionTreeSidebar.tsx';
 import {
   ciToneColor,
@@ -308,6 +309,7 @@ const page = definePage({
     'draftPrProofBody',
     'listWorkflowTemplates',
     'runWorkflowDag',
+    'saveWorkflowTemplateCmd',
     'manageRepoMemory',
     'manageRepoPersonas',
     'inspectWorktreeConflicts',
@@ -962,6 +964,7 @@ function TaksalIDE() {
   const cmdDraftPrProofBody = page.useCommand('draftPrProofBody');
   const cmdListWorkflowTemplates = page.useCommand('listWorkflowTemplates');
   const cmdRunWorkflowDag = page.useCommand('runWorkflowDag');
+  const cmdSaveWorkflowTemplate = page.useCommand('saveWorkflowTemplateCmd');
   const cmdManageRepoMemory = page.useCommand('manageRepoMemory');
   const cmdManageRepoPersonas = page.useCommand('manageRepoPersonas');
   const cmdInspectConflicts = page.useCommand('inspectWorktreeConflicts');
@@ -970,6 +973,7 @@ function TaksalIDE() {
   const [repoPersonas, setRepoPersonas] = useState<readonly AgentPersonaView[]>([]);
   const [worktreeConflicts, setWorktreeConflicts] = useState<readonly ConflictedFileView[]>([]);
   const [conflictsPanelOpen, setConflictsPanelOpen] = useState(false);
+  const [latestDagRun, setLatestDagRun] = useState<DagRunSnapshotView | null>(null);
   const [workflowTemplates, setWorkflowTemplates] = useState<
     readonly {
       readonly slug: string;
@@ -6732,6 +6736,8 @@ function TaksalIDE() {
                   setReviewPane('diff');
                 }}
                 workflowTemplates={workflowTemplates}
+                latestDagRun={latestDagRun}
+                onCloseDagRun={() => setLatestDagRun(null)}
                 onRunWorkflowTemplate={(slug) => {
                   if (!activeSession) {
                     notify('info', 'Select or start a session first to run a Workflow DAG.');
@@ -6743,8 +6749,50 @@ function TaksalIDE() {
                       { template_slug: slug },
                     );
                     if (out.status === 'applied' && out.output) {
+                      let outcomes: DagNodeOutcomeView[] = [];
+                      try {
+                        const parsed = JSON.parse(out.output.outcomes_json || '[]') as unknown;
+                        if (Array.isArray(parsed)) outcomes = parsed as DagNodeOutcomeView[];
+                      } catch {
+                        // ignore parse error
+                      }
+                      const tpl = workflowTemplates.find((w) => w.slug === slug);
+                      setLatestDagRun({
+                        label: tpl?.name ?? slug,
+                        ok: Boolean(out.output.ok),
+                        summary: out.output.summary,
+                        wavesCount: out.output.waves_count ?? 1,
+                        outcomes,
+                        ranAt: new Date().toISOString(),
+                      });
                       notify(out.output.ok ? 'good' : 'bad', out.output.summary);
-                      setMainTab('workspace');
+                    }
+                    return out;
+                  });
+                }}
+                onSaveWorkflowTemplate={(payload) => {
+                  const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+                  if (!targetRepoId) {
+                    notify('info', 'Attach a repository first to save workflow templates.');
+                    return;
+                  }
+                  void runAction(async () => {
+                    const out = await cmdSaveWorkflowTemplate.run(
+                      { id: targetRepoId },
+                      {
+                        name: payload.name,
+                        description: payload.description,
+                        nodes_json: JSON.stringify(payload.nodes),
+                      },
+                    );
+                    if (out.status === 'applied' && out.output) {
+                      try {
+                        const parsed = JSON.parse(out.output.templates_json || '[]') as typeof workflowTemplates;
+                        if (Array.isArray(parsed) && parsed.length > 0) setWorkflowTemplates(parsed);
+                      } catch {
+                        // ignore
+                      }
+                      notify('good', out.output.message);
                     }
                     return out;
                   });

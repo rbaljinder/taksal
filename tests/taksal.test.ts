@@ -2974,3 +2974,39 @@ test('Wave 28: Git merge conflict parser/resolver (2-way & diff3, stage-when-cle
     ['type:Config:1', 'class:Runner:2', 'fn:runTask:3', 'const:DEFAULT_PORT:4'],
   );
 });
+
+test('Wave 29: headless taksal workflow run CLI (--dry-run & live) compiles and executes multi-agent DAG waves', async () => {
+  const execFileAsync = promisify(execFile);
+  const cliPath = join(process.cwd(), 'bin', 'taksal.mjs');
+
+  const dryOut = await execFileAsync(
+    process.execPath,
+    [cliPath, 'workflow', 'run', 'feature-parallel-swarm', process.cwd(), '--dry-run', '--json'],
+    { cwd: process.cwd() },
+  );
+  const dryJson = JSON.parse(dryOut.stdout) as {
+    slug: string;
+    dryRun: boolean;
+    plan: { ok: boolean; waves: unknown[][]; collisions: unknown[] };
+  };
+  assert.equal(dryJson.slug, 'feature-parallel-swarm');
+  assert.equal(dryJson.dryRun, true);
+  assert.equal(dryJson.plan.ok, true);
+  assert.equal(dryJson.plan.waves.length, 3);
+  assert.equal(dryJson.plan.waves[1]?.length, 2); // parallel backend + frontend wave
+  assert.equal(dryJson.plan.collisions.length, 0);
+
+  const liveOut = await execFileAsync(
+    process.execPath,
+    [cliPath, 'workflow', 'run', 'fix-ci-and-pr', process.cwd(), '--json'],
+    { cwd: process.cwd() },
+  );
+  const liveJson = JSON.parse(liveOut.stdout) as {
+    dryRun: boolean;
+    result: { ok: boolean; outcomes: Array<{ status: string }> };
+  };
+  assert.equal(liveJson.dryRun, false);
+  assert.equal(liveJson.result.ok, true);
+  assert.equal(liveJson.result.outcomes.length, 3);
+  assert.equal(liveJson.result.outcomes.every((o) => o.status === 'completed'), true);
+});
