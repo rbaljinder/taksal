@@ -74,7 +74,9 @@ import {
   CheckpointsModal,
   type WorktreeCheckpointView,
 } from './workbench/CheckpointsModal.tsx';
+import { CodeOutlineStrip } from './workbench/CodeOutlineStrip.tsx';
 import { ComposerDock, type ComposerMentionCandidate } from './workbench/ComposerDock.tsx';
+import { ConflictResolverPanel, type ConflictedFileView } from './workbench/ConflictResolverPanel.tsx';
 import {
   ContextSkillsModal,
   type AgentPersonaView,
@@ -308,6 +310,8 @@ const page = definePage({
     'runWorkflowDag',
     'manageRepoMemory',
     'manageRepoPersonas',
+    'inspectWorktreeConflicts',
+    'resolveWorktreeConflictCmd',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -960,8 +964,12 @@ function TaksalIDE() {
   const cmdRunWorkflowDag = page.useCommand('runWorkflowDag');
   const cmdManageRepoMemory = page.useCommand('manageRepoMemory');
   const cmdManageRepoPersonas = page.useCommand('manageRepoPersonas');
+  const cmdInspectConflicts = page.useCommand('inspectWorktreeConflicts');
+  const cmdResolveConflict = page.useCommand('resolveWorktreeConflictCmd');
   const [repoMemoryEntries, setRepoMemoryEntries] = useState<readonly RepoMemoryEntryView[]>([]);
   const [repoPersonas, setRepoPersonas] = useState<readonly AgentPersonaView[]>([]);
+  const [worktreeConflicts, setWorktreeConflicts] = useState<readonly ConflictedFileView[]>([]);
+  const [conflictsPanelOpen, setConflictsPanelOpen] = useState(false);
   const [workflowTemplates, setWorkflowTemplates] = useState<
     readonly {
       readonly slug: string;
@@ -4246,6 +4254,33 @@ function TaksalIDE() {
                       <span>{commitHistoryOpen ? 'Hide Commit History' : 'Commit History…'}</span>
                       <UiIcon name="history" size={11} />
                     </button>
+                    <button
+                      type="button"
+                      className="tk-popover-item"
+                      disabled={busy}
+                      onClick={() => {
+                        setDiffMoreOpen(false);
+                        setConflictsPanelOpen(true);
+                        void (async () => {
+                          const out = await cmdInspectConflicts.run({ id: focusedWorkspace.id }, {});
+                          if (out.status === 'applied') {
+                            try {
+                              setWorktreeConflicts(JSON.parse(out.output.conflicts_json) as ConflictedFileView[]);
+                            } catch {
+                              // ignore
+                            }
+                            notify(
+                              out.output.hunk_count > 0 ? 'info' : 'good',
+                              out.output.hunk_count > 0
+                                ? `Found ${out.output.hunk_count} conflict hunk(s) across ${out.output.file_count} file(s).`
+                                : 'No merge conflict markers found in this worktree.',
+                            );
+                          }
+                        })();
+                      }}
+                    >
+                      <span>Check Merge Conflicts…</span>
+                    </button>
                     {focusedPrUrl && (
                       <a
                         href={focusedPrUrl}
@@ -5317,6 +5352,50 @@ function TaksalIDE() {
                               />
                             )}
 
+                            {(conflictsPanelOpen || worktreeConflicts.length > 0) && focusedWorkspace && (
+                              <ConflictResolverPanel
+                                conflicts={worktreeConflicts}
+                                busy={busy}
+                                onResolve={(filePath, blockIndex, strategy) => {
+                                  void runAction(async () => {
+                                    const out = await cmdResolveConflict.run(
+                                      { id: focusedWorkspace.id },
+                                      { file_path: filePath, block_index: blockIndex, strategy },
+                                    );
+                                    if (out.status === 'applied') {
+                                      try {
+                                        setWorktreeConflicts(JSON.parse(out.output.conflicts_json) as ConflictedFileView[]);
+                                      } catch {
+                                        // ignore
+                                      }
+                                      void cmdRefreshDiff.run({ id: focusedWorkspace.id }, {});
+                                    }
+                                    return out;
+                                  });
+                                }}
+                                onAskAgentResolve={(filePath, blockIndex) => {
+                                  setComposerText(
+                                    `Resolve Git merge conflict hunk #${blockIndex + 1} in ${filePath} cleanly, preserving intended behavior from both sides, and verify tests pass.`,
+                                  );
+                                  setShowChatPane(true);
+                                  notify('info', `Queued conflict resolution prompt for ${filePath} in Composer.`);
+                                }}
+                                onRefresh={() => {
+                                  void (async () => {
+                                    const out = await cmdInspectConflicts.run({ id: focusedWorkspace.id }, {});
+                                    if (out.status === 'applied') {
+                                      try {
+                                        setWorktreeConflicts(JSON.parse(out.output.conflicts_json) as ConflictedFileView[]);
+                                      } catch {
+                                        // ignore
+                                      }
+                                    }
+                                  })();
+                                }}
+                                onClose={() => setConflictsPanelOpen(false)}
+                              />
+                            )}
+
                             {focusedWorkspace && aiReviewByWs[focusedWorkspace.id] && (() => {
                               const rep = aiReviewByWs[focusedWorkspace.id]!;
                               return (
@@ -5690,6 +5769,16 @@ function TaksalIDE() {
                                       onClose={() => setBlameOpen(false)}
                                     />
                                   )}
+                                  <div style={{ marginBottom: 8, borderRadius: 'var(--radius)', border: '1px solid var(--line)', overflow: 'hidden' }}>
+                                    <CodeOutlineStrip
+                                      content={activeCodeText}
+                                      onFindReferences={(sym) => {
+                                        setSearchQuery(sym);
+                                        setMainTab('search');
+                                        void handleSearchCode(sym);
+                                      }}
+                                    />
+                                  </div>
                                   <CodeSurface
                                     path={loadedFile?.path ?? 'server/worktree.ts'}
                                     content={activeCodeText}

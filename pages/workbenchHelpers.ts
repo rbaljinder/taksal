@@ -601,3 +601,46 @@ export function extractFileRefFromCodeSpan(raw: string): { readonly path: string
 
   return line !== undefined ? { path: candidate, line } : { path: candidate };
 }
+
+export interface CodeOutlineSymbol {
+  readonly kind: 'fn' | 'class' | 'type' | 'const';
+  readonly name: string;
+  readonly line: number;
+}
+
+export function extractCodeOutlineSymbols(content: string, maxSymbols = 24): readonly CodeOutlineSymbol[] {
+  if (!content) return [];
+  const lines = content.split('\n');
+  const out: CodeOutlineSymbol[] = [];
+  const seen = new Set<string>();
+
+  for (let idx = 0; idx < lines.length && out.length < maxSymbols; idx += 1) {
+    const line = lines[idx]!;
+    let match: RegExpMatchArray | null = null;
+    let kind: CodeOutlineSymbol['kind'] | null = null;
+
+    if ((match = line.match(/^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/))) {
+      kind = 'fn';
+    } else if ((match = line.match(/^\s*(?:export\s+)?(?:abstract\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)/))) {
+      kind = 'class';
+    } else if ((match = line.match(/^\s*(?:export\s+)?(?:interface|type)\s+([A-Za-z_][A-Za-z0-9_]*)/))) {
+      kind = 'type';
+    } else if ((match = line.match(/^\s*export\s+const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=/))) {
+      kind = 'const';
+    } else if ((match = line.match(/^\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/))) {
+      kind = 'fn';
+    } else if ((match = line.match(/^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*[<(]/))) {
+      kind = 'fn';
+    }
+
+    if (kind && match?.[1]) {
+      const name = match[1];
+      const key = `${kind}:${name}:${idx + 1}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push({ kind, name, line: idx + 1 });
+      }
+    }
+  }
+  return out;
+}

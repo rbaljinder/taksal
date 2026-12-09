@@ -2889,3 +2889,88 @@ test('Wave 27: persistent project memory (.taksal/memory.json + .md), secret red
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Wave 28: Git merge conflict parser/resolver (2-way & diff3, stage-when-clean) and code symbol outline', async () => {
+  const { parseConflictBlocks, resolveConflictBlockInContent, resolveWorktreeConflict, scanWorktreeConflicts } =
+    await import('../server/conflicts.ts');
+  const { extractCodeOutlineSymbols } = await import('../pages/workbenchHelpers.ts');
+
+  // 1. Parse 2-way & diff3 conflict blocks accurately.
+  const sample = [
+    'const header = true;',
+    '<<<<<<< HEAD',
+    'const timeout = 5000;',
+    '||||||| base',
+    'const timeout = 3000;',
+    '=======',
+    'const timeout = 8000;',
+    '>>>>>>> feat/retries',
+    'const footer = true;',
+  ].join('\n');
+  const blocks = parseConflictBlocks(sample);
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0]?.ours, 'const timeout = 5000;');
+  assert.equal(blocks[0]?.base, 'const timeout = 3000;');
+  assert.equal(blocks[0]?.theirs, 'const timeout = 8000;');
+
+  const resolvedOurs = resolveConflictBlockInContent(sample, 0, 'ours');
+  assert.equal(resolvedOurs.resolved, true);
+  assert.equal(resolvedOurs.remainingCount, 0);
+  assert.equal(resolvedOurs.content, 'const header = true;\nconst timeout = 5000;\nconst footer = true;');
+
+  const resolvedBoth = resolveConflictBlockInContent(sample, 0, 'both');
+  assert.match(resolvedBoth.content, /const timeout = 5000;\nconst timeout = 8000;/);
+
+  // 2. Real git worktree conflict scan + resolve + path traversal guard.
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w28-'));
+  const execFileAsync = promisify(execFile);
+  const git = (args: string[]) =>
+    execFileAsync('git', args, {
+      cwd: dir,
+      env: { ...process.env, GIT_AUTHOR_NAME: 'Taksal', GIT_AUTHOR_EMAIL: 'taksal@local.dev', GIT_COMMITTER_NAME: 'Taksal', GIT_COMMITTER_EMAIL: 'taksal@local.dev' },
+    });
+  try {
+    await git(['init', '-b', 'main']);
+    await writeFile(join(dir, 'config.ts'), 'export const v = 1;\n', 'utf8');
+    await git(['add', '.']);
+    await git(['commit', '-m', 'init']);
+    await writeFile(join(dir, 'config.ts'), sample, 'utf8');
+
+    const scanned = await scanWorktreeConflicts(dir);
+    assert.equal(scanned.length, 1);
+    assert.equal(scanned[0]?.path, 'config.ts');
+
+    const res = await resolveWorktreeConflict({
+      worktreePath: dir,
+      filePath: 'config.ts',
+      blockIndex: 0,
+      strategy: 'theirs',
+      stageWhenClean: true,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.remainingCount, 0);
+    assert.equal(res.staged, true);
+    assert.equal((await scanWorktreeConflicts(dir)).length, 0);
+
+    await assert.rejects(
+      () => resolveWorktreeConflict({ worktreePath: dir, filePath: '../escape.ts', blockIndex: 0, strategy: 'ours' }),
+      /Invalid|traversal/i,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+
+  // 3. Code symbol outline extraction across TS declarations.
+  const symbols = extractCodeOutlineSymbols(
+    [
+      'export interface Config { timeout: number }',
+      'export class Runner {}',
+      'export async function runTask() {}',
+      'export const DEFAULT_PORT = 4111;',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    symbols.map((s) => `${s.kind}:${s.name}:${s.line}`),
+    ['type:Config:1', 'class:Runner:2', 'fn:runTask:3', 'const:DEFAULT_PORT:4'],
+  );
+});

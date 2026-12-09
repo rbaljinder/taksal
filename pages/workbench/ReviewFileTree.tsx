@@ -3,8 +3,9 @@
  * Uses recessed neutral canvas depth, authored 1.5px SVG chevrons/checkmarks,
  * readable leaf filenames with unobtrusive diff counts, and pointer-captured resizing.
  */
-import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DefaultFileTree, type FileTreeEntry, type FileTreeRoot } from '@mistriwork/agent-ui';
+import { TextField } from '@mistriwork/mistri/page';
 import type { ReviewTreeNode } from '../workbenchHelpers.ts';
 import {
   gitStatusTone,
@@ -90,6 +91,7 @@ export function ReviewFileTree({
   onBulkStageSelected,
   onBulkUnstageSelected,
 }: ReviewFileTreeProps) {
+  const [fileFilter, setFileFilter] = useState('');
   const renderNode = (node: ReviewTreeNode<MultiRepoFilePatch>): ReactNode => {
     if (node.kind === 'dir') {
       const collapsed = Boolean(collapsedReviewDirs[node.id]);
@@ -306,6 +308,17 @@ export function ReviewFileTree({
 
         {fileBrowserTab === 'changed' ? (
           <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '6px 6px', display: 'flex', flexDirection: 'column', gap: 3 }}>
+            {multiRepoFilePatches.length > 4 && (
+              <div className="tk-compact-field" style={{ marginBottom: 2 }}>
+                <TextField
+                  label="Filter changed files"
+                  labelHidden
+                  value={fileFilter}
+                  onValueChange={setFileFilter}
+                  placeholder="Filter files…"
+                />
+              </div>
+            )}
             {multiRepoFilePatches.length > 1 && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
                 <button
@@ -351,6 +364,12 @@ export function ReviewFileTree({
             {reviewFileTree.length === 0 ? (
               <div style={{ padding: '12px 6px', fontSize: 11.5, color: 'var(--ink-muted)' }}>
                 No uncommitted changes. Switch to <strong>Files</strong> to browse the repo tree.
+              </div>
+            ) : fileFilter.trim() ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                {multiRepoFilePatches
+                  .filter((f) => f.path.toLowerCase().includes(fileFilter.trim().toLowerCase()))
+                  .map((f) => renderNode({ kind: 'file', id: f.key, name: f.path, file: f }))}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>

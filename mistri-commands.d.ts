@@ -44,6 +44,7 @@ export type Commands = {
   inspectGithubPr: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectGithubPr"]> };
   inspectPreviewApp: { target: "session"; targets: "one"; input: "url" | "path" | "capture_screenshot" | "viewport_width"; output: CommandOutput<CommandModule["inspectPreviewApp"]> };
   inspectSessionPrompt: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectSessionPrompt"]> };
+  inspectWorktreeConflicts: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectWorktreeConflicts"]> };
   interactPreviewApp: { target: "session"; targets: "one"; input: "url" | "path" | "action" | "x" | "y" | "selector" | "value" | "viewport_width" | "viewport_height"; output: CommandOutput<CommandModule["interactPreviewApp"]> };
   launchCliSignIn: { target: "repository"; targets: "one"; input: "target"; output: CommandOutput<CommandModule["launchCliSignIn"]> };
   launchRace: { target: "repository"; targets: "one"; input: "title" | "prompt" | "permission_mode"; output: CommandOutput<CommandModule["launchRace"]> };
@@ -68,6 +69,7 @@ export type Commands = {
   rerunGithubChecks: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["rerunGithubChecks"]> };
   resetCooldown: { target: "provider_account"; targets: "one"; input: never; output: CommandOutput<CommandModule["resetCooldown"]> };
   resolveGithubThread: { target: "github_pr"; targets: "one"; input: "thread_id" | "resolve"; output: CommandOutput<CommandModule["resolveGithubThread"]> };
+  resolveWorktreeConflictCmd: { target: "workspace"; targets: "one"; input: "file_path" | "block_index" | "strategy" | "custom_text"; output: CommandOutput<CommandModule["resolveWorktreeConflictCmd"]> };
   revertWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path"; output: CommandOutput<CommandModule["revertWorktreeFile"]> };
   rewindWorktreeCheckpoint: { target: "session"; targets: "one"; input: "checkpoint_id"; output: CommandOutput<CommandModule["rewindWorktreeCheckpoint"]> };
   runAiDiffReview: { target: "workspace"; targets: "one"; input: "session_id" | "pin_comments" | "mode"; output: CommandOutput<CommandModule["runAiDiffReview"]> };

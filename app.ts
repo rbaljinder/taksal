@@ -120,6 +120,8 @@ const operatorCommands = [
   'runWorkflowDag',
   'manageRepoMemory',
   'manageRepoPersonas',
+  'inspectWorktreeConflicts',
+  'resolveWorktreeConflictCmd',
 ] as const;
 
 const operatorFields = {

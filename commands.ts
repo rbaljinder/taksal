@@ -56,6 +56,11 @@ import {
   saveInterruptedStepSnapshot,
 } from './server/checkpoints.ts';
 import { launchDesktopAppWindow } from './server/desktopApp.ts';
+import {
+  resolveWorktreeConflict,
+  scanWorktreeConflicts,
+  type ConflictResolutionStrategy,
+} from './server/conflicts.ts';
 import { reviewWorktreeDiff } from './server/diffReview.ts';
 import { launchCliSignInFlow, runEnvironmentDoctor, type CliSignInTarget } from './server/doctor.ts';
 import { runSessionEvalSuite } from './server/evals.ts';
@@ -7989,6 +7994,77 @@ export const manageRepoPersonas = defineCommand({
   },
 });
 
+/** Wave 28: Scan a worktree for Git merge conflict markers. */
+export const inspectWorktreeConflicts = defineCommand({
+  source: home,
+  target: 'workspace',
+  read: ['workspace'],
+  write: [],
+  input: {},
+  output: shape({
+    conflicts_json: text({ max: 40_000 }),
+    file_count: int(),
+    hunk_count: int(),
+  }),
+  async prepare({ record }) {
+    const conflicts = await scanWorktreeConflicts(record.worktree_path);
+    const hunkCount = conflicts.reduce((sum, f) => sum + f.blocks.length, 0);
+    return { conflicts, hunkCount };
+  },
+  async handle({ prepared }) {
+    return {
+      conflicts_json: JSON.stringify(prepared.conflicts).slice(0, 39_500),
+      file_count: prepared.conflicts.length,
+      hunk_count: prepared.hunkCount,
+    };
+  },
+});
+
+/** Wave 28: Resolve a single Git conflict hunk (ours/theirs/both/custom) and stage when clean. */
+export const resolveWorktreeConflictCmd = defineCommand({
+  source: home,
+  target: 'workspace',
+  read: ['workspace'],
+  write: ['workspace'],
+  input: {
+    file_path: field.text({ min: 1, max: 260 }),
+    block_index: field.number({ integer: true, min: 0, max: 200 }),
+    strategy: field.text({ min: 1, max: 16 }), // ours | theirs | both | custom
+    custom_text: field.text({ max: 16_000, optional: true }),
+  },
+  output: shape({
+    ok: bool(),
+    staged: bool(),
+    remaining_count: int(),
+    conflicts_json: text({ max: 40_000 }),
+    message: text({ max: 320 }),
+  }),
+  async prepare({ record }, input) {
+    const stratRaw = (input.strategy || 'ours').trim().toLowerCase();
+    const strategy: ConflictResolutionStrategy =
+      stratRaw === 'theirs' || stratRaw === 'both' || stratRaw === 'custom' ? stratRaw : 'ours';
+    const outcome = await resolveWorktreeConflict({
+      worktreePath: record.worktree_path,
+      filePath: input.file_path,
+      blockIndex: Number(input.block_index ?? 0),
+      strategy,
+      customText: input.custom_text,
+      stageWhenClean: true,
+    });
+    const conflicts = await scanWorktreeConflicts(record.worktree_path);
+    return { outcome, conflicts };
+  },
+  async handle({ prepared }) {
+    return {
+      ok: prepared.outcome.ok,
+      staged: prepared.outcome.staged,
+      remaining_count: prepared.outcome.remainingCount,
+      conflicts_json: JSON.stringify(prepared.conflicts).slice(0, 39_500),
+      message: prepared.outcome.message.slice(0, 310),
+    };
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -8095,6 +8171,8 @@ export default defineCommands({
   runWorkflowDag,
   manageRepoMemory,
   manageRepoPersonas,
+  inspectWorktreeConflicts,
+  resolveWorktreeConflictCmd,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {
