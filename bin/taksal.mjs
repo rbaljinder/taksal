@@ -1401,6 +1401,25 @@ try {
     } else {
       process.stdout.write(content);
     }
+  } else if (cmd === 'stats') {
+    const days = Math.min(90, Math.max(1, Number(getFlagValue('--days') ?? 7) || 7));
+    const repoDir = positionals[1] ? resolve(process.cwd(), positionals[1]) : process.cwd();
+    const { computeWorkspaceAnalytics, loadRoutingPolicy } = await import('../server/analytics.ts');
+    const report = computeWorkspaceAnalytics(dbPath, days);
+    const policy = await loadRoutingPolicy(repoDir);
+    print({ report, policy }, ({ report: r, policy: p }) => {
+      console.log(`Taksal Cost & Efficiency Intelligence (${r.days}d)`);
+      console.log(`  Sessions         : ${r.totals.sessions} (${r.totals.activeSessions} active · ${r.totals.turns} turns)`);
+      console.log(`  Tokens           : ${r.totals.tokensUsed.toLocaleString()} (${r.totals.cacheHitPct}% cache hit · ${r.totals.tokensSaved.toLocaleString()} pruned)`);
+      console.log(`  Estimated spend  : $${r.totals.estimatedUsd.toFixed(4)}`);
+      console.log(`  Routing policy   : ${p.preset} (cap $${p.dailyUsdCap}/day · step-down ≥${p.budgetStepDownPct}%)`);
+      if (r.models.length > 0) {
+        console.log('  Models:');
+        for (const m of r.models) {
+          console.log(`    ${m.model}: ${m.tokens.toLocaleString()} tok · ${m.messages} calls · $${m.estimatedUsd.toFixed(4)}`);
+        }
+      }
+    });
   } else {
     console.error(`Unknown command "${cmd}". Run "taksal --help" for read and control subcommands.`);
     process.exitCode = 1;

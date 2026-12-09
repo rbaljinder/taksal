@@ -74,6 +74,12 @@ import {
   type MemoryCategory,
 } from './server/memory.ts';
 import {
+  computeWorkspaceAnalyticsFromRows,
+  loadRoutingPolicy,
+  saveRoutingPolicy,
+  type RoutingPreset,
+} from './server/analytics.ts';
+import {
   buildSessionReplayHtml,
   buildSessionReplayMarkdown,
   type ReplayVerificationCheck,
@@ -8291,6 +8297,115 @@ export const exportSessionReplayCmd = defineCommand({
   },
 });
 
+export const inspectWorkspaceAnalytics = defineCommand({
+  source: home,
+  target: 'repository',
+  sources: { taksal: ['session', 'message', 'provider_account', 'routine_run', 'tool_call', 'approval'] } as const,
+  read: ['repository'],
+  write: [],
+  input: {
+    days: field.number({ min: 1, max: 90, integer: true, optional: true }),
+  },
+  output: shape({
+    report_json: text({ max: 64_000 }),
+    policy_json: text({ max: 4_000 }),
+    summary: text({ max: 280 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const days = input.days ?? 7;
+    const [sessions, messages, providers, routineRuns, toolCalls, pendingApprovals, policy] = await Promise.all([
+      sources.taksal.session.where(),
+      sources.taksal.message.where(),
+      sources.taksal.provider_account.where(),
+      sources.taksal.routine_run.where(),
+      sources.taksal.tool_call.where(),
+      sources.taksal.approval.where({ status: 'pending' }),
+      loadRoutingPolicy(record.local_path),
+    ]);
+
+    const report = computeWorkspaceAnalyticsFromRows({
+      days,
+      sessions: sessions.map((s) => ({
+        status: s.status,
+        archived: s.archived,
+        turns_count: s.turns_count,
+        tokens_used: s.tokens_used,
+        input_tokens: s.input_tokens,
+        cached_tokens: s.cached_tokens,
+        output_tokens: s.output_tokens,
+        tokens_saved: s.tokens_saved,
+        estimated_cost_usd: s.estimated_cost_usd,
+        updated_at: String(s.updated_at ?? ''),
+        created_at: String(s.created_at ?? ''),
+      })),
+      messages: messages.slice(-2000).map((m) => ({
+        model_used: m.model_used,
+        tokens: m.tokens,
+        input_tokens: m.input_tokens,
+        cached_tokens: m.cached_tokens,
+        output_tokens: m.output_tokens,
+        created_at: String(m.created_at ?? ''),
+      })),
+      providers: providers.map((p) => ({
+        name: p.name,
+        provider: p.provider,
+        model_id: p.model_id,
+        tier: p.tier,
+        status: p.status,
+        requests_used: p.requests_used,
+        tokens_used: p.tokens_used,
+      })),
+      routineRunsCount: routineRuns.length,
+      toolCallsCount: toolCalls.length,
+      pendingApprovalsCount: pendingApprovals.length,
+    });
+
+    return {
+      report_json: JSON.stringify(report).slice(0, 63_500),
+      policy_json: JSON.stringify(policy).slice(0, 3_900),
+      summary: `${report.totals.sessions} sessions · ${report.totals.tokensUsed.toLocaleString()} tok · $${report.totals.estimatedUsd.toFixed(4)} (${report.totals.cacheHitPct}% cache hit)`,
+    };
+  },
+  async handle({ prepared }) {
+    return prepared;
+  },
+});
+
+export const updateRoutingPolicyCmd = defineCommand({
+  source: home,
+  target: 'repository',
+  read: ['repository'],
+  write: [],
+  input: {
+    preset: field.text({ max: 24, optional: true }),
+    daily_usd_cap: field.number({ min: 0.5, max: 10_000, optional: true }),
+    budget_step_down_pct: field.number({ min: 20, max: 100, integer: true, optional: true }),
+  },
+  output: shape({
+    policy_json: text({ max: 4_000 }),
+    message: text({ max: 280 }),
+  }),
+  async prepare({ record }, input) {
+    const presetRaw = input.preset?.trim().toLowerCase();
+    const preset: RoutingPreset | undefined =
+      presetRaw === 'max_quality' || presetRaw === 'low_cost' || presetRaw === 'balanced'
+        ? presetRaw
+        : undefined;
+    const saved = await saveRoutingPolicy(record.local_path, {
+      ...(preset ? { preset } : {}),
+      ...(typeof input.daily_usd_cap === 'number' ? { dailyUsdCap: input.daily_usd_cap } : {}),
+      ...(typeof input.budget_step_down_pct === 'number' ? { budgetStepDownPct: input.budget_step_down_pct } : {}),
+    });
+    return {
+      policy_json: JSON.stringify(saved.policy).slice(0, 3_900),
+      message: `Saved Smart Routing policy (${saved.policy.preset}, $${saved.policy.dailyUsdCap}/day cap) to ${saved.filePath}.`,
+    };
+  },
+  async handle({ prepared }) {
+    return prepared;
+  },
+});
+
 export default defineCommands({
   createWorkspace,
   launchRace,
@@ -8402,6 +8517,8 @@ export default defineCommands({
   saveWorkflowTemplateCmd,
   compareVisualBaselineCmd,
   exportSessionReplayCmd,
+  inspectWorkspaceAnalytics,
+  updateRoutingPolicyCmd,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {

@@ -125,6 +125,8 @@ const operatorCommands = [
   'saveWorkflowTemplateCmd',
   'compareVisualBaselineCmd',
   'exportSessionReplayCmd',
+  'inspectWorkspaceAnalytics',
+  'updateRoutingPolicyCmd',
 ] as const;
 
 const operatorFields = {

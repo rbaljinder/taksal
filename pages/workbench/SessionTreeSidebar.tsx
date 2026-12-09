@@ -75,6 +75,7 @@ export interface SessionTreeSidebarProps<T extends SidebarSessionRecord = Sideba
   readonly onToggleBulkMode?: () => void;
   readonly onToggleSelectSession?: (id: number) => void;
   readonly onBulkArchiveSelected?: () => void;
+  readonly onOpenAnalytics?: () => void;
 }
 
 export function SessionTreeSidebar<T extends SidebarSessionRecord>({
@@ -113,6 +114,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
   doctorStatus = null,
   onOpenDoctor,
   onOpenProcesses,
+  onOpenAnalytics,
   bulkMode = false,
   selectedSessionIds = [],
   bulkRunning = false,
@@ -758,6 +760,17 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                       : 'Setup AI / CLI'
                     : 'Env & Keys'}
                 </span>
+              </button>
+            )}
+            {onOpenAnalytics && (
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                style={{ fontSize: 11 }}
+                onClick={onOpenAnalytics}
+                title="Cost, Efficiency & Smart Routing Dashboard"
+              >
+                Stats
               </button>
             )}
             {onOpenProcesses && (

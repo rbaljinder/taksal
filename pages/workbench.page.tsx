@@ -120,6 +120,12 @@ import {
   type ExternalItemRow,
 } from './workbench/ConnectorsView.tsx';
 import {
+  AnalyticsModal,
+  type RoutingPresetView,
+  type SmartRoutingPolicyView,
+  type WorkspaceAnalyticsView,
+} from './workbench/AnalyticsModal.tsx';
+import {
   EnvironmentDoctorModal,
   type EnvironmentDoctorViewReport,
 } from './workbench/EnvironmentDoctorModal.tsx';
@@ -316,6 +322,8 @@ const page = definePage({
     'resolveWorktreeConflictCmd',
     'compareVisualBaselineCmd',
     'exportSessionReplayCmd',
+    'inspectWorkspaceAnalytics',
+    'updateRoutingPolicyCmd',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -973,11 +981,71 @@ function TaksalIDE() {
   const cmdResolveConflict = page.useCommand('resolveWorktreeConflictCmd');
   const cmdCompareVisualBaseline = page.useCommand('compareVisualBaselineCmd');
   const cmdExportSessionReplay = page.useCommand('exportSessionReplayCmd');
+  const cmdInspectAnalytics = page.useCommand('inspectWorkspaceAnalytics');
+  const cmdUpdateRoutingPolicy = page.useCommand('updateRoutingPolicyCmd');
   const [repoMemoryEntries, setRepoMemoryEntries] = useState<readonly RepoMemoryEntryView[]>([]);
   const [repoPersonas, setRepoPersonas] = useState<readonly AgentPersonaView[]>([]);
   const [worktreeConflicts, setWorktreeConflicts] = useState<readonly ConflictedFileView[]>([]);
   const [conflictsPanelOpen, setConflictsPanelOpen] = useState(false);
   const [latestDagRun, setLatestDagRun] = useState<DagRunSnapshotView | null>(null);
+  const [analyticsOpen, setAnalyticsOpen] = useState(false);
+  const [analyticsDays, setAnalyticsDays] = useState(7);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [savingRoutingPolicy, setSavingRoutingPolicy] = useState(false);
+  const [analyticsReport, setAnalyticsReport] = useState<WorkspaceAnalyticsView | null>(null);
+  const [routingPolicy, setRoutingPolicy] = useState<SmartRoutingPolicyView | null>(null);
+  const loadWorkspaceAnalytics = async (daysOverride?: number) => {
+    const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!targetRepoId) return;
+    const d = daysOverride ?? analyticsDays;
+    setAnalyticsLoading(true);
+    try {
+      const res = await cmdInspectAnalytics.run({ id: targetRepoId }, { days: d });
+      if (res.status === 'applied' && res.output) {
+        try {
+          setAnalyticsReport(JSON.parse(res.output.report_json) as WorkspaceAnalyticsView);
+        } catch {
+          // ignore
+        }
+        try {
+          setRoutingPolicy(JSON.parse(res.output.policy_json) as SmartRoutingPolicyView);
+        } catch {
+          // ignore
+        }
+      }
+    } finally {
+      setAnalyticsLoading(false);
+    }
+  };
+  const handleSaveRoutingPolicy = async (patch: {
+    preset: RoutingPresetView;
+    dailyUsdCap: number;
+    budgetStepDownPct: number;
+  }) => {
+    const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!targetRepoId) return;
+    setSavingRoutingPolicy(true);
+    try {
+      const res = await cmdUpdateRoutingPolicy.run(
+        { id: targetRepoId },
+        {
+          preset: patch.preset,
+          daily_usd_cap: patch.dailyUsdCap,
+          budget_step_down_pct: patch.budgetStepDownPct,
+        },
+      );
+      if (res.status === 'applied' && res.output) {
+        try {
+          setRoutingPolicy(JSON.parse(res.output.policy_json) as SmartRoutingPolicyView);
+        } catch {
+          // ignore
+        }
+        notify('good', res.output.message);
+      }
+    } finally {
+      setSavingRoutingPolicy(false);
+    }
+  };
   const [visualDiffStatus, setVisualDiffStatus] = useState<{
     readonly matched: boolean;
     readonly baselineSaved: boolean;
@@ -5138,6 +5206,10 @@ function TaksalIDE() {
               setDoctorOpen(true);
               void handleRunDoctor();
             }}
+            onOpenAnalytics={() => {
+              setAnalyticsOpen(true);
+              void loadWorkspaceAnalytics();
+            }}
             onOpenProcesses={() => {
               setBottomCollapsed(false);
               setBottomTab('terminal');
@@ -8012,6 +8084,24 @@ function TaksalIDE() {
             onRefresh={() => void handleRunDoctor()}
             onSignIn={(target) => void handleLaunchCliSignIn(target)}
             onCopyNotice={(msg) => notify('good', msg)}
+          />
+        )}
+
+        {/* === MODAL: COST, EFFICIENCY & SMART ROUTING === */}
+        {analyticsOpen && (
+          <AnalyticsModal
+            report={analyticsReport}
+            policy={routingPolicy}
+            days={analyticsDays}
+            loading={analyticsLoading}
+            savingPolicy={savingRoutingPolicy}
+            onClose={() => setAnalyticsOpen(false)}
+            onChangeDays={(d) => {
+              setAnalyticsDays(d);
+              void loadWorkspaceAnalytics(d);
+            }}
+            onRefresh={() => void loadWorkspaceAnalytics()}
+            onSavePolicy={(patch) => void handleSaveRoutingPolicy(patch)}
           />
         )}
 

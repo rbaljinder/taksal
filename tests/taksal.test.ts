@@ -3175,3 +3175,137 @@ test('Wave 30: pure-Node PNG pixel-diff baselines, XSS-safe HTML session replay 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Wave 31: workspace analytics rollups, .taksal/routing.json smart routing step-down, and taksal stats CLI', async () => {
+  const {
+    computeWorkspaceAnalyticsFromRows,
+    loadRoutingPolicy,
+    resolveRoutedTierForTurn,
+    saveRoutingPolicy,
+  } = await import('../server/analytics.ts');
+  const { DatabaseSync } = await import('node:sqlite');
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w31-'));
+  try {
+    // 1. Analytics rollup math (cache hit %, model share, daily series)
+    const today = new Date().toISOString().slice(0, 10);
+    const report = computeWorkspaceAnalyticsFromRows({
+      days: 7,
+      sessions: [
+        {
+          status: 'running',
+          archived: 0,
+          turns_count: 4,
+          tokens_used: 20_000,
+          input_tokens: 10_000,
+          cached_tokens: 10_000,
+          output_tokens: 2_000,
+          tokens_saved: 3_500,
+          estimated_cost_usd: 0.065,
+          updated_at: `${today}T12:00:00Z`,
+        },
+        {
+          status: 'completed',
+          archived: 0,
+          turns_count: 2,
+          tokens_used: 10_000,
+          input_tokens: 5_000,
+          cached_tokens: 5_000,
+          output_tokens: 1_000,
+          tokens_saved: 1_500,
+          estimated_cost_usd: 0.025,
+          updated_at: `${today}T14:00:00Z`,
+        },
+      ],
+      messages: [
+        { model_used: 'claude-sonnet-4-6', tokens: 20_000, input_tokens: 10_000, cached_tokens: 10_000, output_tokens: 2_000 },
+        { model_used: 'claude-haiku-4-5', tokens: 10_000, input_tokens: 5_000, cached_tokens: 5_000, output_tokens: 1_000 },
+      ],
+      providers: [],
+      routineRunsCount: 3,
+      toolCallsCount: 18,
+      pendingApprovalsCount: 1,
+    });
+    assert.equal(report.totals.sessions, 2);
+    assert.equal(report.totals.activeSessions, 1);
+    assert.equal(report.totals.tokensUsed, 30_000);
+    assert.equal(report.totals.cacheHitPct, 50);
+    assert.equal(report.totals.estimatedUsd, 0.09);
+    assert.equal(report.models.length, 2);
+    assert.equal(report.models[0]?.model, 'claude-sonnet-4-6');
+    assert.equal(report.daily.length, 7);
+    assert.equal(report.daily[report.daily.length - 1]?.tokens, 30_000);
+
+    // 2. Smart Routing policy persistence (.taksal/routing.json) & budget/daily-cap step-down
+    const initial = await loadRoutingPolicy(dir);
+    assert.equal(initial.preset, 'balanced');
+    const saved = await saveRoutingPolicy(dir, { preset: 'max_quality', dailyUsdCap: 40, budgetStepDownPct: 85 });
+    assert.equal(saved.filePath, '.taksal/routing.json');
+    const reloaded = await loadRoutingPolicy(dir);
+    assert.equal(reloaded.preset, 'max_quality');
+    assert.equal(reloaded.roleTiers.coder, 'flagship');
+    assert.equal(reloaded.dailyUsdCap, 40);
+    assert.equal(reloaded.budgetStepDownPct, 85);
+
+    const normal = resolveRoutedTierForTurn({
+      policy: reloaded,
+      role: 'coder',
+      sessionTokensUsed: 50_000,
+      sessionTokenBudget: 200_000,
+      dailySpendUsd: 5,
+    });
+    assert.equal(normal.tier, 'flagship');
+    assert.equal(normal.steppedDown, false);
+
+    const steppedByBudget = resolveRoutedTierForTurn({
+      policy: reloaded,
+      role: 'coder',
+      sessionTokensUsed: 180_000,
+      sessionTokenBudget: 200_000,
+      dailySpendUsd: 5,
+    });
+    assert.equal(steppedByBudget.tier, 'balanced');
+    assert.equal(steppedByBudget.steppedDown, true);
+
+    const steppedByCap = resolveRoutedTierForTurn({
+      policy: reloaded,
+      role: 'lead',
+      sessionTokensUsed: 1_000,
+      sessionTokenBudget: 200_000,
+      dailySpendUsd: 42,
+    });
+    assert.equal(steppedByCap.tier, 'balanced');
+    assert.equal(steppedByCap.steppedDown, true);
+
+    // 3. Standalone CLI `taksal stats --days 7 --json`
+    const testDb = join(dir, 'stats.db');
+    const schemaSql = await readFile(join(process.cwd(), 'db', 'migrations', 'V1__create.sql'), 'utf8');
+    const db = new DatabaseSync(testDb);
+    db.exec(schemaSql);
+    db.exec(`
+      INSERT INTO repository (id, name, slug, local_path) VALUES (1, 'demo', 'demo', '${dir.replace(/'/g, "''")}');
+      INSERT INTO workspace (id, repository_id, name, branch, worktree_path, created_at)
+        VALUES (1, 1, 'ws', 'feat/stats', '${dir.replace(/'/g, "''")}', '${today}T00:00:00Z');
+      INSERT INTO session (id, workspace_id, title, status, turns_count, tokens_used, input_tokens, cached_tokens, estimated_cost_usd, created_at, updated_at)
+        VALUES (1, 1, 'Stats Session', 'completed', 3, 15000, 10000, 5000, 0.045, '${today}T00:00:00Z', '${today}T01:00:00Z');
+    `);
+    db.close();
+
+    const execFileAsync = promisify(execFile);
+    const cliOut = await execFileAsync(
+      process.execPath,
+      [join(process.cwd(), 'bin', 'taksal.mjs'), 'stats', dir, '--days', '7', '--json'],
+      { cwd: process.cwd(), env: { ...process.env, TAKSAL_DB: testDb } },
+    );
+    const cliJson = JSON.parse(cliOut.stdout) as {
+      report: { totals: { sessions: number; tokensUsed: number; estimatedUsd: number } };
+      policy: { preset: string; dailyUsdCap: number };
+    };
+    assert.equal(cliJson.report.totals.sessions, 1);
+    assert.equal(cliJson.report.totals.tokensUsed, 15_000);
+    assert.equal(cliJson.report.totals.estimatedUsd, 0.045);
+    assert.equal(cliJson.policy.preset, 'max_quality');
+    assert.equal(cliJson.policy.dailyUsdCap, 40);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
