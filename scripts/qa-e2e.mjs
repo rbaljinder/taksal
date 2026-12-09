@@ -102,6 +102,21 @@ try {
     assertions.chatPopover = { openBefore, openAfter, hasMdExport, hasHtmlReplay };
   }
 
+  // Diff '···' popover (Wave 35 Run Code Diagnostics)
+  const diffMoreBtn = page.getByRole('button', { name: 'More worktree actions' }).first();
+  if (await diffMoreBtn.isVisible().catch(() => false)) {
+    await diffMoreBtn.click();
+    await page.waitForTimeout(200);
+    const hasDiagnostics = await page
+      .getByRole('button', { name: /Run Code Diagnostics/i })
+      .first()
+      .isVisible()
+      .catch(() => false);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+    assertions.diffMorePopover = { hasDiagnostics };
+  }
+
   // '?' Keyboard Shortcuts Modal (must open cleanly without Mistri table dialog)
   await page.mouse.click(720, 420);
   await page.keyboard.press('Shift+?');
@@ -255,6 +270,12 @@ try {
     topbar: (document.querySelector('.tk-topbar')?.scrollWidth ?? 0) - (document.querySelector('.tk-topbar')?.clientWidth ?? 0),
     docX: document.documentElement.scrollWidth - window.innerWidth,
   }));
+  assertions.compactDiffFileMinWidth = await pageCompact.evaluate(() => {
+    const widths = Array.from(document.querySelectorAll('.tk-diff-card header code, .tk-diff-card > div:first-child code'))
+      .map((el) => Math.round(el.getBoundingClientRect().width))
+      .filter((w) => w > 0);
+    return widths.length ? Math.min(...widths) : null;
+  });
   await maybeShot(pageCompact, '17-workspace-compact-1024.png');
   await ctxCompact.close();
 
@@ -269,6 +290,9 @@ try {
   if ((assertions.compactOverflow?.topbar ?? 0) > 0 || (assertions.compactOverflow?.docX ?? 0) > 0) {
     failed.push(`compact overflow: ${JSON.stringify(assertions.compactOverflow)}`);
   }
+  if (assertions.compactDiffFileMinWidth !== null && assertions.compactDiffFileMinWidth < 55) {
+    failed.push(`compact 1024px diff filename too narrow (${assertions.compactDiffFileMinWidth}px < 55px)`);
+  }
   if ((assertions.clickableThreadFileRefs ?? 0) < 1) {
     failed.push(`Expected clickable inline thread file refs > 0, got ${assertions.clickableThreadFileRefs}`);
   }
@@ -280,6 +304,9 @@ try {
       !assertions.chatPopover.hasHtmlReplay)
   ) {
     failed.push(`chatPopover check failed: ${JSON.stringify(assertions.chatPopover)}`);
+  }
+  if (assertions.diffMorePopover && !assertions.diffMorePopover.hasDiagnostics) {
+    failed.push('Diff popover missing Run Code Diagnostics action');
   }
   if (!assertions.shortcutsModal) failed.push('Shortcuts modal did not open on ?');
   if (assertions.terminalInputHeight !== 26) failed.push(`Expected 26px terminal input, got ${assertions.terminalInputHeight}`);
