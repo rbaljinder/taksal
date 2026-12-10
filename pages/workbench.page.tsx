@@ -396,7 +396,16 @@ function TaksalIDE() {
   }, []);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [themePref, setThemePref] = useState<ThemeModePref>(savedPrefs?.themePref ?? 'system');
+  const [themePref, setThemePref] = useState<ThemeModePref>(() => {
+    if (savedPrefs?.themePref) return savedPrefs.themePref;
+    try {
+      const mistriMode = typeof window !== 'undefined' ? window.localStorage.getItem('mistri.theme') : null;
+      if (mistriMode === 'light' || mistriMode === 'dark' || mistriMode === 'system') return mistriMode;
+    } catch {
+      // ignore
+    }
+    return 'system';
+  });
   const [accentPalette, setAccentPalette] = useState<AccentPalettePref>(savedPrefs?.accentPalette ?? 'cobalt');
   const [densityPref, setDensityPref] = useState<DensityPref>(savedPrefs?.densityPref ?? 'comfortable');
   const [compactChatMeta, setCompactChatMeta] = useState<boolean>(savedPrefs?.compactChatMeta ?? true);
@@ -418,6 +427,7 @@ function TaksalIDE() {
             : 'light'
           : themePref;
       root.setAttribute('data-theme', mode);
+      root.style.colorScheme = mode;
       const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
       if (meta) meta.content = mode === 'dark' ? '#0e1116' : '#f8f9fb';
     };
@@ -429,6 +439,7 @@ function TaksalIDE() {
     root.setAttribute('data-density', densityPref);
 
     try {
+      window.localStorage.setItem('mistri.theme', themePref);
       window.localStorage.setItem(
         'taksal.prefs.v1',
         JSON.stringify({
