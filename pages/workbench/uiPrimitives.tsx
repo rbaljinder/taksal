@@ -170,7 +170,10 @@ export type UiIconName =
   | 'alert'
   | 'more'
   | 'history'
-  | 'checklist';
+  | 'checklist'
+  | 'sun'
+  | 'moon'
+  | 'settings';
 
 /**
  * Authored 1.5px-stroke SVG icon set in one consistent optical weight and grid
@@ -342,6 +345,28 @@ export function UiIcon({
           <rect x="2.25" y="2.75" width="4.5" height="4.5" rx="1" />
           <path d="M9 5h4.75M9 11h4.75" />
           <path d="M2.5 11.2l1.4 1.4 2.85-2.85" />
+        </svg>
+      );
+    case 'sun':
+      return (
+        <svg {...common}>
+          <circle cx="8" cy="8" r="2.75" />
+          <path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06" />
+        </svg>
+      );
+    case 'moon':
+      return (
+        <svg {...common}>
+          <path d="M13.25 9.8A5.5 5.5 0 016.2 2.75a5.5 5.5 0 107.05 7.05z" />
+        </svg>
+      );
+    case 'settings':
+      return (
+        <svg {...common}>
+          <path d="M2.25 4.25h4.25M9.5 4.25h4.25M2.25 8h7.25M12.5 8h1.25M2.25 11.75h2.25M7.5 11.75h6.25" />
+          <circle cx="8" cy="4.25" r="1.5" />
+          <circle cx="11" cy="8" r="1.5" />
+          <circle cx="6" cy="11.75" r="1.5" />
         </svg>
       );
   }
@@ -1700,6 +1725,339 @@ export const TAKSAL_CSS = `
     color: var(--ink-muted);
     text-transform: uppercase;
     letter-spacing: 0.055em;
+  }
+  /* Custom accent palette overrides (first-class Settings modal) */
+  [data-tk-accent="emerald"] { --accent: #3fb950; }
+  [data-theme="light"][data-tk-accent="emerald"] { --accent: #1a7f37; }
+  [data-tk-accent="amber"] { --accent: #e3a008; }
+  [data-theme="light"][data-tk-accent="amber"] { --accent: #b45309; }
+  [data-tk-accent="rose"] { --accent: #f43f5e; }
+  [data-theme="light"][data-tk-accent="rose"] { --accent: #be123c; }
+  [data-tk-accent="graphite"] { --accent: #94a3b8; }
+  [data-theme="light"][data-tk-accent="graphite"] { --accent: #334155; }
+
+  /* Settings modal clean horizontal rows */
+  .tk-settings-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .tk-settings-label {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .tk-settings-hint {
+    font-size: 11px;
+    color: var(--ink-muted);
+    margin-top: 1px;
+  }
+
+  /* Editorial Streaming Chat Thread (zero nested boxes for reasoning/tools) */
+  .tk-chat-list {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 16px 20px 18px;
+    overflow-y: auto;
+    flex: 1 1 0%;
+    min-height: 0;
+  }
+  .tk-chat-row {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+  .tk-chat-user {
+    align-items: flex-end;
+  }
+  .tk-chat-user-bubble {
+    max-width: 90%;
+    padding: 9px 13px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--accent) 10%, var(--raised));
+    border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line));
+    color: var(--ink);
+    font-size: 13px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .tk-chat-steer {
+    align-items: stretch;
+  }
+  .tk-chat-steer .tk-chat-user-bubble {
+    max-width: 100%;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+    border-left: 2.5px solid var(--accent);
+    padding: 7px 12px;
+  }
+  .tk-chat-steer-kicker {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--accent);
+    margin-bottom: 3px;
+  }
+  .tk-chat-assistant {
+    padding: 2px 0;
+    border: none;
+    background: transparent;
+  }
+  .tk-chat-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 20px;
+  }
+  .tk-chat-head-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .tk-chat-speaker {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .tk-chat-model {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--ink-muted);
+    opacity: 0.85;
+  }
+  .tk-chat-time {
+    font-size: 10.5px;
+    color: var(--ink-muted);
+    opacity: 0.65;
+  }
+  .tk-chat-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .tk-chat-copy-btn {
+    opacity: 0;
+    transition: opacity 120ms var(--tk-ease-out);
+  }
+  .tk-chat-assistant:hover .tk-chat-copy-btn,
+  .tk-chat-assistant:focus-within .tk-chat-copy-btn {
+    opacity: 1;
+  }
+  /* Whisper-quiet single-line reasoning + tool activity trace (ZERO card boxes!) */
+  .tk-turn-trace {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 1px 0 2px;
+  }
+  .tk-turn-trace-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    align-self: flex-start;
+    padding: 2px 0;
+    border: none;
+    background: transparent;
+    color: var(--ink-muted);
+    font-size: 11.5px;
+    font-family: var(--sans);
+    cursor: pointer;
+    opacity: 0.82;
+    transition: opacity 120ms var(--tk-ease-out), color 120ms var(--tk-ease-out);
+  }
+  .tk-turn-trace-toggle:hover {
+    opacity: 1;
+    color: var(--ink);
+  }
+  .tk-trace-chevron {
+    font-size: 10px;
+    width: 10px;
+    text-align: center;
+    line-height: 1;
+  }
+  .tk-turn-trace-body {
+    border-left: 1.5px solid var(--line);
+    padding: 2px 0 3px 11px;
+    margin-left: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .tk-trace-reasoning {
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--ink-muted);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .tk-trace-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .tk-trace-tool-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .tk-trace-tool-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    align-self: flex-start;
+    border: none;
+    background: transparent;
+    padding: 1px 0;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+    text-align: left;
+  }
+  .tk-trace-tool-btn:hover {
+    color: var(--ink);
+  }
+  .tk-trace-tool-glyph {
+    font-size: 10px;
+    width: 10px;
+    text-align: center;
+    color: var(--status-good);
+  }
+  .tk-trace-tool-glyph[data-status="running"] {
+    color: var(--accent);
+  }
+  .tk-trace-tool-glyph[data-status="failed"],
+  .tk-trace-tool-glyph[data-status="denied"] {
+    color: var(--status-critical);
+  }
+  .tk-trace-tool-hint {
+    font-family: var(--sans);
+    font-size: 10px;
+    opacity: 0.6;
+  }
+  .tk-trace-tool-out {
+    margin: 2px 0 4px 16px;
+    padding: 6px 9px;
+    border-radius: 6px;
+    background: var(--raised);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    line-height: 1.45;
+    color: var(--ink-muted);
+    max-height: 180px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .tk-chat-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .tk-chat-body .tk-md {
+    max-width: none;
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.65;
+  }
+  .tk-chat-body .tk-md p {
+    margin: 0 0 8px;
+  }
+  .tk-chat-body .tk-md p:last-child {
+    margin-bottom: 0;
+  }
+  .tk-chat-body .tk-md ul,
+  .tk-chat-body .tk-md ol {
+    margin: 4px 0 8px;
+    padding-left: 20px;
+  }
+  .tk-chat-body .tk-md li {
+    margin: 2px 0;
+  }
+  .tk-chat-body .tk-md code {
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--raised) 88%, var(--line));
+    border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  }
+  .tk-file-ref-btn {
+    display: inline;
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+    background: color-mix(in srgb, var(--accent) 9%, var(--raised));
+    color: var(--accent);
+    cursor: pointer;
+    vertical-align: baseline;
+    transition: background 120ms var(--tk-ease-out), border-color 120ms var(--tk-ease-out);
+  }
+  .tk-file-ref-btn:hover {
+    background: color-mix(in srgb, var(--accent) 18%, var(--raised));
+    border-color: var(--accent);
+  }
+  .tk-chat-code-slot {
+    min-width: 0;
+  }
+  .tk-stream-caret {
+    display: inline-block;
+    width: 6px;
+    height: 13px;
+    border-radius: 2px;
+    background: var(--accent);
+    animation: tk-pulse 0.9s ease-in-out infinite;
+    vertical-align: middle;
+  }
+  .tk-chat-approvals {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .tk-chat-approval-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 11px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--status-warning) 40%, var(--line));
+    background: color-mix(in srgb, var(--status-warning) 7%, var(--surface));
+    font-size: 12px;
+  }
+  .tk-chat-approval-info {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .tk-jump-latest {
+    position: absolute;
+    left: 50%;
+    bottom: 10px;
+    transform: translateX(-50%);
+    padding: 4px 12px;
+    border-radius: 99px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
   }
 `;
 

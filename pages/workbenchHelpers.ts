@@ -677,3 +677,96 @@ export function validateImageAttachment(input: {
   }
   return { ok: true, safeName };
 }
+
+export type StreamingMarkdownSegment =
+  | { readonly kind: 'markdown'; readonly text: string }
+  | { readonly kind: 'code'; readonly lang: string; readonly code: string; readonly unclosed: boolean };
+
+/**
+ * Split assistant Markdown into prose and fenced code blocks cleanly even while streaming.
+ * Unclosed ``` fences at the tail of a live stream are captured as `unclosed: true` code blocks
+ * instead of flashing raw backticks in the chat prose.
+ */
+export function parseStreamingMarkdownSegments(content: string): readonly StreamingMarkdownSegment[] {
+  if (!content) return [];
+  const normalized = content.replace(/\r\n/g, '\n');
+  const lines = normalized.split('\n');
+  const segments: StreamingMarkdownSegment[] = [];
+  let proseBuf: string[] = [];
+  let inCode = false;
+  let codeLang = '';
+  let codeBuf: string[] = [];
+  let fenceTicks = 3;
+
+  const flushProse = () => {
+    const joined = proseBuf.join('\n');
+    if (joined.trim().length > 0) {
+      segments.push({ kind: 'markdown', text: joined });
+    }
+    proseBuf = [];
+  };
+
+  for (const line of lines) {
+    if (!inCode) {
+      const openMatch = line.match(/^\s*(`{3,})\s*([A-Za-z0-9_+#.-]*)\s*$/);
+      if (openMatch) {
+        flushProse();
+        inCode = true;
+        fenceTicks = openMatch[1]!.length;
+        codeLang = (openMatch[2] || '').trim().toLowerCase();
+        codeBuf = [];
+        continue;
+      }
+      proseBuf.push(line);
+    } else {
+      const closeMatch = line.match(/^\s*(`{3,})\s*$/);
+      if (closeMatch && closeMatch[1]!.length >= fenceTicks) {
+        segments.push({
+          kind: 'code',
+          lang: codeLang,
+          code: codeBuf.join('\n'),
+          unclosed: false,
+        });
+        inCode = false;
+        codeLang = '';
+        codeBuf = [];
+        continue;
+      }
+      codeBuf.push(line);
+    }
+  }
+
+  if (inCode) {
+    segments.push({
+      kind: 'code',
+      lang: codeLang,
+      code: codeBuf.join('\n'),
+      unclosed: true,
+    });
+  } else {
+    flushProse();
+  }
+
+  return segments;
+}
+
+/**
+ * Gently stabilize incomplete trailing inline Markdown markers (`**`, `` ` ``) during live streaming
+ * so tokens render formatted immediately without flashing raw delimiters.
+ */
+export function normalizeStreamingMarkdown(text: string, isStreaming: boolean): string {
+  if (!isStreaming || !text) return text;
+  let out = text;
+  // Close odd inline backtick on the final line
+  const lastLineIdx = out.lastIndexOf('\n');
+  const tail = lastLineIdx >= 0 ? out.slice(lastLineIdx + 1) : out;
+  const backticks = (tail.match(/`/g) ?? []).length;
+  if (backticks % 2 === 1 && !tail.endsWith('`')) {
+    out += '`';
+  }
+  const boldMarkers = (tail.match(/\*\*/g) ?? []).length;
+  if (boldMarkers % 2 === 1 && !tail.endsWith('**')) {
+    out += '**';
+  }
+  return out;
+}

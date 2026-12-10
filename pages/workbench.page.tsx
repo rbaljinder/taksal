@@ -9,7 +9,6 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import * as pierreDiffs from '@pierre/diffs/react';
 import { Editor as PierreEditor } from '@pierre/diffs/edit';
 import {
-  AgentThread,
   AgentUiProvider,
   ApprovalQueue,
   CodeSurface,
@@ -105,6 +104,13 @@ import {
   RenameSessionModal,
   SpawnSubagentModal,
 } from './workbench/SessionModals.tsx';
+import { ChatThreadView } from './workbench/ChatThreadView.tsx';
+import {
+  SettingsModal,
+  type AccentPalettePref,
+  type DensityPref,
+  type ThemeModePref,
+} from './workbench/SettingsModal.tsx';
 import { ShortcutsModal } from './workbench/ShortcutsModal.tsx';
 import { TopNavBar } from './workbench/TopNavBar.tsx';
 import { UnifiedSearchView } from './workbench/UnifiedSearchView.tsx';
@@ -148,7 +154,7 @@ import {
 } from './workbench/NotificationInbox.tsx';
 import { ObservedSessionCard } from './workbench/ObservedSessionCard.tsx';
 import { PrePrReviewCard } from './workbench/PrePrReviewCard.tsx';
-import { AgentCodeBlockRenderer, RichPreviewSurface } from './workbench/RichPreviewSurface.tsx';
+import { RichPreviewSurface } from './workbench/RichPreviewSurface.tsx';
 import { ReviewFileTree } from './workbench/ReviewFileTree.tsx';
 import { RoutinesView, type RoutineRow, type RoutineRunRow } from './workbench/RoutinesView.tsx';
 import { type DagNodeOutcomeView, type DagRunSnapshotView } from './workbench/WorkflowDagPanel.tsx';
@@ -371,6 +377,81 @@ function TaksalIDE() {
       return null;
     }
   }, []);
+
+  // First-class appearance & chat ergonomics preferences (persisted in localStorage).
+  const savedPrefs = useMemo(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem('taksal.prefs.v1') : null;
+      if (!raw) return null;
+      return JSON.parse(raw) as Partial<{
+        themePref: ThemeModePref;
+        accentPalette: AccentPalettePref;
+        densityPref: DensityPref;
+        compactChatMeta: boolean;
+        expandReasoningByDefault: boolean;
+      }>;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [themePref, setThemePref] = useState<ThemeModePref>(savedPrefs?.themePref ?? 'system');
+  const [accentPalette, setAccentPalette] = useState<AccentPalettePref>(savedPrefs?.accentPalette ?? 'cobalt');
+  const [densityPref, setDensityPref] = useState<DensityPref>(savedPrefs?.densityPref ?? 'comfortable');
+  const [compactChatMeta, setCompactChatMeta] = useState<boolean>(savedPrefs?.compactChatMeta ?? true);
+  const [expandReasoningByDefault, setExpandReasoningByDefault] = useState<boolean>(
+    savedPrefs?.expandReasoningByDefault ?? false,
+  );
+
+  const resolvedTheme: 'dark' | 'light' =
+    themePref === 'system' ? (look.mode === 'dark' ? 'dark' : 'light') : themePref;
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const root = document.documentElement;
+    const applyTheme = () => {
+      const mode: 'dark' | 'light' =
+        themePref === 'system'
+          ? window.matchMedia?.('(prefers-color-scheme: dark)').matches
+            ? 'dark'
+            : 'light'
+          : themePref;
+      root.setAttribute('data-theme', mode);
+      const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      if (meta) meta.content = mode === 'dark' ? '#0e1116' : '#f8f9fb';
+    };
+    applyTheme();
+
+    if (accentPalette === 'cobalt') root.removeAttribute('data-tk-accent');
+    else root.setAttribute('data-tk-accent', accentPalette);
+
+    root.setAttribute('data-density', densityPref);
+
+    try {
+      window.localStorage.setItem(
+        'taksal.prefs.v1',
+        JSON.stringify({
+          themePref,
+          accentPalette,
+          densityPref,
+          compactChatMeta,
+          expandReasoningByDefault,
+        }),
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+
+    if (themePref !== 'system' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener?.('change', applyTheme);
+    return () => mq.removeEventListener?.('change', applyTheme);
+  }, [themePref, accentPalette, densityPref, compactChatMeta, expandReasoningByDefault]);
+
+  const handleToggleTheme = () => {
+    setThemePref(resolvedTheme === 'dark' ? 'light' : 'dark');
+  };
 
   // Auto-thin sidebar on narrower screens (< 1360px) when no saved preference exists.
   const defaultSidebarMode: SidebarMode =
@@ -1563,6 +1644,12 @@ function TaksalIDE() {
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape' && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+        if (settingsOpen) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          setSettingsOpen(false);
+          return;
+        }
         if (shortcutsOpen) {
           ev.preventDefault();
           ev.stopImmediatePropagation();
@@ -1598,7 +1685,7 @@ function TaksalIDE() {
             el.tagName === 'TEXTAREA' ||
             el.tagName === 'SELECT' ||
             el.isContentEditable);
-        if (!isEditable && !paletteOpen && !modal && !doctorOpen && !quickOpenOpen) {
+        if (!isEditable && !paletteOpen && !modal && !doctorOpen && !quickOpenOpen && !settingsOpen) {
           ev.preventDefault();
           ev.stopImmediatePropagation();
           setShortcutsOpen((v) => !v);
@@ -1606,7 +1693,7 @@ function TaksalIDE() {
         }
       }
       if (ev.key === 'Tab' && ev.shiftKey && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
-        if (!paletteOpen && !modal && !doctorOpen && !quickOpenOpen && !shortcutsOpen && activeSession) {
+        if (!paletteOpen && !modal && !doctorOpen && !quickOpenOpen && !shortcutsOpen && !settingsOpen && activeSession) {
           ev.preventDefault();
           togglePlanMode();
         }
@@ -1615,7 +1702,10 @@ function TaksalIDE() {
       const mod = ev.metaKey || ev.ctrlKey;
       if (!mod) return;
       const k = ev.key.toLowerCase();
-      if (k === 'k') {
+      if (k === ',') {
+        ev.preventDefault();
+        setSettingsOpen((v) => !v);
+      } else if (k === 'k') {
         ev.preventDefault();
         setPaletteOpen((v) => !v);
       } else if (k === 'p') {
@@ -1665,7 +1755,7 @@ function TaksalIDE() {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [mainTab, showDiffPane, showChatPane, paletteOpen, modal, doctorOpen, quickOpenOpen, inboxOpen, shortcutsOpen, activeSession?.id, activeSession?.permission_mode, busy]);
+  }, [mainTab, showDiffPane, showChatPane, paletteOpen, modal, doctorOpen, quickOpenOpen, inboxOpen, shortcutsOpen, settingsOpen, activeSession?.id, activeSession?.permission_mode, busy]);
 
   // Seed default modal selections.
   useEffect(() => {
@@ -1878,9 +1968,7 @@ function TaksalIDE() {
   );
 
   // Thread messages merged with live SSE stream (active approvals are owned by the pinned ComposerDock banner).
-  const [showInlineTools, setShowInlineTools] = useState(false);
-  const [streamStepsExpanded, setStreamStepsExpanded] = useState(false);
-  const threadContainerRef = useRef<HTMLDivElement | null>(null);
+  const [showInlineTools, setShowInlineTools] = useState(true);
 
   const persistedThreadMessages = useMemo<AgentThreadMessage[]>(() => {
     const primaryModel = activeSession?.model_override || 'claude-sonnet-4-6';
@@ -1889,13 +1977,20 @@ function TaksalIDE() {
       const role: AgentThreadMessage['role'] =
         m.role === 'steer' ? 'steer' : m.role === 'user' ? 'user' : m.role === 'system' ? 'system' : 'assistant';
       const showModel = !isUserOrSteer && Boolean(m.model_used) && m.model_used !== primaryModel;
+      let timestamp: string | undefined;
+      if (m.created_at) {
+        const d = new Date(String(m.created_at));
+        if (!Number.isNaN(d.getTime())) {
+          timestamp = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        }
+      }
       return {
         id: String(m.id),
         role,
         content: m.content,
         reasoning: !isUserOrSteer && m.reasoning ? m.reasoning : undefined,
         model: showModel ? m.model_used || undefined : undefined,
-        createdAt: String(m.created_at),
+        timestamp,
         toolCalls:
           showInlineTools && !isUserOrSteer && m.tool_name
             ? m.tool_name
@@ -1929,32 +2024,47 @@ function TaksalIDE() {
       stream.turnStatus === 'streaming' ||
       (stream.status === 'streaming' &&
         (Boolean(stream.text) || Boolean(stream.reasoning) || stream.toolCalls.length > 0));
-    if (!hasLiveTurn) return baseMessages;
-    return mergeStreamingTurn(baseMessages, stream, {
+    if (!hasLiveTurn) {
+      if (hasOptimistic) {
+        return [
+          ...baseMessages,
+          {
+            id: `optimistic-assistant-${optimisticTurn!.sessionId}`,
+            role: 'assistant' as const,
+            content: '',
+            streaming: true,
+          },
+        ];
+      }
+      return baseMessages;
+    }
+    const merged = mergeStreamingTurn(baseMessages, stream, {
       id: activeSession ? `stream-${activeSession.id}` : 'stream',
       model: activeSession?.model_override || undefined,
     });
+    const last = merged[merged.length - 1];
+    if (last && last.role === 'assistant') {
+      return [...merged.slice(0, -1), { ...last, streaming: true }];
+    }
+    return [
+      ...merged,
+      {
+        id: activeSession ? `stream-${activeSession.id}` : 'stream',
+        role: 'assistant' as const,
+        content: '',
+        streaming: true,
+      },
+    ];
   }, [persistedThreadMessages, optimisticTurn, stream, activeSession?.id, activeSession?.status, activeSession?.model_override]);
 
-  useEffect(() => {
-    const root = threadContainerRef.current;
-    if (!root) return;
-    const nodes = root.querySelectorAll<HTMLElement>('.kit-agent-msg-body code:not(pre code)');
-    for (const el of nodes) {
-      const ref = extractFileRefFromCodeSpan(el.textContent ?? '');
-      if (ref) {
-        el.setAttribute('data-file-ref', 'true');
-        el.setAttribute('data-file-path', ref.path);
-        if (ref.line) el.setAttribute('data-file-line', String(ref.line));
-        else el.removeAttribute('data-file-line');
-        el.setAttribute('title', `Open ${ref.path}${ref.line ? `:${ref.line}` : ''} in Diff / Code pane`);
-      } else {
-        el.removeAttribute('data-file-ref');
-        el.removeAttribute('data-file-path');
-        el.removeAttribute('data-file-line');
-      }
+  function handleOpenThreadRawFileRef(rawRef: string) {
+    const parsed = extractFileRefFromCodeSpan(rawRef);
+    if (parsed) {
+      handleOpenThreadFileRef(parsed.path, parsed.line);
+      return;
     }
-  }, [threadMessages, chatSubTab]);
+    handleOpenThreadFileRef(rawRef);
+  }
 
   function handleOpenThreadFileRef(filePath: string, line?: number) {
     const normalized = filePath.replace(/^\.\//, '');
@@ -3636,6 +3746,12 @@ function TaksalIDE() {
   // Command palette (⌘K).
   const paletteItems = useMemo<CommandPaletteItem[]>(
     () => [
+      { id: 'open-settings', label: 'Settings & Appearance (Theme, Accent, Density, Chat)', shortcut: '⌘,', group: 'Appearance' },
+      {
+        id: 'toggle-theme',
+        label: resolvedTheme === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme',
+        group: 'Appearance',
+      },
       { id: 'preset-build', label: 'Preset: Build Mode (Tree + Diff + Chat)', shortcut: '⌘1', group: 'Layout' },
       { id: 'preset-review', label: 'Preset: Review Mode (Thin Rail + Tree + Split Diff)', shortcut: '⌘2', group: 'Layout' },
       { id: 'preset-chat', label: 'Preset: Focus Chat (Wide Tree + Centered Chat)', shortcut: '⌘3', group: 'Layout' },
@@ -3734,12 +3850,18 @@ function TaksalIDE() {
       },
       { id: 'open-overview', label: 'Open Mistri Overview Dashboard', group: 'Navigation' },
     ],
-    [activeSession, focusedWorkspace, isMultiRepoSession, activeAttached.length, diffStyle, bottomCollapsed, sidebarMode, filesRailOpen, showDiffPane, showChatPane, chatPosition, raceCandidates.length, routineList.length, githubPrList.length, connectorList.length, doctorReport],
+    [activeSession, focusedWorkspace, isMultiRepoSession, activeAttached.length, diffStyle, bottomCollapsed, sidebarMode, filesRailOpen, showDiffPane, showChatPane, chatPosition, raceCandidates.length, routineList.length, githubPrList.length, connectorList.length, doctorReport, resolvedTheme],
   );
 
   function handlePaletteSelect(item: CommandPaletteItem) {
     setPaletteOpen(false);
     switch (item.id) {
+      case 'open-settings':
+        setSettingsOpen(true);
+        break;
+      case 'toggle-theme':
+        handleToggleTheme();
+        break;
       case 'open-doctor':
         setDoctorOpen(true);
         void handleRunDoctor();
@@ -5122,6 +5244,7 @@ function TaksalIDE() {
           bottomCollapsed={bottomCollapsed}
           isStandaloneApp={isStandaloneApp}
           hasDeferredInstallPrompt={Boolean(deferredInstallPrompt)}
+          themeMode={resolvedTheme}
           busy={busy}
           onSelectTab={(tab) => setMainTab(tab)}
           onToggleTab={(tab) => setMainTab((t) => (t === tab ? 'workspace' : tab))}
@@ -5131,6 +5254,8 @@ function TaksalIDE() {
           onToggleDiffPane={toggleDiffPane}
           onToggleChatPane={toggleChatPane}
           onToggleBottomDrawer={() => setBottomCollapsed((v) => !v)}
+          onToggleTheme={handleToggleTheme}
+          onOpenSettings={() => setSettingsOpen(true)}
           onOpenAsApp={() => void handleOpenAsApp()}
           onOpenQuickOpen={() => {
             setQuickOpenOpen(true);
@@ -6086,16 +6211,6 @@ function TaksalIDE() {
                     {/* Chat / Plan / Tools Body (Front & Center, 820px editorial reading width when focused) */}
                     {chatSubTab === 'chat' ? (
                       <div
-                        ref={threadContainerRef}
-                        onClick={(ev) => {
-                          const target = ev.target instanceof HTMLElement ? ev.target.closest<HTMLElement>('code[data-file-ref="true"]') : null;
-                          if (!target) return;
-                          const fp = target.getAttribute('data-file-path');
-                          if (!fp) return;
-                          const lnRaw = target.getAttribute('data-file-line');
-                          const ln = lnRaw ? Number.parseInt(lnRaw, 10) : undefined;
-                          handleOpenThreadFileRef(fp, Number.isFinite(ln) ? ln : undefined);
-                        }}
                         style={{
                           flex: '1 1 0%',
                           minHeight: 0,
@@ -6260,26 +6375,14 @@ function TaksalIDE() {
                             )}
                           </div>
                         ) : (
-                          <AgentThread
-                            className="tk-thread-scroll"
+                          <ChatThreadView
                             messages={threadMessages}
-                            labels={{
-                              assistant: 'Taksal',
-                              user: 'You',
-                              steer: 'Follow-up',
-                              reasoning: 'Thought process',
-                            }}
-                            initialVisibleCount={60}
-                            loadMoreStep={60}
-                            maxToolOutputChars={4000}
-                            stickyScroll
-                            renderCodeBlock={(block) => (
-                              <AgentCodeBlockRenderer
-                                block={block}
-                                themeMode={look.mode === 'dark' ? 'dark' : 'light'}
-                                onAddToChat={handleAddToChat}
-                              />
-                            )}
+                            themeMode={resolvedTheme}
+                            compactMeta={compactChatMeta}
+                            defaultExpandReasoning={expandReasoningByDefault}
+                            elapsedSec={turnElapsedSec}
+                            onAddToChat={handleAddToChat}
+                            onOpenFileRef={handleOpenThreadRawFileRef}
                             onApprove={(approvalId) => {
                               const numId = Number(approvalId);
                               if (Number.isFinite(numId)) {
@@ -6292,6 +6395,7 @@ function TaksalIDE() {
                                 void runAction(() => cmdDeny.run({ id: numId }, { decision_note: 'Denied from Chat' }));
                               }
                             }}
+                            onStop={() => void handleCancelActiveTurn()}
                           />
                         )}
                       </div>
@@ -6324,75 +6428,6 @@ function TaksalIDE() {
                         ...(!showDiffPane ? { maxWidth: 820, margin: '0 auto', width: '100%' } : {}),
                       }}
                     >
-                      {activeSession &&
-                        ((optimisticTurn && optimisticTurn.sessionId === activeSession.id) ||
-                          stream.turnStatus === 'streaming') && (() => {
-                          const runningTool = [...stream.toolCalls].reverse().find((t) => t.status === 'running');
-                          const phaseLabel = runningTool
-                            ? `Running ${runningTool.name}`
-                            : stream.text
-                              ? 'Writing response'
-                              : stream.reasoning
-                                ? 'Thinking'
-                                : 'Working';
-                          return (
-                            <div
-                              style={{
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 4,
-                                padding: '5px 14px 2px',
-                                fontSize: 11.5,
-                                color: 'var(--ink-muted)',
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                                  <span className="tk-thinking-dot" aria-hidden="true" />
-                                  <span style={{ color: 'var(--ink)', fontWeight: 500, whiteSpace: 'nowrap' }}>
-                                    {phaseLabel}
-                                  </span>
-                                  {stream.toolCalls.length > 0 && (
-                                    <button
-                                      type="button"
-                                      className="tk-ghost tk-ghost-xs"
-                                      style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}
-                                      onClick={() => setStreamStepsExpanded((v) => !v)}
-                                    >
-                                      {stream.toolCalls.length} step{stream.toolCalls.length === 1 ? '' : 's'} {streamStepsExpanded ? '▾' : '▸'}
-                                    </button>
-                                  )}
-                                  <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                                    {turnElapsedSec.toFixed(1)}s
-                                  </span>
-                                </div>
-                                <button
-                                  type="button"
-                                  className="tk-ghost tk-ghost-sm"
-                                  style={{ color: 'var(--status-critical)', fontWeight: 600 }}
-                                  onClick={() => void handleCancelActiveTurn()}
-                                  title="Cancel this in-flight turn immediately"
-                                >
-                                  Stop
-                                </button>
-                              </div>
-                              {streamStepsExpanded && stream.toolCalls.length > 0 && (
-                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, paddingLeft: 14, fontFamily: 'var(--mono)', fontSize: 10.5 }}>
-                                  {stream.toolCalls.map((tc) => (
-                                    <span
-                                      key={tc.id}
-                                      style={{
-                                        color: tc.status === 'running' ? 'var(--accent)' : tc.status === 'failed' ? 'var(--status-critical)' : 'var(--ink-muted)',
-                                      }}
-                                    >
-                                      {tc.status === 'running' ? '●' : tc.status === 'failed' ? '×' : '✓'} {tc.name}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })()}
                       <ComposerDock
                         activeSession={activeSession}
                         activeAttached={activeAttached}
@@ -7558,6 +7593,41 @@ function TaksalIDE() {
             onSavePolicy={(patch) => void handleSaveRoutingPolicy(patch)}
           />
         )}
+
+        {/* === MODAL: SETTINGS & APPEARANCE (⌘,) === */}
+        <SettingsModal
+          open={settingsOpen}
+          themePref={themePref}
+          resolvedTheme={resolvedTheme}
+          accentPalette={accentPalette}
+          densityPref={densityPref}
+          diffStyle={diffStyle}
+          chatPosition={chatPosition}
+          autoWatchDiff={autoWatchDiff}
+          compactChatMeta={compactChatMeta}
+          expandReasoningByDefault={expandReasoningByDefault}
+          reasoningEffort={reasoningEffort}
+          onChangeTheme={setThemePref}
+          onChangeAccent={setAccentPalette}
+          onChangeDensity={setDensityPref}
+          onChangeDiffStyle={setDiffStyle}
+          onChangeChatPosition={setChatPosition}
+          onToggleAutoWatchDiff={() => setAutoWatchDiff((v) => !v)}
+          onToggleCompactChatMeta={() => setCompactChatMeta((v) => !v)}
+          onToggleExpandReasoning={() => setExpandReasoningByDefault((v) => !v)}
+          onChangeReasoningEffort={setReasoningEffort}
+          onOpenDoctor={() => {
+            setDoctorOpen(true);
+            void handleRunDoctor();
+          }}
+          onOpenAnalytics={() => {
+            setAnalyticsOpen(true);
+            void loadWorkspaceAnalytics();
+          }}
+          onOpenContext={() => void handleOpenContextSkills('context')}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
+          onClose={() => setSettingsOpen(false)}
+        />
 
         {/* === MODAL: KEYBOARD SHORTCUTS CHEAT SHEET (?) === */}
         <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

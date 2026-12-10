@@ -3736,3 +3736,49 @@ test('PWA: native Mistri ui.pwa enabled in app.ts and static docs/ PWA manifest 
   assert.equal(icon512.width, 512);
   assert.equal(icon512.height, 512);
 });
+
+test('Streaming Markdown: splits unclosed fences cleanly and balances partial inline tokens mid-stream', async () => {
+  const { normalizeStreamingMarkdown, parseStreamingMarkdownSegments } = await import(
+    '../pages/workbenchHelpers.ts'
+  );
+
+  // 1. Unclosed streaming code fence stays a valid code segment without leaking raw backticks into prose.
+  const midStream = [
+    '## Summary',
+    '',
+    'Updating `pages/workbench.page.tsx:42` now:',
+    '',
+    '```ts',
+    'export function greet(name: string) {',
+    '  return `hello ${name}`;',
+  ].join('\n');
+  const segs = parseStreamingMarkdownSegments(midStream);
+  assert.equal(segs.length, 2);
+  const seg0 = segs[0];
+  assert.ok(seg0 && seg0.kind === 'markdown' && seg0.text.includes('## Summary'));
+  const seg1 = segs[1];
+  assert.ok(seg1 && seg1.kind === 'code');
+  if (seg1.kind === 'code') {
+    assert.equal(seg1.lang, 'ts');
+    assert.equal(seg1.unclosed, true);
+    assert.ok(seg1.code.includes('export function greet'));
+  }
+
+  // 2. Closed fence followed by trailing prose splits into 3 clean segments.
+  const closed = 'Before\n```json\n{"ok":true}\n```\nAfter **bold**';
+  const segsClosed = parseStreamingMarkdownSegments(closed);
+  assert.equal(segsClosed.length, 3);
+  assert.equal(segsClosed[0]?.kind, 'markdown');
+  const midSeg = segsClosed[1];
+  assert.ok(midSeg && midSeg.kind === 'code');
+  if (midSeg.kind === 'code') {
+    assert.equal(midSeg.lang, 'json');
+    assert.equal(midSeg.unclosed, false);
+  }
+  assert.equal(segsClosed[2]?.kind, 'markdown');
+
+  // 3. Partial bold and inline code delimiters auto-close only while streaming.
+  assert.equal(normalizeStreamingMarkdown('Checking **unclosed bold', true), 'Checking **unclosed bold**');
+  assert.equal(normalizeStreamingMarkdown('Inspecting `pages/app.ts', true), 'Inspecting `pages/app.ts`');
+  assert.equal(normalizeStreamingMarkdown('Checking **unclosed bold', false), 'Checking **unclosed bold');
+});

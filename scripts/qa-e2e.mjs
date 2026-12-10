@@ -85,8 +85,32 @@ try {
     topbar: (document.querySelector('.tk-topbar')?.scrollWidth ?? 0) - (document.querySelector('.tk-topbar')?.clientWidth ?? 0),
     docX: document.documentElement.scrollWidth - window.innerWidth,
   }));
-  assertions.clickableThreadFileRefs = await page.locator('code[data-file-ref="true"]').count();
+  assertions.clickableThreadFileRefs = await page.locator('.tk-file-ref-btn[data-tk-file-ref]').count();
   await maybeShot(page, '01-workspace-split-dark-1440.png');
+
+  // First-class topbar Theme toggle (dark -> light -> dark)
+  const themeBtn = page.getByRole('button', { name: /Switch to (Light|Dark) theme/i }).first();
+  if (await themeBtn.isVisible().catch(() => false)) {
+    const beforeTheme = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    await themeBtn.click();
+    await page.waitForTimeout(200);
+    const afterTheme = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    await themeBtn.click();
+    await page.waitForTimeout(200);
+    const restoredTheme = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    assertions.themeToggle = { beforeTheme, afterTheme, restoredTheme };
+  }
+
+  // First-class topbar Settings & Appearance modal
+  const settingsBtn = page.getByRole('button', { name: 'Settings and Appearance' }).first();
+  if (await settingsBtn.isVisible().catch(() => false)) {
+    await settingsBtn.click();
+    await page.waitForTimeout(250);
+    assertions.settingsModalVisible = await page.getByText('Settings & Appearance').first().isVisible().catch(() => false);
+    await maybeShot(page, '18-settings-appearance-modal-dark.png');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+  }
 
   // Click-outside popover dismissal + Wave 30 HTML Replay Export check
   const chatMoreBtn = page.getByRole('button', { name: 'More session actions' }).first();
@@ -309,6 +333,14 @@ try {
     failed.push('Diff popover missing Run Code Diagnostics action');
   }
   if (!assertions.shortcutsModal) failed.push('Shortcuts modal did not open on ?');
+  if (!assertions.settingsModalVisible) failed.push('Settings & Appearance modal did not open from topbar');
+  if (
+    !assertions.themeToggle ||
+    assertions.themeToggle.beforeTheme === assertions.themeToggle.afterTheme ||
+    assertions.themeToggle.beforeTheme !== assertions.themeToggle.restoredTheme
+  ) {
+    failed.push(`Topbar theme toggle failed: ${JSON.stringify(assertions.themeToggle)}`);
+  }
   if (assertions.terminalInputHeight !== 26) failed.push(`Expected 26px terminal input, got ${assertions.terminalInputHeight}`);
   if (!assertions.analyticsModalVisible) failed.push('Analytics & Smart Routing modal did not render');
   if (!assertions.dagBuilderVisible) failed.push('Visual Workflow DAG Builder did not open');

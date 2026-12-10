@@ -1,0 +1,394 @@
+/**
+ * First-Class Workbench Settings & Appearance Modal (`pages/workbench/SettingsModal.tsx`).
+ *
+ * Exposes Theme (System / Light / Dark), Accent Palette, UI Density, Diff layout,
+ * Reasoning defaults, and quick jumps to Env & Keys / Smart Routing / Context / Shortcuts.
+ */
+import { UiIcon } from './uiPrimitives.tsx';
+
+export type ThemeModePref = 'system' | 'light' | 'dark';
+export type AccentPalettePref = 'cobalt' | 'emerald' | 'amber' | 'rose' | 'graphite';
+export type DensityPref = 'compact' | 'comfortable' | 'spacious';
+
+export interface SettingsModalProps {
+  readonly open: boolean;
+  readonly themePref: ThemeModePref;
+  readonly resolvedTheme: 'light' | 'dark';
+  readonly accentPalette: AccentPalettePref;
+  readonly densityPref: DensityPref;
+  readonly diffStyle: 'unified' | 'split';
+  readonly chatPosition: 'center' | 'right';
+  readonly autoWatchDiff: boolean;
+  readonly compactChatMeta: boolean;
+  readonly expandReasoningByDefault: boolean;
+  readonly reasoningEffort: 'off' | 'low' | 'medium' | 'high';
+  readonly onChangeTheme: (mode: ThemeModePref) => void;
+  readonly onChangeAccent: (accent: AccentPalettePref) => void;
+  readonly onChangeDensity: (density: DensityPref) => void;
+  readonly onChangeDiffStyle: (style: 'unified' | 'split') => void;
+  readonly onChangeChatPosition: (pos: 'center' | 'right') => void;
+  readonly onToggleAutoWatchDiff: () => void;
+  readonly onToggleCompactChatMeta: () => void;
+  readonly onToggleExpandReasoning: () => void;
+  readonly onChangeReasoningEffort: (effort: 'off' | 'low' | 'medium' | 'high') => void;
+  readonly onOpenDoctor: () => void;
+  readonly onOpenAnalytics: () => void;
+  readonly onOpenContext: () => void;
+  readonly onOpenShortcuts: () => void;
+  readonly onClose: () => void;
+}
+
+const ACCENTS: readonly { readonly id: AccentPalettePref; readonly label: string; readonly swatch: string }[] = [
+  { id: 'cobalt', label: 'Cobalt', swatch: '#5b9bff' },
+  { id: 'emerald', label: 'Emerald', swatch: '#3fb950' },
+  { id: 'amber', label: 'Amber', swatch: '#e3a008' },
+  { id: 'rose', label: 'Rose', swatch: '#f43f5e' },
+  { id: 'graphite', label: 'Graphite', swatch: '#94a3b8' },
+];
+
+export function SettingsModal({
+  open,
+  themePref,
+  resolvedTheme,
+  accentPalette,
+  densityPref,
+  diffStyle,
+  chatPosition,
+  autoWatchDiff,
+  compactChatMeta,
+  expandReasoningByDefault,
+  reasoningEffort,
+  onChangeTheme,
+  onChangeAccent,
+  onChangeDensity,
+  onChangeDiffStyle,
+  onChangeChatPosition,
+  onToggleAutoWatchDiff,
+  onToggleCompactChatMeta,
+  onToggleExpandReasoning,
+  onChangeReasoningEffort,
+  onOpenDoctor,
+  onOpenAnalytics,
+  onOpenContext,
+  onOpenShortcuts,
+  onClose,
+}: SettingsModalProps) {
+  if (!open) return null;
+
+  return (
+    <div
+      className="tk-modal-backdrop"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 84,
+        background: 'color-mix(in srgb, var(--ink) 42%, transparent)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 18,
+      }}
+      onClick={(ev) => {
+        if (ev.target === ev.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="tk-modal-card"
+        style={{
+          width: 'min(620px, 94vw)',
+          maxHeight: '86vh',
+          background: 'var(--surface)',
+          border: '1px solid var(--line)',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          className="tk-chrome-rail"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '11px 16px',
+            borderBottom: '1px solid var(--line)',
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <UiIcon name="settings" size={14} />
+              <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>
+                Settings &amp; Appearance
+              </strong>
+              <kbd className="tk-kbd">⌘,</kbd>
+            </div>
+            <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+              Theme, accent, chat ergonomics, diff layout, and agent defaults · Currently {resolvedTheme} mode
+            </span>
+          </div>
+          <button
+            type="button"
+            className="tk-ghost tk-ghost-sm"
+            onClick={onClose}
+            aria-label="Close settings"
+          >
+            <UiIcon name="close" size={13} />
+          </button>
+        </div>
+
+        <div style={{ padding: '16px 18px 18px', overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
+          {/* Appearance */}
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+              Appearance
+            </div>
+
+            <div className="tk-settings-row">
+              <div>
+                <div className="tk-settings-label">Color Theme</div>
+                <div className="tk-settings-hint">Applies across workbench, syntax diffs, and previews</div>
+              </div>
+              <div className="tk-seg-track">
+                {(['system', 'light', 'dark'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className="tk-seg"
+                    data-active={themePref === m ? 'true' : undefined}
+                    onClick={() => onChangeTheme(m)}
+                  >
+                    {m[0]!.toUpperCase() + m.slice(1)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="tk-settings-row">
+              <div>
+                <div className="tk-settings-label">Accent Color</div>
+                <div className="tk-settings-hint">Primary highlights, active tabs, and focus rings</div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {ACCENTS.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    data-active={accentPalette === a.id ? 'true' : undefined}
+                    onClick={() => onChangeAccent(a.id)}
+                    style={{ gap: 6 }}
+                  >
+                    <span
+                      style={{
+                        width: 9,
+                        height: 9,
+                        borderRadius: '50%',
+                        background: a.swatch,
+                        display: 'inline-block',
+                      }}
+                    />
+                    <span>{a.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="tk-settings-row">
+              <div>
+                <div className="tk-settings-label">Interface Density</div>
+                <div className="tk-settings-hint">Controls spacing in lists, menus, and panels</div>
+              </div>
+              <div className="tk-seg-track">
+                {(['compact', 'comfortable', 'spacious'] as const).map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    className="tk-seg"
+                    data-active={densityPref === d ? 'true' : undefined}
+                    onClick={() => onChangeDensity(d)}
+                  >
+                    {d[0]!.toUpperCase() + d.slice(1)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <div style={{ height: 1, background: 'var(--line)' }} />
+
+          {/* Chat & Workbench */}
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+              Chat &amp; Workbench
+            </div>
+
+            <div className="tk-settings-row">
+              <div>
+                <div className="tk-settings-label">Diff Presentation</div>
+                <div className="tk-settings-hint">Choose inline unified diff or side-by-side split</div>
+              </div>
+              <div className="tk-seg-track">
+                {(['unified', 'split'] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className="tk-seg"
+                    data-active={diffStyle === s ? 'true' : undefined}
+                    onClick={() => onChangeDiffStyle(s)}
+                  >
+                    {s === 'unified' ? 'Unified' : 'Split'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="tk-settings-row">
+              <div>
+                <div className="tk-settings-label">Assistant Pane Side</div>
+                <div className="tk-settings-hint">Place the chat thread on the left or right of the diff</div>
+              </div>
+              <div className="tk-seg-track">
+                <button
+                  type="button"
+                  className="tk-seg"
+                  data-active={chatPosition === 'center' ? 'true' : undefined}
+                  onClick={() => onChangeChatPosition('center')}
+                >
+                  Left
+                </button>
+                <button
+                  type="button"
+                  className="tk-seg"
+                  data-active={chatPosition === 'right' ? 'true' : undefined}
+                  onClick={() => onChangeChatPosition('right')}
+                >
+                  Right
+                </button>
+              </div>
+            </div>
+
+            <div className="tk-settings-row">
+              <div>
+                <div className="tk-settings-label">Reasoning Effort</div>
+                <div className="tk-settings-hint">Default thinking depth for agent turns</div>
+              </div>
+              <div className="tk-seg-track">
+                {(['off', 'low', 'medium', 'high'] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    className="tk-seg"
+                    data-active={reasoningEffort === lvl ? 'true' : undefined}
+                    onClick={() => onChangeReasoningEffort(lvl)}
+                  >
+                    {lvl[0]!.toUpperCase() + lvl.slice(1)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="tk-settings-row">
+              <div>
+                <div className="tk-settings-label">Quiet Chat Headers</div>
+                <div className="tk-settings-hint">Hide model badges and timestamps on completed turns</div>
+              </div>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                data-active={compactChatMeta ? 'true' : undefined}
+                onClick={onToggleCompactChatMeta}
+              >
+                {compactChatMeta ? 'On' : 'Off'}
+              </button>
+            </div>
+
+            <div className="tk-settings-row">
+              <div>
+                <div className="tk-settings-label">Expand Thought Process by Default</div>
+                <div className="tk-settings-hint">Keep off for a calm, answer-first chat feed</div>
+              </div>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                data-active={expandReasoningByDefault ? 'true' : undefined}
+                onClick={onToggleExpandReasoning}
+              >
+                {expandReasoningByDefault ? 'On' : 'Off'}
+              </button>
+            </div>
+
+            <div className="tk-settings-row">
+              <div>
+                <div className="tk-settings-label">Auto-Watch Worktree Diff</div>
+                <div className="tk-settings-hint">Automatically refresh git diff while editing or streaming</div>
+              </div>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                data-active={autoWatchDiff ? 'true' : undefined}
+                onClick={onToggleAutoWatchDiff}
+              >
+                {autoWatchDiff ? 'On' : 'Off'}
+              </button>
+            </div>
+          </section>
+
+          <div style={{ height: 1, background: 'var(--line)' }} />
+
+          {/* Quick Jumps */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                style={{ fontSize: 11.5 }}
+                onClick={() => {
+                  onClose();
+                  onOpenDoctor();
+                }}
+              >
+                Env &amp; Keys
+              </button>
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                style={{ fontSize: 11.5 }}
+                onClick={() => {
+                  onClose();
+                  onOpenAnalytics();
+                }}
+              >
+                Cost &amp; Routing
+              </button>
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                style={{ fontSize: 11.5 }}
+                onClick={() => {
+                  onClose();
+                  onOpenContext();
+                }}
+              >
+                Context &amp; Memory
+              </button>
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                style={{ fontSize: 11.5 }}
+                onClick={() => {
+                  onClose();
+                  onOpenShortcuts();
+                }}
+              >
+                Shortcuts (?)
+              </button>
+            </div>
+            <button type="button" className="tk-btn-primary" onClick={onClose}>
+              Done
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

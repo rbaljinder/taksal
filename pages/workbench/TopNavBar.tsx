@@ -24,6 +24,7 @@ export interface TopNavBarProps {
   readonly bottomCollapsed: boolean;
   readonly isStandaloneApp: boolean;
   readonly hasDeferredInstallPrompt: boolean;
+  readonly themeMode: 'dark' | 'light';
   readonly busy: boolean;
   readonly notificationInboxSlot: ReactNode;
   readonly onSelectTab: (tab: MainTab) => void;
@@ -34,6 +35,8 @@ export interface TopNavBarProps {
   readonly onToggleDiffPane: () => void;
   readonly onToggleChatPane: () => void;
   readonly onToggleBottomDrawer: () => void;
+  readonly onToggleTheme: () => void;
+  readonly onOpenSettings: () => void;
   readonly onOpenAsApp: () => void;
   readonly onOpenQuickOpen: () => void;
   readonly onOpenPalette: () => void;
@@ -54,6 +57,7 @@ export function TopNavBar({
   bottomCollapsed,
   isStandaloneApp,
   hasDeferredInstallPrompt,
+  themeMode,
   busy,
   notificationInboxSlot,
   onSelectTab,
@@ -64,6 +68,8 @@ export function TopNavBar({
   onToggleDiffPane,
   onToggleChatPane,
   onToggleBottomDrawer,
+  onToggleTheme,
+  onOpenSettings,
   onOpenAsApp,
   onOpenQuickOpen,
   onOpenPalette,
@@ -259,6 +265,24 @@ export function TopNavBar({
           <PaneIcon kind="search" />
         </button>
         {notificationInboxSlot}
+        <button
+          type="button"
+          className="tk-pane-btn"
+          onClick={onToggleTheme}
+          title={themeMode === 'dark' ? 'Switch to Light theme' : 'Switch to Dark theme'}
+          aria-label={themeMode === 'dark' ? 'Switch to Light theme' : 'Switch to Dark theme'}
+        >
+          <UiIcon name={themeMode === 'dark' ? 'sun' : 'moon'} size={13.5} />
+        </button>
+        <button
+          type="button"
+          className="tk-pane-btn"
+          onClick={onOpenSettings}
+          title="Settings & Appearance (⌘,)"
+          aria-label="Settings and Appearance"
+        >
+          <UiIcon name="settings" size={13.5} />
+        </button>
         {!isStandaloneApp && (
           <button
             type="button"
