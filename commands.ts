@@ -1277,13 +1277,38 @@ export const sendPrompt = defineCommand({
         : 'Turn finished.');
     const prefixChars =
       3400 + pinnedContext.reduce((sum, c) => sum + c.content.length, 0);
-    const split = deriveTurnTokenSplit({
+    const liveUsage = turn.usage as
+      | {
+          readonly input?: number;
+          readonly output?: number;
+          readonly cacheRead?: number;
+          readonly inputTokens?: number;
+          readonly outputTokens?: number;
+          readonly cachedInputTokens?: number;
+        }
+      | undefined;
+    const liveInput = liveUsage?.inputTokens ?? liveUsage?.input ?? 0;
+    const liveOutput = liveUsage?.outputTokens ?? liveUsage?.output ?? 0;
+    const liveCached = liveUsage?.cachedInputTokens ?? liveUsage?.cacheRead ?? 0;
+    const hasStructuredUsage = liveInput > 0 || liveOutput > 0 || liveCached > 0;
+    const fallbackSplit = deriveTurnTokenSplit({
       totalTokens: turn.totalTokens,
       promptChars: input.prompt.length + history.reduce((sum, h) => sum + h.content.length, 0),
       outputChars: turnText.length,
       prefixChars,
       turnIndex: record.turns_count ?? 0,
     });
+    const split = hasStructuredUsage
+      ? {
+          inputTokens: liveInput,
+          cachedTokens: liveCached,
+          outputTokens: liveOutput,
+        }
+      : fallbackSplit;
+    const effectiveTotalTokens =
+      turn.totalTokens > 0
+        ? turn.totalTokens
+        : split.inputTokens + split.cachedTokens + split.outputTokens;
     const turnCostUsd = estimateSplitTokenCost({
       inputTokens: split.inputTokens,
       cachedTokens: split.cachedTokens,
@@ -1300,7 +1325,7 @@ export const sendPrompt = defineCommand({
       reasoning: joinReasoning(turn.reasoning),
       toolSummary: joinStepTools(turn.steps),
       stepCount: turn.steps.length,
-      totalTokens: turn.totalTokens,
+      totalTokens: effectiveTotalTokens,
       inputTokens: split.inputTokens,
       cachedTokens: split.cachedTokens,
       outputTokens: split.outputTokens,

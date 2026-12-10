@@ -1061,6 +1061,26 @@ function createEventCollector(
     bridge?.onEvent(event);
     externalEmit?.(event);
 
+    if (ctx.planSteps && event.event === 'plan' && Array.isArray(event.data.steps)) {
+      ctx.planSteps.length = 0;
+      for (const raw of event.data.steps) {
+        if (!raw || typeof raw !== 'object') continue;
+        const step = raw as Record<string, unknown>;
+        const title = String(step.title ?? step.content ?? '').trim();
+        if (!title) continue;
+        const st = String(step.status ?? 'pending');
+        ctx.planSteps.push({
+          position: ctx.planSteps.length + 1,
+          title,
+          status:
+            st === 'completed' || st === 'in_progress' || st === 'blocked'
+              ? st
+              : 'pending',
+          detail: typeof step.detail === 'string' ? step.detail : null,
+        });
+      }
+    }
+
     if (ctx.toolCalls) {
       if (event.event === 'tool_call' || event.event === 'running') {
         const callId = String(event.data.id ?? `call_${ctx.toolCalls.length + 1}`);

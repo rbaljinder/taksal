@@ -12,7 +12,7 @@
 import { createCliAgentAdapter } from '@mistriwork/acp';
 import {
   anthropicModel,
-  geminiModel,
+  googleModel,
   openaiCompatibleModel,
   openaiModel,
   registerAssistantProvider,
@@ -259,16 +259,25 @@ function isAccountAvailable(account: ProviderAccountRecord, nowIso: string): boo
 function buildLiveAdapter(account: ProviderAccountRecord, worktreePath?: string): AssistantModel | null {
   const apiKey = process.env[account.api_key_env]?.trim();
 
+  const cacheKey = `taksal:${account.model_id}`;
+
   switch (account.provider) {
     case 'anthropic':
       return apiKey ? anthropicModel(apiKey) : null;
     case 'google':
-      return apiKey ? geminiModel(apiKey) : null;
+      return apiKey
+        ? googleModel(apiKey, fetch, undefined, {
+            baseUrl: account.base_url?.trim() || undefined,
+            keyEnv: account.api_key_env,
+            promptCacheKey: cacheKey,
+          })
+        : null;
     case 'openai':
       return apiKey
         ? openaiModel(apiKey, fetch, undefined, {
             baseUrl: account.base_url?.trim() || undefined,
             keyEnv: account.api_key_env,
+            promptCacheKey: cacheKey,
           })
         : null;
     case 'openai_compatible':

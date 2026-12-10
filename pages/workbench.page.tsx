@@ -45,7 +45,7 @@ import {
   TextField,
   useBlocker,
   useBulkCommand,
-  useLook,
+  useLookControls,
   useNavigate,
   usePersistedParam,
 } from '@mistriwork/mistri/page';
@@ -349,7 +349,7 @@ interface BeforeInstallPromptEventLike extends Event {
 
 function TaksalIDE() {
   const navigate = useNavigate();
-  const look = useLook();
+  const look = useLookControls();
   const [sessionParam, setSessionParam] = page.useParam('session');
 
   // Standalone app / PWA detection + install prompt handle.
@@ -378,15 +378,14 @@ function TaksalIDE() {
     }
   }, []);
 
-  // First-class appearance & chat ergonomics preferences (persisted in localStorage).
+  // First-class appearance & chat ergonomics preferences (persisted in localStorage;
+  // theme mode & density are managed natively by Mistri 1.8.1 `useLookControls()`).
   const savedPrefs = useMemo(() => {
     try {
       const raw = typeof window !== 'undefined' ? window.localStorage.getItem('taksal.prefs.v1') : null;
       if (!raw) return null;
       return JSON.parse(raw) as Partial<{
-        themePref: ThemeModePref;
         accentPalette: AccentPalettePref;
-        densityPref: DensityPref;
         compactChatMeta: boolean;
         expandReasoningByDefault: boolean;
       }>;
@@ -396,56 +395,29 @@ function TaksalIDE() {
   }, []);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [themePref, setThemePref] = useState<ThemeModePref>(() => {
-    if (savedPrefs?.themePref) return savedPrefs.themePref;
-    try {
-      const mistriMode = typeof window !== 'undefined' ? window.localStorage.getItem('mistri.theme') : null;
-      if (mistriMode === 'light' || mistriMode === 'dark' || mistriMode === 'system') return mistriMode;
-    } catch {
-      // ignore
-    }
-    return 'system';
-  });
   const [accentPalette, setAccentPalette] = useState<AccentPalettePref>(savedPrefs?.accentPalette ?? 'cobalt');
-  const [densityPref, setDensityPref] = useState<DensityPref>(savedPrefs?.densityPref ?? 'comfortable');
   const [compactChatMeta, setCompactChatMeta] = useState<boolean>(savedPrefs?.compactChatMeta ?? true);
   const [expandReasoningByDefault, setExpandReasoningByDefault] = useState<boolean>(
     savedPrefs?.expandReasoningByDefault ?? false,
   );
 
-  const resolvedTheme: 'dark' | 'light' =
-    themePref === 'system' ? (look.mode === 'dark' ? 'dark' : 'light') : themePref;
+  const themePref: ThemeModePref = look.mode;
+  const setThemePref = (next: ThemeModePref) => look.setMode(next);
+  const densityPref: DensityPref = look.density;
+  const setDensityPref = (next: DensityPref) => look.setDensity(next);
+  const resolvedTheme: 'dark' | 'light' = look.resolvedMode;
 
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
     const root = document.documentElement;
-    const applyTheme = () => {
-      const mode: 'dark' | 'light' =
-        themePref === 'system'
-          ? window.matchMedia?.('(prefers-color-scheme: dark)').matches
-            ? 'dark'
-            : 'light'
-          : themePref;
-      root.setAttribute('data-theme', mode);
-      root.style.colorScheme = mode;
-      const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-      if (meta) meta.content = mode === 'dark' ? '#0e1116' : '#f8f9fb';
-    };
-    applyTheme();
-
     if (accentPalette === 'cobalt') root.removeAttribute('data-tk-accent');
     else root.setAttribute('data-tk-accent', accentPalette);
 
-    root.setAttribute('data-density', densityPref);
-
     try {
-      window.localStorage.setItem('mistri.theme', themePref);
       window.localStorage.setItem(
         'taksal.prefs.v1',
         JSON.stringify({
-          themePref,
           accentPalette,
-          densityPref,
           compactChatMeta,
           expandReasoningByDefault,
         }),
@@ -453,15 +425,10 @@ function TaksalIDE() {
     } catch {
       // ignore storage quota errors
     }
-
-    if (themePref !== 'system' || !window.matchMedia) return;
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    mq.addEventListener?.('change', applyTheme);
-    return () => mq.removeEventListener?.('change', applyTheme);
-  }, [themePref, accentPalette, densityPref, compactChatMeta, expandReasoningByDefault]);
+  }, [accentPalette, compactChatMeta, expandReasoningByDefault]);
 
   const handleToggleTheme = () => {
-    setThemePref(resolvedTheme === 'dark' ? 'light' : 'dark');
+    look.toggleMode();
   };
 
   // Auto-thin sidebar on narrower screens (< 1360px) when no saved preference exists.
@@ -1229,6 +1196,7 @@ function TaksalIDE() {
   }, [mainTab, focusedRepo?.id, repoList[0]?.id]);
   const bulkArchiveSession = useBulkCommand<{ readonly id: number }>('archiveSession');
   const bulkApproveRequest = useBulkCommand<{ readonly id: number }>('approveRequest');
+  const bulkDenyRequest = useBulkCommand<{ readonly id: number }>('denyRequest');
   const bulkGitOp = useBulkCommand<{ readonly id: number; readonly path: string }>('runGitWorktreeOp');
   const [bulkSessionMode, setBulkSessionMode] = useState(false);
   const [selectedSessionIds, setSelectedSessionIds] = useState<number[]>([]);
@@ -5245,6 +5213,8 @@ function TaksalIDE() {
       <style>{TAKSAL_CSS}</style>
       <div
         className="tk-shell"
+        data-theme={resolvedTheme}
+        data-tk-accent={accentPalette !== 'cobalt' ? accentPalette : undefined}
         style={{
           position: 'fixed',
           top: 0,
@@ -7438,6 +7408,24 @@ function TaksalIDE() {
                           () => ({ decision_note: 'Batch approved (low risk)' }),
                         );
                         return { message: `Approved ${summary.succeeded}/${summary.total} low-risk request(s).` };
+                      });
+                    }}
+                    onApproveAll={(ids) => {
+                      void runAction(async () => {
+                        const summary = await bulkApproveRequest.run(
+                          ids.map((id) => ({ id: Number(id) })),
+                          () => ({ decision_note: 'Batch approved in Needs You queue' }),
+                        );
+                        return { message: `Approved ${summary.succeeded}/${summary.total} pending request(s).` };
+                      });
+                    }}
+                    onDenyAll={(ids) => {
+                      void runAction(async () => {
+                        const summary = await bulkDenyRequest.run(
+                          ids.map((id) => ({ id: Number(id) })),
+                          () => ({ decision_note: 'Batch denied in Needs You queue' }),
+                        );
+                        return { message: `Denied ${summary.succeeded}/${summary.total} pending request(s).` };
                       });
                     }}
                   />

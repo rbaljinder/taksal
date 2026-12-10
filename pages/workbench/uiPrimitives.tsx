@@ -493,7 +493,7 @@ export const TAKSAL_CSS = `
     font-kerning: normal;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
-  [data-theme="dark"] .tk-shell {
+  .tk-shell[data-theme="dark"] {
     --bg: #08090d;
     --ground: #08090d;
     --surface: #0e0f14;
@@ -506,11 +506,11 @@ export const TAKSAL_CSS = `
     --tk-chrome-bg: #101116;
     --tk-canvas-bg: #0a0b0f;
   }
-  [data-theme="dark"][data-tk-accent="emerald"] .tk-shell { --accent: #3fb950; }
-  [data-theme="dark"][data-tk-accent="amber"] .tk-shell { --accent: #e3a008; }
-  [data-theme="dark"][data-tk-accent="rose"] .tk-shell { --accent: #f43f5e; }
-  [data-theme="dark"][data-tk-accent="graphite"] .tk-shell { --accent: #94a3b8; }
-  [data-theme="light"] .tk-shell {
+  .tk-shell[data-theme="dark"][data-tk-accent="emerald"] { --accent: #3fb950; }
+  .tk-shell[data-theme="dark"][data-tk-accent="amber"] { --accent: #e3a008; }
+  .tk-shell[data-theme="dark"][data-tk-accent="rose"] { --accent: #f43f5e; }
+  .tk-shell[data-theme="dark"][data-tk-accent="graphite"] { --accent: #94a3b8; }
+  .tk-shell[data-theme="light"] {
     --bg: #fafafa;
     --ground: #fafafa;
     --surface: #ffffff;
@@ -527,10 +527,10 @@ export const TAKSAL_CSS = `
     --tk-chrome-bg: #f6f7f9;
     --tk-canvas-bg: #f8f9fb;
   }
-  [data-theme="light"][data-tk-accent="emerald"] .tk-shell { --accent: #15803d; }
-  [data-theme="light"][data-tk-accent="amber"] .tk-shell { --accent: #b45309; }
-  [data-theme="light"][data-tk-accent="rose"] .tk-shell { --accent: #be123c; }
-  [data-theme="light"][data-tk-accent="graphite"] .tk-shell { --accent: #334155; }
+  .tk-shell[data-theme="light"][data-tk-accent="emerald"] { --accent: #15803d; }
+  .tk-shell[data-theme="light"][data-tk-accent="amber"] { --accent: #b45309; }
+  .tk-shell[data-theme="light"][data-tk-accent="rose"] { --accent: #be123c; }
+  .tk-shell[data-theme="light"][data-tk-accent="graphite"] { --accent: #334155; }
   .tk-shell *, .tk-shell *::before, .tk-shell *::after {
     box-sizing: border-box;
   }

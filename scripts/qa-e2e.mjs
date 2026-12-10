@@ -91,13 +91,13 @@ try {
   // First-class topbar Theme toggle (dark -> light -> dark)
   const themeBtn = page.getByRole('button', { name: /Switch to (Light|Dark) theme/i }).first();
   if (await themeBtn.isVisible().catch(() => false)) {
-    const beforeTheme = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    const beforeTheme = await page.evaluate(() => document.querySelector('.tk-shell')?.getAttribute('data-theme'));
     await themeBtn.click();
     await page.waitForTimeout(200);
-    const afterTheme = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    const afterTheme = await page.evaluate(() => document.querySelector('.tk-shell')?.getAttribute('data-theme'));
     await themeBtn.click();
     await page.waitForTimeout(200);
-    const restoredTheme = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    const restoredTheme = await page.evaluate(() => document.querySelector('.tk-shell')?.getAttribute('data-theme'));
     assertions.themeToggle = { beforeTheme, afterTheme, restoredTheme };
   }
 

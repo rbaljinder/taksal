@@ -9,6 +9,7 @@
  * - Plugins & MCP tab: built-in Taksal toolkits + discovered .mcp.json servers.
  */
 import { useEffect, useState } from 'react';
+import { BudgetMeter } from '@mistriwork/agent-ui';
 import { Select, TextField } from '@mistriwork/mistri/page';
 import { formatTokens } from '../workbenchHelpers.ts';
 import { UiIcon } from './uiPrimitives.tsx';
@@ -661,26 +662,41 @@ export function ContextSkillsModal({
             <>
               {/* Split Token Efficiency & Cache Telemetry */}
               {efficiency && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
-                  {[
-                    { label: 'Cache Hit', value: `${cacheHitPct}%`, sub: `${formatTokens(efficiency.cachedTokens)} cached` },
-                    { label: 'Pruned / Saved', value: formatTokens(efficiency.tokensSaved), sub: 'stale tools pruned' },
-                    { label: 'Split I/O', value: `${formatTokens(efficiency.inputTokens)} / ${formatTokens(efficiency.outputTokens)}`, sub: 'in / out tokens' },
-                    { label: 'Session Cost', value: `$${efficiency.estimatedCostUsd.toFixed(4)}`, sub: `cap ${formatTokens(efficiency.tokenBudget)}` },
-                  ].map((m) => (
-                    <div
-                      key={m.label}
-                      className="tk-kpi-card"
-                      style={{ padding: '8px 10px' }}
-                    >
-                      <span className="tk-kpi-label">{m.label}</span>
-                      <strong className="tk-num" style={{ fontSize: 13.5, fontFamily: 'var(--mono)', color: 'var(--ink)' }}>
-                        {m.value}
-                      </strong>
-                      <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{m.sub}</span>
-                    </div>
-                  ))}
-                </div>
+                <>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
+                    {[
+                      { label: 'Cache Hit', value: `${cacheHitPct}%`, sub: `${formatTokens(efficiency.cachedTokens)} cached` },
+                      { label: 'Pruned / Saved', value: formatTokens(efficiency.tokensSaved), sub: 'stale tools pruned' },
+                      { label: 'Split I/O', value: `${formatTokens(efficiency.inputTokens)} / ${formatTokens(efficiency.outputTokens)}`, sub: 'in / out tokens' },
+                      { label: 'Session Cost', value: `$${efficiency.estimatedCostUsd.toFixed(4)}`, sub: `cap ${formatTokens(efficiency.tokenBudget)}` },
+                    ].map((m) => (
+                      <div
+                        key={m.label}
+                        className="tk-kpi-card"
+                        style={{ padding: '8px 10px' }}
+                      >
+                        <span className="tk-kpi-label">{m.label}</span>
+                        <strong className="tk-num" style={{ fontSize: 13.5, fontFamily: 'var(--mono)', color: 'var(--ink)' }}>
+                          {m.value}
+                        </strong>
+                        <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{m.sub}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <BudgetMeter
+                    compact
+                    usage={{
+                      inputTokens: efficiency.inputTokens,
+                      outputTokens: efficiency.outputTokens,
+                      cachedInputTokens: efficiency.cachedTokens,
+                      costUsd: efficiency.estimatedCostUsd,
+                    }}
+                    budget={{
+                      maxTokens: efficiency.tokenBudget,
+                      warningThreshold: Math.max(0.5, Math.min(0.9, (efficiency.autoCompactPct || 70) / 100)),
+                    }}
+                  />
+                </>
               )}
 
               {/* Stacked Token Utilization Bar */}

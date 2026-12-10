@@ -12,13 +12,14 @@
  */
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { marked, type Token, type Tokens } from 'marked';
-import type { AgentThreadMessage, CodeSelectionSnippet } from '@mistriwork/agent-ui';
 import {
-  extractFileRefFromCodeSpan,
   normalizeStreamingMarkdown,
+  parseFileReference,
   parseStreamingMarkdownSegments,
-  sanitizePreviewHref,
-} from '../workbenchHelpers.ts';
+  type AgentThreadMessage,
+  type CodeSelectionSnippet,
+} from '@mistriwork/agent-ui';
+import { sanitizePreviewHref } from '../workbenchHelpers.ts';
 import { AgentCodeBlockRenderer } from './RichPreviewSurface.tsx';
 
 function renderInlineTokens(
@@ -49,7 +50,7 @@ function renderInlineTokens(
       }
       case 'codespan': {
         const t = tok as Tokens.Codespan;
-        const fileRef = extractFileRefFromCodeSpan(t.text);
+        const fileRef = parseFileReference(t.text);
         if (fileRef) {
           const refAttr = fileRef.line ? `${fileRef.path}:${fileRef.line}` : fileRef.path;
           out.push(
@@ -275,7 +276,7 @@ const MarkdownProseBlock = memo(function MarkdownProseBlock({
   readonly onOpenFileRef: (rawRef: string) => void;
 }) {
   const tokens = useMemo(() => {
-    const prepared = normalizeStreamingMarkdown(text, streaming);
+    const prepared = streaming ? normalizeStreamingMarkdown(text) : text;
     return marked.lexer(prepared, { gfm: true, breaks: true });
   }, [text, streaming]);
 

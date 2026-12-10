@@ -1,16 +1,16 @@
 {
-  "mistri": "1.7.0",
+  "mistri": "1.8.1",
   "files": {
-    "SKILL.md": "fe07448cd711ee2121ee2356bcd0f040a6999b43c65326d9fb60a387eb67fb2f",
+    "SKILL.md": "68b898aebd82df5a3b71b30945156d8eedf7900ad01723e332818956e25b055c",
     "references/brief-template.md": "0d79db46bf78f8b5ab72b305cfd1ba73a8ae40d66fe006f5cea467a8b5f8d193",
-    "references/choices.md": "32a0608fb7d0ed3d5e824f18b74dd6bdce0c10f112d9147738194be6c1ba8190",
+    "references/choices.md": "4a81833fe443714caeb159adee883aa7cc340377e5b48145a3119f350d766aed",
     "references/design-language.md": "cbe59a10e6efbc5319ae057f318620fd83cfc0c4936abc561d229f2d6831362e",
-    "references/handback.md": "2395934aebef19503846568ce5d7bf0e5036bfb7366a25cc8afc6b9e878a6b24",
+    "references/handback.md": "959e6791bf5027a978cdf60749289495b500be280a77c60458f1603a600ddc29",
     "references/interview.md": "61819504b2b0d8bfe046b6ea090f49c11f37157e3225e43ae8447e3c202ea772",
     "references/patterns.md": "5ea9c7fcbf5aa1fadc403e033ea07c54c1ecf5f6c3860a01befa2e842e58218d",
     "references/recipes.md": "a29a8d532370744c901781c92b1cf69db65cb82eff56860e7ae5c7047bcfc3da",
     "references/rubric.md": "c73e91e8dd827dfe5f24b209c738a7ecf9ccf3bb916100fa8a96d11728d0b415",
     "references/security.md": "66662c744e519bb402891b1a3e1f291761027935d50c57999caf62c6e887f319",
-    "references/testing.md": "7418d505d71d8ff92be432281e9babfb9658b0ff9560ee5f050c7d0a75c85df7"
+    "references/testing.md": "7182d5fb60c5c57d0efa47b777bec43fc062dc6373dc7be13e51bcf2bddcfe32"
   }
 }
