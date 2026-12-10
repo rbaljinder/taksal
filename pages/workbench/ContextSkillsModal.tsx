@@ -339,10 +339,18 @@ export function ContextSkillsModal({
           </div>
         </div>
 
-        <div className="tk-seg-track" style={{ alignSelf: 'flex-start', maxWidth: '100%', overflowX: 'auto' }}>
+        <div
+          className="tk-underline-tabs"
+          style={{
+            borderBottom: '1px solid var(--line)',
+            maxWidth: '100%',
+            overflowX: 'auto',
+            scrollbarWidth: 'none',
+          }}
+        >
           <button
             type="button"
-            className="tk-seg"
+            className="tk-underline-tab"
             data-active={tab === 'context' ? 'true' : undefined}
             onClick={() => setTab('context')}
           >
@@ -350,7 +358,7 @@ export function ContextSkillsModal({
           </button>
           <button
             type="button"
-            className="tk-seg"
+            className="tk-underline-tab"
             data-active={tab === 'memory' ? 'true' : undefined}
             onClick={() => {
               setTab('memory');
@@ -361,7 +369,7 @@ export function ContextSkillsModal({
           </button>
           <button
             type="button"
-            className="tk-seg"
+            className="tk-underline-tab"
             data-active={tab === 'prompt' ? 'true' : undefined}
             onClick={() => {
               setTab('prompt');
@@ -372,7 +380,7 @@ export function ContextSkillsModal({
           </button>
           <button
             type="button"
-            className="tk-seg"
+            className="tk-underline-tab"
             data-active={tab === 'skills' ? 'true' : undefined}
             onClick={() => setTab('skills')}
           >
@@ -380,7 +388,7 @@ export function ContextSkillsModal({
           </button>
           <button
             type="button"
-            className="tk-seg"
+            className="tk-underline-tab"
             data-active={tab === 'plugins' ? 'true' : undefined}
             onClick={() => setTab('plugins')}
           >
@@ -655,25 +663,18 @@ export function ContextSkillsModal({
               {efficiency && (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
                   {[
-                    { label: 'Cache Hit', value: `${cacheHitPct}%`, sub: `${formatTokens(efficiency.cachedTokens)} cached`, tone: 'var(--status-good)' },
-                    { label: 'Pruned / Saved', value: formatTokens(efficiency.tokensSaved), sub: 'stale tools pruned', tone: 'var(--accent)' },
-                    { label: 'Split I/O', value: `${formatTokens(efficiency.inputTokens)} / ${formatTokens(efficiency.outputTokens)}`, sub: 'in / out tokens', tone: 'var(--ink)' },
-                    { label: 'Session Cost', value: `$${efficiency.estimatedCostUsd.toFixed(4)}`, sub: `cap ${formatTokens(efficiency.tokenBudget)}`, tone: 'var(--ink)' },
+                    { label: 'Cache Hit', value: `${cacheHitPct}%`, sub: `${formatTokens(efficiency.cachedTokens)} cached` },
+                    { label: 'Pruned / Saved', value: formatTokens(efficiency.tokensSaved), sub: 'stale tools pruned' },
+                    { label: 'Split I/O', value: `${formatTokens(efficiency.inputTokens)} / ${formatTokens(efficiency.outputTokens)}`, sub: 'in / out tokens' },
+                    { label: 'Session Cost', value: `$${efficiency.estimatedCostUsd.toFixed(4)}`, sub: `cap ${formatTokens(efficiency.tokenBudget)}` },
                   ].map((m) => (
                     <div
                       key={m.label}
-                      style={{
-                        border: '1px solid var(--line)',
-                        borderRadius: 'var(--radius)',
-                        background: 'var(--raised)',
-                        padding: '7px 9px',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 2,
-                      }}
+                      className="tk-kpi-card"
+                      style={{ padding: '8px 10px' }}
                     >
-                      <span style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>{m.label}</span>
-                      <strong className="tk-num" style={{ fontSize: 12.5, fontFamily: 'var(--mono)', color: m.tone }}>
+                      <span className="tk-kpi-label">{m.label}</span>
+                      <strong className="tk-num" style={{ fontSize: 13.5, fontFamily: 'var(--mono)', color: 'var(--ink)' }}>
                         {m.value}
                       </strong>
                       <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{m.sub}</span>

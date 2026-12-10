@@ -31,15 +31,18 @@ export interface SettingsModalProps {
   readonly onToggleCompactChatMeta: () => void;
   readonly onToggleExpandReasoning: () => void;
   readonly onChangeReasoningEffort: (effort: 'off' | 'low' | 'medium' | 'high') => void;
+  readonly isStandaloneApp?: boolean;
+  readonly hasDeferredInstallPrompt?: boolean;
   readonly onOpenDoctor: () => void;
   readonly onOpenAnalytics: () => void;
   readonly onOpenContext: () => void;
   readonly onOpenShortcuts: () => void;
+  readonly onOpenAsApp?: () => void;
   readonly onClose: () => void;
 }
 
 const ACCENTS: readonly { readonly id: AccentPalettePref; readonly label: string; readonly swatch: string }[] = [
-  { id: 'cobalt', label: 'Cobalt', swatch: '#5b9bff' },
+  { id: 'cobalt', label: 'Cobalt', swatch: '#4c82f7' },
   { id: 'emerald', label: 'Emerald', swatch: '#3fb950' },
   { id: 'amber', label: 'Amber', swatch: '#e3a008' },
   { id: 'rose', label: 'Rose', swatch: '#f43f5e' },
@@ -58,6 +61,8 @@ export function SettingsModal({
   compactChatMeta,
   expandReasoningByDefault,
   reasoningEffort,
+  isStandaloneApp = false,
+  hasDeferredInstallPrompt = false,
   onChangeTheme,
   onChangeAccent,
   onChangeDensity,
@@ -71,6 +76,7 @@ export function SettingsModal({
   onOpenAnalytics,
   onOpenContext,
   onOpenShortcuts,
+  onOpenAsApp,
   onClose,
 }: SettingsModalProps) {
   if (!open) return null;
@@ -331,6 +337,26 @@ export function SettingsModal({
                 {autoWatchDiff ? 'On' : 'Off'}
               </button>
             </div>
+
+            {onOpenAsApp && !isStandaloneApp && (
+              <div className="tk-settings-row">
+                <div>
+                  <div className="tk-settings-label">Desktop App Window</div>
+                  <div className="tk-settings-hint">Launch in a dedicated frameless PWA window</div>
+                </div>
+                <button
+                  type="button"
+                  className="tk-btn-secondary"
+                  style={{ fontSize: 11.5 }}
+                  onClick={() => {
+                    onClose();
+                    onOpenAsApp();
+                  }}
+                >
+                  {hasDeferredInstallPrompt ? 'Install App' : 'Open as App'}
+                </button>
+              </div>
+            )}
           </section>
 
           <div style={{ height: 1, background: 'var(--line)' }} />
@@ -383,7 +409,7 @@ export function SettingsModal({
                 Shortcuts (?)
               </button>
             </div>
-            <button type="button" className="tk-btn-primary" onClick={onClose}>
+            <button type="button" className="tk-primary-cta" style={{ marginLeft: 'auto' }} onClick={onClose}>
               Done
             </button>
           </div>

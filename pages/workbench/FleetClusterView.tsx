@@ -120,7 +120,11 @@ interface StreamBlock {
 }
 
 function readCanvasPalette(): CanvasPalette {
-  const cs = typeof window !== 'undefined' ? getComputedStyle(document.documentElement) : null;
+  const el =
+    typeof document !== 'undefined'
+      ? (document.querySelector('.tk-shell') ?? document.documentElement)
+      : null;
+  const cs = typeof window !== 'undefined' && el ? getComputedStyle(el) : null;
   const get = (token: string, fallback: string) => cs?.getPropertyValue(token).trim() || fallback;
   return {
     bg: get('--bg', 'Canvas'),
@@ -413,7 +417,7 @@ export function FleetClusterView({
       const ox = w * 0.5;
       const oy = Math.max(46, h * 0.14);
 
-      // Whisper-quiet isometric floor diamonds
+      // Whisper-quiet isometric floor diamonds (tuned for both dark and light modes)
       for (let gx = 0; gx < 8; gx++) {
         for (let gy = 0; gy < 8; gy++) {
           if ((gx + gy) % 2 !== 0) continue;
@@ -428,10 +432,10 @@ export function FleetClusterView({
           ctx.lineTo(p3.x, p3.y);
           ctx.closePath();
           ctx.fillStyle = pal.ink;
-          ctx.globalAlpha = 0.018;
+          ctx.globalAlpha = themeMode === 'light' ? 0.032 : 0.018;
           ctx.fill();
           ctx.strokeStyle = pal.line;
-          ctx.globalAlpha = 0.28;
+          ctx.globalAlpha = themeMode === 'light' ? 0.55 : 0.28;
           ctx.lineWidth = 0.75;
           ctx.stroke();
           ctx.globalAlpha = 1;
@@ -502,7 +506,7 @@ export function FleetClusterView({
         ctx.moveTo(from.x, from.y);
         ctx.lineTo(to.x, to.y);
         ctx.strokeStyle = isActive ? col : pal.line;
-        ctx.globalAlpha = isActive ? 0.45 : 0.4;
+        ctx.globalAlpha = isActive ? 0.55 : themeMode === 'light' ? 0.65 : 0.4;
         ctx.lineWidth = 1;
         ctx.setLineDash([3, 4]);
         ctx.stroke();
@@ -536,12 +540,12 @@ export function FleetClusterView({
 
         // Minimalist status node frame (Juice-1 style)
         ctx.save();
-        ctx.fillStyle = pal.raised;
+        ctx.fillStyle = pal.surface;
         ctx.beginPath();
         ctx.roundRect(pt.x - boxW / 2, pt.y - boxH / 2, boxW, boxH, 5);
         ctx.fill();
         ctx.strokeStyle = col;
-        ctx.globalAlpha = isSel ? 1 : 0.78;
+        ctx.globalAlpha = isSel ? 1 : 0.82;
         ctx.lineWidth = isSel ? 1.8 : 1.25;
         ctx.stroke();
 
@@ -557,8 +561,8 @@ export function FleetClusterView({
         // Bay title + quiet tool/status subtitle cleanly below the node
         const shortName = s.title.length > 18 ? `${s.title.slice(0, 17)}…` : s.title;
         ctx.font = '600 11.5px ui-monospace, SFMono-Regular, monospace';
-        ctx.fillStyle = isSel ? pal.ink : pal.ink;
-        ctx.globalAlpha = isSel ? 1 : 0.9;
+        ctx.fillStyle = pal.ink;
+        ctx.globalAlpha = isSel ? 1 : 0.92;
         ctx.textAlign = 'center';
         ctx.fillText(`#${s.id} ${shortName}`, pt.x, pt.y + 24);
         ctx.globalAlpha = 1;
@@ -570,23 +574,36 @@ export function FleetClusterView({
         ctx.fillStyle = pal.muted;
         ctx.fillText(subText, pt.x, pt.y + 37);
 
-        // Clean amber "Approve?" pill right above blocked bay
+        // Translucent amber-glass "Approve?" pill right above blocked bay
         if (pending) {
           const bx = pt.x;
           const by = pt.y - 24;
           const msg = `Approve ${pending.tool_name}?`;
           ctx.font = '600 10.5px ui-monospace, SFMono-Regular, monospace';
-          const bw = ctx.measureText(msg).width + 16;
-          ctx.fillStyle = pal.warning;
-          ctx.globalAlpha = 0.92;
+          const bw = ctx.measureText(msg).width + 24;
+          ctx.fillStyle = pal.surface;
           ctx.beginPath();
-          ctx.roundRect(bx - bw / 2, by - 11, bw, 22, 5);
+          ctx.roundRect(bx - bw / 2, by - 11, bw, 22, 6);
           ctx.fill();
+          ctx.fillStyle = pal.warning;
+          ctx.globalAlpha = themeMode === 'light' ? 0.12 : 0.15;
+          ctx.beginPath();
+          ctx.roundRect(bx - bw / 2, by - 11, bw, 22, 6);
+          ctx.fill();
+          ctx.strokeStyle = pal.warning;
+          ctx.globalAlpha = 0.62;
+          ctx.lineWidth = 1;
+          ctx.stroke();
           ctx.globalAlpha = 1;
-          ctx.fillStyle = pal.bg;
+          // Small status dot inside pill
+          ctx.beginPath();
+          ctx.arc(bx - bw / 2 + 9, by, 2.5, 0, Math.PI * 2);
+          ctx.fillStyle = pal.warning;
+          ctx.fill();
+          ctx.fillStyle = pal.warning;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(msg, bx, by);
+          ctx.fillText(msg, bx + 4, by + 0.5);
           ctx.textBaseline = 'alphabetic';
 
           hits.push({ kind: 'approve', sessionId: s.id, approvalId: pending.id, x: bx, y: by, r: bw / 2 });
@@ -789,25 +806,23 @@ export function FleetClusterView({
           const y = yCenter - bh / 2;
           const bCol = phaseColor(blk.kind, pal);
 
-          ctx.fillStyle = blk.kind === 'hold' ? pal.warning : bCol;
-          ctx.globalAlpha = blk.kind === 'hold' ? 0.92 : 0.09;
+          ctx.fillStyle = bCol;
+          ctx.globalAlpha = blk.kind === 'hold' ? (themeMode === 'light' ? 0.14 : 0.16) : themeMode === 'light' ? 0.1 : 0.09;
           ctx.beginPath();
           ctx.roundRect(x, y, bw, bh, 5);
           ctx.fill();
 
-          if (blk.kind !== 'hold') {
-            ctx.strokeStyle = bCol;
-            ctx.globalAlpha = 0.42;
-            ctx.lineWidth = 1;
-            ctx.stroke();
-          }
+          ctx.strokeStyle = bCol;
+          ctx.globalAlpha = blk.kind === 'hold' ? 0.65 : themeMode === 'light' ? 0.45 : 0.42;
+          ctx.lineWidth = 1;
+          ctx.stroke();
           ctx.globalAlpha = 1;
 
-          ctx.font = '500 11px ui-monospace, SFMono-Regular, monospace';
+          ctx.font = blk.kind === 'hold' ? '600 11px ui-monospace, SFMono-Regular, monospace' : '500 11px ui-monospace, SFMono-Regular, monospace';
           const fitted = fitLabel(blk.label, bw - 16);
           if (fitted) {
-            ctx.fillStyle = blk.kind === 'hold' ? pal.bg : blk.kind === 'edit' ? pal.good : pal.ink;
-            ctx.globalAlpha = blk.kind === 'hold' ? 1 : 0.9;
+            ctx.fillStyle = blk.kind === 'hold' ? pal.warning : blk.kind === 'edit' ? pal.good : pal.ink;
+            ctx.globalAlpha = 0.96;
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
             ctx.fillText(fitted, x + 9, yCenter + 0.5);

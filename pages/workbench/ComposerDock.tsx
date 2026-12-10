@@ -263,9 +263,9 @@ export function ComposerDock({
           className="tk-approval-banner"
           style={{
             marginBottom: 8,
-            border: '1px solid color-mix(in srgb, var(--status-warning) 36%, var(--line))',
+            border: '1px solid var(--line-strong)',
             borderRadius: 9,
-            background: 'color-mix(in srgb, var(--status-warning) 6%, var(--surface))',
+            background: 'var(--raised)',
             padding: '7px 11px',
             display: 'flex',
             flexDirection: 'column',
@@ -295,15 +295,15 @@ export function ComposerDock({
                   }}
                   title={`${ap.tool}: ${ap.summary}`}
                 >
-                  <strong style={{ fontWeight: 600 }}>Needs You:</strong>{' '}
-                  <span style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}>{ap.summary}</span>
+                  <strong style={{ fontWeight: 600, color: 'var(--status-warning)' }}>Needs You</strong>{' '}
+                  <span style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--ink)' }}>{ap.summary}</span>
                 </span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                 <button
                   type="button"
                   className="tk-primary-cta"
-                  style={{ padding: '2px 9px', fontSize: 11.5 }}
+                  style={{ padding: '0 10px', height: 24, fontSize: 11.5 }}
                   disabled={busy}
                   onClick={() => {
                     const numId = Number(ap.id);
@@ -334,9 +334,9 @@ export function ComposerDock({
           className="tk-approval-banner"
           style={{
             marginBottom: 8,
-            border: '1px solid color-mix(in srgb, var(--status-critical) 36%, var(--line))',
+            border: '1px solid var(--line-strong)',
             borderRadius: 9,
-            background: 'color-mix(in srgb, var(--status-critical) 5%, var(--surface))',
+            background: 'var(--raised)',
             padding: '7px 11px',
             display: 'flex',
             alignItems: 'center',
@@ -357,7 +357,8 @@ export function ComposerDock({
               }}
               title={retryBanner.reason}
             >
-              <strong style={{ fontWeight: 600 }}>Turn interrupted:</strong> {retryBanner.reason}
+              <strong style={{ fontWeight: 600, color: 'var(--status-critical)' }}>Turn interrupted:</strong>{' '}
+              {retryBanner.reason}
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
@@ -365,7 +366,7 @@ export function ComposerDock({
               <button
                 type="button"
                 className="tk-primary-cta"
-                style={{ padding: '2px 8px', fontSize: 11 }}
+                style={{ padding: '0 9px', height: 24, fontSize: 11 }}
                 disabled={busy}
                 onClick={onResumeInterruptedTurn}
               >
@@ -511,10 +512,10 @@ export function ComposerDock({
           onStop={activeSession && isActiveRunning ? onStopSession : undefined}
           slots={
             activeSession ? (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, width: '100%', flexWrap: 'nowrap', minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 5, width: '100%', flexWrap: 'nowrap', minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 3, minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' }}>
                   {modelOptions.length > 0 && (
-                    <div style={{ maxWidth: 156, minWidth: 0, flexShrink: 1 }}>
+                    <div style={{ minWidth: 108, maxWidth: 168, flexShrink: 1 }}>
                       <ModelPicker
                         value={String(activeSession.provider_account_id ?? modelOptions[0]!.id)}
                         models={modelOptions}
@@ -526,17 +527,18 @@ export function ComposerDock({
                   <button
                     type="button"
                     className="tk-ghost tk-ghost-sm"
-                    style={{ padding: '2px 6px', fontSize: 11 }}
+                    style={{ padding: '2px 6px', fontSize: 11, flexShrink: 0 }}
                     data-active={reasoningEffort !== 'off' ? 'true' : undefined}
                     onClick={onCycleReasoning}
                     title={`Reasoning effort: ${reasoningEffort} (click to cycle Off / Low / Med / High)`}
                   >
-                    {reasoningLabel}
+                    <span className="tk-composer-think-prefix">Think: </span>
+                    {reasoningLabel.replace(/^Think:\s*/, '')}
                   </button>
                   <button
                     type="button"
                     className="tk-ghost tk-ghost-sm"
-                    style={{ padding: '2px 6px', fontSize: 11 }}
+                    style={{ padding: '2px 6px', fontSize: 11, flexShrink: 0 }}
                     data-active={isPlanMode ? 'true' : undefined}
                     disabled={busy}
                     onClick={onTogglePlan}
@@ -544,14 +546,14 @@ export function ComposerDock({
                   >
                     <span
                       className="tk-dot"
-                      style={{ background: isPlanMode ? 'var(--accent)' : 'var(--line)' }}
+                      style={{ background: isPlanMode ? 'var(--accent)' : 'var(--line-strong)' }}
                     />
                     Plan
                   </button>
                   <button
                     type="button"
                     className="tk-ghost tk-ghost-sm"
-                    style={{ padding: '2px 6px', fontSize: 11 }}
+                    style={{ padding: '2px 6px', fontSize: 11, flexShrink: 0 }}
                     data-active={!isPlanMode ? 'true' : undefined}
                     disabled={busy}
                     onClick={onToggleFullAccess}
@@ -565,7 +567,7 @@ export function ComposerDock({
                       className="tk-dot"
                       style={{
                         background: isPlanMode
-                          ? 'var(--line)'
+                          ? 'var(--line-strong)'
                           : isFullAccess
                             ? 'var(--status-warning)'
                             : 'var(--status-good)',
@@ -577,7 +579,7 @@ export function ComposerDock({
 
                 <button
                   type="button"
-                  className="tk-ghost tk-ghost-sm tk-num"
+                  className="tk-ghost tk-ghost-sm tk-num tk-composer-ctx-btn"
                   style={{
                     fontFamily: 'var(--mono)',
                     fontSize: 10.5,

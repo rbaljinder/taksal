@@ -1444,7 +1444,26 @@ function TaksalIDE() {
     await runAction(() => cmdOpenDesktopApp.run({ id: repoId }, { url: targetUrl }));
   }
 
-  const notify = (tone: 'good' | 'bad' | 'info', text: string) => setToast({ tone, text });
+  const toastTimerRef = useRef<number | null>(null);
+  const notify = (tone: 'good' | 'bad' | 'info', text: string) => {
+    setToast({ tone, text });
+    if (toastTimerRef.current != null) window.clearTimeout(toastTimerRef.current);
+    const delayMs = tone === 'bad' ? 6000 : 3600;
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, delayMs);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current != null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    setToast((cur) => (cur && cur.tone !== 'bad' ? null : cur));
+  }, [mainTab]);
 
   async function runAction<T>(fn: () => Promise<T>, fallbackOk?: string): Promise<T | undefined> {
     setBusy(true);
@@ -4226,7 +4245,7 @@ function TaksalIDE() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 6,
+          gap: 10,
           padding: '0 12px',
           minHeight: 40,
           overflow: 'visible',
@@ -4243,6 +4262,7 @@ function TaksalIDE() {
             minWidth: 0,
             overflowX: 'auto',
             scrollbarWidth: 'none',
+            paddingRight: 6,
           }}
         >
           {!filesRailOpen && (
@@ -5253,10 +5273,7 @@ function TaksalIDE() {
           showChatPane={showChatPane}
           filesRailOpen={filesRailOpen}
           bottomCollapsed={bottomCollapsed}
-          isStandaloneApp={isStandaloneApp}
-          hasDeferredInstallPrompt={Boolean(deferredInstallPrompt)}
           themeMode={resolvedTheme}
-          busy={busy}
           onSelectTab={(tab) => setMainTab(tab)}
           onToggleTab={(tab) => setMainTab((t) => (t === tab ? 'workspace' : tab))}
           onToggleObserverDrawer={() => setObserverDrawerOpen((v) => !v)}
@@ -5267,12 +5284,6 @@ function TaksalIDE() {
           onToggleBottomDrawer={() => setBottomCollapsed((v) => !v)}
           onToggleTheme={handleToggleTheme}
           onOpenSettings={() => setSettingsOpen(true)}
-          onOpenAsApp={() => void handleOpenAsApp()}
-          onOpenQuickOpen={() => {
-            setQuickOpenOpen(true);
-            setQuickOpenQuery('');
-            void handleOpenQuickOpen('');
-          }}
           onOpenPalette={() => setPaletteOpen(true)}
           notificationInboxSlot={
             <NotificationInbox
@@ -5372,7 +5383,7 @@ function TaksalIDE() {
             }
             onOpenDoctor={() => {
               setDoctorOpen(true);
-              void handleRunDoctor();
+              void handleRunDoctor(true);
             }}
             onOpenAnalytics={() => {
               setAnalyticsOpen(true);
@@ -6045,8 +6056,10 @@ function TaksalIDE() {
                         padding: '0 14px',
                         height: 40,
                         borderBottom: '1px solid var(--line)',
+                        background: 'var(--surface)',
                         flexShrink: 0,
                         position: 'relative',
+                        zIndex: 2,
                         overflow: 'visible',
                       }}
                     >
@@ -7379,9 +7392,16 @@ function TaksalIDE() {
                     </>
                   )}
                   {bottomTab === 'terminal' && focusedWorkspace && (
-                    <div style={{ display: 'flex', gap: 2 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                       {TERMINAL_PRESETS.map((preset) => (
-                        <button key={preset} type="button" className="tk-ghost tk-ghost-sm" disabled={busy} onClick={() => void handleRunTerminal(preset)}>
+                        <button
+                          key={preset}
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          style={{ fontFamily: 'var(--mono)', fontSize: 10.5, padding: '0 7px', whiteSpace: 'nowrap' }}
+                          disabled={busy}
+                          onClick={() => void handleRunTerminal(preset)}
+                        >
                           {preset}
                         </button>
                       ))}
@@ -7618,6 +7638,8 @@ function TaksalIDE() {
           compactChatMeta={compactChatMeta}
           expandReasoningByDefault={expandReasoningByDefault}
           reasoningEffort={reasoningEffort}
+          isStandaloneApp={isStandaloneApp}
+          hasDeferredInstallPrompt={Boolean(deferredInstallPrompt)}
           onChangeTheme={setThemePref}
           onChangeAccent={setAccentPalette}
           onChangeDensity={setDensityPref}
@@ -7629,7 +7651,7 @@ function TaksalIDE() {
           onChangeReasoningEffort={setReasoningEffort}
           onOpenDoctor={() => {
             setDoctorOpen(true);
-            void handleRunDoctor();
+            void handleRunDoctor(true);
           }}
           onOpenAnalytics={() => {
             setAnalyticsOpen(true);
@@ -7637,6 +7659,7 @@ function TaksalIDE() {
           }}
           onOpenContext={() => void handleOpenContextSkills('context')}
           onOpenShortcuts={() => setShortcutsOpen(true)}
+          onOpenAsApp={() => void handleOpenAsApp()}
           onClose={() => setSettingsOpen(false)}
         />
 

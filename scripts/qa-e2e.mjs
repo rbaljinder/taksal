@@ -265,7 +265,7 @@ try {
   }
   await ctxDark.close();
 
-  // === LIGHT 1280x720 ===
+  // === LIGHT 1280x720 + 1440x860 (First-class Light Mode parity) ===
   const ctxLight = await browser.newContext({ viewport: { width: 1280, height: 720 }, colorScheme: 'light' });
   const pageLight = await ctxLight.newPage();
   pageLight.on('pageerror', (e) => errors.push(`light-pageerror: ${e.message}`));
@@ -279,6 +279,21 @@ try {
     docX: document.documentElement.scrollWidth - window.innerWidth,
   }));
   await maybeShot(pageLight, '12-workspace-split-light-1280.png');
+  await pageLight.setViewportSize({ width: 1440, height: 860 });
+  await pageLight.waitForTimeout(450);
+  await maybeShot(pageLight, '19-workspace-split-light-1440.png');
+  for (const [tabName, shot] of [
+    ['Cluster', '20-cluster-studio-light.png'],
+    ['GitHub', '21-github-cockpit-light.png'],
+    ['Routines', '22-routines-light.png'],
+  ]) {
+    const tab = pageLight.locator('header nav button').filter({ hasText: tabName }).first();
+    if (await tab.isVisible().catch(() => false)) {
+      await tab.click();
+      await pageLight.waitForTimeout(650);
+      await maybeShot(pageLight, shot);
+    }
+  }
   await ctxLight.close();
 
   // === COMPACT 1024x700 (DARK) ===

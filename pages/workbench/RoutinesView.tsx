@@ -137,13 +137,15 @@ export function RoutinesView({
     <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
-          <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>Worktree Routines &amp; Multi-Agent Workflows</strong>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', minWidth: 0, flex: '1 1 380px' }}>
+          <strong style={{ fontSize: 14, fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--ink)' }}>
+            Worktree Routines &amp; Workflows
+          </strong>
           <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-            Scheduled &amp; event-driven coding checks + parallel Task DAG templates (<code>.taksal/workflows/*.json</code>)
+            Scheduled checks &amp; multi-agent Task DAGs (<code>.taksal/workflows/*.json</code>)
           </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
           <button
             type="button"
             className="tk-ghost tk-ghost-sm"
@@ -158,7 +160,7 @@ export function RoutinesView({
             <button
               type="button"
               className="tk-btn-secondary"
-              style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+              style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
               onClick={() => setShowWorkflowBuilder((v) => !v)}
             >
               {showWorkflowBuilder ? 'Close DAG Builder' : '+ New Workflow DAG'}
@@ -174,19 +176,26 @@ export function RoutinesView({
         </div>
       </div>
 
-      {/* Compact Metrics Strip */}
+      {/* Compact Architectural Metrics Strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
         {[
-          { label: 'Active Routines', value: `${enabledCount} / ${routines.length}`, tone: 'var(--status-good)' },
-          { label: 'Flagged Runs', value: String(flaggedRuns), tone: flaggedRuns > 0 ? 'var(--status-warning)' : 'var(--ink)' },
-          { label: 'Routine Tokens', value: formatTokens(totalTokens), tone: 'var(--ink)' },
-          { label: 'Routine Spend', value: `$${totalCost.toFixed(4)}`, tone: 'var(--accent)' },
+          { label: 'Active Routines', value: `${enabledCount} / ${routines.length}`, sub: enabledCount === routines.length ? 'all enabled' : undefined, subTone: 'var(--status-good)' },
+          { label: 'Flagged Runs', value: String(flaggedRuns), sub: flaggedRuns > 0 ? 'needs review' : 'all passing', subTone: flaggedRuns > 0 ? 'var(--status-warning)' : 'var(--ink-muted)' },
+          { label: 'Routine Tokens', value: formatTokens(totalTokens), sub: undefined, subTone: 'var(--ink-muted)' },
+          { label: 'Routine Spend', value: `$${totalCost.toFixed(4)}`, sub: '24h budget safe', subTone: 'var(--ink-muted)' },
         ].map((stat) => (
           <div key={stat.label} className="tk-kpi-card">
             <span className="tk-kpi-label">{stat.label}</span>
-            <strong className="tk-kpi-value" style={{ color: stat.tone }}>
-              {stat.value}
-            </strong>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+              <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
+                {stat.value}
+              </strong>
+              {stat.sub && (
+                <span style={{ fontSize: 11, color: stat.subTone, fontFamily: 'var(--mono)' }}>
+                  {stat.sub}
+                </span>
+              )}
+            </div>
           </div>
         ))}
       </div>
@@ -442,7 +451,7 @@ export function RoutinesView({
                     </button>
                     <button
                       type="button"
-                      className="tk-primary-cta"
+                      className="tk-btn-secondary"
                       style={{ height: 24, padding: '0 9px', fontSize: 11 }}
                       disabled={busy}
                       onClick={() => onRunRoutineNow(rt.id)}

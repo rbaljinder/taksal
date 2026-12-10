@@ -510,6 +510,27 @@ export const TAKSAL_CSS = `
   [data-theme="dark"][data-tk-accent="amber"] .tk-shell { --accent: #e3a008; }
   [data-theme="dark"][data-tk-accent="rose"] .tk-shell { --accent: #f43f5e; }
   [data-theme="dark"][data-tk-accent="graphite"] .tk-shell { --accent: #94a3b8; }
+  [data-theme="light"] .tk-shell {
+    --bg: #fafafa;
+    --ground: #fafafa;
+    --surface: #ffffff;
+    --raised: #f4f5f7;
+    --line: #e4e6eb;
+    --line-strong: #cfd4de;
+    --ink: #0f1117;
+    --ink-muted: #5c6370;
+    --accent: #2563eb;
+    --status-good: #15803d;
+    --status-warning: #b45309;
+    --status-critical: #dc2626;
+    --status-info: #2563eb;
+    --tk-chrome-bg: #f6f7f9;
+    --tk-canvas-bg: #f8f9fb;
+  }
+  [data-theme="light"][data-tk-accent="emerald"] .tk-shell { --accent: #15803d; }
+  [data-theme="light"][data-tk-accent="amber"] .tk-shell { --accent: #b45309; }
+  [data-theme="light"][data-tk-accent="rose"] .tk-shell { --accent: #be123c; }
+  [data-theme="light"][data-tk-accent="graphite"] .tk-shell { --accent: #334155; }
   .tk-shell *, .tk-shell *::before, .tk-shell *::after {
     box-sizing: border-box;
   }
@@ -1538,22 +1559,93 @@ export const TAKSAL_CSS = `
   }
   .tk-toast-float {
     position: fixed;
-    bottom: 16px;
-    right: 16px;
+    top: 50px;
+    left: 50%;
+    transform: translateX(-50%);
     z-index: 68;
-    max-width: min(460px, 88vw);
+    max-width: min(440px, 86vw);
     display: inline-flex;
     align-items: center;
-    gap: 10px;
-    padding: 7px 13px;
+    gap: 8px;
+    padding: 6px 12px;
     border-radius: 99px;
-    border: 1px solid var(--line);
-    font-size: 12px;
+    border: 1px solid var(--line-strong);
+    font-size: 11.5px;
     font-weight: 500;
     color: var(--ink);
-    box-shadow: 0 12px 30px color-mix(in srgb, #000 24%, transparent);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 8px 24px color-mix(in srgb, #000 18%, transparent);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  @starting-style {
+    .tk-toast-float {
+      opacity: 0;
+      transform: translate(-50%, -6px);
+    }
+  }
+  [data-theme="light"] .tk-toast-float {
+    background: color-mix(in srgb, #ffffff 94%, var(--raised)) !important;
+    box-shadow: 0 8px 24px rgba(15, 17, 23, 0.08), 0 1px 2px rgba(15, 17, 23, 0.04);
+  }
+  .tk-composer-card {
+    container-type: inline-size;
+  }
+  @container (max-width: 430px) {
+    .tk-composer-think-prefix {
+      display: none;
+    }
+    .tk-composer-ctx-btn {
+      display: none !important;
+    }
+  }
+  .tk-terminal-wrap input[type="search"],
+  .tk-terminal-wrap input[type="text"],
+  .tk-terminal-wrap [data-slot="input"] {
+    height: 24px !important;
+    min-height: 24px !important;
+    font-size: 11.5px !important;
+    padding: 0 8px !important;
+    border-radius: 6px !important;
+    border: 1px solid var(--line) !important;
+    background: var(--surface) !important;
+    box-shadow: none !important;
+    outline: none !important;
+  }
+  .tk-terminal-wrap input:focus {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent) !important;
+  }
+  [data-theme="light"] .tk-composer-card {
+    box-shadow: 0 1px 4px rgba(15, 17, 23, 0.05), 0 0 0 1px rgba(15, 17, 23, 0.02);
+  }
+  [data-theme="light"] .tk-modal-card {
+    box-shadow: 0 20px 50px rgba(15, 17, 23, 0.14), 0 0 0 1px var(--line);
+  }
+  [data-theme="light"] .tk-jump-latest {
+    box-shadow: 0 6px 18px rgba(15, 17, 23, 0.12);
+  }
+  [data-theme="light"] .tk-chat-user-bubble {
+    background: color-mix(in srgb, var(--accent) 7%, #ffffff);
+    border-color: color-mix(in srgb, var(--accent) 22%, var(--line));
+  }
+  [data-theme="light"] .tk-chat-steer .tk-chat-user-bubble {
+    background: var(--raised);
+    border-color: var(--line);
+  }
+  [data-theme="light"] .tk-chat-body .tk-md {
+    color: color-mix(in srgb, var(--ink) 88%, var(--ink-muted));
+  }
+  [data-theme="light"] .tk-chat-body .tk-md code {
+    background: var(--raised);
+    border-color: var(--line);
+  }
+  [data-theme="light"] .tk-file-ref-btn {
+    background: color-mix(in srgb, var(--accent) 7%, #ffffff);
+    border-color: color-mix(in srgb, var(--accent) 26%, var(--line));
+  }
+  [data-theme="light"] .tk-chat-approval-bar {
+    border-color: var(--line-strong);
+    background: var(--raised);
   }
   .tk-diff-card {
     container-type: inline-size;

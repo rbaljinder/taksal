@@ -38,32 +38,36 @@ export function PrePrReviewCard({
       style={{
         marginBottom: 12,
         padding: '9px 12px',
-        borderRadius: 'var(--radius)',
-        border: '1px solid var(--line)',
-        borderLeft: `3px solid ${
-          report.highCount > 0
-            ? 'var(--status-critical)'
-            : report.findings.length > 0
-              ? 'var(--status-warning)'
-              : 'var(--status-good)'
-        }`,
+        borderRadius: 9,
+        border: '1px solid var(--line-strong)',
         background: 'var(--raised)',
         display: 'flex',
         flexDirection: 'column',
-        gap: 6,
+        gap: 7,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-          <strong>Pre-PR Diff Review</strong>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, minWidth: 0, flexWrap: 'wrap' }}>
+          <span
+            className="tk-dot"
+            style={{
+              background:
+                report.highCount > 0
+                  ? 'var(--status-critical)'
+                  : report.findings.length > 0
+                    ? 'var(--status-warning)'
+                    : 'var(--status-good)',
+            }}
+          />
+          <strong style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>Pre-PR Diff Review</strong>
           <span style={{ color: 'var(--ink-muted)' }}>{report.summary}</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           {report.findings.length > 0 && (
             <button
               type="button"
               className="tk-btn-secondary"
-              style={{ fontSize: 11, padding: '2px 8px' }}
+              style={{ fontSize: 11, height: 24, padding: '0 9px' }}
               onClick={() => {
                 const lines = report.findings.map(
                   (f, idx) => `${idx + 1}. [${f.severity.toUpperCase()}] ${f.file}:${f.line} — ${f.title}: ${f.suggestedFix}`,

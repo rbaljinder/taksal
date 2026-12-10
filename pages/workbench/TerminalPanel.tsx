@@ -288,7 +288,7 @@ export function TerminalPanel({
         </div>
       )}
 
-      <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+      <div className="tk-terminal-wrap" style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
         <TerminalOutput
           title={cwdRel ? `${title} · /${cwdRel}` : title}
           text={terminalText}

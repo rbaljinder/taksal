@@ -22,10 +22,7 @@ export interface TopNavBarProps {
   readonly showChatPane: boolean;
   readonly filesRailOpen: boolean;
   readonly bottomCollapsed: boolean;
-  readonly isStandaloneApp: boolean;
-  readonly hasDeferredInstallPrompt: boolean;
   readonly themeMode: 'dark' | 'light';
-  readonly busy: boolean;
   readonly notificationInboxSlot: ReactNode;
   readonly onSelectTab: (tab: MainTab) => void;
   readonly onToggleTab: (tab: Exclude<MainTab, 'workspace'>) => void;
@@ -37,8 +34,6 @@ export interface TopNavBarProps {
   readonly onToggleBottomDrawer: () => void;
   readonly onToggleTheme: () => void;
   readonly onOpenSettings: () => void;
-  readonly onOpenAsApp: () => void;
-  readonly onOpenQuickOpen: () => void;
   readonly onOpenPalette: () => void;
 }
 
@@ -55,10 +50,7 @@ export function TopNavBar({
   showChatPane,
   filesRailOpen,
   bottomCollapsed,
-  isStandaloneApp,
-  hasDeferredInstallPrompt,
   themeMode,
-  busy,
   notificationInboxSlot,
   onSelectTab,
   onToggleTab,
@@ -70,8 +62,6 @@ export function TopNavBar({
   onToggleBottomDrawer,
   onToggleTheme,
   onOpenSettings,
-  onOpenAsApp,
-  onOpenQuickOpen,
   onOpenPalette,
 }: TopNavBarProps) {
   return (
@@ -283,38 +273,12 @@ export function TopNavBar({
         >
           <UiIcon name="settings" size={13.5} />
         </button>
-        {!isStandaloneApp && (
-          <button
-            type="button"
-            className="tk-ghost tk-ghost-sm"
-            style={{ fontSize: 11.5 }}
-            disabled={busy}
-            onClick={onOpenAsApp}
-            title={
-              hasDeferredInstallPrompt
-                ? 'Install Taksal as a standalone Desktop App (PWA)'
-                : 'Open Taksal in a standalone frameless Chrome/Brave/Edge window (--app mode)'
-            }
-          >
-            <UiIcon name="external" size={11} />
-            <span>App</span>
-          </button>
-        )}
         <button
           type="button"
-          className="tk-ghost"
-          style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}
-          onClick={onOpenQuickOpen}
-          title="Quick-Open File or Symbol (⌘P)"
-        >
-          ⌘P
-        </button>
-        <button
-          type="button"
-          className="tk-ghost"
-          style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}
+          className="tk-btn-secondary"
+          style={{ fontFamily: 'var(--mono)', fontSize: 11, height: 26, padding: '0 8px', color: 'var(--ink-muted)' }}
           onClick={onOpenPalette}
-          title="Command Palette (⌘K)"
+          title="Command Palette (⌘K) · Quick Open File (⌘P)"
         >
           ⌘K
         </button>

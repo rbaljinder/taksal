@@ -164,9 +164,11 @@ export function ConnectorsView({
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
-          <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>Connectors &amp; External Context</strong>
+          <strong style={{ fontSize: 14, fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--ink)' }}>
+            Connectors &amp; External Context
+          </strong>
           <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-            Jira tickets, Confluence RFCs, Slack &amp; Microsoft Teams alerts — zero-secret env-var auth, 1-click worktree sessions
+            Jira tickets, Confluence RFCs, Slack &amp; Teams alerts — env-var auth, 1-click worktrees
           </span>
         </div>
         <button
@@ -178,19 +180,24 @@ export function ConnectorsView({
         </button>
       </div>
 
-      {/* Compact Metrics Strip */}
+      {/* Compact Architectural Metrics Strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
         {[
-          { label: 'Active Connectors', value: `${connectedCount} / ${connectors.length}`, tone: 'var(--status-good)' },
-          { label: 'Tickets & Threads', value: String(nonGithubItems.length - docCount), tone: 'var(--ink)' },
-          { label: 'Confluence RFCs', value: String(docCount), tone: 'var(--accent)' },
-          { label: 'Slack / Teams Routes', value: `${alertRouteCount} active`, tone: 'var(--status-info)' },
+          { label: 'Active Connectors', value: `${connectedCount} / ${connectors.length}`, sub: 'env-auth', subTone: 'var(--status-good)' },
+          { label: 'Tickets & Threads', value: String(nonGithubItems.length - docCount), sub: 'synced', subTone: 'var(--ink-muted)' },
+          { label: 'Confluence RFCs', value: String(docCount), sub: 'specs', subTone: 'var(--ink-muted)' },
+          { label: 'Slack / Teams Routes', value: String(alertRouteCount), sub: 'active', subTone: 'var(--ink-muted)' },
         ].map((stat) => (
           <div key={stat.label} className="tk-kpi-card">
             <span className="tk-kpi-label">{stat.label}</span>
-            <strong className="tk-kpi-value" style={{ color: stat.tone }}>
-              {stat.value}
-            </strong>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 7 }}>
+              <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
+                {stat.value}
+              </strong>
+              <span style={{ fontSize: 11, fontFamily: 'var(--mono)', color: stat.subTone }}>
+                {stat.sub}
+              </span>
+            </div>
           </div>
         ))}
       </div>
@@ -284,30 +291,32 @@ export function ConnectorsView({
                 <span
                   style={{
                     fontSize: 10,
-                    fontWeight: 700,
+                    fontWeight: 600,
                     fontFamily: 'var(--mono)',
                     textTransform: 'uppercase',
-                    padding: '1px 6px',
-                    borderRadius: 4,
-                    background: 'var(--raised)',
-                    color: 'var(--accent)',
+                    letterSpacing: '0.06em',
+                    color: 'var(--ink-muted)',
                   }}
                 >
                   {providerLabel(conn.provider)}
                 </span>
                 <span
                   style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
                     fontSize: 10.5,
                     fontFamily: 'var(--mono)',
                     color: statusTone(conn.status),
                     flexShrink: 0,
                   }}
                 >
+                  <span className="tk-dot" style={{ background: statusTone(conn.status) }} />
                   {conn.status}
                 </span>
               </div>
 
-              <strong style={{ fontSize: 12.5, lineHeight: 1.3 }}>
+              <strong style={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.3, color: 'var(--ink)' }}>
                 {conn.name}
               </strong>
 
@@ -318,27 +327,27 @@ export function ConnectorsView({
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                 {Boolean(conn.notify_approvals) && (
-                  <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, border: '1px solid var(--line)', color: 'var(--ink-muted)' }}>
+                  <span className="tk-badge" style={{ fontSize: 10, padding: '0 5px' }}>
                     Approvals
                   </span>
                 )}
                 {Boolean(conn.notify_routines) && (
-                  <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, border: '1px solid var(--line)', color: 'var(--ink-muted)' }}>
+                  <span className="tk-badge" style={{ fontSize: 10, padding: '0 5px' }}>
                     Routines
                   </span>
                 )}
                 {Boolean(conn.notify_prs) && (
-                  <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, border: '1px solid var(--line)', color: 'var(--ink-muted)' }}>
+                  <span className="tk-badge" style={{ fontSize: 10, padding: '0 5px' }}>
                     PRs &amp; CI
                   </span>
                 )}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 'auto', paddingTop: 2 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 'auto', paddingTop: 4 }}>
                 <button
                   type="button"
                   className="tk-btn-secondary"
-                  style={{ fontSize: 11, padding: '4px 9px' }}
+                  style={{ fontSize: 11, height: 24, padding: '0 9px' }}
                   disabled={busy}
                   onClick={() => onSyncConnector(conn.id)}
                 >
@@ -362,8 +371,18 @@ export function ConnectorsView({
       </div>
 
       {/* Unified External Feed (Jira / Confluence / Slack / Teams) */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginTop: 4 }}>
-        <div className="tk-seg-track">
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexWrap: 'wrap',
+          marginTop: 4,
+          borderBottom: '1px solid var(--line)',
+        }}
+      >
+        <div className="tk-underline-tabs">
           {(
             [
               ['all', `All Feed (${nonGithubItems.length})`],
@@ -376,7 +395,7 @@ export function ConnectorsView({
             <button
               key={id}
               type="button"
-              className="tk-seg tk-num"
+              className="tk-underline-tab tk-num"
               data-active={providerFilter === id ? 'true' : undefined}
               onClick={() => setProviderFilter(id)}
             >
@@ -385,7 +404,7 @@ export function ConnectorsView({
           ))}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingBottom: 6 }}>
           <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Target repo:</span>
           <div className="tk-toolbar-select" style={{ width: 180 }}>
             <Select

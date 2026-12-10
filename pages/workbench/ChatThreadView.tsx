@@ -470,11 +470,25 @@ const ChatMessageRow = memo(function ChatMessageRow({
     );
   }
 
+  const trimmedContent = (msg.content || '').trim();
+  const speakerRoleTag = /^\*\*Reviewer audit\b|^Reviewer audit\b/i.test(trimmedContent)
+    ? 'Reviewer'
+    : /^\*\*Researcher\b|^Researcher\b/i.test(trimmedContent)
+      ? 'Researcher'
+      : /^\*\*Coder\b|^Coder\b/i.test(trimmedContent)
+        ? 'Coder'
+        : null;
+
   return (
     <article className="tk-chat-row tk-chat-assistant" data-role={msg.role} data-streaming={isStreaming ? 'true' : undefined}>
       <header className="tk-chat-head">
         <div className="tk-chat-head-left">
-          <span className="tk-chat-speaker">Taksal</span>
+          <span className="tk-chat-speaker">{speakerRoleTag ?? 'Taksal'}</span>
+          {speakerRoleTag && (
+            <span className="tk-badge" style={{ fontSize: 9.5, padding: '0 5px', lineHeight: 1.4 }}>
+              sub-agent
+            </span>
+          )}
           {!compactMeta && msg.model && <span className="tk-chat-model">{msg.model}</span>}
           {!compactMeta && msg.timestamp && !isStreaming && (
             <span className="tk-chat-time">{msg.timestamp}</span>
@@ -542,14 +556,14 @@ const ChatMessageRow = memo(function ChatMessageRow({
             <div key={approval.id} className="tk-chat-approval-bar" role="region" aria-label="Approval required">
               <div className="tk-chat-approval-info">
                 <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
-                <strong>Needs You:</strong>
+                <strong style={{ color: 'var(--status-warning)' }}>Needs You</strong>
                 <code>{approval.tool}</code>
                 <span style={{ color: 'var(--ink-muted)' }}>{approval.summary}</span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                 <button
                   type="button"
-                  className="tk-btn-primary"
+                  className="tk-primary-cta"
                   style={{ height: 24, padding: '0 10px', fontSize: 11.5 }}
                   onClick={() => onApprove(approval.id)}
                 >

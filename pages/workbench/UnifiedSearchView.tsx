@@ -185,7 +185,57 @@ export function UnifiedSearchView({
       </div>
 
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-        {searchScope === 'history'
+        {!searchMeta && searchHits.length === 0 && historyHits.length === 0 ? (
+          <div
+            style={{
+              marginTop: 18,
+              border: '1px solid var(--line)',
+              borderRadius: 10,
+              background: 'var(--surface)',
+              padding: '22px 24px',
+              maxWidth: 640,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <strong style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink)' }}>
+                Search code, diffs &amp; session transcripts
+              </strong>
+              <span style={{ fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                Run instant ripgrep queries across {attachedCount} attached worktree(s) or all {repoCount} registered repositories, or switch to History to search past prompts, agent turns, and terminal logs.
+              </span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 8 }}>
+              {[
+                { label: 'Worktree sandbox', query: 'createWorktreeSandbox', desc: 'Git worktree isolation' },
+                { label: 'Command handlers', query: 'defineCommand', desc: 'Server actions & hooks' },
+                { label: 'Workspace links', query: 'session_workspace', desc: 'Multi-repo bindings' },
+              ].map((item) => (
+                <button
+                  key={item.query}
+                  type="button"
+                  className="tk-welcome-chip"
+                  style={{ padding: '8px 10px' }}
+                  onClick={() => {
+                    onSearchQueryChange(item.query);
+                    onSubmitSearch(item.query);
+                  }}
+                >
+                  <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink)' }}>{item.label}</span>
+                  <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--accent)' }}>{item.query}</span>
+                  <span style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>{item.desc}</span>
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 11, color: 'var(--ink-muted)', paddingTop: 4, borderTop: '1px solid var(--line)' }}>
+              <span><span className="tk-kbd">↵</span> Run search</span>
+              <span><span className="tk-kbd">⌘P</span> Quick-open file</span>
+              <span><span className="tk-kbd">⌘⇧F</span> Toggle code search</span>
+            </div>
+          </div>
+        ) : searchScope === 'history'
           ? historyHits.map((hh, idx) => (
               <div
                 key={`${hh.kind}:${hh.id}:${idx}`}

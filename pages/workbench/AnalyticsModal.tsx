@@ -201,23 +201,25 @@ export function AnalyticsModal({
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 8 }}>
             <div className="tk-kpi-card">
               <span className="tk-kpi-label">Estimated Spend</span>
-              <strong className="tk-kpi-value" style={{ color: 'var(--accent)' }}>
+              <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
                 ${(report?.totals.estimatedUsd ?? 0).toFixed(4)}
               </strong>
             </div>
             <div className="tk-kpi-card">
               <span className="tk-kpi-label">Prompt Cache Hit</span>
-              <strong className="tk-kpi-value" style={{ color: 'var(--status-good)' }}>
+              <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
                 {report?.totals.cacheHitPct ?? 0}%
               </strong>
             </div>
             <div className="tk-kpi-card">
               <span className="tk-kpi-label">Total Tokens ({report?.totals.sessions ?? 0} sess)</span>
-              <strong className="tk-kpi-value">{formatTokens(report?.totals.tokensUsed ?? 0)}</strong>
+              <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
+                {formatTokens(report?.totals.tokensUsed ?? 0)}
+              </strong>
             </div>
             <div className="tk-kpi-card">
               <span className="tk-kpi-label">Tokens Saved / Pruned</span>
-              <strong className="tk-kpi-value" style={{ color: 'var(--status-good)' }}>
+              <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
                 {formatTokens((report?.totals.tokensSaved ?? 0) + (report?.totals.cachedTokens ?? 0))}
               </strong>
             </div>
