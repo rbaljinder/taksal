@@ -23,13 +23,21 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const taksalRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const pkgVersion = (() => {
+  try {
+    return JSON.parse(readFileSync(resolve(taksalRoot, 'package.json'), 'utf8')).version || '0.1.0';
+  } catch {
+    return '0.1.0';
+  }
+})();
 const rawArgs = process.argv.slice(2);
 const asJson = rawArgs.includes('--json');
 
@@ -83,6 +91,7 @@ const BOOL_FLAGS = new Set([
   '--fail-on-high',
   '--save-baseline',
   '--gate',
+  '--source',
 ]);
 const positionals = [];
 for (let i = 0; i < rawArgs.length; i += 1) {
@@ -153,15 +162,72 @@ if (positionals[0] && !KNOWN_SUBCOMMANDS.has(positionals[0]) && existsSync(resol
   launchDirArg = positionals[0];
 }
 
+const isLocalGitCheckout = existsSync(resolve(taksalRoot, '.git'));
+const defaultDbPath = isLocalGitCheckout
+  ? resolve(taksalRoot, 'taksal.db')
+  : join(homedir(), '.taksal', 'taksal.db');
 const dbPath = process.env.TAKSAL_DB
   ? resolve(process.cwd(), process.env.TAKSAL_DB)
-  : resolve(taksalRoot, 'taksal.db');
+  : defaultDbPath;
 const port = getFlagValue('--port') ?? process.env.PORT ?? '4111';
 const baseUrl = (getFlagValue('--url') ?? process.env.TAKSAL_URL ?? `http://127.0.0.1:${port}`).replace(/\/+$/, '');
 
+function hasPrebuiltDist() {
+  return (
+    existsSync(resolve(taksalRoot, 'dist', 'mistri-build.json')) &&
+    existsSync(resolve(taksalRoot, 'dist', 'app.json')) &&
+    existsSync(resolve(taksalRoot, 'dist', 'server', 'commands.mjs'))
+  );
+}
+
 function resolveMistriBin() {
-  const localBin = resolve(taksalRoot, 'node_modules/.bin/mistri');
-  return existsSync(localBin) ? localBin : 'mistri';
+  const binName = process.platform === 'win32' ? 'mistri.cmd' : 'mistri';
+  const candidates = [
+    resolve(taksalRoot, 'node_modules', '.bin', binName),
+    resolve(taksalRoot, '..', '.bin', binName),
+    resolve(taksalRoot, '..', '..', '.bin', binName),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  try {
+    const req = createRequire(import.meta.url);
+    const pkgPath = req.resolve('@mistriwork/mistri/package.json');
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+    const relBin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.mistri;
+    if (relBin) {
+      const resolvedBin = resolve(dirname(pkgPath), relBin);
+      if (existsSync(resolvedBin)) return resolvedBin;
+    }
+  } catch {
+    // fall through to PATH
+  }
+  return 'mistri';
+}
+
+function resolveMistriConfigPath() {
+  const repoDefaultDb = resolve(taksalRoot, 'taksal.db');
+  if (dbPath === repoDefaultDb) {
+    return resolve(taksalRoot, 'mistri.json');
+  }
+  const dbDir = dirname(dbPath);
+  mkdirSync(dbDir, { recursive: true });
+  const runtimeConfigPath = join(dbDir, '.taksal-mistri.json');
+  const cfg = {
+    app: { dir: taksalRoot },
+    connections: [
+      {
+        name: 'taksal',
+        url: dbPath,
+        writable: true,
+        migrations: {
+          dir: resolve(taksalRoot, 'db', 'migrations'),
+        },
+      },
+    ],
+  };
+  writeFileSync(runtimeConfigPath, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+  return runtimeConfigPath;
 }
 
 function dbHasSchema(filePath) {
@@ -198,19 +264,26 @@ function bootstrapFirstRun({ targetDir, demo }) {
   const effectiveTarget =
     existsSync(resolvedTarget) && statSync(resolvedTarget).isDirectory() ? resolvedTarget : process.cwd();
 
+  mkdirSync(dirname(dbPath), { recursive: true });
+
   // 1. Auto-migrate if SQLite DB doesn't exist or hasn't been migrated yet.
   if (!dbHasSchema(dbPath)) {
-    const defaultDbPath = resolve(taksalRoot, 'taksal.db');
-    if (dbPath === defaultDbPath) {
-      const mistriBin = resolveMistriBin();
-      if (!asJson) console.log('Taksal: initializing SQLite database (single migration V1__create.sql)...');
-      execFileSync(mistriBin, ['migrate', 'up', '--app', '.', '--no-check'], {
+    const mistriBin = resolveMistriBin();
+    const configPath = resolveMistriConfigPath();
+    const usePrebuilt = hasPrebuiltDist() && !rawArgs.includes('--source');
+    const migrateAppArgs = usePrebuilt
+      ? ['--app', resolve(taksalRoot, 'dist'), '--commands', resolve(taksalRoot, 'dist', 'server', 'commands.mjs')]
+      : ['--app', '.'];
+    if (!asJson) console.log('Taksal: initializing SQLite database (single migration V1__create.sql)...');
+    try {
+      execFileSync(mistriBin, ['migrate', 'up', '--config', configPath, ...migrateAppArgs, '--no-check'], {
         cwd: taksalRoot,
         env: { ...process.env, TAKSAL_DB: dbPath },
         stdio: asJson ? 'ignore' : 'inherit',
       });
+    } catch {
+      // Fallback below applies V1__create.sql directly if mistri migrate is unavailable.
     }
-    // Apply single consolidated schema directly for custom TAKSAL_DB paths (or if migrate didn't create it).
     if (!dbHasSchema(dbPath)) {
       const schemaSql = readFileSync(resolve(taksalRoot, 'db/migrations/V1__create.sql'), 'utf8');
       const initDb = new DatabaseSync(dbPath);
@@ -891,9 +964,25 @@ if (cmd === 'start' || cmd === 'dev' || cmd === 'up') {
   const intervalSec = Math.max(10, Number(getFlagValue('--interval') ?? '60') || 60);
   const boot = bootstrapFirstRun({ targetDir: launchDirArg, demo });
   const mistriBin = resolveMistriBin();
-  const mistriArgs = cmd === 'dev' ? ['dev', '--app', '.', '--port', String(port)] : ['--app', '.', '--port', String(port)];
+  const configPath = resolveMistriConfigPath();
+  const usePrebuilt = cmd !== 'dev' && !rawArgs.includes('--source') && hasPrebuiltDist();
+  const mistriArgs =
+    cmd === 'dev'
+      ? ['dev', '--app', '.', '--config', configPath, '--port', String(port)]
+      : usePrebuilt
+        ? [
+            '--app',
+            resolve(taksalRoot, 'dist'),
+            '--commands',
+            resolve(taksalRoot, 'dist', 'server', 'commands.mjs'),
+            '--config',
+            configPath,
+            '--port',
+            String(port),
+          ]
+        : ['--app', '.', '--config', configPath, '--port', String(port)];
   console.log(
-    `Starting Taksal 0.0.1 on http://127.0.0.1:${port} (${boot.mode === 'demo' ? 'demo showcase' : `repo: ${boot.repoSlug}`}${enableScheduler ? ', scheduler ON' : ''})...`,
+    `Starting Taksal ${pkgVersion}${usePrebuilt ? ' (prebuilt)' : ''} on http://127.0.0.1:${port} (${boot.mode === 'demo' ? 'demo showcase' : `repo: ${boot.repoSlug}`}${enableScheduler ? ', scheduler ON' : ''})...`,
   );
   const noOpen =
     rawArgs.includes('--no-open') ||

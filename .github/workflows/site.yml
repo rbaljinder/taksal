@@ -57,10 +57,9 @@ jobs:
             echo "Add both repository secrets (and create the 'taksal' Cloudflare Pages project with custom domain taksal.dev) to enable automatic deploys." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Deploy to Cloudflare Pages
+      - name: Deploy to Cloudflare Workers (taksal.dev)
         if: steps.have.outputs.yes == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          DEPLOY_BRANCH: ${{ github.ref_name }}
-        run: npx --yes wrangler@4 pages deploy docs --project-name taksal --branch "$DEPLOY_BRANCH"
+        run: npx --yes wrangler@4 deploy

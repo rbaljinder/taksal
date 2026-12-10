@@ -1,0 +1,124 @@
+# Publish prebuilt Taksal (`dist/` + CLI) to npm on a version tag (`v*`).
+#
+# Pipeline:
+#   preflight ──► ci-green ──► npm (OIDC Trusted Publishing) ──► github-release
+#
+# Uses npm OIDC Trusted Publishing (`id-token: write`, no stored NPM_TOKEN,
+# automatic provenance attestation) — matching rbaljinder/mistri's release flow.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Verify tag matches package.json version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg="$(node -p "require('./package.json').version")"
+          if [ "$tag" != "$pkg" ]; then
+            echo "::error::tag v$tag does not match package.json $pkg" >&2
+            exit 1
+          fi
+          echo "Releasing taksal@$tag"
+
+      - name: Verify version is not already live on npm
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          if npm view "taksal@$ver" version >/dev/null 2>&1; then
+            echo "::error::taksal@$ver is already published on npm — bump package.json first" >&2
+            exit 1
+          fi
+
+      - run: npm ci
+      - run: npm run migrate
+      - run: npm run build
+      - run: node scripts/verify-pack.mjs --prebuilt
+
+  ci-green:
+    needs: [preflight]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Require passing Taksal CI run on this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ok=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${GITHUB_SHA}&status=success&per_page=20" \
+            --jq '[.workflow_runs[] | select(.name == "Taksal CI")] | length')
+          if [ "${ok:-0}" -lt 1 ]; then
+            echo "::error::No passing Taksal CI run found for ${GITHUB_SHA}. Wait for CI to pass on main, then re-push the tag." >&2
+            exit 1
+          fi
+          echo "Taksal CI passed on ${GITHUB_SHA} ($ok run)"
+
+  npm:
+    needs: [ci-green]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - run: npm ci
+      - run: npm run migrate
+      - run: npm run build
+      - run: node scripts/verify-pack.mjs --prebuilt
+
+      - name: Publish prebuilt package to npm (OIDC Trusted Publishing)
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          if [[ "$ver" == *-* ]]; then
+            npm publish --access public --tag next
+          else
+            npm publish --access public
+          fi
+
+  github-release:
+    needs: [npm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "GitHub Release $TAG already exists"
+            exit 0
+          fi
+          flags=(--generate-notes)
+          if [[ "$TAG" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" --title "Taksal $TAG" "${flags[@]}"

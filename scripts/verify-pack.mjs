@@ -2,23 +2,28 @@
 /**
  * Clean-machine packaging verification for Taksal (`scripts/verify-pack.mjs`).
  *
- * Wave 37:
  * 1. Runs `npm pack --pack-destination <tmp>` (leaves zero tarballs in repo root).
  * 2. Extracts the packed tarball into an isolated temp directory.
  * 3. Verifies required runtime/modular files are present and no dev/secret/DB files leaked.
  * 4. Runs the unpacked `bin/taksal.mjs` CLI (`--help`, `doctor --json`, `workflows --json`,
- *    `stats --json`, `status --json`) from outside the source tree against a fresh state dir.
+ *    `status --json`, `stats --json`) from outside the source tree against a fresh DB path.
+ * 5. With `--prebuilt` (or whenever `dist/mistri-build.json` is packed), verifies the prebuilt
+ *    bundle is included AND boots the unpacked `bin/taksal.mjs start` from outside the repo
+ *    until `HTTP 200` on an ephemeral port!
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const asJson = process.argv.includes('--json');
+const requirePrebuilt = process.argv.includes('--prebuilt');
 
 const REQUIRED_PACKED_FILES = [
+  'LICENSE',
   'package.json',
   'mistri.json',
   'app.ts',
@@ -42,6 +47,12 @@ const REQUIRED_PACKED_FILES = [
   'README.md',
 ];
 
+const PREBUILT_REQUIRED_FILES = [
+  'dist/app.json',
+  'dist/mistri-build.json',
+  'dist/server/commands.mjs',
+];
+
 const FORBIDDEN_PREFIXES = [
   '.git/',
   'node_modules/',
@@ -62,6 +73,19 @@ function walkFiles(dir, base = '') {
     }
   }
   return out;
+}
+
+async function getFreePort() {
+  return new Promise((resolvePort, rejectPort) => {
+    const srv = createServer();
+    srv.unref();
+    srv.on('error', rejectPort);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 4195;
+      srv.close(() => resolvePort(port));
+    });
+  });
 }
 
 const workDir = join(tmpdir(), `taksal-pack-verify-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
@@ -98,6 +122,18 @@ try {
     throw new Error(`Missing required files in packed artifact: ${missing.join(', ')}`);
   }
 
+  const hasPrebuilt = packedSet.has('dist/mistri-build.json');
+  if (requirePrebuilt || hasPrebuilt) {
+    const missingPrebuilt = PREBUILT_REQUIRED_FILES.filter((rel) => !packedSet.has(rel));
+    if (missingPrebuilt.length > 0) {
+      throw new Error(`Missing prebuilt dist/ files in packed artifact: ${missingPrebuilt.join(', ')}`);
+    }
+    const componentChunks = packedFiles.filter((f) => f.startsWith('dist/components/'));
+    if (componentChunks.length === 0) {
+      throw new Error('Prebuilt dist/components/ has no bundled assets');
+    }
+  }
+
   const leaked = packedFiles.filter((rel) => {
     if (FORBIDDEN_PREFIXES.some((p) => rel.startsWith(p))) return true;
     if (FORBIDDEN_EXTENSIONS.some((ext) => rel.endsWith(ext))) return true;
@@ -113,7 +149,7 @@ try {
     symlinkSync(repoNodeModules, join(unpackedDir, 'node_modules'), 'dir');
   }
 
-  // 5. Run packed CLI commands from an isolated outside directory with a fresh state dir
+  // 5. Run packed CLI commands from an isolated outside directory with a fresh DB path
   const isolatedCwd = join(workDir, 'outside-cwd');
   const freshStateDir = join(workDir, 'state');
   mkdirSync(isolatedCwd, { recursive: true });
@@ -159,11 +195,55 @@ try {
     throw new Error('Packed CLI stats --json returned invalid payload');
   }
 
+  // 6. If prebuilt dist/ is packed, boot the unpacked server from outside-cwd and verify HTTP 200!
+  let prebuiltBootMs = null;
+  if (requirePrebuilt || hasPrebuilt) {
+    const port = await getFreePort();
+    const t0 = performance.now();
+    const srv = spawn(process.execPath, [binPath, 'start', '--port', String(port), '--no-open'], {
+      cwd: isolatedCwd,
+      env: cliEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let logs = '';
+    srv.stdout.on('data', (d) => { logs += d.toString(); });
+    srv.stderr.on('data', (d) => { logs += d.toString(); });
+    try {
+      const deadline = Date.now() + 25_000;
+      while (Date.now() < deadline) {
+        if (srv.exitCode !== null) {
+          throw new Error(`Packed prebuilt server exited early (${srv.exitCode}):\n${logs.slice(-800)}`);
+        }
+        try {
+          const res = await fetch(`http://127.0.0.1:${port}/`);
+          if (res.ok) {
+            prebuiltBootMs = Math.round(performance.now() - t0);
+            break;
+          }
+        } catch {
+          // still starting
+        }
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      if (prebuiltBootMs === null) {
+        throw new Error(`Packed prebuilt server did not answer HTTP 200 within 25s:\n${logs.slice(-800)}`);
+      }
+      if (!logs.includes('(prebuilt)')) {
+        throw new Error(`Expected packed server to launch in prebuilt mode, logs:\n${logs.slice(-400)}`);
+      }
+    } finally {
+      srv.kill('SIGTERM');
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  }
+
   const result = {
     ok: true,
     tarball: tarballName,
     fileCount: packedFiles.length,
     requiredVerified: REQUIRED_PACKED_FILES.length,
+    prebuilt: hasPrebuilt,
+    prebuiltBootMs,
     verifiedCommands: ['--help', 'doctor --json', 'workflows --json', 'status --json', 'stats --json'],
     doctorItems: doctorJson.items.length,
     workflowTemplates: workflowsJson.length,
@@ -173,7 +253,7 @@ try {
     console.log(JSON.stringify(result));
   } else {
     console.log(
-      `[verify-pack] OK — ${result.tarball} (${result.fileCount} files, ${result.requiredVerified} required files verified, ${result.verifiedCommands.length} CLI smoke checks passed)`,
+      `[verify-pack] OK — ${result.tarball} (${result.fileCount} files, ${result.requiredVerified} required files verified, ${result.verifiedCommands.length} CLI smoke checks passed${prebuiltBootMs !== null ? `, prebuilt HTTP 200 in ${prebuiltBootMs}ms` : ''})`,
     );
   }
 } finally {

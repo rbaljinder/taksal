@@ -40,5 +40,7 @@ jobs:
       - name: Run Live Playwright E2E Regression Suite
         run: npm run qa:e2e
 
-      - name: Verify Clean-Machine npm Package & Isolated CLI
-        run: npm run verify:pack
+      - name: Build Prebuilt Artifact & Verify Clean-Machine npm Package
+        run: |
+          npm run build
+          node scripts/verify-pack.mjs --prebuilt
