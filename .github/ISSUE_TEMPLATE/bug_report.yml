@@ -1,0 +1,32 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Taksal
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A concise description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Commands, UI actions, or minimal repo setup to trigger the issue.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: OS, Node.js version (`node -v`), and agent/provider used (if relevant).
+      placeholder: "macOS 15 / Node v24.x / Claude Code ACP"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or doctor output
+      description: Paste any error output (please redact any personal paths or tokens).
+      render: shell

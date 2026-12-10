@@ -1,12 +1,36 @@
 {
   "name": "taksal",
   "version": "0.0.1",
+  "description": "Local-first multi-agent coding workbench with isolated Git worktrees, inline diff review, live previews, and a GitHub PR cockpit.",
+  "license": "MIT",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rbaljinder/taksal.git"
+  },
+  "homepage": "https://github.com/rbaljinder/taksal#readme",
+  "bugs": {
+    "url": "https://github.com/rbaljinder/taksal/issues"
+  },
+  "keywords": [
+    "ai-coding",
+    "coding-agent",
+    "git-worktree",
+    "multi-agent",
+    "code-review",
+    "mcp",
+    "local-first",
+    "developer-tools"
+  ],
   "bin": {
     "taksal": "./bin/taksal.mjs"
   },
   "files": [
+    "LICENSE",
     "app.ts",
     "bin/",
     "commands.ts",

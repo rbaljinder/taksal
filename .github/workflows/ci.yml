@@ -23,7 +23,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Static, Design, Security & Index Checks (Mistri 1.7.0)
+      - name: Initialize Local SQLite Schema
+        run: npm run migrate
+
+      - name: Static, Design, Security & Index Checks
         run: npm run check:all
 
       - name: Install Playwright Chromium for E2E & Preview Tests
@@ -35,5 +38,5 @@ jobs:
       - name: Run Live Playwright E2E Regression Suite
         run: npm run qa:e2e
 
-      - name: Verify Clean npm Package Tarball
-        run: npm pack --dry-run
+      - name: Verify Clean-Machine npm Package & Isolated CLI
+        run: npm run verify:pack
