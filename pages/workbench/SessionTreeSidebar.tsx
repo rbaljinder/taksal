@@ -387,7 +387,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                       style={{
                         width: 6,
                         height: 6,
-                        borderRadius: 'var(--radius)',
+                        borderRadius: '50%',
                         background: needsHelp ? 'var(--status-warning)' : statusDotColor(s.status),
                         flexShrink: 0,
                       }}
@@ -396,7 +396,9 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                   <span
                     style={{
                       fontSize: isChild ? 12 : 12.5,
-                      fontWeight: selected || needsHelp ? 600 : isChild ? 400 : 500,
+                      fontWeight: selected ? 600 : isChild ? 450 : 500,
+                      letterSpacing: '-0.012em',
+                      color: selected ? 'var(--ink)' : 'color-mix(in srgb, var(--ink) 88%, var(--ink-muted))',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap',
@@ -698,7 +700,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                   `Race · ${group.name}`,
                   group.sessions.length,
                   group.sessions.map((racer) => renderNode(racer, true)),
-                  true,
+                  false,
                   <button
                     type="button"
                     className="tk-ghost tk-ghost-sm"

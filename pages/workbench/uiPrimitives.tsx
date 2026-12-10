@@ -489,8 +489,9 @@ export const TAKSAL_CSS = `
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    font-optical-sizing: auto;
+    font-kerning: normal;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    letter-spacing: -0.004em;
   }
   .tk-shell *, .tk-shell *::before, .tk-shell *::after {
     box-sizing: border-box;
@@ -782,13 +783,11 @@ export const TAKSAL_CSS = `
     cursor: not-allowed;
   }
   .tk-session-row {
-    border-radius: var(--radius);
-    border-left: 2px solid transparent;
-    transition: background 140ms var(--tk-ease-out), border-color 140ms var(--tk-ease-out);
+    border-radius: 7px;
+    transition: background 140ms var(--tk-ease-out);
   }
   .tk-session-row[data-selected="true"] {
-    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
-    border-left-color: var(--accent);
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
   }
   .tk-row-actions {
     opacity: 0;
@@ -829,7 +828,7 @@ export const TAKSAL_CSS = `
     color: var(--ink-muted);
     font-size: 10.5px;
     font-weight: 600;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     cursor: pointer;
     border-radius: var(--radius);
@@ -837,8 +836,7 @@ export const TAKSAL_CSS = `
   }
   .tk-tree-branch {
     margin-left: 12px;
-    padding-left: 8px;
-    border-left: 1px solid var(--line);
+    padding-left: 2px;
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -1537,9 +1535,14 @@ export const TAKSAL_CSS = `
     max-width: 820px;
     margin: 0 auto;
     color: var(--ink);
-    font-size: 13.5px;
-    line-height: 1.65;
+    font-size: 13.75px;
+    line-height: 1.62;
+    letter-spacing: -0.011em;
     word-wrap: break-word;
+  }
+  .tk-md strong {
+    font-weight: 600;
+    color: var(--ink);
   }
   .tk-md > *:first-child {
     margin-top: 0;
@@ -1551,18 +1554,18 @@ export const TAKSAL_CSS = `
   .tk-md h5,
   .tk-md h6 {
     color: var(--ink);
-    font-weight: 650;
-    line-height: 1.3;
-    letter-spacing: -0.015em;
-    margin: 1.4em 0 0.55em;
+    font-weight: 620;
+    line-height: 1.28;
+    letter-spacing: -0.022em;
+    margin: 1.35em 0 0.5em;
   }
   .tk-md h1 {
-    font-size: 21px;
+    font-size: 20px;
     padding-bottom: 8px;
     border-bottom: 1px solid var(--line);
   }
   .tk-md h2 {
-    font-size: 17px;
+    font-size: 16.5px;
     padding-bottom: 6px;
     border-bottom: 1px solid var(--line);
   }
@@ -1592,18 +1595,18 @@ export const TAKSAL_CSS = `
   .tk-md code {
     font-family: var(--mono);
     font-size: 12px;
+    letter-spacing: -0.01em;
     padding: 1px 5px;
-    border-radius: var(--radius);
+    border-radius: 5px;
     background: var(--raised);
     border: 1px solid var(--line);
   }
   .tk-md blockquote {
     margin: 0 0 1em;
-    padding: 6px 14px;
-    border-left: 3px solid var(--line);
+    padding: 2px 12px;
+    border-left: 2px solid color-mix(in srgb, var(--ink-muted) 35%, var(--line));
     color: var(--ink-muted);
-    background: var(--raised);
-    border-radius: 0 var(--radius) var(--radius) 0;
+    background: transparent;
   }
   .tk-md blockquote > p:last-child {
     margin-bottom: 0;
@@ -1637,25 +1640,14 @@ export const TAKSAL_CSS = `
     border-radius: var(--radius);
     border: 1px solid var(--line);
   }
-  .tk-session-row[data-attention="warning"] {
-    box-shadow: inset 2px 0 0 var(--status-warning);
-    background: color-mix(in srgb, var(--status-warning) 6%, transparent);
-  }
-  .tk-session-row[data-attention="warning"][data-selected="true"] {
-    background: color-mix(in srgb, var(--status-warning) 10%, var(--surface));
-  }
-  .tk-session-row[data-attention="critical"] {
-    box-shadow: inset 2px 0 0 var(--status-critical);
-    background: color-mix(in srgb, var(--status-critical) 6%, transparent);
-  }
   .tk-needs-help-pill {
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    padding: 1px 6px;
-    border-radius: var(--radius);
-    border: 1px solid color-mix(in srgb, var(--status-warning) 45%, var(--line));
-    background: color-mix(in srgb, var(--status-warning) 13%, var(--surface));
+    padding: 1.5px 7px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--status-warning) 40%, var(--line));
+    background: color-mix(in srgb, var(--status-warning) 12%, var(--surface));
     color: var(--status-warning);
     font-size: 10px;
     font-weight: 600;
@@ -1663,8 +1655,8 @@ export const TAKSAL_CSS = `
     white-space: nowrap;
   }
   .tk-needs-help-pill[data-tone="critical"] {
-    border-color: color-mix(in srgb, var(--status-critical) 45%, var(--line));
-    background: color-mix(in srgb, var(--status-critical) 13%, var(--surface));
+    border-color: color-mix(in srgb, var(--status-critical) 40%, var(--line));
+    background: color-mix(in srgb, var(--status-critical) 12%, var(--surface));
     color: var(--status-critical);
   }
   .tk-inbox-popover {
@@ -1777,12 +1769,13 @@ export const TAKSAL_CSS = `
   .tk-chat-user-bubble {
     max-width: 90%;
     padding: 9px 13px;
-    border-radius: 12px;
-    background: color-mix(in srgb, var(--accent) 10%, var(--raised));
-    border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line));
+    border-radius: 11px;
+    background: color-mix(in srgb, var(--accent) 9%, var(--raised));
+    border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));
     color: var(--ink);
-    font-size: 13px;
-    line-height: 1.55;
+    font-size: 13.5px;
+    line-height: 1.56;
+    letter-spacing: -0.011em;
     white-space: pre-wrap;
     word-break: break-word;
   }
@@ -1791,18 +1784,17 @@ export const TAKSAL_CSS = `
   }
   .tk-chat-steer .tk-chat-user-bubble {
     max-width: 100%;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--accent) 6%, var(--surface));
-    border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
-    border-left: 2.5px solid var(--accent);
-    padding: 7px 12px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--accent) 5%, var(--raised));
+    border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line));
+    padding: 9px 13px;
   }
   .tk-chat-steer-kicker {
     font-size: 10px;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: var(--accent);
+    color: var(--ink-muted);
     margin-bottom: 3px;
   }
   .tk-chat-assistant {
@@ -1826,6 +1818,7 @@ export const TAKSAL_CSS = `
   .tk-chat-speaker {
     font-size: 12px;
     font-weight: 600;
+    letter-spacing: -0.01em;
     color: var(--ink);
   }
   .tk-chat-model {
@@ -1869,9 +1862,10 @@ export const TAKSAL_CSS = `
     background: transparent;
     color: var(--ink-muted);
     font-size: 11.5px;
+    font-weight: 450;
     font-family: var(--sans);
     cursor: pointer;
-    opacity: 0.82;
+    opacity: 0.85;
     transition: opacity 120ms var(--tk-ease-out), color 120ms var(--tk-ease-out);
   }
   .tk-turn-trace-toggle:hover {
@@ -1885,7 +1879,7 @@ export const TAKSAL_CSS = `
     line-height: 1;
   }
   .tk-turn-trace-body {
-    border-left: 1.5px solid var(--line);
+    border-left: 1.5px solid color-mix(in srgb, var(--line) 85%, transparent);
     padding: 2px 0 3px 11px;
     margin-left: 4px;
     display: flex;
@@ -1893,7 +1887,7 @@ export const TAKSAL_CSS = `
     gap: 6px;
   }
   .tk-trace-reasoning {
-    font-size: 11.5px;
+    font-size: 11.75px;
     line-height: 1.55;
     color: var(--ink-muted);
     white-space: pre-wrap;
@@ -1966,8 +1960,9 @@ export const TAKSAL_CSS = `
   .tk-chat-body .tk-md {
     max-width: none;
     margin: 0;
-    font-size: 13.5px;
-    line-height: 1.65;
+    font-size: 13.75px;
+    line-height: 1.62;
+    letter-spacing: -0.011em;
   }
   .tk-chat-body .tk-md p {
     margin: 0 0 8px;
@@ -1981,13 +1976,14 @@ export const TAKSAL_CSS = `
     padding-left: 20px;
   }
   .tk-chat-body .tk-md li {
-    margin: 2px 0;
+    margin: 3px 0;
   }
   .tk-chat-body .tk-md code {
     font-family: var(--mono);
     font-size: 12px;
+    letter-spacing: -0.01em;
     padding: 1px 5px;
-    border-radius: 4px;
+    border-radius: 5px;
     background: color-mix(in srgb, var(--raised) 88%, var(--line));
     border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
   }
@@ -1995,10 +1991,12 @@ export const TAKSAL_CSS = `
     display: inline;
     font-family: var(--mono);
     font-size: 12px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
     padding: 1px 5px;
-    border-radius: 4px;
-    border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
-    background: color-mix(in srgb, var(--accent) 9%, var(--raised));
+    border-radius: 5px;
+    border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+    background: color-mix(in srgb, var(--accent) 8%, var(--raised));
     color: var(--accent);
     cursor: pointer;
     vertical-align: baseline;

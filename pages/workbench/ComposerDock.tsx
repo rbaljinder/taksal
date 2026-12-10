@@ -263,11 +263,10 @@ export function ComposerDock({
           className="tk-approval-banner"
           style={{
             marginBottom: 8,
-            border: '1px solid color-mix(in srgb, var(--status-warning) 35%, var(--line))',
-            borderLeft: '3px solid var(--status-warning)',
-            borderRadius: 10,
+            border: '1px solid color-mix(in srgb, var(--status-warning) 36%, var(--line))',
+            borderRadius: 9,
             background: 'color-mix(in srgb, var(--status-warning) 6%, var(--surface))',
-            padding: '7px 10px',
+            padding: '7px 11px',
             display: 'flex',
             flexDirection: 'column',
             gap: 5,
@@ -281,10 +280,11 @@ export function ComposerDock({
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: 8,
-                fontSize: 11.5,
+                fontSize: 12,
+                letterSpacing: '-0.008em',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
                 <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
                 <span
                   style={{
@@ -295,14 +295,15 @@ export function ComposerDock({
                   }}
                   title={`${ap.tool}: ${ap.summary}`}
                 >
-                  <strong style={{ fontWeight: 600 }}>Needs You:</strong> {ap.summary}
+                  <strong style={{ fontWeight: 600 }}>Needs You:</strong>{' '}
+                  <span style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}>{ap.summary}</span>
                 </span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                 <button
                   type="button"
                   className="tk-primary-cta"
-                  style={{ padding: '2px 8px', fontSize: 11 }}
+                  style={{ padding: '2px 9px', fontSize: 11.5 }}
                   disabled={busy}
                   onClick={() => {
                     const numId = Number(ap.id);
@@ -333,16 +334,16 @@ export function ComposerDock({
           className="tk-approval-banner"
           style={{
             marginBottom: 8,
-            border: '1px solid color-mix(in srgb, var(--status-critical) 35%, var(--line))',
-            borderLeft: '3px solid var(--status-critical)',
-            borderRadius: 10,
+            border: '1px solid color-mix(in srgb, var(--status-critical) 36%, var(--line))',
+            borderRadius: 9,
             background: 'color-mix(in srgb, var(--status-critical) 5%, var(--surface))',
-            padding: '6px 10px',
+            padding: '7px 11px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 8,
-            fontSize: 11.5,
+            fontSize: 12,
+            letterSpacing: '-0.008em',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
