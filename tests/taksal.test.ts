@@ -2468,6 +2468,8 @@ test('Wave 19: stacked PR cascade rebase (dry-run & live), auto PR proof bundle,
   try {
     // Set up main -> feat/stack-1 -> feat/stack-2, then advance main cleanly.
     await git(['init', '-b', 'main']);
+    await git(['config', 'user.name', 'Taksal']);
+    await git(['config', 'user.email', 'taksal@local.dev']);
     await writeFile(join(dir, 'base.ts'), 'export const base = 1;\n', 'utf8');
     await git(['add', '.']);
     await git(['commit', '-m', 'chore: init main']);

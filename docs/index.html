@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Taksal — Local-First Multi-Agent Coding Workbench</title>
+  <meta name="description" content="Run Claude Code, OpenAI Codex, Gemini CLI, and direct API models in parallel isolated Git worktrees — side by side with inline diffs, code review, live previews, and a GitHub PR cockpit." />
+  <meta property="og:title" content="Taksal — Local-First Multi-Agent Coding Workbench" />
+  <meta property="og:description" content="Isolated Git worktrees, inline diff review, multi-agent DAG workflows, live previews, and a GitHub PR cockpit. 100% local, MIT licensed." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://taksal.dev" />
+  <meta property="og:image" content="https://taksal.dev/media/workbench-dark.webp" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="site.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="Taksal home">
+        <span class="brand-mark">T</span>
+        <span>TAKSAL</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#capabilities">Capabilities</a>
+        <a href="#docs">Docs</a>
+        <a href="#security">Security</a>
+      </nav>
+      <div class="header-actions">
+        <button id="theme-toggle" type="button" class="icon-btn" aria-label="Toggle color theme"></button>
+        <a class="btn btn-primary" href="https://github.com/rbaljinder/taksal" target="_blank" rel="noopener noreferrer">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55 0-.27-.01-1.16-.02-2.11-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.69 1.25 3.35.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.24 2.76.12 3.05.74.8 1.18 1.83 1.18 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-top">
+          <h1>The local-first workbench for multi-agent coding.</h1>
+          <p class="hero-lead">
+            Run Claude Code, OpenAI Codex, Gemini CLI, and direct API models in isolated Git worktrees — side by side with inline diff review, live previews, approvals, and a GitHub PR cockpit.
+          </p>
+
+          <div class="install-box" role="region" aria-label="Quick start commands">
+            <div class="install-tabs">
+              <div class="tab-group" role="tablist" aria-label="Launch mode">
+                <button type="button" class="tab-btn" role="tab" aria-selected="true" data-install-tab="start">Start Workbench</button>
+                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-install-tab="app">Desktop Window</button>
+                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-install-tab="demo">Guided Demo</button>
+              </div>
+              <button id="install-copy-btn" type="button" class="copy-btn">Copy</button>
+            </div>
+            <div class="install-cmd-row">
+              <pre class="install-cmd"><span class="prompt-sigil">$</span><code id="install-cmd-text">git clone https://github.com/rbaljinder/taksal.git &amp;&amp; cd taksal &amp;&amp; npm install &amp;&amp; npm start</code></pre>
+            </div>
+          </div>
+
+          <div class="hero-meta">
+            <span>Runs on <code>127.0.0.1:4111</code></span>
+            <span>Node.js 22.5+ &amp; Git</span>
+            <span>Zero secrets in SQLite</span>
+            <span>MIT License</span>
+          </div>
+        </div>
+
+        <!-- Real Product Showcase -->
+        <div class="showcase">
+          <div class="showcase-bar">
+            <div class="showcase-tabs" role="tablist" aria-label="Product views">
+              <button type="button" class="showcase-tab" role="tab" aria-selected="true" data-showcase-tab="workbench">Split Workbench</button>
+              <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-showcase-tab="cluster">Cluster Studio</button>
+              <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-showcase-tab="workflows">Workflow DAGs</button>
+              <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-showcase-tab="analytics">Cost &amp; Routing</button>
+            </div>
+            <span id="showcase-caption" class="showcase-caption">
+              Assistant thread, multi-repo file tree, inline diff review, and approval bar in one local view.
+            </span>
+          </div>
+          <div class="showcase-frame">
+            <img id="showcase-img" src="media/workbench-dark.webp" alt="Taksal Split Workbench showing Assistant thread, multi-repo file tree, and inline code diffs" width="1440" height="860" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Capabilities -->
+    <section id="capabilities" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-kicker">Capabilities</p>
+          <h2>Everything needed to review, steer, and ship agent work.</h2>
+          <p class="section-sub">
+            Designed for engineers running multiple agents across real repositories without losing control of branches, diffs, or credentials.
+          </p>
+        </div>
+
+        <div class="cap-grid">
+          <article class="cap-item">
+            <span class="cap-num">01</span>
+            <h3>Isolated Git Worktrees</h3>
+            <p>Every session runs on its own branch and worktree. Attach multiple repositories to one thread, spawn sub-agents, or race two models side by side without disturbing your working checkout.</p>
+          </article>
+          <article class="cap-item">
+            <span class="cap-num">02</span>
+            <h3>Inline Code &amp; Diff Review</h3>
+            <p>Inspect unified or split diffs, click any line to send feedback directly into the agent thread, stage or revert individual hunks, resolve merge conflicts, run diagnostics, and rewind to any turn checkpoint.</p>
+          </article>
+          <article class="cap-item">
+            <span class="cap-num">03</span>
+            <h3>Bring Your Own Agents</h3>
+            <p>Works out of the box with existing Claude Code, OpenAI Codex, and Gemini CLI logins — or direct Anthropic, OpenAI, and Gemini API keys with automatic role-tier routing and budget step-down.</p>
+          </article>
+          <article class="cap-item">
+            <span class="cap-num">04</span>
+            <h3>Multi-Agent DAGs &amp; Cluster</h3>
+            <p>Build reusable <code>.taksal/workflows/*.json</code> DAGs visually, stream per-wave execution live, watch parallel sessions in Cluster Studio with file-overlap alerts, or run routines in a background daemon.</p>
+          </article>
+          <article class="cap-item">
+            <span class="cap-num">05</span>
+            <h3>GitHub PR Cockpit &amp; Connectors</h3>
+            <p>Review PR queues, stacked PR trains, and CI logs with clickable <code>file:line</code> jumps. Connect Jira, Confluence, Slack, and Microsoft Teams using environment variables only.</p>
+          </article>
+          <article class="cap-item">
+            <span class="cap-num">06</span>
+            <h3>Previews, Visual Diffs &amp; Replays</h3>
+            <p>Launch per-worktree dev servers, inspect live previews, save PNG visual regression baselines with crimson pixel-diff overlays, and export self-contained HTML session replay reports.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Single-Page Documentation -->
+    <section id="docs" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-kicker">Documentation</p>
+          <h2>Up and running in two minutes.</h2>
+          <p class="section-sub">
+            No cloud account, no external database, and no complex setup. Switch tabs below for setup, CLI commands, MCP integration, and repo-native config.
+          </p>
+        </div>
+
+        <div class="docs-shell">
+          <div class="docs-nav" role="tablist" aria-label="Documentation sections">
+            <button type="button" class="docs-tab" role="tab" aria-selected="true" data-docs-tab="setup">Setup &amp; Agents</button>
+            <button type="button" class="docs-tab" role="tab" aria-selected="false" data-docs-tab="cli">CLI Reference</button>
+            <button type="button" class="docs-tab" role="tab" aria-selected="false" data-docs-tab="mcp">MCP Control Plane</button>
+            <button type="button" class="docs-tab" role="tab" aria-selected="false" data-docs-tab="config">Repo Config (.taksal/)</button>
+          </div>
+
+          <!-- Tab 1: Setup & Agents -->
+          <div class="docs-panel" role="tabpanel" data-docs-panel="setup">
+            <div class="docs-grid">
+              <div class="doc-block">
+                <h3>1. Install &amp; Launch</h3>
+                <p>Requires Node.js 22.5+ (Node 24 recommended) and Git. First launch auto-migrates SQLite and registers your repository.</p>
+                <div class="code-card">
+                  <div class="code-card-head">
+                    <span>terminal</span>
+                    <button type="button" class="copy-btn" data-copy-target="code-setup">Copy</button>
+                  </div>
+                  <pre id="code-setup">git clone https://github.com/rbaljinder/taksal.git
+cd taksal
+npm install
+
+<span class="c"># Open workbench on http://127.0.0.1:4111</span>
+npm start
+
+<span class="c"># Or open directly against another repo on disk</span>
+node bin/taksal.mjs /path/to/your-repo</pre>
+                </div>
+              </div>
+
+              <div class="doc-block">
+                <h3>2. Agents &amp; Optional Credentials</h3>
+                <p>CLI logins work immediately after <code>npm install</code>. Export env vars only for direct API models or external integrations.</p>
+                <table class="kv-table">
+                  <thead>
+                    <tr>
+                      <th>Integration</th>
+                      <th>Auth / Env Variable</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Claude Code / Codex / Gemini</td>
+                      <td>Existing CLI login, or <code>ANTHROPIC_API_KEY</code> / <code>OPENAI_API_KEY</code> / <code>GEMINI_API_KEY</code></td>
+                    </tr>
+                    <tr>
+                      <td>GitHub PR Cockpit</td>
+                      <td>Authenticated <code>gh</code> CLI or <code>GITHUB_TOKEN</code></td>
+                    </tr>
+                    <tr>
+                      <td>Jira &amp; Confluence</td>
+                      <td><code>JIRA_API_TOKEN</code>, <code>JIRA_EMAIL</code>, <code>CONFLUENCE_API_TOKEN</code></td>
+                    </tr>
+                    <tr>
+                      <td>Slack &amp; Teams Alerts</td>
+                      <td><code>SLACK_WEBHOOK_URL</code>, <code>TEAMS_WEBHOOK_URL</code></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: CLI Reference -->
+          <div class="docs-panel" role="tabpanel" data-docs-panel="cli" hidden>
+            <div class="docs-grid">
+              <div class="doc-block">
+                <h3>Workflows, Daemon &amp; Telemetry</h3>
+                <p>Every command supports <code>--json</code> for clean scripting and CI integration.</p>
+                <div class="code-card">
+                  <div class="code-card-head">
+                    <span>daemon &amp; intelligence</span>
+                    <button type="button" class="copy-btn" data-copy-target="code-cli-1">Copy</button>
+                  </div>
+                  <pre id="code-cli-1"><span class="c"># Detached daemon with scheduled routines</span>
+node bin/taksal.mjs daemon start --port 4111 --scheduler --sync-github
+node bin/taksal.mjs daemon status --json
+
+<span class="c"># Environment check, memory, workflows &amp; spend stats</span>
+node bin/taksal.mjs doctor --json
+node bin/taksal.mjs memory list --json
+node bin/taksal.mjs workflow run fix-ci-and-pr --dry-run --json
+node bin/taksal.mjs export 1 --format html --out replay.html
+node bin/taksal.mjs stats --days 7 --json</pre>
+                </div>
+              </div>
+
+              <div class="doc-block">
+                <h3>Live Session &amp; PR Control</h3>
+                <p>Inspect SQLite state offline or control a running Taksal server over HTTP.</p>
+                <div class="code-card">
+                  <div class="code-card-head">
+                    <span>sessions &amp; approvals</span>
+                    <button type="button" class="copy-btn" data-copy-target="code-cli-2">Copy</button>
+                  </div>
+                  <pre id="code-cli-2"><span class="c"># Offline local inspection</span>
+node bin/taksal.mjs status --json
+node bin/taksal.mjs sessions --status awaiting_approval --json
+node bin/taksal.mjs approvals --json
+node bin/taksal.mjs prs --json
+
+<span class="c"># Live control against running workbench</span>
+node bin/taksal.mjs prompt 1 "Add edge-case tests" --json
+node bin/taksal.mjs approve 1 --json
+node bin/taksal.mjs pr 1 --title "feat: auth refresh" --auto-commit</pre>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 3: MCP Control Plane -->
+          <div class="docs-panel" role="tabpanel" data-docs-panel="mcp" hidden>
+            <div class="docs-grid">
+              <div class="doc-block">
+                <h3>Connect External Coding Agents</h3>
+                <p>Taksal exposes its control plane (worktrees, sessions, PRs, previews, diagnostics, and workflows) as a local MCP server.</p>
+                <div class="code-card">
+                  <div class="code-card-head">
+                    <span>Claude Code (HTTP)</span>
+                    <button type="button" class="copy-btn" data-copy-target="code-mcp-1">Copy</button>
+                  </div>
+                  <pre id="code-mcp-1">claude mcp add --transport http taksal \
+  http://127.0.0.1:4111/api/apps/taksal/v1/$mcp</pre>
+                </div>
+              </div>
+
+              <div class="doc-block">
+                <h3>Stdio Bridge for Cursor, Codex &amp; Desktop</h3>
+                <p>Generate a ready-to-paste <code>.mcp.json</code> or click <strong>Write .mcp.json to Repo</strong> inside the workbench.</p>
+                <div class="code-card">
+                  <div class="code-card-head">
+                    <span>stdio bridge</span>
+                    <button type="button" class="copy-btn" data-copy-target="code-mcp-2">Copy</button>
+                  </div>
+                  <pre id="code-mcp-2"><span class="c"># Print ready-to-paste .mcp.json configuration</span>
+node bin/taksal.mjs mcp-config
+
+<span class="c"># Run stdio JSON-RPC bridge to live local server</span>
+node bin/taksal.mjs mcp</pre>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 4: Repo Config -->
+          <div class="docs-panel" role="tabpanel" data-docs-panel="config" hidden>
+            <div class="docs-grid">
+              <div class="doc-block">
+                <h3>Version-Controlled Intelligence</h3>
+                <p>Commit your team's memory, personas, DAGs, routing caps, and visual baselines right alongside your code.</p>
+                <div class="code-card">
+                  <div class="code-card-head">
+                    <span>.taksal/ layout</span>
+                  </div>
+                  <pre>.taksal/
+├── memory.md           <span class="c"># Auto-injected project memory (secret-redacted)</span>
+├── routing.json        <span class="c"># Role-to-tier Smart Routing &amp; daily USD cap</span>
+├── checks.json         <span class="c"># Custom worktree diagnostic command (tsc/lint)</span>
+├── workflows/*.json    <span class="c"># Reusable multi-agent DAG templates</span>
+├── personas/*.json     <span class="c"># Custom agent personas &amp; instructions</span>
+├── packs/*.json        <span class="c"># Reusable file/symbol context packs</span>
+├── skills/*/SKILL.md   <span class="c"># Repo-native agent skills</span>
+└── baselines/*.png     <span class="c"># Visual regression baselines per viewport</span></pre>
+                </div>
+              </div>
+
+              <div class="doc-block">
+                <h3>Local Contributor Verification</h3>
+                <p>Run the exact same verification suite enforced by GitHub Actions CI before submitting a PR.</p>
+                <div class="code-card">
+                  <div class="code-card-head">
+                    <span>verification</span>
+                    <button type="button" class="copy-btn" data-copy-target="code-dev">Copy</button>
+                  </div>
+                  <pre id="code-dev">npm run migrate       <span class="c"># Initialize local SQLite schema</span>
+npm run check:all     <span class="c"># Static, schema, design &amp; security checks</span>
+npm test              <span class="c"># Unit &amp; integration test suite</span>
+npm run qa:e2e        <span class="c"># 3-viewport headless Playwright E2E QA</span>
+npm run verify:pack   <span class="c"># Clean-machine tarball &amp; CLI smoke check</span></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Security -->
+    <section id="security" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-kicker">Security &amp; Privacy</p>
+          <h2>Local-first by construction.</h2>
+          <p class="section-sub">
+            Built with strict boundaries so coding agents stay productive without putting your credentials or repositories at risk. Read our full <a class="inline-link" href="https://github.com/rbaljinder/taksal/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security Policy</a>.
+          </p>
+        </div>
+
+        <div class="security-grid">
+          <div class="sec-item">
+            <h3>Loopback-only by default</h3>
+            <p>Binds strictly to <code>127.0.0.1</code> with zero cloud sign-in, and guards its local preview proxy against SSRF outside loopback.</p>
+          </div>
+          <div class="sec-item">
+            <h3>Zero secrets in SQLite</h3>
+            <p>API keys, GitHub tokens, and webhook URLs are referenced by environment variable name only — never stored in the database or committed memory.</p>
+          </div>
+          <div class="sec-item">
+            <h3>Sandbox-first approvals</h3>
+            <p>Plan mode blocks all writes and shell execution. Sandbox mode allows local worktree edits while pausing risky actions in a <strong>Needs You</strong> approval queue.</p>
+          </div>
+          <div class="sec-item">
+            <h3>Stripped child environments</h3>
+            <p>Worktree terminal commands and diagnostic runners strip secret API keys from child processes and enforce strict worktree path containment.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-top">
+        <span><strong>Taksal</strong> · MIT License · © 2026 <a href="https://github.com/rbaljinder" target="_blank" rel="noopener noreferrer">rbaljinder</a></span>
+        <div class="footer-links">
+          <a href="https://github.com/rbaljinder/taksal" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/rbaljinder/taksal/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">Contributing</a>
+          <a href="https://github.com/rbaljinder/taksal/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
+          <a href="https://github.com/rbaljinder/taksal/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+        </div>
+      </div>
+      <div class="footnotes">
+        Built with <a href="https://github.com/rbaljinder/mistri" target="_blank" rel="noopener noreferrer">Mistri</a> (local-first full-stack control plane &amp; agent runtime) and <a href="https://diffs.com" target="_blank" rel="noopener noreferrer">Pierre Diffs</a> (syntax-highlighted diffs &amp; in-place code editor).
+      </div>
+    </div>
+  </footer>
+
+  <script src="site.js"></script>
+</body>
+</html>

@@ -434,12 +434,37 @@ export async function searchWorktreeFiles(
     matcher = (lineText) => (opts.caseSensitive ? lineText : lineText.toLowerCase()).indexOf(targetNeedle);
   }
 
+  const globRules = (opts.glob ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((raw) => {
+      const negated = raw.startsWith('!');
+      const pat = negated ? raw.slice(1) : raw;
+      const escaped = pat
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*\*/g, '__GLOBSTAR__')
+        .replace(/\*/g, '[^/]*')
+        .replace(/\?/g, '[^/]')
+        .replace(/__GLOBSTAR__/g, '.*');
+      const anchored = pat.includes('/') ? `^${escaped}$` : `(?:^|/)${escaped}$`;
+      return { negated, re: new RegExp(anchored, 'i') };
+    });
+  const includeGlobs = globRules.filter((r) => !r.negated);
+  const excludeGlobs = globRules.filter((r) => r.negated);
+  const matchesGlob = (relPath: string): boolean => {
+    if (includeGlobs.length > 0 && !includeGlobs.some((r) => r.re.test(relPath))) return false;
+    if (excludeGlobs.some((r) => r.re.test(relPath))) return false;
+    return true;
+  };
+
   const files = await listWorktreeFiles(root, 1200);
   const hits: WorktreeSearchHit[] = [];
   let totalMatches = 0;
   let truncated = false;
 
   for (const relPath of files) {
+    if (globRules.length > 0 && !matchesGlob(relPath)) continue;
     const absPath = join(root, relPath);
     const raw = await readFile(absPath).catch(() => null);
     if (!raw || raw.length === 0 || raw.length > 262_144) continue;

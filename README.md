@@ -1,5 +1,6 @@
 # Taksal
 
+[![Docs](https://img.shields.io/badge/Docs-taksal.dev-0f172a.svg)](https://taksal.dev)
 [![CI](https://github.com/rbaljinder/taksal/actions/workflows/ci.yml/badge.svg)](https://github.com/rbaljinder/taksal/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/Node-%3E%3D22.5-brightgreen.svg)](package.json)
