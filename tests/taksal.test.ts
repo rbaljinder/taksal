@@ -3713,3 +3713,26 @@ test('Wave 37: end-to-end dogfooding workflow (worktree -> memory -> routing ste
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('PWA: native Mistri ui.pwa enabled in app.ts and static docs/ PWA manifest + PNG icons valid', async () => {
+  const { decodePng } = await import('../server/visualDiff.ts');
+
+  const appSrc = await readFile(join(process.cwd(), 'app.ts'), 'utf8');
+  assert.ok(/\bpwa:\s*true\b/.test(appSrc), 'app.ts should enable Mistri native ui.pwa: true');
+
+  const docsManifest = JSON.parse(
+    await readFile(join(process.cwd(), 'docs', 'manifest.webmanifest'), 'utf8'),
+  ) as { display: string; start_url: string; icons: Array<{ sizes: string; type: string }> };
+  assert.equal(docsManifest.display, 'standalone');
+  assert.equal(docsManifest.start_url, '/');
+  assert.ok(docsManifest.icons.some((i) => i.sizes === '192x192' && i.type === 'image/png'));
+  assert.ok(docsManifest.icons.some((i) => i.sizes === '512x512' && i.type === 'image/png'));
+
+  const icon192 = decodePng(await readFile(join(process.cwd(), 'docs', 'media', 'icon-192.png')));
+  assert.equal(icon192.width, 192);
+  assert.equal(icon192.height, 192);
+
+  const icon512 = decodePng(await readFile(join(process.cwd(), 'docs', 'media', 'icon-512.png')));
+  assert.equal(icon512.width, 512);
+  assert.equal(icon512.height, 512);
+});

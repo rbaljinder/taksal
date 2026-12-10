@@ -439,5 +439,6 @@ export default defineApp({
     logo: 'terminal',
     theme: { preset: 'lumen', palette: 'cobalt' },
     shell: { placement: 'side', rail: true, counts: true },
+    pwa: true,
   },
 } satisfies App);

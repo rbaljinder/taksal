@@ -8,3 +8,4 @@ taksal.db-shm
 .env.local
 dist/
 *.png
+!docs/media/*.png

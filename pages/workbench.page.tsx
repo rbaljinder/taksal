@@ -1313,37 +1313,20 @@ function TaksalIDE() {
       Boolean((window.navigator as { standalone?: boolean }).standalone);
     setIsStandaloneApp(standalone);
 
-    const iconSvg =
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="currentColor"/><path d="M16 20h32v6H35v22h-6V26H16z" fill="white"/></svg>';
-    const iconHref = `data:image/svg+xml,${encodeURIComponent(iconSvg)}`;
-    const manifest = {
-      name: 'Taksal Coding IDE',
-      short_name: 'Taksal',
-      description: 'Local-first multi-repo multi-agent coding IDE & orchestrator',
-      start_url: '/',
-      display: 'standalone',
-      icons: [{ src: iconHref, sizes: '64x64', type: 'image/svg+xml', purpose: 'any' }],
-    };
-    const manifestHref = `data:application/manifest+json,${encodeURIComponent(JSON.stringify(manifest))}`;
-    if (!document.querySelector('link[rel="manifest"]')) {
-      const link = document.createElement('link');
-      link.rel = 'manifest';
-      link.href = manifestHref;
-      document.head.appendChild(link);
-    }
-    if (!document.querySelector('meta[name="apple-mobile-web-app-capable"]')) {
-      const meta = document.createElement('meta');
-      meta.name = 'apple-mobile-web-app-capable';
-      meta.content = 'yes';
-      document.head.appendChild(meta);
-    }
-
     const onBeforeInstall = (ev: Event) => {
       ev.preventDefault();
       setDeferredInstallPrompt(ev as BeforeInstallPromptEventLike);
     };
+    const onAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+      setIsStandaloneApp(true);
+    };
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
   }, []);
 
   async function handleOpenAsApp() {

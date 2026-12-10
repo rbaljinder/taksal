@@ -231,6 +231,31 @@ try {
       if (!logs.includes('(prebuilt)')) {
         throw new Error(`Expected packed server to launch in prebuilt mode, logs:\n${logs.slice(-400)}`);
       }
+
+      // Verify Mistri native PWA endpoints served from the prebuilt artifact
+      const manRes = await fetch(`http://127.0.0.1:${port}/manifest.webmanifest`);
+      if (!manRes.ok || !(manRes.headers.get('content-type') || '').includes('manifest+json')) {
+        throw new Error(`PWA manifest endpoint invalid: HTTP ${manRes.status} (${manRes.headers.get('content-type')})`);
+      }
+      const manJson = await manRes.json();
+      if (manJson.display !== 'standalone' || !Array.isArray(manJson.icons) || manJson.icons.length < 2) {
+        throw new Error('PWA manifest payload missing standalone display or icons');
+      }
+
+      const swRes = await fetch(`http://127.0.0.1:${port}/sw.js`);
+      if (!swRes.ok || !(swRes.headers.get('content-type') || '').includes('javascript')) {
+        throw new Error(`PWA service worker endpoint invalid: HTTP ${swRes.status}`);
+      }
+
+      const regRes = await fetch(`http://127.0.0.1:${port}/pwa/register.js`);
+      if (!regRes.ok) {
+        throw new Error(`PWA register script invalid: HTTP ${regRes.status}`);
+      }
+
+      const iconRes = await fetch(`http://127.0.0.1:${port}/pwa/icon-192.png`);
+      if (!iconRes.ok || !(iconRes.headers.get('content-type') || '').includes('image/png')) {
+        throw new Error(`PWA 192px PNG icon invalid: HTTP ${iconRes.status}`);
+      }
     } finally {
       srv.kill('SIGTERM');
       await new Promise((r) => setTimeout(r, 350));

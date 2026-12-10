@@ -26,6 +26,9 @@ const started = Date.now();
 const tmpOut = join(tmpdir(), `taksal-dist-build-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
 try {
+  // Remove any previous build output first so mistri build never sees stale artifacts.
+  rmSync(distDir, { recursive: true, force: true });
+
   // Ensure local SQLite schema exists so `mistri build` validates cleanly against taksal.db
   if (!existsSync(join(repoRoot, 'taksal.db'))) {
     console.log('[build] Initializing taksal.db schema for build validation...');

@@ -1,0 +1,25 @@
+{
+  "id": "/",
+  "name": "Taksal Docs",
+  "short_name": "Taksal",
+  "description": "Command center for parallel coding agents — isolated Git worktrees, inline diff review, live previews, and a GitHub PR cockpit.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b0d11",
+  "theme_color": "#0b0d11",
+  "icons": [
+    {
+      "src": "media/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "media/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
