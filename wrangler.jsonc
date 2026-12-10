@@ -4,5 +4,11 @@
   "compatibility_date": "2026-12-09",
   "assets": {
     "directory": "./docs"
-  }
+  },
+  "routes": [
+    {
+      "pattern": "taksal.dev",
+      "custom_domain": true
+    }
+  ]
 }
