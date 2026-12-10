@@ -1,0 +1,66 @@
+# Static documentation & landing site for taksal.dev, deployed from docs/
+# to Cloudflare Pages (matching mistriwork.dev).
+#
+# When CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are configured as repository
+# secrets, every push to main affecting docs/ deploys automatically. Until those
+# secrets are added, the job validates the site cleanly without failing CI.
+name: site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - '.github/workflows/site.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Validate static site assets
+        run: |
+          test -f docs/index.html
+          test -f docs/site.css
+          test -f docs/site.js
+          test -f docs/media/workbench-dark.webp
+          test -f docs/media/workbench-light.webp
+          test -f docs/media/cluster-studio.webp
+          test -f docs/media/workflows-dag.webp
+          test -f docs/media/analytics-routing.webp
+
+      - name: Check Cloudflare Pages credentials
+        id: have
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "yes=false" >> "$GITHUB_OUTPUT"
+            echo "CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are not set yet; site validated but not deployed." >> "$GITHUB_STEP_SUMMARY"
+            echo "Add both repository secrets (and create the 'taksal' Cloudflare Pages project with custom domain taksal.dev) to enable automatic deploys." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Deploy to Cloudflare Pages
+        if: steps.have.outputs.yes == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DEPLOY_BRANCH: ${{ github.ref_name }}
+        run: npx --yes wrangler@4 pages deploy docs --project-name taksal --branch "$DEPLOY_BRANCH"

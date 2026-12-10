@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/Node-%3E%3D22.5-brightgreen.svg)](package.json)
 
-**A local-first multi-agent coding workbench.** Run Claude Code, OpenAI Codex, Gemini CLI, and direct API models in parallel isolated Git worktrees — side by side with inline diffs, code review, live previews, approvals, and a GitHub PR cockpit.
+**A command center for parallel coding agents — running directly on your machine.** Run Claude Code, OpenAI Codex, Gemini CLI, and direct API models in isolated Git worktrees, side by side with inline diffs, code review, live previews, approvals, and a GitHub PR cockpit.
 
 <p align="center">
   <picture>
@@ -21,13 +21,13 @@
 
 Working with coding agents across terminals and branches quickly gets messy: branches collide, diffs scatter across tabs, and risky commands slip past review.
 
-Taksal brings the entire coding loop into one local workbench on your machine:
+Taksal brings the entire coding loop into one workbench running directly against your repositories:
 
 - **Every session gets its own Git worktree** — run parallel tasks, sub-agents, or side-by-side model races without ever disturbing your working checkout.
 - **Review code where the agent works** — inspect unified or split diffs, leave line-level review comments that go straight back to the agent, stage or revert individual hunks, resolve merge conflicts, and rewind to any turn checkpoint.
 - **Use the agents you already have** — works out of the box with your existing **Claude Code**, **OpenAI Codex**, and **Gemini CLI** logins, or with direct Anthropic / OpenAI / Gemini API keys.
 - **Built for real repos, not toy demos** — attach multiple repositories to a single session, track GitHub PRs and CI logs, connect Jira / Confluence / Slack / Teams, preview local web apps, and automate recurring routines.
-- **Local-first and zero-secret** — runs on `127.0.0.1` with SQLite, no cloud account, and never stores API keys or tokens in its database.
+- **Private & zero-secret** — runs on `127.0.0.1` with SQLite, needs no cloud sandbox or extra account, and never stores API keys or tokens in its database.
 
 ---
 

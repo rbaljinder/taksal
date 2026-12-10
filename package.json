@@ -1,7 +1,7 @@
 {
   "name": "taksal",
   "version": "0.0.1",
-  "description": "Local-first multi-agent coding workbench with isolated Git worktrees, inline diff review, live previews, and a GitHub PR cockpit.",
+  "description": "Command center for parallel coding agents — isolated Git worktrees, inline diff review, live previews, and a GitHub PR cockpit on your machine.",
   "license": "MIT",
   "private": true,
   "type": "module",
