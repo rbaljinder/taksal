@@ -130,13 +130,33 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
   readonly onStopSession: (sessionId: number) => void;
 }) {
   const activeSessions = sessionList.filter((s) => !s.archived);
+  const failedCount = activeSessions.filter((s) => s.status === 'failed').length;
+  const totalTokens = activeSessions.reduce((acc, s) => acc + (s.tokens_used ?? 0), 0);
+  const totalCostUsd = activeSessions.reduce((acc, s) => acc + (s.estimated_cost_usd ?? 0), 0);
+  const formattedTok =
+    totalTokens >= 1000 ? `${(totalTokens / 1000).toFixed(1)}k tok` : `${totalTokens} tok`;
 
   return (
-    <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', flexShrink: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <strong style={{ fontSize: 14 }}>Live Cluster Studio</strong>
-          <div className="tk-seg-track">
+    <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '0 0 14px', display: 'flex', flexDirection: 'column', gap: 0 }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          flexWrap: 'wrap',
+          flexShrink: 0,
+          padding: '0 18px',
+          borderBottom: '1px solid var(--line)',
+          background: 'var(--surface)',
+          minHeight: 42,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+          <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--ink)' }}>
+            Live Cluster Studio
+          </strong>
+          <div className="tk-underline-tabs">
             {(
               [
                 ['split', 'Forge + Stream'],
@@ -148,7 +168,7 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
               <button
                 key={id}
                 type="button"
-                className="tk-seg"
+                className="tk-underline-tab"
                 data-active={observeViewMode === id ? 'true' : undefined}
                 onClick={() => onChangeViewMode(id)}
               >
@@ -156,23 +176,39 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
               </button>
             ))}
           </div>
-          <span className="tk-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-            {activeSessions.length} active · {observedStreamsStatus}
-          </span>
         </div>
-        {observeViewMode === 'cards' && (
-          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-            {activeSessions
-              .filter((s) => !observedSessions.some((o) => o.id === s.id))
-              .slice(0, 4)
-              .map((s) => (
-                <button key={s.id} type="button" className="tk-ghost tk-ghost-sm" onClick={() => onToggleWatchSession(s.id)}>
-                  <UiIcon name="plus" size={11} />
-                  <span>Watch {s.title.slice(0, 22)}</span>
-                </button>
-              ))}
-          </div>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span className="tk-num" style={{ fontSize: 11.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+            {activeSessions.length} active · {failedCount} failed · {observedStreamsStatus}
+          </span>
+          <span
+            className="tk-num"
+            style={{
+              fontSize: 11.5,
+              fontFamily: 'var(--mono)',
+              color: 'var(--ink)',
+              padding: '3px 9px',
+              borderRadius: 6,
+              border: '1px solid var(--line)',
+              background: 'var(--raised)',
+            }}
+          >
+            {formattedTok} · ${totalCostUsd.toFixed(2)}
+          </span>
+          {observeViewMode === 'cards' && (
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {activeSessions
+                .filter((s) => !observedSessions.some((o) => o.id === s.id))
+                .slice(0, 4)
+                .map((s) => (
+                  <button key={s.id} type="button" className="tk-ghost tk-ghost-sm" onClick={() => onToggleWatchSession(s.id)}>
+                    <UiIcon name="plus" size={11} />
+                    <span>Watch {s.title.slice(0, 22)}</span>
+                  </button>
+                ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {observeViewMode !== 'cards' ? (

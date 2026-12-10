@@ -301,16 +301,16 @@ function drawIsoPrism(
   };
 }
 
-/** Deterministic non-overlapping bay coordinates around the central (3.4, 3.4) MCP · Git Core. */
+/** Deterministic non-overlapping bay coordinates around the central (3.5, 3.5) MCP · Git Core. */
 const BAY_SLOTS: readonly { readonly gx: number; readonly gy: number }[] = [
-  { gx: 0.5, gy: 0.5 },
-  { gx: 5.9, gy: 0.6 },
-  { gx: 0.6, gy: 5.8 },
-  { gx: 5.8, gy: 5.7 },
-  { gx: 3.2, gy: 0.3 },
-  { gx: 3.2, gy: 6.1 },
-  { gx: 0.3, gy: 3.2 },
-  { gx: 6.1, gy: 3.2 },
+  { gx: 0.4, gy: 0.4 },
+  { gx: 6.1, gy: 0.4 },
+  { gx: 0.4, gy: 6.0 },
+  { gx: 6.1, gy: 6.0 },
+  { gx: 3.3, gy: 0.1 },
+  { gx: 3.3, gy: 6.3 },
+  { gx: 0.1, gy: 3.3 },
+  { gx: 6.3, gy: 3.3 },
 ];
 
 export function FleetClusterView({
@@ -407,15 +407,16 @@ export function FleetClusterView({
       const hits: HitTarget[] = [];
       ctx.clearRect(0, 0, w, h);
 
-      const scale = Math.min(1.02, w / 860, h / 370);
-      const tw = 74 * scale;
-      const thTile = 37 * scale;
+      const scale = Math.min(1.06, w / 900, h / 340);
+      const tw = 88 * scale;
+      const thTile = 34 * scale;
       const ox = w * 0.5;
-      const oy = Math.max(54, h * 0.14);
+      const oy = Math.max(46, h * 0.14);
 
-      // Isometric studio floor grid (8x8)
+      // Whisper-quiet isometric floor diamonds
       for (let gx = 0; gx < 8; gx++) {
         for (let gy = 0; gy < 8; gy++) {
+          if ((gx + gy) % 2 !== 0) continue;
           const p0 = isoProject(gx, gy, 0, ox, oy, tw, thTile);
           const p1 = isoProject(gx + 1, gy, 0, ox, oy, tw, thTile);
           const p2 = isoProject(gx + 1, gy + 1, 0, ox, oy, tw, thTile);
@@ -426,29 +427,26 @@ export function FleetClusterView({
           ctx.lineTo(p2.x, p2.y);
           ctx.lineTo(p3.x, p3.y);
           ctx.closePath();
-          if ((gx + gy) % 2 === 0) {
-            ctx.fillStyle = pal.ink;
-            ctx.globalAlpha = 0.025;
-            ctx.fill();
-            ctx.globalAlpha = 1;
-          }
+          ctx.fillStyle = pal.ink;
+          ctx.globalAlpha = 0.018;
+          ctx.fill();
           ctx.strokeStyle = pal.line;
-          ctx.globalAlpha = 0.7;
+          ctx.globalAlpha = 0.28;
           ctx.lineWidth = 0.75;
           ctx.stroke();
           ctx.globalAlpha = 1;
         }
       }
 
-      // Central holographic MCP · GIT CORE pedestal
+      // Central MCP · GIT CORE geometric prism
       const core = drawIsoPrism(
         ctx,
-        3.4,
-        3.4,
+        3.55,
+        3.55,
         0,
-        1.2,
-        1.2,
-        15 * scale,
+        0.9,
+        0.9,
+        13 * scale,
         ox,
         oy,
         tw,
@@ -456,85 +454,72 @@ export function FleetClusterView({
         pal.raised,
         pal.surface,
         pal.accent,
+        0.95,
+        0.85,
+        0.7,
       );
-      const hoverZ = 26 * scale + Math.sin(t * 2.4) * 4;
+      const hoverZ = 19 * scale + Math.sin(t * 2.2) * 2.5;
       drawIsoPrism(
         ctx,
-        3.72,
-        3.72,
+        3.78,
+        3.78,
         hoverZ,
-        0.56,
-        0.56,
-        16 * scale,
+        0.44,
+        0.44,
+        11 * scale,
         ox,
         oy,
         tw,
         thTile,
         pal.accent,
-        pal.info,
+        pal.raised,
         pal.ink,
-        0.92,
-        0.75,
-        0.55,
+        0.85,
+        0.7,
+        0.5,
       );
-      ctx.font = '700 11px ui-monospace, SFMono-Regular, monospace';
-      ctx.fillStyle = pal.ink;
+      ctx.font = '600 10.5px ui-monospace, SFMono-Regular, monospace';
+      ctx.fillStyle = pal.muted;
       ctx.textAlign = 'center';
-      ctx.fillText('MCP · GIT CORE', core.topCenter.x, core.topCenter.y + 30 * scale);
+      ctx.fillText('MCP · GIT CORE', core.topCenter.x, core.topCenter.y + 24 * scale);
 
       const bayEntries = visibleSessions.map((s, idx) => ({
         session: s,
         slot: BAY_SLOTS[idx % BAY_SLOTS.length]!,
       }));
 
-      // Floor data buses from each bay to MCP · GIT CORE
+      // Subtle dashed radial buses from each bay to MCP · GIT CORE
       const bayCenterById = new Map<number, { x: number; y: number }>();
       for (const b of bayEntries) {
-        const from = isoProject(b.slot.gx + 0.75, b.slot.gy + 0.75, 2, ox, oy, tw, thTile);
+        const from = isoProject(b.slot.gx + 0.65, b.slot.gy + 0.65, 2, ox, oy, tw, thTile);
         const to = isoProject(4.0, 4.0, 2, ox, oy, tw, thTile);
         bayCenterById.set(b.session.id, from);
         const col = sessionAccent(b.session, pal);
         const isActive = b.session.status === 'running' || b.session.stream.status === 'streaming';
 
+        ctx.save();
         ctx.beginPath();
         ctx.moveTo(from.x, from.y);
         ctx.lineTo(to.x, to.y);
-        ctx.strokeStyle = col;
-        ctx.globalAlpha = isActive ? 0.55 : 0.25;
-        ctx.lineWidth = isActive ? 2 : 1.25;
+        ctx.strokeStyle = isActive ? col : pal.line;
+        ctx.globalAlpha = isActive ? 0.45 : 0.4;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 4]);
         ctx.stroke();
-        ctx.globalAlpha = 1;
+        ctx.restore();
 
         if (isActive) {
-          const frac = (t * 0.6 + b.session.id * 0.21) % 1;
+          const frac = (t * 0.55 + b.session.id * 0.21) % 1;
           const px = from.x + (to.x - from.x) * frac;
           const py = from.y + (to.y - from.y) * frac;
           ctx.beginPath();
-          ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+          ctx.arc(px, py, 2.5, 0, Math.PI * 2);
           ctx.fillStyle = col;
           ctx.fill();
         }
       }
 
-      // Parent -> child sub-agent delegation arc
-      for (const b of bayEntries) {
-        if (!b.session.parent_session_id) continue;
-        const pPt = bayCenterById.get(b.session.parent_session_id);
-        const cPt = bayCenterById.get(b.session.id);
-        if (!pPt || !cPt) continue;
-        ctx.beginPath();
-        ctx.moveTo(pPt.x, pPt.y - 16);
-        ctx.quadraticCurveTo((pPt.x + cPt.x) / 2, Math.min(pPt.y, cPt.y) - 52, cPt.x, cPt.y - 16);
-        ctx.strokeStyle = pal.info;
-        ctx.globalAlpha = 0.65;
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([4, 4]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.globalAlpha = 1;
-      }
-
-      // Draw isometric bays sorted back-to-front
+      // Draw minimalist geometric isometric bays sorted back-to-front
       const sortedBays = [...bayEntries].sort(
         (a, b) => a.slot.gx + a.slot.gy - (b.slot.gx + b.slot.gy),
       );
@@ -545,203 +530,115 @@ export function FleetClusterView({
         const isRunning = s.status === 'running' || s.stream.status === 'streaming';
         const pending = s.pendingApprovals[0] ?? null;
 
-        // Platform
-        const plat = drawIsoPrism(
-          ctx,
-          b.slot.gx,
-          b.slot.gy,
-          0,
-          1.45,
-          1.45,
-          8 * scale,
-          ox,
-          oy,
-          tw,
-          thTile,
-          pal.raised,
-          pal.surface,
-          isSel ? col : pal.line,
-        );
+        const pt = isoProject(b.slot.gx + 0.65, b.slot.gy + 0.65, 2, ox, oy, tw, thTile);
+        const boxW = 24;
+        const boxH = 18;
 
-        // Desk
-        drawIsoPrism(
-          ctx,
-          b.slot.gx + 0.18,
-          b.slot.gy + 0.18,
-          8 * scale,
-          1.0,
-          0.52,
-          15 * scale,
-          ox,
-          oy,
-          tw,
-          thTile,
-          pal.surface,
-          pal.raised,
-          pal.line,
-        );
-
-        // Glowing monitor
-        const mon = drawIsoPrism(
-          ctx,
-          b.slot.gx + 0.34,
-          b.slot.gy + 0.24,
-          23 * scale,
-          0.66,
-          0.14,
-          17 * scale,
-          ox,
-          oy,
-          tw,
-          thTile,
-          col,
-          col,
-          pal.ink,
-          0.95,
-          0.7,
-          0.5,
-        );
-
-        // Live preview / Docker container cube when session has an attached process/port
-        const liveProc = s.processes.find((p) => p.port != null) ?? s.processes[0];
-        if (liveProc) {
-          const cube = drawIsoPrism(
-            ctx,
-            b.slot.gx + 0.98,
-            b.slot.gy + 0.92,
-            8 * scale,
-            0.34,
-            0.34,
-            13 * scale,
-            ox,
-            oy,
-            tw,
-            thTile,
-            pal.info,
-            pal.accent,
-            pal.ink,
-            0.9,
-            0.75,
-            0.6,
-          );
-          if (liveProc.port) {
-            ctx.font = '700 11px ui-monospace, SFMono-Regular, monospace';
-            ctx.fillStyle = pal.info;
-            ctx.textAlign = 'left';
-            ctx.fillText(`:${liveProc.port}`, cube.topCenter.x + 11, cube.topCenter.y + 4);
-          }
-        }
-
-        // Animated agent avatar
-        const bob = isRunning ? Math.abs(Math.sin(t * 6.5 + s.id)) * 3.5 : 0;
-        const av = isoProject(b.slot.gx + 0.7, b.slot.gy + 1.0, 15 * scale + bob, ox, oy, tw, thTile);
-        ctx.fillStyle = col;
+        // Minimalist status node frame (Juice-1 style)
+        ctx.save();
+        ctx.fillStyle = pal.raised;
         ctx.beginPath();
-        ctx.roundRect(av.x - 7.5, av.y - 9, 15, 17, 5);
+        ctx.roundRect(pt.x - boxW / 2, pt.y - boxH / 2, boxW, boxH, 5);
         ctx.fill();
-        ctx.fillStyle = pal.ink;
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = isSel ? 1 : 0.78;
+        ctx.lineWidth = isSel ? 1.8 : 1.25;
+        ctx.stroke();
+
+        // Center live indicator dot
+        const dotR = isRunning ? 2.4 + Math.sin(t * 5 + s.id) * 0.6 : 2.1;
         ctx.beginPath();
-        ctx.arc(av.x, av.y - 15, 7, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(pt.x, pt.y, dotR, 0, Math.PI * 2);
         ctx.fillStyle = col;
-        ctx.fillRect(av.x - 4, av.y - 16.5, 8, 2.8);
+        ctx.globalAlpha = 0.95;
+        ctx.fill();
+        ctx.restore();
 
-        // Rising syntax sparks when actively working
-        if (isRunning) {
-          for (let k = 0; k < 3; k++) {
-            const sp = (t * 1.8 + k * 0.33 + s.id * 0.19) % 1;
-            const sx = mon.topCenter.x + (k - 1) * 9 * sp;
-            const sy = mon.topCenter.y - 3 - sp * 20;
-            ctx.beginPath();
-            ctx.arc(sx, sy, 2, 0, Math.PI * 2);
-            ctx.fillStyle = pal.good;
-            ctx.globalAlpha = 1 - sp;
-            ctx.fill();
-            ctx.globalAlpha = 1;
-          }
-        }
-
-        // Bay label
-        const shortName = s.title.length > 16 ? `${s.title.slice(0, 15)}…` : s.title;
-        ctx.font = '700 11px ui-monospace, SFMono-Regular, monospace';
-        ctx.fillStyle = isSel ? col : pal.ink;
+        // Bay title + quiet tool/status subtitle cleanly below the node
+        const shortName = s.title.length > 18 ? `${s.title.slice(0, 17)}…` : s.title;
+        ctx.font = '600 11.5px ui-monospace, SFMono-Regular, monospace';
+        ctx.fillStyle = isSel ? pal.ink : pal.ink;
+        ctx.globalAlpha = isSel ? 1 : 0.9;
         ctx.textAlign = 'center';
-        ctx.fillText(`#${s.id} ${shortName}`, plat.topCenter.x, plat.topCenter.y + 39 * scale);
+        ctx.fillText(`#${s.id} ${shortName}`, pt.x, pt.y + 24);
+        ctx.globalAlpha = 1;
 
         const latestTool = s.tools[0]?.tool_name ?? (isRunning ? 'streaming' : s.status);
-        ctx.font = '500 11px ui-monospace, SFMono-Regular, monospace';
+        const liveProc = s.processes.find((p) => p.port != null);
+        const subText = liveProc?.port ? `${latestTool} · :${liveProc.port}` : latestTool;
+        ctx.font = '400 10.5px ui-monospace, SFMono-Regular, monospace';
         ctx.fillStyle = pal.muted;
-        ctx.fillText(latestTool, plat.topCenter.x, plat.topCenter.y + 52 * scale);
+        ctx.fillText(subText, pt.x, pt.y + 37);
 
-        // Clickable "Approve?" speech bubble right over blocked desks!
+        // Clean amber "Approve?" pill right above blocked bay
         if (pending) {
-          const bx = av.x;
-          const by = av.y - 42;
+          const bx = pt.x;
+          const by = pt.y - 24;
           const msg = `Approve ${pending.tool_name}?`;
-          ctx.font = '700 11px ui-monospace, SFMono-Regular, monospace';
+          ctx.font = '600 10.5px ui-monospace, SFMono-Regular, monospace';
           const bw = ctx.measureText(msg).width + 16;
           ctx.fillStyle = pal.warning;
-          ctx.globalAlpha = 0.8 + 0.2 * Math.sin(t * 5);
+          ctx.globalAlpha = 0.92;
           ctx.beginPath();
-          ctx.roundRect(bx - bw / 2, by - 13, bw, 24, 6);
+          ctx.roundRect(bx - bw / 2, by - 11, bw, 22, 5);
           ctx.fill();
           ctx.globalAlpha = 1;
           ctx.fillStyle = pal.bg;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(msg, bx, by - 1);
+          ctx.fillText(msg, bx, by);
           ctx.textBaseline = 'alphabetic';
 
           hits.push({ kind: 'approve', sessionId: s.id, approvalId: pending.id, x: bx, y: by, r: bw / 2 });
         }
 
-        hits.push({ kind: 'agent', sessionId: s.id, x: plat.topCenter.x, y: plat.topCenter.y, r: 44 * scale });
+        hits.push({ kind: 'agent', sessionId: s.id, x: pt.x, y: pt.y, r: 34 });
       }
 
-      // Merge-Conflict Overlap Radar: pulsing red dashed arc + clickable "! Overlap: <file>" badge between colliding bays
+      // Merge-Conflict Overlap Radar: crisp red dashed line + subtle red badge
       for (const ov of overlaps) {
         const ptA = bayCenterById.get(ov.sessionAId);
         const ptB = bayCenterById.get(ov.sessionBId);
         if (!ptA || !ptB) continue;
 
-        const ctrlX = (ptA.x + ptB.x) / 2;
-        const ctrlY = Math.max(ptA.y, ptB.y) + 44 * scale;
-        const pulse = 0.68 + 0.32 * Math.sin(t * 4.5);
+        const ctrlX = (ptA.x + ptB.x) / 2 + 92 * scale;
+        const ctrlY = (ptA.y + ptB.y) / 2 + 30 * scale;
 
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(ptA.x, ptA.y + 8);
-        ctx.quadraticCurveTo(ctrlX, ctrlY, ptB.x, ptB.y + 8);
+        ctx.moveTo(ptA.x, ptA.y);
+        ctx.quadraticCurveTo(ctrlX, ctrlY, ptB.x, ptB.y);
         ctx.strokeStyle = pal.critical;
-        ctx.globalAlpha = pulse;
-        ctx.lineWidth = 2.2;
-        ctx.setLineDash([6, 4]);
-        ctx.lineDashOffset = -t * 26;
+        ctx.globalAlpha = 0.65;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 4]);
+        ctx.lineDashOffset = -t * 20;
         ctx.stroke();
-        ctx.setLineDash([]);
         ctx.restore();
 
-        // Quadratic Bézier midpoint at u = 0.5 (positioned cleanly below bay titles)
         const mx = 0.25 * ptA.x + 0.5 * ctrlX + 0.25 * ptB.x;
-        const my = 0.25 * (ptA.y + 8) + 0.5 * ctrlY + 0.25 * (ptB.y + 8);
+        const my = 0.25 * ptA.y + 0.5 * ctrlY + 0.25 * ptB.y;
         const firstFile = ov.files[0]?.split('/').pop() ?? 'file';
         const badgeText =
           ov.files.length > 1
             ? `! Overlap: ${firstFile} +${ov.files.length - 1}`
             : `! Overlap: ${firstFile}`;
 
-        ctx.font = '700 10.5px ui-monospace, SFMono-Regular, monospace';
+        ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
         const bw = ctx.measureText(badgeText).width + 14;
-        ctx.fillStyle = pal.critical;
-        ctx.globalAlpha = 0.85 + 0.15 * Math.sin(t * 4.5);
+        ctx.fillStyle = pal.raised;
         ctx.beginPath();
-        ctx.roundRect(mx - bw / 2, my - 11, bw, 21, 5);
+        ctx.roundRect(mx - bw / 2, my - 10, bw, 20, 5);
         ctx.fill();
+        ctx.strokeStyle = pal.critical;
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = 1;
+        ctx.stroke();
         ctx.globalAlpha = 1;
-        ctx.fillStyle = pal.bg;
+        ctx.fillStyle = pal.critical;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(badgeText, mx, my - 0.5);
+        ctx.fillText(badgeText, mx, my);
         ctx.textBaseline = 'alphabetic';
 
         hits.push({
@@ -776,28 +673,42 @@ export function FleetClusterView({
         return `${text.slice(0, lo).trimEnd()}…`;
       };
 
-      const leftPad = Math.min(240, w * 0.28);
-      const rightPad = 20;
-      const topPad = 34;
+      const leftPad = Math.min(252, w * 0.27);
+      const rightPad = 24;
+      const topPad = 36;
       const trackW = Math.max(160, w - leftPad - rightPad);
       const rows = Math.max(visibleSessions.length, 1);
-      const rowH = Math.max(40, (h - topPad - 12) / rows);
+      const rowH = Math.max(44, (h - topPad - 8) / rows);
 
-      // Legend + time ticks
+      // Header bottom hairline
+      ctx.beginPath();
+      ctx.moveTo(0, topPad - 2);
+      ctx.lineTo(w, topPad - 2);
+      ctx.strokeStyle = pal.line;
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Subtle time ticks + NOW rail
       const ticks = ['START', 'READ / PLAN', 'EDIT', 'VERIFY', 'NOW'];
       ticks.forEach((lbl, idx) => {
         const x = leftPad + (trackW * idx) / (ticks.length - 1);
-        ctx.beginPath();
-        ctx.moveTo(x, topPad - 6);
-        ctx.lineTo(x, h - 8);
-        ctx.strokeStyle = idx === ticks.length - 1 ? pal.accent : pal.line;
-        ctx.lineWidth = idx === ticks.length - 1 ? 1.8 : 1;
-        ctx.stroke();
+        if (idx === ticks.length - 1) {
+          ctx.beginPath();
+          ctx.moveTo(x, topPad - 2);
+          ctx.lineTo(x, h - 4);
+          ctx.strokeStyle = pal.accent;
+          ctx.globalAlpha = 0.55;
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
 
-        ctx.font = '700 11px ui-monospace, SFMono-Regular, monospace';
+        ctx.font = '600 10.5px ui-monospace, SFMono-Regular, monospace';
         ctx.fillStyle = idx === ticks.length - 1 ? pal.accent : pal.muted;
         ctx.textAlign = idx === 0 ? 'left' : idx === ticks.length - 1 ? 'right' : 'center';
-        ctx.fillText(lbl, idx === 0 ? x + 4 : x, 20);
+        ctx.fillText(lbl, idx === 0 ? x + 2 : x, 21);
       });
 
       const legend: readonly [string, string][] = [
@@ -806,101 +717,102 @@ export function FleetClusterView({
         ['Test', pal.accent],
         ['Hold', pal.warning],
       ];
-      let lx = 12;
+      let lx = 18;
       for (const [label, col] of legend) {
         if (lx + 42 > leftPad - 16) break;
         ctx.fillStyle = col;
-        ctx.fillRect(lx, 12, 8, 8);
-        ctx.font = '600 11px ui-monospace, SFMono-Regular, monospace';
+        ctx.beginPath();
+        ctx.roundRect(lx, 13.5, 6.5, 6.5, 2);
+        ctx.fill();
+        ctx.font = '500 10.5px ui-monospace, SFMono-Regular, monospace';
         ctx.fillStyle = pal.muted;
         ctx.textAlign = 'left';
-        ctx.fillText(label, lx + 11, 20);
-        lx += 46;
+        ctx.fillText(label, lx + 10, 20.5);
+        lx += 48;
       }
 
-      const rowIndexById = new Map(visibleSessions.map((s, idx) => [s.id, idx]));
-
       visibleSessions.forEach((s, rowIdx) => {
-        const yCenter = topPad + rowH * (rowIdx + 0.5);
+        const yTop = topPad + rowH * rowIdx;
+        const yCenter = yTop + rowH * 0.5;
         const isSel = selectedSession?.id === s.id;
         const col = sessionAccent(s, pal);
 
-        // Lane background highlight
-        if (isSel || rowIdx % 2 === 0) {
-          ctx.fillStyle = isSel ? pal.accent : pal.ink;
-          ctx.globalAlpha = isSel ? 0.08 : 0.02;
-          ctx.fillRect(6, topPad + rowH * rowIdx + 2, w - 12, rowH - 4);
+        // Subtle selected row wash + crisp bottom hairline divider (Juice-1 style)
+        if (isSel) {
+          ctx.fillStyle = pal.ink;
+          ctx.globalAlpha = 0.035;
+          ctx.fillRect(0, yTop, w, rowH);
           ctx.globalAlpha = 1;
         }
-
-        // Left lane header (pixel-fitted with crisp ellipsis)
         ctx.beginPath();
-        ctx.arc(16, yCenter - 7, 3.8, 0, Math.PI * 2);
+        ctx.moveTo(18, yTop + rowH);
+        ctx.lineTo(w - 18, yTop + rowH);
+        ctx.strokeStyle = pal.line;
+        ctx.globalAlpha = 0.5;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+
+        // Left lane header (clean circular dot + crisp title + muted meta)
+        ctx.beginPath();
+        ctx.arc(22, yCenter - 7, 3.2, 0, Math.PI * 2);
         ctx.fillStyle = col;
         ctx.fill();
 
-        const railMaxPx = leftPad - 34;
+        const railMaxPx = leftPad - 40;
         const titlePrefix = s.parent_session_id ? '↳ ' : '';
-        ctx.font = '700 11.5px ui-monospace, SFMono-Regular, monospace';
+        ctx.font = '600 12px -apple-system, BlinkMacSystemFont, Inter, sans-serif';
         ctx.fillStyle = pal.ink;
         ctx.textAlign = 'left';
-        ctx.fillText(fitLabel(`${titlePrefix}#${s.id} ${s.title}`, railMaxPx), 25, yCenter - 3);
+        ctx.fillText(fitLabel(`${titlePrefix}#${s.id} ${s.title}`, railMaxPx), 32, yCenter - 3);
 
         const sessionOverlaps = overlapsBySession.get(s.id) ?? [];
-        ctx.font = '500 11px ui-monospace, SFMono-Regular, monospace';
+        ctx.font = '400 10.5px ui-monospace, SFMono-Regular, monospace';
         ctx.fillStyle = sessionOverlaps.length > 0 ? pal.critical : pal.muted;
         const metaText =
           sessionOverlaps.length > 0
             ? `${s.agent_role} · overlap: ${sessionOverlaps[0]!.files[0]?.split('/').pop() ?? 'file'}`
             : `${s.agent_role} · ${formatTokens(s.tokens_used ?? 0)}`;
-        ctx.fillText(fitLabel(metaText, railMaxPx), 25, yCenter + 13);
+        ctx.fillText(fitLabel(metaText, railMaxPx), 32, yCenter + 13);
 
         hits.push({ kind: 'agent', sessionId: s.id, x: leftPad / 2, y: yCenter, r: rowH * 0.45 });
 
-        // Branching Bézier metro line off parent session track
-        if (s.parent_session_id != null && rowIndexById.has(s.parent_session_id)) {
-          const parentRow = rowIndexById.get(s.parent_session_id)!;
-          const parentY = topPad + rowH * (parentRow + 0.5);
-          const bx = leftPad + trackW * 0.22;
-          ctx.beginPath();
-          ctx.moveTo(bx - 16, parentY + 10);
-          ctx.bezierCurveTo(bx - 4, parentY + 12, bx - 10, yCenter, bx + 8, yCenter);
-          ctx.strokeStyle = pal.info;
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        }
-
-        // Phase blocks
+        // Whisper-thin 1px translucent phase blocks (no heavy neon borders!)
         const blocks = buildStreamBlocks(s);
-        const bh = Math.min(30, rowH * 0.54);
+        const bh = Math.min(28, rowH * 0.56);
         blocks.forEach((blk, bIdx) => {
           const isLast = bIdx === blocks.length - 1;
           const isRunning = s.status === 'running' || s.stream.status === 'streaming';
-          const pulseLen = isLast && isRunning ? Math.sin(t * 2.4 + rowIdx) * 0.01 : 0;
+          const pulseLen = isLast && isRunning ? Math.sin(t * 2.2 + rowIdx) * 0.008 : 0;
           const x = leftPad + trackW * blk.start;
-          const bw = Math.max(26, trackW * (blk.len + pulseLen) - 4);
+          const bw = Math.max(28, trackW * (blk.len + pulseLen) - 6);
           const y = yCenter - bh / 2;
           const bCol = phaseColor(blk.kind, pal);
 
-          ctx.fillStyle = bCol;
-          ctx.globalAlpha = blk.kind === 'hold' ? 0.82 + 0.16 * Math.sin(t * 5) : 0.18;
+          ctx.fillStyle = blk.kind === 'hold' ? pal.warning : bCol;
+          ctx.globalAlpha = blk.kind === 'hold' ? 0.92 : 0.09;
           ctx.beginPath();
           ctx.roundRect(x, y, bw, bh, 5);
           ctx.fill();
+
+          if (blk.kind !== 'hold') {
+            ctx.strokeStyle = bCol;
+            ctx.globalAlpha = 0.42;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
           ctx.globalAlpha = 1;
 
-          ctx.strokeStyle = bCol;
-          ctx.lineWidth = blk.kind === 'hold' || isLast ? 1.8 : 1.1;
-          ctx.stroke();
-
-          ctx.font = '600 11px ui-monospace, SFMono-Regular, monospace';
-          const fitted = fitLabel(blk.label, bw - 12);
+          ctx.font = '500 11px ui-monospace, SFMono-Regular, monospace';
+          const fitted = fitLabel(blk.label, bw - 16);
           if (fitted) {
-            ctx.fillStyle = blk.kind === 'hold' ? pal.bg : pal.ink;
+            ctx.fillStyle = blk.kind === 'hold' ? pal.bg : blk.kind === 'edit' ? pal.good : pal.ink;
+            ctx.globalAlpha = blk.kind === 'hold' ? 1 : 0.9;
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
-            ctx.fillText(fitted, x + 6, yCenter + 0.5);
+            ctx.fillText(fitted, x + 9, yCenter + 0.5);
             ctx.textBaseline = 'alphabetic';
+            ctx.globalAlpha = 1;
           }
 
           if (blk.kind === 'hold' && blk.approvalId != null) {
@@ -955,52 +867,58 @@ export function FleetClusterView({
   const sessionById = useMemo(() => new Map(visibleSessions.map((s) => [s.id, s])), [visibleSessions]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: 1, minHeight: 0 }}>
-      {/* Live Cluster Canvases */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: 1, minHeight: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 0, flex: 1, minHeight: 0 }}>
+      {/* Live Cluster Canvases — full-bleed hairline separation */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 0, flex: 1, minHeight: 0 }}>
         {showForge && (
           <div
             ref={forgeWrapRef}
             style={{
               position: 'relative',
-              flex: mode === 'split' ? '1.15 1 285px' : '1 1 420px',
-              minHeight: mode === 'split' ? 270 : 380,
-              border: '1px solid var(--line)',
-              borderRadius: 'var(--radius)',
-              background: 'var(--surface)',
+              flex: mode === 'split' ? '1.05 1 265px' : '1 1 420px',
+              minHeight: mode === 'split' ? 255 : 380,
+              borderBottom: '1px solid var(--line)',
+              background: 'var(--bg)',
               overflow: 'hidden',
             }}
           >
             <div
               style={{
                 position: 'absolute',
-                top: 8,
-                left: 12,
+                top: 10,
+                left: 18,
                 zIndex: 2,
                 display: 'flex',
                 alignItems: 'center',
                 gap: 8,
-                fontSize: 11,
+                fontSize: 11.5,
                 fontFamily: 'var(--mono)',
                 color: 'var(--ink-muted)',
                 pointerEvents: 'none',
               }}
             >
-              <strong style={{ color: 'var(--ink)' }}>Isometric Taksal Forge</strong>
-              <span>· {visibleSessions.length} active bay{visibleSessions.length === 1 ? '' : 's'}</span>
-              <span
-                style={{
-                  color: overlaps.length > 0 ? 'var(--status-critical)' : 'var(--status-good)',
-                  fontWeight: 600,
-                }}
-              >
-                · {overlaps.length > 0 ? `! ${overlaps.length} conflict overlap${overlaps.length === 1 ? '' : 's'}` : '0 file overlaps'}
-              </span>
+              <strong style={{ color: 'var(--ink)', fontFamily: 'var(--sans)', fontWeight: 550 }}>Isometric Taksal Forge</strong>
+              <span>{visibleSessions.length} active bay{visibleSessions.length === 1 ? '' : 's'}</span>
+              {overlaps.length > 0 && (
+                <span
+                  style={{
+                    color: 'var(--status-critical)',
+                    background: 'color-mix(in srgb, var(--status-critical) 12%, transparent)',
+                    border: '1px solid color-mix(in srgb, var(--status-critical) 32%, transparent)',
+                    borderRadius: 5,
+                    padding: '1px 7px',
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                  }}
+                >
+                  ! {overlaps.length} conflict overlap{overlaps.length === 1 ? '' : 's'}
+                </span>
+              )}
             </div>
             <button
               type="button"
-              className="tk-ghost tk-ghost-sm"
-              style={{ position: 'absolute', top: 6, right: 10, zIndex: 2, fontSize: 11 }}
+              className="tk-btn-secondary"
+              style={{ position: 'absolute', top: 8, right: 18, zIndex: 2, fontSize: 11, height: 24 }}
               onClick={() => setPausedAnim((v) => !v)}
             >
               {pausedAnim ? 'Resume Motion' : 'Pause Motion'}
@@ -1018,10 +936,9 @@ export function FleetClusterView({
             ref={streamWrapRef}
             style={{
               position: 'relative',
-              flex: mode === 'split' ? '0.95 1 225px' : '1 1 400px',
-              minHeight: mode === 'split' ? 215 : 360,
-              border: '1px solid var(--line)',
-              borderRadius: 'var(--radius)',
+              flex: mode === 'split' ? '1.1 1 250px' : '1 1 400px',
+              minHeight: mode === 'split' ? 235 : 360,
+              borderBottom: '1px solid var(--line)',
               background: 'var(--surface)',
               overflow: 'hidden',
             }}

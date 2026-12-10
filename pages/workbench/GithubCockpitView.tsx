@@ -396,7 +396,7 @@ export function GithubCockpitView({
           </div>
           <button
             type="button"
-            className="tk-primary-cta"
+            className="tk-btn-secondary"
             disabled={busy || syncing}
             onClick={onSyncCockpit}
           >
@@ -406,24 +406,27 @@ export function GithubCockpitView({
         </div>
       </div>
 
-      {/* Compact Metrics Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
+      {/* Architectural KPI Strip */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
         {[
-          { label: 'My Open PRs', value: String(outboundPrs.filter((p) => p.state === 'open').length), tone: 'var(--ink)' },
+          { label: 'My Open PRs', value: String(outboundPrs.filter((p) => p.state === 'open').length), sub: null as string | null, subTone: 'var(--ink-muted)' },
           {
             label: 'Review Queue (In)',
             value: String(inboundPrs.filter((p) => p.state === 'open').length),
-            tone: inboundPrs.some((p) => p.state === 'open') ? 'var(--accent)' : 'var(--ink)',
+            sub: null as string | null,
+            subTone: 'var(--ink-muted)',
           },
           {
             label: 'Needs Attention',
             value: String(failingCiCount),
-            tone: failingCiCount > 0 ? 'var(--status-warning)' : 'var(--status-good)',
+            sub: null as string | null,
+            subTone: 'var(--status-warning)',
           },
           {
             label: 'Watched / Inbox',
-            value: `${watchedRepos.length} · ${unreadNotifs.length} alerts`,
-            tone: 'var(--status-good)',
+            value: String(watchedRepos.length),
+            sub: unreadNotifs.length > 0 ? `· ${unreadNotifs.length} alert${unreadNotifs.length === 1 ? '' : 's'}` : null,
+            subTone: unreadNotifs.length > 0 ? 'var(--status-critical)' : 'var(--ink-muted)',
           },
         ].map((stat) => (
           <div
@@ -431,26 +434,33 @@ export function GithubCockpitView({
             style={{
               border: '1px solid var(--line)',
               borderRadius: 8,
-              background: 'var(--surface)',
-              padding: '9px 12px',
+              background: 'var(--raised)',
+              padding: '11px 14px',
               display: 'flex',
               flexDirection: 'column',
-              gap: 3,
+              gap: 4,
             }}
           >
-            <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+            <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
               {stat.label}
             </span>
-            <strong className="tk-num" style={{ fontSize: 16, fontWeight: 600, fontFamily: 'var(--mono)', letterSpacing: '-0.02em', color: stat.tone }}>
-              {stat.value}
-            </strong>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+              <strong className="tk-num" style={{ fontSize: 18, fontWeight: 600, fontFamily: 'var(--mono)', letterSpacing: '-0.025em', color: 'var(--ink)' }}>
+                {stat.value}
+              </strong>
+              {stat.sub && (
+                <span className="tk-num" style={{ fontSize: 12, fontWeight: 500, color: stat.subTone }}>
+                  {stat.sub}
+                </span>
+              )}
+            </div>
           </div>
         ))}
       </div>
 
-      {/* Sub-tab Strip */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-        <div className="tk-seg-track">
+      {/* Crisp Underline Sub-Tab Strip */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', borderBottom: '1px solid var(--line)' }}>
+        <div className="tk-underline-tabs">
           {(
             [
               ['outbound', `My PRs (${outboundPrs.length})`],
@@ -463,7 +473,7 @@ export function GithubCockpitView({
             <button
               key={id}
               type="button"
-              className="tk-seg tk-num"
+              className="tk-underline-tab tk-num"
               data-active={subTab === id ? 'true' : undefined}
               onClick={() => {
                 setSubTab(id);
@@ -660,10 +670,11 @@ export function GithubCockpitView({
                     </div>
 
                     {/* Primary Action Cluster */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', flexShrink: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
                       <button
                         type="button"
-                        className="tk-primary-cta"
+                        className="tk-subtle-accent-btn"
+                        style={{ borderRadius: 999, padding: '0 12px' }}
                         disabled={busy}
                         onClick={() => onOpenPrInWorkbench(pr.id)}
                         title="Check out PR worktree and open diff + chat session in Taksal"
@@ -674,7 +685,7 @@ export function GithubCockpitView({
                       {onInspectPr && (
                         <button
                           type="button"
-                          className="tk-btn-secondary"
+                          className="tk-ghost tk-ghost-sm"
                           disabled={busy}
                           onClick={() => {
                             if (inspectedPrId === pr.id) {
@@ -695,7 +706,7 @@ export function GithubCockpitView({
                         <>
                           <button
                             type="button"
-                            className="tk-btn-secondary"
+                            className="tk-ghost tk-ghost-sm"
                             disabled={busy}
                             onClick={() => {
                               if (isReviewOpen) {
@@ -712,7 +723,7 @@ export function GithubCockpitView({
 
                           <button
                             type="button"
-                            className="tk-btn-secondary"
+                            className="tk-ghost tk-ghost-sm"
                             style={{ color: 'var(--status-good)', fontWeight: 600 }}
                             disabled={busy}
                             onClick={() => onMergePr(pr.id, mergeMethod)}

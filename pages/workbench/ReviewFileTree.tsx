@@ -243,17 +243,17 @@ export function ReviewFileTree({
       >
         <div
           style={{
-            padding: '6px 8px',
+            padding: '0 10px',
             borderBottom: '1px solid var(--line)',
             display: 'flex',
             flexDirection: 'column',
             gap: 6,
           }}
         >
-          <div className="tk-seg-track" style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
+          <div className="tk-underline-tabs">
             <button
               type="button"
-              className="tk-seg tk-num"
+              className="tk-underline-tab tk-num"
               data-active={fileBrowserTab === 'changed' ? 'true' : undefined}
               onClick={() => onChangeTab('changed')}
             >
@@ -261,7 +261,7 @@ export function ReviewFileTree({
             </button>
             <button
               type="button"
-              className="tk-seg"
+              className="tk-underline-tab"
               data-active={fileBrowserTab === 'all' ? 'true' : undefined}
               onClick={() => onChangeTab('all')}
             >

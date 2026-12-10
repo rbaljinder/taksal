@@ -4446,7 +4446,7 @@ function TaksalIDE() {
               </button>
               <button
                 type="button"
-                className="tk-primary-cta"
+                className="tk-subtle-accent-btn"
                 disabled={busy}
                 onClick={() => openPrModal(isMultiRepoSession)}
                 title={isMultiRepoSession ? `Open linked GitHub PRs for all ${activeAttached.length} attached repos` : undefined}

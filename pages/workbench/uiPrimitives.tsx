@@ -493,6 +493,23 @@ export const TAKSAL_CSS = `
     font-kerning: normal;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
+  [data-theme="dark"] .tk-shell {
+    --bg: #08090d;
+    --ground: #08090d;
+    --surface: #0e0f14;
+    --raised: #14151b;
+    --line: #22232c;
+    --line-strong: #2f303b;
+    --ink: #f5f5f6;
+    --ink-muted: #8b8f9a;
+    --accent: #4c82f7;
+    --tk-chrome-bg: #101116;
+    --tk-canvas-bg: #0a0b0f;
+  }
+  [data-theme="dark"][data-tk-accent="emerald"] .tk-shell { --accent: #3fb950; }
+  [data-theme="dark"][data-tk-accent="amber"] .tk-shell { --accent: #e3a008; }
+  [data-theme="dark"][data-tk-accent="rose"] .tk-shell { --accent: #f43f5e; }
+  [data-theme="dark"][data-tk-accent="graphite"] .tk-shell { --accent: #94a3b8; }
   .tk-shell *, .tk-shell *::before, .tk-shell *::after {
     box-sizing: border-box;
   }
@@ -757,11 +774,11 @@ export const TAKSAL_CSS = `
   }
   .tk-primary-cta {
     background: var(--accent);
-    color: var(--surface);
-    border: 1px solid var(--accent);
+    color: #ffffff;
+    border: 1px solid color-mix(in srgb, var(--accent) 85%, #fff);
     border-radius: 6px;
     height: 26px;
-    padding: 0 10px;
+    padding: 0 11px;
     font-size: 11.5px;
     font-weight: 600;
     letter-spacing: -0.005em;
@@ -781,6 +798,69 @@ export const TAKSAL_CSS = `
   .tk-primary-cta:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+  .tk-subtle-accent-btn {
+    background: color-mix(in srgb, var(--accent) 12%, var(--raised));
+    color: var(--ink);
+    border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line));
+    border-radius: 6px;
+    height: 26px;
+    padding: 0 10px;
+    font-size: 11.5px;
+    font-weight: 550;
+    letter-spacing: -0.008em;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background 140ms var(--tk-ease-out), border-color 140ms var(--tk-ease-out);
+  }
+  .tk-subtle-accent-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 20%, var(--raised));
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  }
+  .tk-subtle-accent-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .tk-underline-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+  .tk-underline-tab {
+    position: relative;
+    border: none;
+    background: transparent;
+    color: var(--ink-muted);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    padding: 10px 0 9px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color 130ms var(--tk-ease-out);
+  }
+  .tk-underline-tab:hover {
+    color: var(--ink);
+  }
+  .tk-underline-tab[data-active="true"] {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .tk-underline-tab[data-active="true"]::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    background: var(--ink);
+    border-radius: 2px 2px 0 0;
   }
   .tk-session-row {
     border-radius: 7px;
@@ -1785,9 +1865,10 @@ export const TAKSAL_CSS = `
   .tk-chat-steer .tk-chat-user-bubble {
     max-width: 100%;
     border-radius: 10px;
-    background: color-mix(in srgb, var(--accent) 5%, var(--raised));
-    border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line));
-    padding: 9px 13px;
+    background: var(--raised);
+    border: 1px solid var(--line);
+    padding: 10px 14px;
+    color: var(--ink);
   }
   .tk-chat-steer-kicker {
     font-size: 10px;
@@ -1960,9 +2041,17 @@ export const TAKSAL_CSS = `
   .tk-chat-body .tk-md {
     max-width: none;
     margin: 0;
+    color: color-mix(in srgb, var(--ink) 80%, var(--ink-muted));
     font-size: 13.75px;
     line-height: 1.62;
     letter-spacing: -0.011em;
+  }
+  .tk-chat-body .tk-md strong,
+  .tk-chat-body .tk-md h1,
+  .tk-chat-body .tk-md h2,
+  .tk-chat-body .tk-md h3,
+  .tk-chat-body .tk-md h4 {
+    color: var(--ink);
   }
   .tk-chat-body .tk-md p {
     margin: 0 0 8px;
