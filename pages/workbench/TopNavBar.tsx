@@ -25,7 +25,9 @@ export interface TopNavBarProps {
   readonly themeMode: 'dark' | 'light';
   readonly presencePeerCount?: number;
   readonly presencePeerEditing?: boolean;
+  readonly presenceServerSynced?: boolean;
   readonly isOnline?: boolean;
+  readonly onFlushOfflineQueue?: () => void;
   readonly notificationInboxSlot: ReactNode;
   readonly onSelectTab: (tab: MainTab) => void;
   readonly onToggleTab: (tab: Exclude<MainTab, 'workspace'>) => void;
@@ -56,7 +58,9 @@ export function TopNavBar({
   themeMode,
   presencePeerCount = 0,
   presencePeerEditing = false,
+  presenceServerSynced = false,
   isOnline = true,
+  onFlushOfflineQueue,
   notificationInboxSlot,
   onSelectTab,
   onToggleTab,
@@ -126,25 +130,30 @@ export function TopNavBar({
               color: presencePeerEditing ? 'var(--status-warning)' : 'var(--accent)',
               flexShrink: 0,
             }}
-            title={`This session is open in ${presencePeerCount + 1} browser/app windows (${presencePeerEditing ? 'editing in another tab' : 'viewing'})`}
+            title={`This session is open in ${presencePeerCount + 1} ${presenceServerSynced ? 'live synced' : 'local'} window(s) (${presencePeerEditing ? 'editing elsewhere' : 'viewing'})`}
           >
-            {presencePeerCount + 1} tabs · {presencePeerEditing ? 'editing' : 'live'}
+            {presencePeerCount + 1} {presenceServerSynced ? 'live' : 'tabs'} · {presencePeerEditing ? 'editing' : 'active'}
           </span>
         )}
 
         {!isOnline && (
-          <span
+          <button
+            type="button"
             className="tk-badge"
             style={{
               fontFamily: 'var(--mono)',
               fontSize: 10,
               color: 'var(--status-warning)',
               flexShrink: 0,
+              cursor: 'pointer',
+              border: '1px solid color-mix(in srgb, var(--status-warning) 35%, var(--line))',
+              background: 'color-mix(in srgb, var(--status-warning) 8%, transparent)',
             }}
-            title="Offline PWA mode: read cache active and safe mutations will sync on reconnect"
+            onClick={() => onFlushOfflineQueue?.()}
+            title="Offline PWA mode: read cache active and safe mutations will sync on reconnect (click to retry)"
           >
-            Offline · queueing
-          </span>
+            Offline · queueing ↻
+          </button>
         )}
       </div>
 

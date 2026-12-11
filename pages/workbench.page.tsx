@@ -177,7 +177,9 @@ import {
   GitBranchStashModal,
   type WorktreeBranchStashSnapshot,
 } from './workbench/GitBranchStashModal.tsx';
+import { BottomDrawerShell } from './workbench/BottomDrawerShell.tsx';
 import { useLiveSessionPresence } from './workbench/useLiveSessionPresence.ts';
+import { useWorkbenchShortcuts } from './workbench/useWorkbenchShortcuts.ts';
 import {
   fireDesktopTurnAlert,
   loadNotifyChimePref,
@@ -1759,125 +1761,43 @@ function TaksalIDE() {
     }
   };
 
-  // Global IDE keyboard shortcuts (Esc close overlays, ? shortcuts, ⌘B sidebar, ⌘⇧E tree, ⌘E diff, ⌘L chat, ⌘J drawer, ⌘1/2/3 presets, Shift+Tab plan).
-  useEffect(() => {
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
-        if (settingsOpen) {
-          ev.preventDefault();
-          ev.stopImmediatePropagation();
-          setSettingsOpen(false);
-          return;
-        }
-        if (shortcutsOpen) {
-          ev.preventDefault();
-          ev.stopImmediatePropagation();
-          setShortcutsOpen(false);
-          return;
-        }
-        if (doctorOpen) {
-          ev.preventDefault();
-          setDoctorOpen(false);
-          return;
-        }
-        if (quickOpenOpen) {
-          ev.preventDefault();
-          setQuickOpenOpen(false);
-          return;
-        }
-        if (inboxOpen) {
-          ev.preventDefault();
-          setInboxOpen(false);
-          return;
-        }
-        if (modal) {
-          ev.preventDefault();
-          setModal(null);
-          return;
-        }
-      }
-      if (ev.key === '?' && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
-        const el = ev.target as HTMLElement | null;
-        const isEditable =
-          el &&
-          (el.tagName === 'INPUT' ||
-            el.tagName === 'TEXTAREA' ||
-            el.tagName === 'SELECT' ||
-            el.isContentEditable);
-        if (!isEditable && !paletteOpen && !modal && !doctorOpen && !quickOpenOpen && !settingsOpen) {
-          ev.preventDefault();
-          ev.stopImmediatePropagation();
-          setShortcutsOpen((v) => !v);
-          return;
-        }
-      }
-      if (ev.key === 'Tab' && ev.shiftKey && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
-        if (!paletteOpen && !modal && !doctorOpen && !quickOpenOpen && !shortcutsOpen && !settingsOpen && activeSession) {
-          ev.preventDefault();
-          togglePlanMode();
-        }
-        return;
-      }
-      const mod = ev.metaKey || ev.ctrlKey;
-      if (!mod) return;
-      const k = ev.key.toLowerCase();
-      if (k === ',') {
-        ev.preventDefault();
-        setSettingsOpen((v) => !v);
-      } else if (k === 'k') {
-        ev.preventDefault();
-        setPaletteOpen((v) => !v);
-      } else if (k === 'p') {
-        ev.preventDefault();
-        setQuickOpenOpen((v) => {
-          const next = !v;
-          if (next) void handleOpenQuickOpen('');
-          return next;
-        });
-      } else if (k === 'i') {
-        ev.preventDefault();
-        setInboxOpen((v) => !v);
-      } else if (k === '1') {
-        ev.preventDefault();
-        applyLayoutPreset('build');
-      } else if (k === '2') {
-        ev.preventDefault();
-        applyLayoutPreset('review');
-      } else if (k === '3') {
-        ev.preventDefault();
-        applyLayoutPreset('chat');
-      } else if (k === 'b' && ev.shiftKey) {
-        ev.preventDefault();
-        void handleOpenBranchDrawer();
-      } else if (k === 'b') {
-        ev.preventDefault();
-        cycleSidebarMode();
-      } else if (k === 'e' && ev.shiftKey) {
-        ev.preventDefault();
-        toggleFileTreeBrowser();
-      } else if (k === 'e') {
-        ev.preventDefault();
-        toggleDiffPane();
-      } else if (k === 'l') {
-        ev.preventDefault();
-        toggleChatPane();
-      } else if (k === 'j') {
-        ev.preventDefault();
-        setBottomCollapsed((v) => !v);
-      } else if (k === '\\') {
-        ev.preventDefault();
-        toggleChatPane();
-      } else if (k === 'f' && ev.shiftKey) {
-        ev.preventDefault();
-        setMainTab((t) => (t === 'search' ? 'workspace' : 'search'));
-      } else if (k === 'o' && ev.shiftKey) {
-        ev.preventDefault();
-        setMainTab((t) => (t === 'observe' ? 'workspace' : 'observe'));
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [mainTab, showDiffPane, showChatPane, paletteOpen, modal, doctorOpen, quickOpenOpen, inboxOpen, shortcutsOpen, settingsOpen, activeSession?.id, activeSession?.permission_mode, busy]);
+  // Global IDE keyboard shortcuts (extracted to pages/workbench/useWorkbenchShortcuts.ts).
+  useWorkbenchShortcuts({
+    settingsOpen,
+    shortcutsOpen,
+    doctorOpen,
+    quickOpenOpen,
+    inboxOpen,
+    paletteOpen,
+    hasModal: Boolean(modal),
+    hasActiveSession: Boolean(activeSession),
+    onCloseSettings: () => setSettingsOpen(false),
+    onCloseShortcuts: () => setShortcutsOpen(false),
+    onCloseDoctor: () => setDoctorOpen(false),
+    onCloseQuickOpen: () => setQuickOpenOpen(false),
+    onCloseInbox: () => setInboxOpen(false),
+    onCloseModal: () => setModal(null),
+    onToggleShortcuts: () => setShortcutsOpen((v) => !v),
+    onTogglePlanMode: togglePlanMode,
+    onToggleSettings: () => setSettingsOpen((v) => !v),
+    onTogglePalette: () => setPaletteOpen((v) => !v),
+    onToggleQuickOpen: () =>
+      setQuickOpenOpen((v) => {
+        const next = !v;
+        if (next) void handleOpenQuickOpen('');
+        return next;
+      }),
+    onToggleInbox: () => setInboxOpen((v) => !v),
+    onApplyLayoutPreset: applyLayoutPreset,
+    onOpenBranchDrawer: () => void handleOpenBranchDrawer(),
+    onCycleSidebar: cycleSidebarMode,
+    onToggleFileTree: toggleFileTreeBrowser,
+    onToggleDiffPane: toggleDiffPane,
+    onToggleChatPane: toggleChatPane,
+    onToggleBottomDrawer: () => setBottomCollapsed((v) => !v),
+    onToggleSearchTab: () => setMainTab((t) => (t === 'search' ? 'workspace' : 'search')),
+    onToggleObserveTab: () => setMainTab((t) => (t === 'observe' ? 'workspace' : 'observe')),
+  });
 
   // Seed default modal selections.
   useEffect(() => {
@@ -6656,7 +6576,9 @@ function TaksalIDE() {
           themeMode={resolvedTheme}
           presencePeerCount={livePresence.peerCount}
           presencePeerEditing={livePresence.peerEditing}
+          presenceServerSynced={livePresence.serverSynced}
           isOnline={livePresence.isOnline}
+          onFlushOfflineQueue={livePresence.flushOfflineHint}
           onSelectTab={(tab) => setMainTab(tab)}
           onToggleTab={(tab) => setMainTab((t) => (t === tab ? 'workspace' : tab))}
           onToggleObserverDrawer={() => setObserverDrawerOpen((v) => !v)}
@@ -8735,272 +8657,254 @@ function TaksalIDE() {
         </div>
 
         {/* === DRAG-RESIZABLE BOTTOM DRAWER (NEEDS YOU / TERMINAL) === */}
-        {!bottomCollapsed && (
-          <>
-            <div
-              className="tk-resizer-h"
-              data-dragging={draggingPane === 'bottom' ? 'true' : undefined}
-              onPointerDown={startResizeDrag('bottom')}
-              onDoubleClick={() => setBottomHeight(240)}
-              title="Drag to resize drawer · Double-click to reset"
-            />
-            <div style={{ height: bottomHeight, flexShrink: 0, display: 'flex', flexDirection: 'column', background: 'var(--surface)' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '2px 10px',
-                  borderBottom: '1px solid var(--line)',
-                  background: 'var(--surface)',
-                }}
-              >
-                <TabStrip
-                  activeId={bottomTab}
-                  onSelect={(id) => setBottomTab(id as BottomTab)}
-                  tabs={[
-                    {
-                      id: 'approvals',
-                      label: 'Needs You',
-                      badge: String(approvalItems.length),
-                      tone: approvalItems.length > 0 ? 'warning' : 'good',
-                    },
-                    {
-                      id: 'processes',
-                      label: 'Processes',
-                      badge: activeProcessCount > 0 ? `${activeProcessCount}/${sessionProcessList.length}` : String(sessionProcessList.length),
-                      tone: activeProcessCount > 0 ? 'good' : undefined,
-                    },
-                    {
-                      id: 'verify',
-                      label: 'Verify',
-                      badge: latestVerification
-                        ? `${latestVerification.passed_checks ?? 0}/${latestVerification.total_checks ?? 0}`
-                        : '0',
-                      tone:
-                        latestVerification?.status === 'passed'
-                          ? 'good'
-                          : latestVerification?.status === 'failed'
-                            ? 'critical'
-                            : latestVerification?.status === 'warning'
-                              ? 'warning'
-                              : undefined,
-                    },
-                    { id: 'terminal', label: 'Terminal', badge: String(terminalLogList.length) },
-                  ]}
-                />
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  {bottomTab === 'approvals' && approvalItems.length >= 2 && (
+        <BottomDrawerShell
+          open={!bottomCollapsed}
+          height={bottomHeight}
+          dragging={draggingPane === 'bottom'}
+          activeTab={bottomTab}
+          onStartResize={startResizeDrag('bottom')}
+          onResetHeight={() => setBottomHeight(240)}
+          onSelectTab={(id) => setBottomTab(id as BottomTab)}
+          onHide={() => setBottomCollapsed(true)}
+          tabs={[
+            {
+              id: 'approvals',
+              label: 'Needs You',
+              badge: String(approvalItems.length),
+              tone: approvalItems.length > 0 ? 'warning' : 'good',
+            },
+            {
+              id: 'processes',
+              label: 'Processes',
+              badge: activeProcessCount > 0 ? `${activeProcessCount}/${sessionProcessList.length}` : String(sessionProcessList.length),
+              tone: activeProcessCount > 0 ? 'good' : undefined,
+            },
+            {
+              id: 'verify',
+              label: 'Verify',
+              badge: latestVerification
+                ? `${latestVerification.passed_checks ?? 0}/${latestVerification.total_checks ?? 0}`
+                : '0',
+              tone:
+                latestVerification?.status === 'passed'
+                  ? 'good'
+                  : latestVerification?.status === 'failed'
+                    ? 'critical'
+                    : latestVerification?.status === 'warning'
+                      ? 'warning'
+                      : undefined,
+            },
+            { id: 'terminal', label: 'Terminal', badge: String(terminalLogList.length) },
+          ]}
+          headerActions={
+            <>
+              {bottomTab === 'approvals' && approvalItems.length >= 2 && (
+                <button
+                  type="button"
+                  className="tk-primary-cta"
+                  disabled={busy}
+                  onClick={() => {
+                    const ids = approvalItems.map((a) => Number(a.id)).filter(Number.isFinite);
+                    void runAction(async () => {
+                      for (const id of ids) {
+                        await cmdApprove.run({ id }, { decision_note: 'Batch approved in Needs You queue' });
+                      }
+                      return { message: `Approved all ${ids.length} pending request(s).` };
+                    });
+                  }}
+                >
+                  Approve All ({approvalItems.length})
+                </button>
+              )}
+              {bottomTab === 'processes' && activeSession && (
+                <>
+                  <div className="tk-seg-track">
                     <button
                       type="button"
-                      className="tk-primary-cta"
-                      disabled={busy}
-                      onClick={() => {
-                        const ids = approvalItems.map((a) => Number(a.id)).filter(Number.isFinite);
-                        void runAction(async () => {
-                          for (const id of ids) {
-                            await cmdApprove.run({ id }, { decision_note: 'Batch approved in Needs You queue' });
-                          }
-                          return { message: `Approved all ${ids.length} pending request(s).` };
-                        });
-                      }}
+                      className="tk-seg"
+                      data-active={processScope === 'session' ? 'true' : undefined}
+                      onClick={() => setProcessScope('session')}
                     >
-                      Approve All ({approvalItems.length})
+                      Session ({sessionProcessList.length})
+                    </button>
+                    <button
+                      type="button"
+                      className="tk-seg"
+                      data-active={processScope === 'fleet' ? 'true' : undefined}
+                      onClick={() => setProcessScope('fleet')}
+                    >
+                      All Worktrees ({(fleetProcesses.data ?? []).length})
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    disabled={busy}
+                    onClick={() => void handleSyncServices()}
+                    title="Reconcile running PIDs, listening ports, and session-labeled Docker containers"
+                  >
+                    <UiIcon name="refresh" size={11.5} />
+                    <span>Sync PIDs & Docker</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    onClick={() => {
+                      setMainTab('workspace');
+                      setShowDiffPane(true);
+                      setReviewPane('preview');
+                    }}
+                  >
+                    Open Preview
+                  </button>
+                </>
+              )}
+              {bottomTab === 'verify' && activeSession && (
+                <>
+                  <button
+                    type="button"
+                    className="tk-primary-cta"
+                    style={{ padding: '2px 9px', fontSize: 11 }}
+                    disabled={busy}
+                    onClick={() => void handleRunVerification(false)}
+                  >
+                    Run Verify (SPEC.md)
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    disabled={busy}
+                    onClick={() => void handleRunVerification(true)}
+                    title="Run verification and seed unchecked SPEC.md acceptance items into the session Plan"
+                  >
+                    Seed Plan
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    disabled={busy}
+                    onClick={() => {
+                      setMainTab('workspace');
+                      setShowDiffPane(true);
+                      setReviewPane('preview');
+                      void handleCaptureViewports();
+                    }}
+                  >
+                    Capture 3 Viewports
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    disabled={busy}
+                    title="Save latest viewport PNG as repo visual baseline (.taksal/baselines/*.png)"
+                    onClick={() => {
+                      void runAction(async () => {
+                        const out = await cmdCompareVisualBaseline.run(
+                          { id: activeSession.id },
+                          { update_baseline: true },
+                        );
+                        if (out.status === 'applied' && out.output) {
+                          setVisualDiffStatus({
+                            matched: out.output.matched,
+                            baselineSaved: out.output.baseline_saved,
+                            diffPct: out.output.diff_pct,
+                            baselinePath: out.output.baseline_path,
+                            summary: out.output.summary,
+                            baselineDataUrl: out.output.baseline_data_url || undefined,
+                            currentDataUrl: out.output.current_data_url || undefined,
+                            diffOverlayDataUrl: out.output.diff_overlay_data_url || undefined,
+                          });
+                          notify('good', out.output.summary);
+                        }
+                        return out;
+                      });
+                    }}
+                  >
+                    Save Baseline
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    disabled={busy}
+                    title="Compare latest viewport PNG pixel-by-pixel against saved baseline"
+                    onClick={() => {
+                      void runAction(async () => {
+                        const out = await cmdCompareVisualBaseline.run(
+                          { id: activeSession.id },
+                          { update_baseline: false },
+                        );
+                        if (out.status === 'applied' && out.output) {
+                          setVisualDiffStatus({
+                            matched: out.output.matched,
+                            baselineSaved: out.output.baseline_saved,
+                            diffPct: out.output.diff_pct,
+                            baselinePath: out.output.baseline_path,
+                            summary: out.output.summary,
+                            baselineDataUrl: out.output.baseline_data_url || undefined,
+                            currentDataUrl: out.output.current_data_url || undefined,
+                            diffOverlayDataUrl: out.output.diff_overlay_data_url || undefined,
+                          });
+                          notify(out.output.matched ? 'good' : 'bad', out.output.summary);
+                        }
+                        return out;
+                      });
+                    }}
+                  >
+                    Diff Baseline
+                  </button>
+                  {latestVerification && (
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      onClick={() => {
+                        let rows: Array<{ kind: string; name: string; status: string; detail: string }> = [];
+                        try {
+                          rows = JSON.parse(latestVerification.checks_json || '[]') as typeof rows;
+                        } catch {
+                          rows = [];
+                        }
+                        const statusGlyph = latestVerification.status === 'passed' ? '✅' : latestVerification.status === 'warning' ? '⚠️' : '❌';
+                        const md = [
+                          `### ${statusGlyph} Taksal Verification Proof (\`${latestVerification.spec_path}\`)`,
+                          '',
+                          `- **Checks:** ${latestVerification.passed_checks ?? 0}/${latestVerification.total_checks ?? 0} passed · **Console Errors:** ${latestVerification.console_errors ?? 0} · **Viewports:** ${latestVerification.viewports_captured ?? 0}`,
+                          '',
+                          '| Status | Kind | Check | Detail |',
+                          '| --- | --- | --- | --- |',
+                          ...rows.map(
+                            (r) =>
+                              `| ${r.status === 'passed' ? '✅' : r.status === 'warning' ? '⚠️' : '❌'} | \`${r.kind}\` | ${r.name} | ${r.detail.replace(/\|/g, '\\|')} |`,
+                          ),
+                        ].join('\n');
+                        void navigator.clipboard?.writeText(md);
+                        notify('good', 'Copied Verification Proof Markdown table for your GitHub PR!');
+                      }}
+                      title="Copy formatted Verification Proof Markdown table to paste into your GitHub PR"
+                    >
+                      Copy PR Proof
                     </button>
                   )}
-                  {bottomTab === 'processes' && activeSession && (
-                    <>
-                      <div className="tk-seg-track">
-                        <button
-                          type="button"
-                          className="tk-seg"
-                          data-active={processScope === 'session' ? 'true' : undefined}
-                          onClick={() => setProcessScope('session')}
-                        >
-                          Session ({sessionProcessList.length})
-                        </button>
-                        <button
-                          type="button"
-                          className="tk-seg"
-                          data-active={processScope === 'fleet' ? 'true' : undefined}
-                          onClick={() => setProcessScope('fleet')}
-                        >
-                          All Worktrees ({(fleetProcesses.data ?? []).length})
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        disabled={busy}
-                        onClick={() => void handleSyncServices()}
-                        title="Reconcile running PIDs, listening ports, and session-labeled Docker containers"
-                      >
-                        <UiIcon name="refresh" size={11.5} />
-                        <span>Sync PIDs & Docker</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        onClick={() => {
-                          setMainTab('workspace');
-                          setShowDiffPane(true);
-                          setReviewPane('preview');
-                        }}
-                      >
-                        Open Preview
-                      </button>
-                    </>
-                  )}
-                  {bottomTab === 'verify' && activeSession && (
-                    <>
-                      <button
-                        type="button"
-                        className="tk-primary-cta"
-                        style={{ padding: '2px 9px', fontSize: 11 }}
-                        disabled={busy}
-                        onClick={() => void handleRunVerification(false)}
-                      >
-                        Run Verify (SPEC.md)
-                      </button>
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        disabled={busy}
-                        onClick={() => void handleRunVerification(true)}
-                        title="Run verification and seed unchecked SPEC.md acceptance items into the session Plan"
-                      >
-                        Seed Plan
-                      </button>
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        disabled={busy}
-                        onClick={() => {
-                          setMainTab('workspace');
-                          setShowDiffPane(true);
-                          setReviewPane('preview');
-                          void handleCaptureViewports();
-                        }}
-                      >
-                        Capture 3 Viewports
-                      </button>
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        disabled={busy}
-                        title="Save latest viewport PNG as repo visual baseline (.taksal/baselines/*.png)"
-                        onClick={() => {
-                          void runAction(async () => {
-                            const out = await cmdCompareVisualBaseline.run(
-                              { id: activeSession.id },
-                              { update_baseline: true },
-                            );
-                            if (out.status === 'applied' && out.output) {
-                              setVisualDiffStatus({
-                                matched: out.output.matched,
-                                baselineSaved: out.output.baseline_saved,
-                                diffPct: out.output.diff_pct,
-                                baselinePath: out.output.baseline_path,
-                                summary: out.output.summary,
-                                baselineDataUrl: out.output.baseline_data_url || undefined,
-                                currentDataUrl: out.output.current_data_url || undefined,
-                                diffOverlayDataUrl: out.output.diff_overlay_data_url || undefined,
-                              });
-                              notify('good', out.output.summary);
-                            }
-                            return out;
-                          });
-                        }}
-                      >
-                        Save Baseline
-                      </button>
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        disabled={busy}
-                        title="Compare latest viewport PNG pixel-by-pixel against saved baseline"
-                        onClick={() => {
-                          void runAction(async () => {
-                            const out = await cmdCompareVisualBaseline.run(
-                              { id: activeSession.id },
-                              { update_baseline: false },
-                            );
-                            if (out.status === 'applied' && out.output) {
-                              setVisualDiffStatus({
-                                matched: out.output.matched,
-                                baselineSaved: out.output.baseline_saved,
-                                diffPct: out.output.diff_pct,
-                                baselinePath: out.output.baseline_path,
-                                summary: out.output.summary,
-                                baselineDataUrl: out.output.baseline_data_url || undefined,
-                                currentDataUrl: out.output.current_data_url || undefined,
-                                diffOverlayDataUrl: out.output.diff_overlay_data_url || undefined,
-                              });
-                              notify(out.output.matched ? 'good' : 'bad', out.output.summary);
-                            }
-                            return out;
-                          });
-                        }}
-                      >
-                        Diff Baseline
-                      </button>
-                      {latestVerification && (
-                        <button
-                          type="button"
-                          className="tk-ghost tk-ghost-sm"
-                          onClick={() => {
-                            let rows: Array<{ kind: string; name: string; status: string; detail: string }> = [];
-                            try {
-                              rows = JSON.parse(latestVerification.checks_json || '[]') as typeof rows;
-                            } catch {
-                              rows = [];
-                            }
-                            const statusGlyph = latestVerification.status === 'passed' ? '✅' : latestVerification.status === 'warning' ? '⚠️' : '❌';
-                            const md = [
-                              `### ${statusGlyph} Taksal Verification Proof (\`${latestVerification.spec_path}\`)`,
-                              '',
-                              `- **Checks:** ${latestVerification.passed_checks ?? 0}/${latestVerification.total_checks ?? 0} passed · **Console Errors:** ${latestVerification.console_errors ?? 0} · **Viewports:** ${latestVerification.viewports_captured ?? 0}`,
-                              '',
-                              '| Status | Kind | Check | Detail |',
-                              '| --- | --- | --- | --- |',
-                              ...rows.map(
-                                (r) =>
-                                  `| ${r.status === 'passed' ? '✅' : r.status === 'warning' ? '⚠️' : '❌'} | \`${r.kind}\` | ${r.name} | ${r.detail.replace(/\|/g, '\\|')} |`,
-                              ),
-                            ].join('\n');
-                            void navigator.clipboard?.writeText(md);
-                            notify('good', 'Copied Verification Proof Markdown table for your GitHub PR!');
-                          }}
-                          title="Copy formatted Verification Proof Markdown table to paste into your GitHub PR"
-                        >
-                          Copy PR Proof
-                        </button>
-                      )}
-                    </>
-                  )}
-                  {bottomTab === 'terminal' && focusedWorkspace && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                      {TERMINAL_PRESETS.map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          className="tk-ghost tk-ghost-sm"
-                          style={{ fontFamily: 'var(--mono)', fontSize: 10.5, padding: '0 7px', whiteSpace: 'nowrap' }}
-                          disabled={busy}
-                          onClick={() => void handleRunTerminal(preset)}
-                        >
-                          {preset}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <button type="button" className="tk-ghost tk-ghost-sm" onClick={() => setBottomCollapsed(true)}>
-                    Hide
-                  </button>
+                </>
+              )}
+              {bottomTab === 'terminal' && focusedWorkspace && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  {TERMINAL_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      style={{ fontFamily: 'var(--mono)', fontSize: 10.5, padding: '0 7px', whiteSpace: 'nowrap' }}
+                      disabled={busy}
+                      onClick={() => void handleRunTerminal(preset)}
+                    >
+                      {preset}
+                    </button>
+                  ))}
                 </div>
-              </div>
-
-              <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              )}
+            </>
+          }
+        >
                 {bottomTab === 'approvals' ? (
                   <ApprovalQueue
                     approvals={approvalItems}
@@ -9162,10 +9066,7 @@ function TaksalIDE() {
                     }}
                   />
                 )}
-              </div>
-            </div>
-          </>
-        )}
+        </BottomDrawerShell>
 
         <CommandPalette
           open={paletteOpen}
