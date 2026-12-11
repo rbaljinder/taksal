@@ -146,6 +146,24 @@ export function RoutinesView({
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+          <a
+            href="/api/export?resource=routine_run&format=xlsx"
+            download="taksal-routine-runs.xlsx"
+            className="tk-ghost tk-ghost-sm"
+            style={{ textDecoration: 'none' }}
+            title="Export routine execution history as native Excel (.xlsx) via Mistri"
+          >
+            Export .xlsx
+          </a>
+          <a
+            href="/api/export?resource=routine_run&format=csv"
+            download="taksal-routine-runs.csv"
+            className="tk-ghost tk-ghost-sm"
+            style={{ textDecoration: 'none' }}
+            title="Export routine execution history as CSV"
+          >
+            .csv
+          </a>
           <button
             type="button"
             className="tk-ghost tk-ghost-sm"

@@ -23,6 +23,9 @@ export interface TopNavBarProps {
   readonly filesRailOpen: boolean;
   readonly bottomCollapsed: boolean;
   readonly themeMode: 'dark' | 'light';
+  readonly presencePeerCount?: number;
+  readonly presencePeerEditing?: boolean;
+  readonly isOnline?: boolean;
   readonly notificationInboxSlot: ReactNode;
   readonly onSelectTab: (tab: MainTab) => void;
   readonly onToggleTab: (tab: Exclude<MainTab, 'workspace'>) => void;
@@ -51,6 +54,9 @@ export function TopNavBar({
   filesRailOpen,
   bottomCollapsed,
   themeMode,
+  presencePeerCount = 0,
+  presencePeerEditing = false,
+  isOnline = true,
   notificationInboxSlot,
   onSelectTab,
   onToggleTab,
@@ -80,7 +86,7 @@ export function TopNavBar({
         flexShrink: 0,
       }}
     >
-      {/* Left Zone: Brand + Active Repo/Branch Context */}
+      {/* Left Zone: Brand + Active Repo/Branch Context + Live Presence */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 0' }}>
         <button
           type="button"
@@ -109,6 +115,36 @@ export function TopNavBar({
               {activeContextLabel}
             </span>
           </>
+        )}
+
+        {presencePeerCount > 0 && (
+          <span
+            className="tk-badge tk-num"
+            style={{
+              fontFamily: 'var(--mono)',
+              fontSize: 10,
+              color: presencePeerEditing ? 'var(--status-warning)' : 'var(--accent)',
+              flexShrink: 0,
+            }}
+            title={`This session is open in ${presencePeerCount + 1} browser/app windows (${presencePeerEditing ? 'editing in another tab' : 'viewing'})`}
+          >
+            {presencePeerCount + 1} tabs · {presencePeerEditing ? 'editing' : 'live'}
+          </span>
+        )}
+
+        {!isOnline && (
+          <span
+            className="tk-badge"
+            style={{
+              fontFamily: 'var(--mono)',
+              fontSize: 10,
+              color: 'var(--status-warning)',
+              flexShrink: 0,
+            }}
+            title="Offline PWA mode: read cache active and safe mutations will sync on reconnect"
+          >
+            Offline · queueing
+          </span>
         )}
       </div>
 

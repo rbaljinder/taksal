@@ -7,6 +7,7 @@
  */
 import { useEffect, useState } from 'react';
 import { TextField } from '@mistriwork/mistri/page';
+import { BudgetMeter } from '@mistriwork/agent-ui';
 import { formatTokens } from '../workbenchHelpers.ts';
 import { UiIcon } from './uiPrimitives.tsx';
 
@@ -172,7 +173,34 @@ export function AnalyticsModal({
               Workspace token telemetry, prompt-cache savings, and repo-native <code>.taksal/routing.json</code> policy
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <a
+              href="/api/export?resource=session&format=xlsx"
+              download="taksal-sessions-analytics.xlsx"
+              className="tk-ghost tk-ghost-sm"
+              style={{ textDecoration: 'none' }}
+              title="Export session cost & token telemetry as native Excel (.xlsx)"
+            >
+              Export .xlsx
+            </a>
+            <a
+              href="/api/export?resource=session&format=csv"
+              download="taksal-sessions-analytics.csv"
+              className="tk-ghost tk-ghost-sm"
+              style={{ textDecoration: 'none' }}
+              title="Export session telemetry as CSV"
+            >
+              .csv
+            </a>
+            <a
+              href="/api/export?resource=session&format=ndjson"
+              download="taksal-sessions-analytics.ndjson"
+              className="tk-ghost tk-ghost-sm"
+              style={{ textDecoration: 'none' }}
+              title="Export session telemetry as NDJSON"
+            >
+              .ndjson
+            </a>
             <div className="tk-seg-track">
               {[7, 30].map((d) => (
                 <button
@@ -197,6 +225,30 @@ export function AnalyticsModal({
         </div>
 
         <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 14, paddingRight: 2 }}>
+          {report && (
+            <div
+              style={{
+                border: '1px solid var(--line)',
+                borderRadius: 'var(--radius)',
+                background: 'var(--raised)',
+                padding: '9px 12px',
+              }}
+            >
+              <BudgetMeter
+                usage={{
+                  inputTokens: report.totals.inputTokens,
+                  outputTokens: report.totals.outputTokens,
+                  cachedInputTokens: report.totals.cachedTokens,
+                  costUsd: report.totals.estimatedUsd,
+                }}
+                budget={{
+                  maxCostUsd: policy?.dailyUsdCap ?? 25,
+                  warningThreshold: Math.min(0.95, Math.max(0.5, (policy?.budgetStepDownPct ?? 80) / 100)),
+                }}
+              />
+            </div>
+          )}
+
           {/* KPI Row */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 8 }}>
             <div className="tk-kpi-card">

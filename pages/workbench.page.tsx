@@ -177,6 +177,7 @@ import {
   GitBranchStashModal,
   type WorktreeBranchStashSnapshot,
 } from './workbench/GitBranchStashModal.tsx';
+import { useLiveSessionPresence } from './workbench/useLiveSessionPresence.ts';
 import {
   buildAutoVerifyFixPrompt,
   buildTurnDiffLookup,
@@ -4144,6 +4145,11 @@ function TaksalIDE() {
     [spendCapPolicy, focusedRepo?.id, sessionList, workspaceById],
   );
 
+  const livePresence = useLiveSessionPresence({
+    sessionId: activeSession?.id ?? null,
+    isEditing: Boolean(composerText.trim() || pendingComment),
+  });
+
   async function handleRunBranchStashOp(
     op:
       | 'list'
@@ -6433,6 +6439,9 @@ function TaksalIDE() {
           filesRailOpen={filesRailOpen}
           bottomCollapsed={bottomCollapsed}
           themeMode={resolvedTheme}
+          presencePeerCount={livePresence.peerCount}
+          presencePeerEditing={livePresence.peerEditing}
+          isOnline={livePresence.isOnline}
           onSelectTab={(tab) => setMainTab(tab)}
           onToggleTab={(tab) => setMainTab((t) => (t === tab ? 'workspace' : tab))}
           onToggleObserverDrawer={() => setObserverDrawerOpen((v) => !v)}
