@@ -174,18 +174,26 @@ import {
 } from './workbench/DiagnosticsStrip.tsx';
 import { SessionTreeSidebar } from './workbench/SessionTreeSidebar.tsx';
 import {
+  GitBranchStashModal,
+  type WorktreeBranchStashSnapshot,
+} from './workbench/GitBranchStashModal.tsx';
+import {
   buildAutoVerifyFixPrompt,
   buildTurnDiffLookup,
   computeFileOverlaps,
   computeReviewProgress,
   DRAFT_STORAGE_KEY,
+  evaluateSpendBudgetClient,
   extractChangedPathsFromPatch,
   flattenFileHunks,
+  loadSpendCapPolicy,
   parseDraftMap,
+  saveSpendCapPolicy,
   stepHunkCursor,
   updateDraftMap,
   type ParsedTracebackFrame,
   type PromptTemplateUiItem,
+  type SpendCapPolicyClient,
 } from './workbench/dailyWorkflowHelpers.ts';
 import {
   ciToneColor,
@@ -360,6 +368,7 @@ const page = definePage({
     'inspectCheckpointDiff',
     'listPromptTemplates',
     'savePromptTemplate',
+    'runWorktreeBranchStashCmd',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -1110,10 +1119,24 @@ function TaksalIDE() {
   const cmdInspectCheckpointDiff = page.useCommand('inspectCheckpointDiff');
   const cmdListPromptTemplates = page.useCommand('listPromptTemplates');
   const cmdSavePromptTemplate = page.useCommand('savePromptTemplate');
+  const cmdWorktreeBranchStash = page.useCommand('runWorktreeBranchStashCmd');
   const [selectedCheckpointId, setSelectedCheckpointId] = useState<string | null>(null);
   const [checkpointDiff, setCheckpointDiff] = useState<TurnCheckpointDiffView | null>(null);
   const [loadingCheckpointDiff, setLoadingCheckpointDiff] = useState(false);
   const [promptTemplates, setPromptTemplates] = useState<readonly PromptTemplateUiItem[]>([]);
+  const [branchDrawerOpen, setBranchDrawerOpen] = useState(false);
+  const [branchSnapshotByWs, setBranchSnapshotByWs] = useState<Record<number, WorktreeBranchStashSnapshot>>({});
+  const [branchDrawerLoading, setBranchDrawerLoading] = useState(false);
+  const [branchBusyOp, setBranchBusyOp] = useState<string | null>(null);
+  const [previewStashRef, setPreviewStashRef] = useState<string | null>(null);
+  const [previewStashDiff, setPreviewStashDiff] = useState('');
+  const [prDraftComments, setPrDraftComments] = useState<
+    readonly { readonly id: string; readonly file: string; readonly line: number; readonly body: string }[]
+  >([]);
+  const [prDraftEvent, setPrDraftEvent] = useState<'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES'>('COMMENT');
+  const [prDraftSummary, setPrDraftSummary] = useState('');
+  const [submittingPrDraft, setSubmittingPrDraft] = useState(false);
+  const [spendCapPolicy, setSpendCapPolicy] = useState<SpendCapPolicyClient>(() => loadSpendCapPolicy());
   const [queuedPromptsBySession, setQueuedPromptsBySession] = useState<Record<number, QueuedFollowupItem[]>>({});
   const [autoVerifyBySession, setAutoVerifyBySession] = useState<Record<number, boolean>>({});
   const [autoVerifyRunning, setAutoVerifyRunning] = useState(false);
@@ -1799,6 +1822,9 @@ function TaksalIDE() {
       } else if (k === '3') {
         ev.preventDefault();
         applyLayoutPreset('chat');
+      } else if (k === 'b' && ev.shiftKey) {
+        ev.preventDefault();
+        void handleOpenBranchDrawer();
       } else if (k === 'b') {
         ev.preventDefault();
         cycleSidebarMode();
@@ -4088,6 +4114,162 @@ function TaksalIDE() {
     };
   }, [focusedWorkspace?.repository_id, focusedRepo?.id, repoList.length]);
 
+  const activeBranchSnapshot = focusedWorkspace ? branchSnapshotByWs[focusedWorkspace.id] ?? null : null;
+
+  const matchingOpenPrForBranch = useMemo(() => {
+    if (!focusedWorkspace) return null;
+    const byBranch = githubPrList.find(
+      (p) => p.state !== 'merged' && p.head_branch === focusedWorkspace.branch,
+    );
+    if (byBranch) return byBranch;
+    if (focusedWorkspace.pr_url) {
+      const byUrl = githubPrList.find((p) => p.pr_url === focusedWorkspace.pr_url);
+      if (byUrl) return byUrl;
+    }
+    return githubPrList.find((p) => p.state === 'open') ?? null;
+  }, [githubPrList, focusedWorkspace]);
+
+  const spendBudget = useMemo(
+    () =>
+      evaluateSpendBudgetClient({
+        policy: spendCapPolicy,
+        activeRepoId: focusedRepo?.id ?? null,
+        sessions: sessionList.map((s) => ({
+          repositoryId: workspaceById.get(s.workspace_id)?.repository_id ?? null,
+          estimatedCostUsd: s.estimated_cost_usd ?? 0,
+          updatedAt: s.updated_at ?? null,
+          createdAt: s.created_at ?? null,
+        })),
+      }),
+    [spendCapPolicy, focusedRepo?.id, sessionList, workspaceById],
+  );
+
+  async function handleRunBranchStashOp(
+    op:
+      | 'list'
+      | 'checkout'
+      | 'create_branch'
+      | 'stash_push'
+      | 'stash_pop'
+      | 'stash_drop'
+      | 'stash_show'
+      | 'rebase_base',
+    opts?: { readonly branchName?: string; readonly stashRef?: string; readonly message?: string; readonly silent?: boolean },
+  ) {
+    if (!focusedWorkspace) return;
+    const wsId = focusedWorkspace.id;
+    if (op === 'list') setBranchDrawerLoading(true);
+    else setBranchBusyOp(op);
+    try {
+      const res = await cmdWorktreeBranchStash.run(
+        { id: wsId },
+        {
+          op,
+          ...(opts?.branchName ? { branch_name: opts.branchName } : {}),
+          ...(opts?.stashRef ? { stash_ref: opts.stashRef } : {}),
+          ...(opts?.message ? { message: opts.message } : {}),
+        },
+      );
+      if (res.status === 'applied' && res.output) {
+        try {
+          const snap = JSON.parse(res.output.snapshot_json) as WorktreeBranchStashSnapshot;
+          setBranchSnapshotByWs((prev) => ({ ...prev, [wsId]: snap }));
+        } catch {
+          // ignore snapshot parse error
+        }
+        if (op === 'stash_show') {
+          setPreviewStashRef(opts?.stashRef ?? 'stash@{0}');
+          setPreviewStashDiff(res.output.diff_preview || '(empty stash diff)');
+        }
+        if (!opts?.silent && op !== 'list' && op !== 'stash_show') {
+          notify(res.output.ok ? 'good' : 'bad', res.output.message);
+        }
+        if (op === 'rebase_base' && !res.output.ok) {
+          let conflicts: string[] = [];
+          try {
+            const parsed = JSON.parse(res.output.conflicts_json) as unknown;
+            if (Array.isArray(parsed)) conflicts = parsed.map(String);
+          } catch {
+            conflicts = [];
+          }
+          if (conflicts.length > 0 && activeSession) {
+            const conflictPrompt = `Rebase of \`${focusedWorkspace.branch}\` onto \`${focusedWorkspace.base_branch}\` hit conflicts in: ${conflicts.map((f) => `\`${f}\``).join(', ')}. Please rebase onto \`${focusedWorkspace.base_branch}\`, resolve those conflict hunks cleanly preserving both intents, and verify tests pass.`;
+            setComposerText(conflictPrompt);
+            notify('info', `Pre-filled rebase conflict resolution prompt for ${conflicts.length} file(s) in composer.`);
+          }
+        }
+        if (op !== 'list' && op !== 'stash_show' && res.output.ok) {
+          void cmdRefreshDiff.run({ id: wsId }, {});
+        }
+      }
+    } finally {
+      setBranchDrawerLoading(false);
+      setBranchBusyOp(null);
+    }
+  }
+
+  async function handleOpenBranchDrawer() {
+    if (!focusedWorkspace) {
+      notify('info', 'Select a worktree session first to inspect branches & stashes.');
+      return;
+    }
+    setBranchDrawerOpen(true);
+    setPreviewStashRef(null);
+    setPreviewStashDiff('');
+    await handleRunBranchStashOp('list', { silent: true });
+  }
+
+  useEffect(() => {
+    if (!focusedWorkspace?.id) return;
+    let cancelled = false;
+    void cmdWorktreeBranchStash.run({ id: focusedWorkspace.id }, { op: 'list' }).then((res) => {
+      if (cancelled || res.status !== 'applied' || !res.output) return;
+      try {
+        const snap = JSON.parse(res.output.snapshot_json) as WorktreeBranchStashSnapshot;
+        setBranchSnapshotByWs((prev) => ({ ...prev, [focusedWorkspace.id]: snap }));
+      } catch {
+        // ignore
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [focusedWorkspace?.id, focusedWorkspace?.branch]);
+
+  async function handleSubmitLocalPrReviewDraft() {
+    if (prDraftComments.length === 0 || submittingPrDraft) return;
+    const targetPr = matchingOpenPrForBranch;
+    if (!targetPr) {
+      notify('bad', 'No open GitHub PR matched this branch yet — sync GitHub Cockpit or open a PR first.');
+      return;
+    }
+    setSubmittingPrDraft(true);
+    try {
+      const payloadComments = prDraftComments.map((c) => ({
+        path: c.file,
+        line: c.line,
+        body: c.body,
+      }));
+      const res = await cmdSubmitBatchedPrReview.run(
+        { id: targetPr.id },
+        {
+          event: prDraftEvent,
+          ...(prDraftSummary.trim() ? { body: prDraftSummary.trim() } : {}),
+          comments_json: JSON.stringify(payloadComments),
+        },
+      );
+      if (res.status === 'applied' && res.output) {
+        notify('good', res.output.message || `Submitted ${prDraftEvent} review on PR #${targetPr.pr_number}.`);
+        setPrDraftComments([]);
+        setPrDraftSummary('');
+      } else if (res.status === 'refused') {
+        notify('bad', res.message || 'Could not submit PR review.');
+      }
+    } finally {
+      setSubmittingPrDraft(false);
+    }
+  }
+
   async function handleRewindCheckpoint(checkpointId: string) {
     if (!activeSession || rewindingCheckpointId) return;
     setRewindingCheckpointId(checkpointId);
@@ -5008,6 +5190,29 @@ function TaksalIDE() {
             </span>
           )}
 
+          {focusedWorkspace && (
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm tk-num"
+              style={{
+                fontFamily: 'var(--mono)',
+                fontSize: 11,
+                flexShrink: 0,
+                color: activeBranchSnapshot && activeBranchSnapshot.behindBase > 0 ? 'var(--status-warning)' : 'var(--ink-muted)',
+              }}
+              onClick={() => void handleOpenBranchDrawer()}
+              title={`Branches & Stashes (⌘⇧B) · ${focusedWorkspace.branch} vs ${focusedWorkspace.base_branch}${activeBranchSnapshot?.stashes.length ? ` · ${activeBranchSnapshot.stashes.length} stash(es)` : ''}`}
+            >
+              <span>{focusedWorkspace.branch}</span>
+              {activeBranchSnapshot && activeBranchSnapshot.behindBase > 0 && (
+                <span style={{ fontWeight: 700 }}>↓{activeBranchSnapshot.behindBase}</span>
+              )}
+              {activeBranchSnapshot && activeBranchSnapshot.stashes.length > 0 && (
+                <span style={{ opacity: 0.8 }}>· {activeBranchSnapshot.stashes.length}st</span>
+              )}
+            </button>
+          )}
+
           {overlapCount > 0 && (
             <button
               type="button"
@@ -5382,6 +5587,187 @@ function TaksalIDE() {
   // Reusable Pierre Diff list + inline review comments panel.
   const renderPierreDiffContent = () => (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* Wave 42.2 — Auto-Rebase Drift Banner */}
+      {focusedWorkspace && activeBranchSnapshot && activeBranchSnapshot.behindBase > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+            padding: '8px 12px',
+            borderRadius: 'var(--radius)',
+            border: '1px solid color-mix(in srgb, var(--status-warning) 38%, var(--line))',
+            background: 'color-mix(in srgb, var(--status-warning) 8%, var(--surface))',
+            fontSize: 12,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
+            <span>
+              <strong>{activeBranchSnapshot.behindBase} commit{activeBranchSnapshot.behindBase === 1 ? '' : 's'} behind</strong>{' '}
+              <code>{activeBranchSnapshot.baseBranch}</code>
+              {activeBranchSnapshot.aheadBase > 0 && ` (↑${activeBranchSnapshot.aheadBase} ahead)`}
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              onClick={() => void handleOpenBranchDrawer()}
+            >
+              Branches
+            </button>
+            <button
+              type="button"
+              className="tk-btn-secondary"
+              style={{ fontSize: 11.5, height: 24, padding: '0 10px' }}
+              disabled={branchBusyOp === 'rebase_base'}
+              onClick={() => void handleRunBranchStashOp('rebase_base')}
+            >
+              {branchBusyOp === 'rebase_base' ? 'Rebasing…' : `Rebase onto ${activeBranchSnapshot.baseBranch}`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Wave 42.4 — Daily & Per-Repo Spend Cap Alert Banner */}
+      {spendBudget.status !== 'ok' && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+            padding: '7px 12px',
+            borderRadius: 'var(--radius)',
+            border: `1px solid color-mix(in srgb, ${spendBudget.status === 'exceeded' ? 'var(--status-critical)' : 'var(--status-warning)'} 42%, var(--line))`,
+            background: `color-mix(in srgb, ${spendBudget.status === 'exceeded' ? 'var(--status-critical)' : 'var(--status-warning)'} 8%, var(--surface))`,
+            fontSize: 11.5,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+            <span
+              className="tk-dot"
+              style={{ background: spendBudget.status === 'exceeded' ? 'var(--status-critical)' : 'var(--status-warning)' }}
+            />
+            <span className="tk-num">{spendBudget.headline}</span>
+          </div>
+          <button
+            type="button"
+            className="tk-ghost tk-ghost-xs"
+            onClick={() => setSettingsOpen(true)}
+          >
+            Spend Caps
+          </button>
+        </div>
+      )}
+
+      {/* Wave 42.1 — Batched Local Diff -> GitHub PR Review Draft Tray */}
+      {prDraftComments.length > 0 && (
+        <div
+          style={{
+            border: '1px solid color-mix(in srgb, var(--accent) 45%, var(--line))',
+            borderRadius: 'var(--radius)',
+            background: 'var(--surface)',
+            padding: '10px 12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <strong style={{ fontSize: 12 }}>
+                GitHub PR Review Draft ({prDraftComments.length} comment{prDraftComments.length === 1 ? '' : 's'})
+              </strong>
+              {matchingOpenPrForBranch && (
+                <span className="tk-badge tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}>
+                  {matchingOpenPrForBranch.repo_slug}#{matchingOpenPrForBranch.pr_number}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-xs"
+              onClick={() => setPrDraftComments([])}
+            >
+              Clear Draft
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {prDraftComments.map((c) => (
+              <div
+                key={c.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  padding: '5px 8px',
+                  borderRadius: 6,
+                  background: 'var(--raised)',
+                  fontSize: 11.5,
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <code style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--accent)' }}>
+                    {c.file}:{c.line}
+                  </code>{' '}
+                  <span style={{ color: 'var(--ink)' }}>{c.body}</span>
+                </div>
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-xs"
+                  aria-label="Remove drafted PR comment"
+                  onClick={() => setPrDraftComments((prev) => prev.filter((item) => item.id !== c.id))}
+                >
+                  <UiIcon name="close" size={10} />
+                </button>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ width: 165 }}>
+              <Select
+                label="Review event"
+                labelHidden
+                value={prDraftEvent}
+                onValueChange={(v) => setPrDraftEvent(v as 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES')}
+                options={[
+                  { value: 'COMMENT', label: 'Comment' },
+                  { value: 'APPROVE', label: 'Approve' },
+                  { value: 'REQUEST_CHANGES', label: 'Request Changes' },
+                ]}
+              />
+            </div>
+            <div style={{ flex: '1 1 200px', minWidth: 160 }}>
+              <TextField
+                label="Review summary"
+                labelHidden
+                value={prDraftSummary}
+                onValueChange={setPrDraftSummary}
+                placeholder="Optional top-level PR review summary…"
+              />
+            </div>
+            <button
+              type="button"
+              className="tk-primary-cta"
+              disabled={submittingPrDraft || !matchingOpenPrForBranch}
+              onClick={() => void handleSubmitLocalPrReviewDraft()}
+            >
+              {submittingPrDraft
+                ? 'Submitting…'
+                : matchingOpenPrForBranch
+                  ? `Submit PR #${matchingOpenPrForBranch.pr_number} Review`
+                  : 'Sync PR to Submit'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {pendingComment && (
         <div
           style={{
@@ -5436,6 +5822,27 @@ function TaksalIDE() {
             placeholder="Describe the change you want the agent to make on this line…"
           />
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              disabled={commentBody.trim().length < 2}
+              onClick={() => {
+                setPrDraftComments((prev) => [
+                  ...prev,
+                  {
+                    id: `prd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    file: pendingComment.file,
+                    line: pendingComment.line,
+                    body: commentBody.trim(),
+                  },
+                ]);
+                setPendingComment(null);
+                setCommentBody('');
+                notify('good', `Added ${pendingComment.file}:${pendingComment.line} to GitHub PR Review draft.`);
+              }}
+            >
+              + Draft PR Comment
+            </button>
             <button
               type="button"
               className="tk-ghost tk-ghost-sm"
@@ -7669,6 +8076,11 @@ function TaksalIDE() {
                   void runAction(async () => {
                     setDagRunning(true);
                     try {
+                      if (spendBudget.shouldBlockLaunch) {
+                        notify('bad', spendBudget.headline);
+                        setSettingsOpen(true);
+                        return;
+                      }
                       const out = await cmdRunWorkflowDag.run(
                         { id: activeSession.id },
                         { template_slug: slug },
@@ -8578,6 +8990,13 @@ function TaksalIDE() {
           compactChatMeta={compactChatMeta}
           expandReasoningByDefault={expandReasoningByDefault}
           reasoningEffort={reasoningEffort}
+          spendCapPolicy={spendCapPolicy}
+          todaySpendUsd={spendBudget.todaySpendUsd}
+          repoSpendUsd={spendBudget.repoSpendUsd}
+          onChangeSpendCapPolicy={(next) => {
+            setSpendCapPolicy(next);
+            saveSpendCapPolicy(next);
+          }}
           isStandaloneApp={isStandaloneApp}
           hasDeferredInstallPrompt={Boolean(deferredInstallPrompt)}
           onChangeTheme={setThemePref}
@@ -8605,6 +9024,26 @@ function TaksalIDE() {
 
         {/* === MODAL: KEYBOARD SHORTCUTS CHEAT SHEET (?) === */}
         <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+        {/* === MODAL: BRANCHES & STASH DRAWER (⌘⇧B) === */}
+        <GitBranchStashModal
+          open={branchDrawerOpen}
+          workspaceName={focusedWorkspace?.name ?? 'Worktree'}
+          snapshot={activeBranchSnapshot}
+          loading={branchDrawerLoading}
+          busyOp={branchBusyOp}
+          previewStashRef={previewStashRef}
+          previewStashDiff={previewStashDiff}
+          onClose={() => setBranchDrawerOpen(false)}
+          onRefresh={() => void handleRunBranchStashOp('list', { silent: true })}
+          onCheckoutBranch={(branchName) => void handleRunBranchStashOp('checkout', { branchName })}
+          onCreateBranch={(branchName) => void handleRunBranchStashOp('create_branch', { branchName })}
+          onStashPush={(message) => void handleRunBranchStashOp('stash_push', { message })}
+          onStashPop={(stashRef) => void handleRunBranchStashOp('stash_pop', { stashRef })}
+          onStashDrop={(stashRef) => void handleRunBranchStashOp('stash_drop', { stashRef })}
+          onPreviewStash={(stashRef) => void handleRunBranchStashOp('stash_show', { stashRef })}
+          onRebaseBase={() => void handleRunBranchStashOp('rebase_base')}
+        />
 
         {/* === MODAL: WORKTREE TURN CHECKPOINTS & REWIND === */}
         {checkpointsOpen && activeSession && (
@@ -9122,6 +9561,11 @@ function TaksalIDE() {
             onPromptChange={setRacePrompt}
             onClose={() => setModal(null)}
             onConfirmLaunch={() => {
+              if (spendBudget.shouldBlockLaunch) {
+                notify('bad', spendBudget.headline);
+                setSettingsOpen(true);
+                return;
+              }
               void runAction(async () => {
                 const res = await cmdLaunchRace.run(
                   { id: focusedRepo.id },

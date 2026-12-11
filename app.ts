@@ -133,6 +133,7 @@ const operatorCommands = [
   'inspectCheckpointDiff',
   'listPromptTemplates',
   'savePromptTemplate',
+  'runWorktreeBranchStashCmd',
 ] as const;
 
 const operatorFields = {

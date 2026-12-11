@@ -32,8 +32,10 @@ import {
   inspectWorktreeCommitDiff,
   inspectWorktreeDiff,
   listWorktreeCommits,
+  runWorktreeBranchStashOp,
   runWorktreeCommitOp,
   runWorktreeHunkOp,
+  type WorktreeBranchStashOpKind,
   type WorktreeCommitOpKind,
   type WorktreeHunkOpKind,
 } from '../worktree.ts';
@@ -659,4 +661,67 @@ export const savePromptTemplate = defineCommand({
     };
   },
 });
+
+export const runWorktreeBranchStashCmd = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  sources: { taksal: ['repository'] } as const,
+  read: ['workspace', 'repository'],
+  write: ['workspace'],
+  input: {
+    op: field.choice([
+      'list',
+      'checkout',
+      'create_branch',
+      'stash_push',
+      'stash_pop',
+      'stash_drop',
+      'stash_show',
+      'rebase_base',
+    ]),
+    branch_name: field.text({ max: 140, optional: true }),
+    stash_ref: field.text({ max: 40, optional: true }),
+    message: field.text({ max: 160, optional: true }),
+  },
+  output: shape({
+    ok: bool(),
+    op: text({ max: 32 }),
+    message: text({ max: 320 }),
+    diff_preview: text({ max: 16_500 }),
+    conflicts_json: text({ max: 4000 }),
+    snapshot_json: text({ max: 32_000 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const rootDir = existsSync(record.worktree_path) ? record.worktree_path : repo?.local_path ?? '';
+    if (!rootDir || !existsSync(rootDir)) {
+      refuse('Worktree directory does not exist on disk yet.');
+    }
+    const baseBranch = record.base_branch || repo?.default_branch || 'main';
+    const result = await runWorktreeBranchStashOp(rootDir, {
+      op: input.op as WorktreeBranchStashOpKind,
+      branchName: input.branch_name,
+      baseBranch,
+      stashRef: input.stash_ref,
+      message: input.message,
+    });
+    return { result };
+  },
+  async handle({ db, record, prepared }) {
+    const res = prepared.result;
+    if (res.ok && (res.op === 'checkout' || res.op === 'create_branch') && res.snapshot.currentBranch) {
+      await db.workspace.update(record, { branch: res.snapshot.currentBranch });
+    }
+    return {
+      ok: res.ok,
+      op: res.op,
+      message: res.message.slice(0, 320),
+      diff_preview: res.diffPreview.slice(0, 16_500),
+      conflicts_json: JSON.stringify(res.conflicts).slice(0, 4000),
+      snapshot_json: JSON.stringify(res.snapshot).slice(0, 32_000),
+    };
+  },
+});
+
 

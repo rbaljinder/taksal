@@ -478,3 +478,94 @@ export function buildMultiAgentOverlapMatrix(
     .sort((a, b) => Number(b.contested) - Number(a.contested) || b.sessionIds.length - a.sessionIds.length || a.file.localeCompare(b.file));
 }
 
+export interface SpendCapPolicyClient {
+  readonly dailyWarnUsd: number;
+  readonly dailyHardCapUsd: number;
+  readonly repoWarnUsd: number;
+  readonly hardPauseEnabled: boolean;
+}
+
+export const SPEND_CAP_STORAGE_KEY = 'taksal.spend_cap.v1';
+
+export const DEFAULT_SPEND_CAP_CLIENT: SpendCapPolicyClient = {
+  dailyWarnUsd: 5,
+  dailyHardCapUsd: 20,
+  repoWarnUsd: 3,
+  hardPauseEnabled: false,
+};
+
+export function loadSpendCapPolicy(): SpendCapPolicyClient {
+  if (typeof window === 'undefined') return DEFAULT_SPEND_CAP_CLIENT;
+  try {
+    const raw = window.localStorage.getItem(SPEND_CAP_STORAGE_KEY);
+    if (!raw) return DEFAULT_SPEND_CAP_CLIENT;
+    const parsed = JSON.parse(raw) as Partial<SpendCapPolicyClient>;
+    const dailyWarnUsd = Number.isFinite(Number(parsed.dailyWarnUsd)) ? Math.max(0.25, Number(parsed.dailyWarnUsd)) : 5;
+    const dailyHardCapUsd = Number.isFinite(Number(parsed.dailyHardCapUsd))
+      ? Math.max(dailyWarnUsd, Number(parsed.dailyHardCapUsd))
+      : 20;
+    const repoWarnUsd = Number.isFinite(Number(parsed.repoWarnUsd)) ? Math.max(0.25, Number(parsed.repoWarnUsd)) : 3;
+    return {
+      dailyWarnUsd,
+      dailyHardCapUsd,
+      repoWarnUsd,
+      hardPauseEnabled: Boolean(parsed.hardPauseEnabled),
+    };
+  } catch {
+    return DEFAULT_SPEND_CAP_CLIENT;
+  }
+}
+
+export function saveSpendCapPolicy(policy: SpendCapPolicyClient): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SPEND_CAP_STORAGE_KEY, JSON.stringify(policy));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function evaluateSpendBudgetClient(opts: {
+  readonly policy: SpendCapPolicyClient;
+  readonly sessions: readonly {
+    readonly repositoryId?: number | null;
+    readonly estimatedCostUsd?: number | null;
+    readonly updatedAt?: string | null;
+    readonly createdAt?: string | null;
+  }[];
+  readonly activeRepoId?: number | null;
+}): {
+  readonly todaySpendUsd: number;
+  readonly repoSpendUsd: number;
+  readonly status: 'ok' | 'warn' | 'exceeded';
+  readonly shouldBlockLaunch: boolean;
+  readonly headline: string;
+} {
+  const todayPrefix = new Date().toISOString().slice(0, 10);
+  let todaySpendUsd = 0;
+  let repoSpendUsd = 0;
+  for (const s of opts.sessions) {
+    const c = Number(s.estimatedCostUsd ?? 0);
+    if (!Number.isFinite(c) || c <= 0) continue;
+    const stamp = String(s.updatedAt ?? s.createdAt ?? '');
+    if (!stamp || stamp.startsWith(todayPrefix)) todaySpendUsd += c;
+    if (opts.activeRepoId != null && s.repositoryId === opts.activeRepoId) repoSpendUsd += c;
+  }
+  todaySpendUsd = Math.round(todaySpendUsd * 10_000) / 10_000;
+  repoSpendUsd = Math.round(repoSpendUsd * 10_000) / 10_000;
+  const exceeded = todaySpendUsd >= opts.policy.dailyHardCapUsd;
+  const warnDaily = todaySpendUsd >= opts.policy.dailyWarnUsd;
+  const warnRepo = repoSpendUsd >= opts.policy.repoWarnUsd;
+  const status = exceeded ? 'exceeded' : warnDaily || warnRepo ? 'warn' : 'ok';
+  const shouldBlockLaunch = exceeded && opts.policy.hardPauseEnabled;
+  const headline = exceeded
+    ? `Daily spend cap reached ($${todaySpendUsd.toFixed(2)} / $${opts.policy.dailyHardCapUsd.toFixed(2)})${opts.policy.hardPauseEnabled ? ' · Race/DAG launches paused' : ''}`
+    : warnDaily
+      ? `Daily spend alert: $${todaySpendUsd.toFixed(2)} today (warn at $${opts.policy.dailyWarnUsd.toFixed(2)})`
+      : warnRepo
+        ? `Repo spend alert: $${repoSpendUsd.toFixed(2)} on active repo (warn at $${opts.policy.repoWarnUsd.toFixed(2)})`
+        : `Spend: $${todaySpendUsd.toFixed(2)} today / $${opts.policy.dailyHardCapUsd.toFixed(2)} cap`;
+  return { todaySpendUsd, repoSpendUsd, status, shouldBlockLaunch, headline };
+}
+
+

@@ -1434,3 +1434,306 @@ export async function blameWorktreeFile(
   }
   return { ok: true, path: cleaned, lines: entries };
 }
+
+export interface WorktreeBranchEntry {
+  readonly name: string;
+  readonly isCurrent: boolean;
+  readonly isRemote: boolean;
+  readonly shortSha: string;
+  readonly subject: string;
+}
+
+export interface WorktreeStashEntry {
+  readonly ref: string;
+  readonly message: string;
+  readonly relTime: string;
+}
+
+export interface WorktreeBranchStashSnapshot {
+  readonly currentBranch: string;
+  readonly baseBranch: string;
+  readonly aheadBase: number;
+  readonly behindBase: number;
+  readonly branches: readonly WorktreeBranchEntry[];
+  readonly stashes: readonly WorktreeStashEntry[];
+}
+
+export type WorktreeBranchStashOpKind =
+  | 'list'
+  | 'checkout'
+  | 'create_branch'
+  | 'stash_push'
+  | 'stash_pop'
+  | 'stash_drop'
+  | 'stash_show'
+  | 'rebase_base';
+
+function isSafeBranchName(name: string): boolean {
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.length > 120) return false;
+  if (trimmed.startsWith('-') || trimmed.includes('..') || trimmed.includes('@{') || trimmed.includes('\\')) return false;
+  return /^[a-zA-Z0-9._/-]+$/.test(trimmed);
+}
+
+function isSafeStashRef(ref: string): boolean {
+  return /^stash@\{\d+\}$/.test(ref.trim());
+}
+
+/** Inspect current branch, drift behind/ahead of base branch, local+remote branches, and stash stack. */
+export async function inspectWorktreeBranchStash(
+  worktreePath: string,
+  baseBranch = 'main',
+): Promise<WorktreeBranchStashSnapshot> {
+  const root = resolve(worktreePath);
+  const safeBase = isSafeBranchName(baseBranch) ? baseBranch.trim() : 'main';
+  if (!existsSync(root)) {
+    return {
+      currentBranch: '',
+      baseBranch: safeBase,
+      aheadBase: 0,
+      behindBase: 0,
+      branches: [],
+      stashes: [],
+    };
+  }
+
+  const [curRes, brRes, stashRes] = await Promise.all([
+    execGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']),
+    execGit(root, [
+      'for-each-ref',
+      '--sort=-committerdate',
+      '--format=%(HEAD)%09%(refname)%09%(refname:short)%09%(objectname:short)%09%(contents:subject)',
+      'refs/heads',
+      'refs/remotes',
+    ]),
+    execGit(root, ['stash', 'list', '--format=%gd%x09%gs%x09%cr']),
+  ]);
+
+  const currentBranch = curRes.exitCode === 0 ? curRes.stdout.trim() : '';
+  const branches: WorktreeBranchEntry[] = [];
+  if (brRes.exitCode === 0) {
+    for (const line of brRes.stdout.split('\n')) {
+      if (!line.trim()) continue;
+      const [headMark = '', fullRef = '', shortName = '', shortSha = '', subject = ''] = line.split('\t');
+      if (!shortName || fullRef.endsWith('/HEAD')) continue;
+      const isRemote = fullRef.startsWith('refs/remotes/');
+      branches.push({
+        name: shortName,
+        isCurrent: headMark.trim() === '*',
+        isRemote,
+        shortSha: shortSha.trim(),
+        subject: subject.trim().slice(0, 120),
+      });
+    }
+  }
+
+  const stashes: WorktreeStashEntry[] = [];
+  if (stashRes.exitCode === 0) {
+    for (const line of stashRes.stdout.split('\n')) {
+      if (!line.trim()) continue;
+      const [ref = '', message = '', relTime = ''] = line.split('\t');
+      if (!ref) continue;
+      stashes.push({
+        ref: ref.trim(),
+        message: message.trim().slice(0, 140),
+        relTime: relTime.trim(),
+      });
+    }
+  }
+
+  // Compute ahead/behind relative to origin/<base> if present, else local <base>
+  let aheadBase = 0;
+  let behindBase = 0;
+  const candidateBaseRefs = [`origin/${safeBase}`, safeBase];
+  for (const ref of candidateBaseRefs) {
+    const revCheck = await execGit(root, ['rev-parse', '--verify', '--quiet', ref]);
+    if (revCheck.exitCode !== 0) continue;
+    const countRes = await execGit(root, ['rev-list', '--left-right', '--count', `${ref}...HEAD`]);
+    if (countRes.exitCode === 0) {
+      const [behindStr = '0', aheadStr = '0'] = countRes.stdout.trim().split(/\s+/);
+      behindBase = Number.parseInt(behindStr, 10) || 0;
+      aheadBase = Number.parseInt(aheadStr, 10) || 0;
+    }
+    break;
+  }
+
+  return {
+    currentBranch,
+    baseBranch: safeBase,
+    aheadBase,
+    behindBase,
+    branches: branches.slice(0, 80),
+    stashes: stashes.slice(0, 40),
+  };
+}
+
+/** Run branch switch/create, stash push/pop/drop/show, or base-branch rebase inside a worktree. */
+export async function runWorktreeBranchStashOp(
+  worktreePath: string,
+  input: {
+    readonly op: WorktreeBranchStashOpKind;
+    readonly branchName?: string;
+    readonly baseBranch?: string;
+    readonly stashRef?: string;
+    readonly message?: string;
+  },
+): Promise<{
+  readonly ok: boolean;
+  readonly op: WorktreeBranchStashOpKind;
+  readonly message: string;
+  readonly diffPreview: string;
+  readonly conflicts: readonly string[];
+  readonly snapshot: WorktreeBranchStashSnapshot;
+}> {
+  const root = resolve(worktreePath);
+  const baseBranch = input.baseBranch?.trim() || 'main';
+  if (!existsSync(root)) {
+    throw new Error('Worktree directory does not exist on disk.');
+  }
+
+  if (input.op === 'list') {
+    const snapshot = await inspectWorktreeBranchStash(root, baseBranch);
+    return {
+      ok: true,
+      op: 'list',
+      message: `${snapshot.branches.length} branch(es) · ${snapshot.stashes.length} stash(es)`,
+      diffPreview: '',
+      conflicts: [],
+      snapshot,
+    };
+  }
+
+  if (input.op === 'checkout') {
+    const raw = input.branchName?.trim() || '';
+    if (!isSafeBranchName(raw)) {
+      throw new Error(`Invalid branch name: "${raw}"`);
+    }
+    const target = raw.startsWith('origin/') ? raw.slice('origin/'.length) : raw;
+    const res = await execGit(root, ['checkout', target]);
+    const snapshot = await inspectWorktreeBranchStash(root, baseBranch);
+    return {
+      ok: res.exitCode === 0,
+      op: 'checkout',
+      message: res.exitCode === 0 ? `Switched to branch ${target}` : (res.stderr || res.stdout).trim().slice(0, 240),
+      diffPreview: '',
+      conflicts: [],
+      snapshot,
+    };
+  }
+
+  if (input.op === 'create_branch') {
+    const raw = input.branchName?.trim() || '';
+    if (!isSafeBranchName(raw)) {
+      throw new Error(`Invalid branch name: "${raw}"`);
+    }
+    const res = await execGit(root, ['checkout', '-b', raw]);
+    const snapshot = await inspectWorktreeBranchStash(root, baseBranch);
+    return {
+      ok: res.exitCode === 0,
+      op: 'create_branch',
+      message: res.exitCode === 0 ? `Created and switched to ${raw}` : (res.stderr || res.stdout).trim().slice(0, 240),
+      diffPreview: '',
+      conflicts: [],
+      snapshot,
+    };
+  }
+
+  if (input.op === 'stash_push') {
+    const msg = (input.message?.trim() || 'taksal wip stash').slice(0, 120);
+    const res = await execGit(root, ['stash', 'push', '-u', '-m', msg]);
+    const snapshot = await inspectWorktreeBranchStash(root, baseBranch);
+    return {
+      ok: res.exitCode === 0,
+      op: 'stash_push',
+      message: res.exitCode === 0 ? (res.stdout.trim() || `Stashed WIP ("${msg}")`) : (res.stderr || res.stdout).trim().slice(0, 240),
+      diffPreview: '',
+      conflicts: [],
+      snapshot,
+    };
+  }
+
+  if (input.op === 'stash_pop') {
+    const ref = input.stashRef?.trim() || 'stash@{0}';
+    if (!isSafeStashRef(ref)) throw new Error(`Invalid stash ref: "${ref}"`);
+    const res = await execGit(root, ['stash', 'pop', ref]);
+    const snapshot = await inspectWorktreeBranchStash(root, baseBranch);
+    return {
+      ok: res.exitCode === 0,
+      op: 'stash_pop',
+      message: res.exitCode === 0 ? `Popped ${ref}` : (res.stderr || res.stdout).trim().slice(0, 240),
+      diffPreview: '',
+      conflicts: [],
+      snapshot,
+    };
+  }
+
+  if (input.op === 'stash_drop') {
+    const ref = input.stashRef?.trim() || 'stash@{0}';
+    if (!isSafeStashRef(ref)) throw new Error(`Invalid stash ref: "${ref}"`);
+    const res = await execGit(root, ['stash', 'drop', ref]);
+    const snapshot = await inspectWorktreeBranchStash(root, baseBranch);
+    return {
+      ok: res.exitCode === 0,
+      op: 'stash_drop',
+      message: res.exitCode === 0 ? `Dropped ${ref}` : (res.stderr || res.stdout).trim().slice(0, 240),
+      diffPreview: '',
+      conflicts: [],
+      snapshot,
+    };
+  }
+
+  if (input.op === 'stash_show') {
+    const ref = input.stashRef?.trim() || 'stash@{0}';
+    if (!isSafeStashRef(ref)) throw new Error(`Invalid stash ref: "${ref}"`);
+    const res = await execGit(root, ['stash', 'show', '-p', ref]);
+    const snapshot = await inspectWorktreeBranchStash(root, baseBranch);
+    const rawDiff = res.exitCode === 0 ? res.stdout : res.stderr || '';
+    return {
+      ok: res.exitCode === 0,
+      op: 'stash_show',
+      message: res.exitCode === 0 ? `Loaded diff preview for ${ref}` : rawDiff.trim().slice(0, 200),
+      diffPreview: rawDiff.slice(0, 16_000),
+      conflicts: [],
+      snapshot,
+    };
+  }
+
+  // op === 'rebase_base'
+  const safeBase = isSafeBranchName(baseBranch) ? baseBranch : 'main';
+  let targetRef = safeBase;
+  const originCheck = await execGit(root, ['rev-parse', '--verify', '--quiet', `origin/${safeBase}`]);
+  if (originCheck.exitCode === 0) targetRef = `origin/${safeBase}`;
+
+  const rebaseRes = await execGit(root, ['rebase', targetRef]);
+  if (rebaseRes.exitCode === 0) {
+    const snapshot = await inspectWorktreeBranchStash(root, safeBase);
+    return {
+      ok: true,
+      op: 'rebase_base',
+      message: `Rebased cleanly onto ${targetRef}.`,
+      diffPreview: '',
+      conflicts: [],
+      snapshot,
+    };
+  }
+
+  const conflictRes = await execGit(root, ['diff', '--name-only', '--diff-filter=U']);
+  const conflicts =
+    conflictRes.exitCode === 0
+      ? conflictRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean)
+      : [];
+  await execGit(root, ['rebase', '--abort']);
+  const snapshot = await inspectWorktreeBranchStash(root, safeBase);
+  return {
+    ok: false,
+    op: 'rebase_base',
+    message:
+      conflicts.length > 0
+        ? `Rebase onto ${targetRef} hit ${conflicts.length} conflict(s) (${conflicts.slice(0, 4).join(', ')}). Rebase aborted safely so you can hand conflicts to the agent.`
+        : (rebaseRes.stderr || rebaseRes.stdout).trim().slice(0, 240) || `Rebase onto ${targetRef} failed.`,
+    diffPreview: '',
+    conflicts,
+    snapshot,
+  };
+}
+

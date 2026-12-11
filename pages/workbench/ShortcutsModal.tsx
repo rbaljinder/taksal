@@ -36,6 +36,7 @@ const SHORTCUT_GROUPS: readonly { readonly title: string; readonly items: readon
       { keys: ['⌘', '2'], label: 'Review Preset (Full-Width Split Diff)' },
       { keys: ['⌘', '3'], label: 'Chat Preset (Centered Thread)' },
       { keys: ['⌘', 'B'], label: 'Cycle Sessions Sidebar (Wide / Rail / Hidden)' },
+      { keys: ['⌘', '⇧', 'B'], label: 'Open Branches & Stash Switcher Drawer' },
       { keys: ['⌘', 'E'], label: 'Toggle Diff & Code Pane' },
       { keys: ['⌘', '⇧', 'E'], label: 'Toggle Repository File Tree Rail' },
       { keys: ['⌘', 'L'], label: 'Toggle Assistant Chat Pane' },

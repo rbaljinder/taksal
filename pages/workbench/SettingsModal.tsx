@@ -4,11 +4,19 @@
  * Exposes Theme (System / Light / Dark), Accent Palette, UI Density, Diff layout,
  * Reasoning defaults, and quick jumps to Env & Keys / Smart Routing / Context / Shortcuts.
  */
+import { TextField } from '@mistriwork/mistri/ui';
 import { UiIcon } from './uiPrimitives.tsx';
 
 export type ThemeModePref = 'system' | 'light' | 'dark';
 export type AccentPalettePref = 'cobalt' | 'emerald' | 'amber' | 'rose' | 'graphite';
 export type DensityPref = 'compact' | 'comfortable' | 'spacious';
+
+export interface SpendCapSettingsPref {
+  readonly dailyWarnUsd: number;
+  readonly dailyHardCapUsd: number;
+  readonly repoWarnUsd: number;
+  readonly hardPauseEnabled: boolean;
+}
 
 export interface SettingsModalProps {
   readonly open: boolean;
@@ -22,6 +30,10 @@ export interface SettingsModalProps {
   readonly compactChatMeta: boolean;
   readonly expandReasoningByDefault: boolean;
   readonly reasoningEffort: 'off' | 'low' | 'medium' | 'high';
+  readonly spendCapPolicy?: SpendCapSettingsPref;
+  readonly todaySpendUsd?: number;
+  readonly repoSpendUsd?: number;
+  readonly onChangeSpendCapPolicy?: (next: SpendCapSettingsPref) => void;
   readonly onChangeTheme: (mode: ThemeModePref) => void;
   readonly onChangeAccent: (accent: AccentPalettePref) => void;
   readonly onChangeDensity: (density: DensityPref) => void;
@@ -61,6 +73,10 @@ export function SettingsModal({
   compactChatMeta,
   expandReasoningByDefault,
   reasoningEffort,
+  spendCapPolicy,
+  todaySpendUsd = 0,
+  repoSpendUsd = 0,
+  onChangeSpendCapPolicy,
   isStandaloneApp = false,
   hasDeferredInstallPrompt = false,
   onChangeTheme,
@@ -358,6 +374,75 @@ export function SettingsModal({
               </div>
             )}
           </section>
+
+          {spendCapPolicy && onChangeSpendCapPolicy && (
+            <>
+              <div style={{ height: 1, background: 'var(--line)' }} />
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                    Spend Cap Alerts
+                  </div>
+                  <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                    Today: ${todaySpendUsd.toFixed(2)} · Active repo: ${repoSpendUsd.toFixed(2)}
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                  <TextField
+                    label="Daily warn ($)"
+                    value={String(spendCapPolicy.dailyWarnUsd)}
+                    onValueChange={(v) => {
+                      const n = Number(v);
+                      if (Number.isFinite(n) && n >= 0) {
+                        onChangeSpendCapPolicy({ ...spendCapPolicy, dailyWarnUsd: n });
+                      }
+                    }}
+                  />
+                  <TextField
+                    label="Daily hard cap ($)"
+                    value={String(spendCapPolicy.dailyHardCapUsd)}
+                    onValueChange={(v) => {
+                      const n = Number(v);
+                      if (Number.isFinite(n) && n >= 0) {
+                        onChangeSpendCapPolicy({ ...spendCapPolicy, dailyHardCapUsd: n });
+                      }
+                    }}
+                  />
+                  <TextField
+                    label="Per-repo warn ($)"
+                    value={String(spendCapPolicy.repoWarnUsd)}
+                    onValueChange={(v) => {
+                      const n = Number(v);
+                      if (Number.isFinite(n) && n >= 0) {
+                        onChangeSpendCapPolicy({ ...spendCapPolicy, repoWarnUsd: n });
+                      }
+                    }}
+                  />
+                </div>
+
+                <div className="tk-settings-row">
+                  <div>
+                    <div className="tk-settings-label">Hard Pause on Multi-Agent Runs</div>
+                    <div className="tk-settings-hint">Block launching new Race/DAG sweeps once daily hard cap is reached</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    data-active={spendCapPolicy.hardPauseEnabled ? 'true' : undefined}
+                    onClick={() =>
+                      onChangeSpendCapPolicy({
+                        ...spendCapPolicy,
+                        hardPauseEnabled: !spendCapPolicy.hardPauseEnabled,
+                      })
+                    }
+                  >
+                    {spendCapPolicy.hardPauseEnabled ? 'Armed' : 'Warn Only'}
+                  </button>
+                </div>
+              </section>
+            </>
+          )}
 
           <div style={{ height: 1, background: 'var(--line)' }} />
 

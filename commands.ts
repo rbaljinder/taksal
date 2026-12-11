@@ -178,6 +178,7 @@ import {
   openInExternalEditor,
   runCommitOp,
   runGitHunkOp,
+  runWorktreeBranchStashCmd,
   savePromptTemplate,
 } from './server/commands/gitHistoryCommands.ts';
 import {
@@ -7690,6 +7691,7 @@ export default defineCommands({
   inspectCheckpointDiff,
   listPromptTemplates,
   savePromptTemplate,
+  runWorktreeBranchStashCmd,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {

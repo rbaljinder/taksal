@@ -285,6 +285,7 @@ try {
   for (const [tabName, shot] of [
     ['Cluster', '20-cluster-studio-light.png'],
     ['GitHub', '21-github-cockpit-light.png'],
+    ['Connectors', '24-connectors-light.png'],
     ['Routines', '22-routines-light.png'],
   ]) {
     const tab = pageLight.locator('header nav button').filter({ hasText: tabName }).first();

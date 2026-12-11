@@ -89,6 +89,7 @@ export type Commands = {
   runSessionVerification: { target: "session"; targets: "one"; input: "spec_path" | "seed_plan" | "color_scheme"; output: CommandOutput<CommandModule["runSessionVerification"]> };
   runTerminalCommand: { target: "workspace"; targets: "one"; input: "command" | "session_id" | "cwd_rel"; output: CommandOutput<CommandModule["runTerminalCommand"]> };
   runWorkflowDag: { target: "session"; targets: "one"; input: "template_slug" | "nodes_json" | "goal"; output: CommandOutput<CommandModule["runWorkflowDag"]> };
+  runWorktreeBranchStashCmd: { target: "workspace"; targets: "one"; input: "op" | "branch_name" | "stash_ref" | "message"; output: CommandOutput<CommandModule["runWorktreeBranchStashCmd"]> };
   runWorktreeDbHook: { target: "session"; targets: "one"; input: "command" | "name"; output: CommandOutput<CommandModule["runWorktreeDbHook"]> };
   savePromptTemplate: { target: "repository"; targets: "one"; input: "name" | "description" | "body"; output: CommandOutput<CommandModule["savePromptTemplate"]> };
   saveSessionContextPack: { target: "session"; targets: "one"; input: "name" | "description"; output: CommandOutput<CommandModule["saveSessionContextPack"]> };
