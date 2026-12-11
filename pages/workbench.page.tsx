@@ -73,7 +73,12 @@ import {
   type WorktreeCheckpointView,
 } from './workbench/CheckpointsModal.tsx';
 import { CodeOutlineStrip } from './workbench/CodeOutlineStrip.tsx';
-import { ComposerDock, type ComposerImageAttachment, type ComposerMentionCandidate } from './workbench/ComposerDock.tsx';
+import {
+  ComposerDock,
+  type ComposerImageAttachment,
+  type ComposerMentionCandidate,
+  type QueuedFollowupItem,
+} from './workbench/ComposerDock.tsx';
 import { ConflictResolverPanel, type ConflictedFileView } from './workbench/ConflictResolverPanel.tsx';
 import {
   ContextSkillsModal,
@@ -133,6 +138,7 @@ import {
 import {
   EnvironmentDoctorModal,
   type EnvironmentDoctorViewReport,
+  type WorktreeHygieneReportView,
 } from './workbench/EnvironmentDoctorModal.tsx';
 import { ClusterStudioTab } from './workbench/ClusterStudioTab.tsx';
 import {
@@ -167,6 +173,8 @@ import {
 } from './workbench/DiagnosticsStrip.tsx';
 import { SessionTreeSidebar } from './workbench/SessionTreeSidebar.tsx';
 import {
+  buildAutoVerifyFixPrompt,
+  buildTurnDiffLookup,
   computeFileOverlaps,
   computeReviewProgress,
   DRAFT_STORAGE_KEY,
@@ -175,6 +183,7 @@ import {
   parseDraftMap,
   stepHunkCursor,
   updateDraftMap,
+  type ParsedTracebackFrame,
 } from './workbench/dailyWorkflowHelpers.ts';
 import {
   ciToneColor,
@@ -344,6 +353,8 @@ const page = definePage({
     'inspectWorkspaceAnalytics',
     'updateRoutingPolicyCmd',
     'inspectWorktreeDiagnosticsCmd',
+    'openInExternalEditor',
+    'inspectAndSweepWorktrees',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -1089,6 +1100,17 @@ function TaksalIDE() {
   const cmdInspectAnalytics = page.useCommand('inspectWorkspaceAnalytics');
   const cmdUpdateRoutingPolicy = page.useCommand('updateRoutingPolicyCmd');
   const cmdInspectDiagnostics = page.useCommand('inspectWorktreeDiagnosticsCmd');
+  const cmdOpenInExternalEditor = page.useCommand('openInExternalEditor');
+  const cmdInspectAndSweepWorktrees = page.useCommand('inspectAndSweepWorktrees');
+  const [queuedPromptsBySession, setQueuedPromptsBySession] = useState<Record<number, QueuedFollowupItem[]>>({});
+  const [autoVerifyBySession, setAutoVerifyBySession] = useState<Record<number, boolean>>({});
+  const [autoVerifyRunning, setAutoVerifyRunning] = useState(false);
+  const autoVerifyAttemptsRef = useRef<Record<number, number>>({});
+  const prevRunningStateRef = useRef<Record<number, boolean>>({});
+  const [worktreeHygiene, setWorktreeHygiene] = useState<WorktreeHygieneReportView | null>(null);
+  const [hygieneLoading, setHygieneLoading] = useState(false);
+  const [hygieneSweeping, setHygieneSweeping] = useState(false);
+  const [shippingPr, setShippingPr] = useState(false);
   const [diagnosticsByWs, setDiagnosticsByWs] = useState<Record<number, DiagnosticsReportView>>({});
   const handleRunDiagnostics = async (workspaceId: number) => {
     await runAction(async () => {
@@ -3666,6 +3688,288 @@ function TaksalIDE() {
     }
   }
 
+  // Wave 1: Correlate assistant turns with captured worktree checkpoints for clickable per-turn diff chips.
+  const turnDiffByMessageId = useMemo(
+    () =>
+      buildTurnDiffLookup(
+        checkpointsList.map((cp) => ({
+          id: cp.id,
+          createdAt: cp.createdAt,
+          filesChanged: cp.filesChanged,
+          label: cp.label,
+        })),
+        messageList.map((m) => ({
+          id: m.id,
+          role: m.role,
+          createdAt: String(m.created_at ?? ''),
+        })),
+      ),
+    [checkpointsList, messageList],
+  );
+
+  // Silently hydrate checkpoints on session switch so per-turn diff chips render without opening the modal.
+  useEffect(() => {
+    if (!activeSession) return;
+    let cancelled = false;
+    void cmdListCheckpoints.run({ id: activeSession.id }, {}).then((res) => {
+      if (cancelled || res.status !== 'applied' || !res.output) return;
+      try {
+        const parsed = JSON.parse(res.output.checkpoints_json) as WorktreeCheckpointView[];
+        if (Array.isArray(parsed)) setCheckpointsList(parsed);
+      } catch {
+        // ignore parse errors
+      }
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSession?.id, activeSession?.turns_count]);
+
+  const activeQueuedPrompts = activeSession ? queuedPromptsBySession[activeSession.id] ?? [] : [];
+  const activeAutoVerifyEnabled = activeSession ? Boolean(autoVerifyBySession[activeSession.id]) : false;
+
+  const handleQueueFollowup = (text: string) => {
+    if (!activeSession || !text.trim()) return;
+    const item: QueuedFollowupItem = {
+      id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      text: text.trim(),
+    };
+    setQueuedPromptsBySession((prev) => ({
+      ...prev,
+      [activeSession.id]: [...(prev[activeSession.id] ?? []), item].slice(0, 8),
+    }));
+    notify('info', 'Queued follow-up — will run automatically when the active turn finishes.');
+  };
+
+  const handleRemoveQueuedFollowup = (id: string) => {
+    if (!activeSession) return;
+    setQueuedPromptsBySession((prev) => ({
+      ...prev,
+      [activeSession.id]: (prev[activeSession.id] ?? []).filter((q) => q.id !== id),
+    }));
+  };
+
+  const handleMoveQueuedFollowupUp = (id: string) => {
+    if (!activeSession) return;
+    setQueuedPromptsBySession((prev) => {
+      const list = [...(prev[activeSession.id] ?? [])];
+      const idx = list.findIndex((q) => q.id === id);
+      if (idx <= 0) return prev;
+      const tmp = list[idx - 1]!;
+      list[idx - 1] = list[idx]!;
+      list[idx] = tmp;
+      return { ...prev, [activeSession.id]: list };
+    });
+  };
+
+  const handleSteerQueuedFollowup = (id: string) => {
+    if (!activeSession) return;
+    const list = queuedPromptsBySession[activeSession.id] ?? [];
+    const target = list.find((q) => q.id === id);
+    if (!target) return;
+    handleRemoveQueuedFollowup(id);
+    void runAction(() => cmdSteerSession.run({ id: activeSession.id }, { directive: target.text }));
+  };
+
+  // Wave 1 & Wave 2: On active turn settle (running -> idle), auto-dispatch queued follow-up OR run Auto-Verify self-heal (max 2 retries).
+  useEffect(() => {
+    if (!activeSession) return;
+    const sid = activeSession.id;
+    const nowRunning = activeSession.status === 'running';
+    const wasRunning = Boolean(prevRunningStateRef.current[sid]);
+    prevRunningStateRef.current[sid] = nowRunning;
+
+    if (!wasRunning || nowRunning || busy) return;
+
+    // 1. Queued follow-ups take priority when the turn finishes cleanly.
+    const queue = queuedPromptsBySession[sid] ?? [];
+    if (queue.length > 0) {
+      const [nextItem, ...rest] = queue;
+      setQueuedPromptsBySession((prev) => ({ ...prev, [sid]: rest }));
+      if (nextItem) {
+        autoVerifyAttemptsRef.current[sid] = 0;
+        notify('info', `Running queued follow-up: "${nextItem.text.slice(0, 64)}"`);
+        void handleComposerSubmit(nextItem.text);
+      }
+      return;
+    }
+
+    // 2. Bounded Auto-Verify & Self-Heal (max 2 passes per turn) if enabled for this session.
+    if (autoVerifyBySession[sid] && focusedWorkspace && totalDiffStats.files > 0 && !autoVerifyRunning) {
+      const attempts = autoVerifyAttemptsRef.current[sid] ?? 0;
+      if (attempts >= 2) return;
+      setAutoVerifyRunning(true);
+      void (async () => {
+        try {
+          const out = await cmdInspectDiagnostics.run({ id: focusedWorkspace.id }, {});
+          if (out.status === 'applied' && out.output) {
+            let items: DiagnosticItemView[] = [];
+            try {
+              const parsed = JSON.parse(out.output.items_json || '[]') as unknown;
+              if (Array.isArray(parsed)) items = parsed as DiagnosticItemView[];
+            } catch {
+              items = [];
+            }
+            setDiagnosticsByWs((prev) => ({
+              ...prev,
+              [focusedWorkspace.id]: {
+                ok: Boolean(out.output.ok),
+                command: out.output.command,
+                exitCode: out.output.exit_code,
+                durationMs: out.output.duration_ms,
+                errorCount: out.output.error_count,
+                warningCount: out.output.warning_count,
+                items,
+                summary: out.output.summary,
+              },
+            }));
+            if (out.output.ok) {
+              autoVerifyAttemptsRef.current[sid] = 0;
+              notify('good', `Auto-Verify passed: ${out.output.summary}`);
+            } else {
+              const nextAttempt = attempts + 1;
+              autoVerifyAttemptsRef.current[sid] = nextAttempt;
+              const excerpt =
+                items.length > 0
+                  ? items
+                      .slice(0, 12)
+                      .map((it) => `${it.file}:${it.line} [${it.severity}] ${it.message}`)
+                      .join('\n')
+                  : out.output.summary;
+              notify(
+                'info',
+                `Auto-Verify caught ${out.output.error_count} error(s) — launching self-heal pass ${nextAttempt}/2…`,
+              );
+              await cmdSendPrompt.run(
+                { id: sid },
+                {
+                  prompt: buildAutoVerifyFixPrompt({
+                    summary: out.output.summary,
+                    diagnosticsExcerpt: excerpt,
+                    attempt: nextAttempt,
+                    maxAttempts: 2,
+                  }),
+                },
+              );
+            }
+          }
+        } finally {
+          setAutoVerifyRunning(false);
+        }
+      })();
+    }
+  }, [
+    activeSession?.id,
+    activeSession?.status,
+    busy,
+    queuedPromptsBySession,
+    autoVerifyBySession,
+    focusedWorkspace?.id,
+    totalDiffStats.files,
+    autoVerifyRunning,
+  ]);
+
+  const handlePinTracebackFrames = (frames: readonly ParsedTracebackFrame[]) => {
+    if (frames.length === 0) return;
+    setAttachments((prev) => {
+      const existing = new Set(prev.map((a) => a.label));
+      const additions: ComposerAttachment[] = [];
+      for (const fr of frames) {
+        const label = `${fr.path}:L${fr.line}`;
+        if (existing.has(label)) continue;
+        existing.add(label);
+        additions.push({
+          id: `tb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          label,
+          path: fr.path,
+          range: `L${fr.line}`,
+          text: `Traceback reference: ${fr.path}:${fr.line}${fr.column ? `:${fr.column}` : ''}`,
+        });
+      }
+      return [...prev, ...additions].slice(-12);
+    });
+    notify('good', `Pinned ${frames.length} traceback file reference(s) to composer context.`);
+  };
+
+  async function handleOpenInExternalEditor(
+    editor: 'vscode' | 'cursor' | 'zed' | 'terminal',
+    filePath?: string,
+    line?: number,
+  ) {
+    if (!focusedWorkspace) {
+      notify('info', 'No active worktree selected.');
+      return;
+    }
+    await runAction(async () => {
+      const payload: {
+        editor: 'vscode' | 'cursor' | 'zed' | 'terminal';
+        file_path?: string;
+        line?: number;
+      } = { editor };
+      if (filePath) payload.file_path = filePath;
+      if (typeof line === 'number' && line > 0) payload.line = line;
+      const out = await cmdOpenInExternalEditor.run({ id: focusedWorkspace.id }, payload);
+      if (out.status === 'applied' && out.output) {
+        notify(out.output.ok ? 'good' : 'info', out.output.message);
+      }
+      return out;
+    });
+  }
+
+  async function handleShipPr() {
+    if (!focusedWorkspace || shippingPr) return;
+    setShippingPr(true);
+    try {
+      const proofRes = await cmdDraftPrProofBody.run({ id: focusedWorkspace.id }, {});
+      if (proofRes.status === 'applied' && proofRes.output?.markdown) {
+        setPrBody(proofRes.output.markdown);
+      }
+      setPrAutoCommit(true);
+      openPrModal(isMultiRepoSession);
+      notify('good', 'PR proof bundle & auto-commit prepared — review and click Push & Open PR.');
+    } finally {
+      setShippingPr(false);
+    }
+  }
+
+  async function handleScanWorktrees() {
+    const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!targetRepoId) return;
+    setHygieneLoading(true);
+    try {
+      const res = await cmdInspectAndSweepWorktrees.run({ id: targetRepoId }, { sweep: false });
+      if (res.status === 'applied' && res.output) {
+        try {
+          setWorktreeHygiene(JSON.parse(res.output.report_json) as WorktreeHygieneReportView);
+        } catch {
+          // ignore parse error
+        }
+        notify('info', res.output.message);
+      }
+    } finally {
+      setHygieneLoading(false);
+    }
+  }
+
+  async function handleSweepSafeWorktrees() {
+    const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!targetRepoId) return;
+    setHygieneSweeping(true);
+    try {
+      const res = await cmdInspectAndSweepWorktrees.run({ id: targetRepoId }, { sweep: true });
+      if (res.status === 'applied' && res.output) {
+        try {
+          setWorktreeHygiene(JSON.parse(res.output.report_json) as WorktreeHygieneReportView);
+        } catch {
+          // ignore parse error
+        }
+        notify('good', res.output.message);
+      }
+    } finally {
+      setHygieneSweeping(false);
+    }
+  }
+
   async function handleOpenCheckpoints() {
     if (!activeSession) return;
     setCheckpointsOpen(true);
@@ -4791,30 +5095,59 @@ function TaksalIDE() {
                     <button
                       type="button"
                       className="tk-popover-item"
+                      disabled={busy || shippingPr}
+                      onClick={() => {
+                        setDiffMoreOpen(false);
+                        void handleShipPr();
+                      }}
+                    >
+                      <span style={{ color: 'var(--accent)', fontWeight: 600 }}>
+                        {shippingPr ? 'Preparing PR…' : 'Ship PR (Proof + Auto-Commit)…'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="tk-popover-item"
                       disabled={busy}
                       onClick={() => {
                         setDiffMoreOpen(false);
                         setConflictsPanelOpen(true);
-                        void (async () => {
-                          const out = await cmdInspectConflicts.run({ id: focusedWorkspace.id }, {});
-                          if (out.status === 'applied') {
-                            try {
-                              setWorktreeConflicts(JSON.parse(out.output.conflicts_json) as ConflictedFileView[]);
-                            } catch {
-                              // ignore
-                            }
-                            notify(
-                              out.output.hunk_count > 0 ? 'info' : 'good',
-                              out.output.hunk_count > 0
-                                ? `Found ${out.output.hunk_count} conflict hunk(s) across ${out.output.file_count} file(s).`
-                                : 'No merge conflict markers found in this worktree.',
-                            );
-                          }
-                        })();
+                        void handleInspectConflicts();
                       }}
                     >
                       <span>Check Merge Conflicts…</span>
                     </button>
+                    <div
+                      style={{
+                        borderTop: '1px solid var(--line)',
+                        margin: '4px 0',
+                        paddingTop: 4,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 4,
+                        paddingLeft: 8,
+                        paddingRight: 8,
+                      }}
+                    >
+                      <span style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>Open in:</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                        {(['vscode', 'cursor', 'zed', 'terminal'] as const).map((ed) => (
+                          <button
+                            key={ed}
+                            type="button"
+                            className="tk-ghost tk-ghost-xs"
+                            style={{ fontSize: 10.5 }}
+                            onClick={() => {
+                              setDiffMoreOpen(false);
+                              void handleOpenInExternalEditor(ed, loadedFile?.path);
+                            }}
+                          >
+                            {ed === 'vscode' ? 'VS Code' : ed === 'cursor' ? 'Cursor' : ed === 'zed' ? 'Zed' : 'Term'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     {focusedPrUrl && (
                       <a
                         href={focusedPrUrl}
@@ -6855,6 +7188,8 @@ function TaksalIDE() {
                             }}
                             onStop={() => void handleCancelActiveTurn()}
                             onEditAndFork={handleEditAndForkMessage}
+                            turnDiffByMessageId={turnDiffByMessageId}
+                            onInspectTurnDiff={() => void handleOpenCheckpoints()}
                           />
                         )}
                       </div>
@@ -6927,6 +7262,26 @@ function TaksalIDE() {
                         onDeny={(id) =>
                           void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied from Chat composer' }))
                         }
+                        queuedPrompts={activeQueuedPrompts}
+                        onQueuePrompt={handleQueueFollowup}
+                        onRemoveQueuedPrompt={handleRemoveQueuedFollowup}
+                        onMoveQueuedPromptUp={handleMoveQueuedFollowupUp}
+                        onSteerQueuedPrompt={handleSteerQueuedFollowup}
+                        autoVerifyEnabled={activeAutoVerifyEnabled}
+                        autoVerifyRunning={autoVerifyRunning}
+                        onToggleAutoVerify={() => {
+                          if (!activeSession) return;
+                          const next = !activeAutoVerifyEnabled;
+                          setAutoVerifyBySession((prev) => ({ ...prev, [activeSession.id]: next }));
+                          autoVerifyAttemptsRef.current[activeSession.id] = 0;
+                          notify(
+                            'info',
+                            next
+                              ? 'Auto-Verify enabled: edits will be checked & self-healed automatically (max 2 passes).'
+                              : 'Auto-Verify disabled for this session.',
+                          );
+                        }}
+                        onPinTracebackFrames={handlePinTracebackFrames}
                         contextSummary={{
                           utilizationPct: contextBudget.utilizationPct,
                           pinnedCount: activePinnedCount,
@@ -8080,6 +8435,11 @@ function TaksalIDE() {
             onRefresh={() => void handleRunDoctor()}
             onSignIn={(target) => void handleLaunchCliSignIn(target)}
             onCopyNotice={(msg) => notify('good', msg)}
+            worktreeHygiene={worktreeHygiene}
+            hygieneLoading={hygieneLoading}
+            hygieneSweeping={hygieneSweeping}
+            onScanWorktrees={() => void handleScanWorktrees()}
+            onSweepSafeWorktrees={() => void handleSweepSafeWorktrees()}
           />
         )}
 

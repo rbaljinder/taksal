@@ -420,6 +420,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onDeny,
   onStop,
   onEditAndFork,
+  turnDiffBadge,
+  onInspectTurnDiff,
 }: {
   readonly msg: AgentThreadMessage;
   readonly themeMode: 'dark' | 'light';
@@ -436,6 +438,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
     editedPrompt: string,
     createWorktree: boolean,
   ) => Promise<void> | void;
+  readonly turnDiffBadge?: { readonly checkpointId: string; readonly filesChanged: number; readonly label: string } | null;
+  readonly onInspectTurnDiff?: (checkpointId: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [editingFork, setEditingFork] = useState(false);
@@ -601,6 +605,25 @@ const ChatMessageRow = memo(function ChatMessageRow({
           )}
         </div>
         <div className="tk-chat-head-actions">
+          {!isStreaming && turnDiffBadge && onInspectTurnDiff && (
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-xs tk-num"
+              style={{
+                fontFamily: 'var(--mono)',
+                fontSize: 10.5,
+                color: 'var(--status-good)',
+                padding: '1px 6px',
+                borderRadius: 999,
+                border: '1px solid color-mix(in srgb, var(--status-good) 32%, var(--line))',
+                background: 'color-mix(in srgb, var(--status-good) 8%, transparent)',
+              }}
+              onClick={() => onInspectTurnDiff(turnDiffBadge.checkpointId)}
+              title={`Turn checkpoint: ${turnDiffBadge.label} (${turnDiffBadge.filesChanged} file(s) changed) — click to inspect or rewind`}
+            >
+              {turnDiffBadge.filesChanged}f · diff
+            </button>
+          )}
           {isStreaming && onStop && (
             <button
               type="button"
@@ -706,6 +729,8 @@ export function ChatThreadView({
   onDeny,
   onStop,
   onEditAndFork,
+  turnDiffByMessageId,
+  onInspectTurnDiff,
 }: {
   readonly messages: readonly AgentThreadMessage[];
   readonly themeMode: 'dark' | 'light';
@@ -722,6 +747,10 @@ export function ChatThreadView({
     editedPrompt: string,
     createWorktree: boolean,
   ) => Promise<void> | void;
+  readonly turnDiffByMessageId?: Readonly<
+    Record<string, { readonly checkpointId: string; readonly filesChanged: number; readonly label: string }>
+  >;
+  readonly onInspectTurnDiff?: (checkpointId: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottomRef = useRef(true);
@@ -811,6 +840,8 @@ export function ChatThreadView({
             onDeny={onDeny}
             onStop={msg.streaming ? onStop : undefined}
             onEditAndFork={onEditAndFork}
+            turnDiffBadge={turnDiffByMessageId?.[String(msg.id)] ?? null}
+            onInspectTurnDiff={onInspectTurnDiff}
           />
         ))}
       </div>

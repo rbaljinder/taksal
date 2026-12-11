@@ -170,8 +170,10 @@ import {
   cancelTerminalCommand,
   cascadeRebasePrStack,
   draftPrProofBody,
+  inspectAndSweepWorktrees,
   inspectCommitDiff,
   inspectCommitHistory,
+  openInExternalEditor,
   runCommitOp,
   runGitHunkOp,
 } from './server/commands/gitHistoryCommands.ts';
@@ -7680,6 +7682,8 @@ export default defineCommands({
   inspectWorkspaceAnalytics,
   updateRoutingPolicyCmd,
   inspectWorktreeDiagnosticsCmd,
+  openInExternalEditor,
+  inspectAndSweepWorktrees,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {

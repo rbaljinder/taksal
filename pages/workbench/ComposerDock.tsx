@@ -12,12 +12,18 @@ import {
   type ModelOption,
 } from '@mistriwork/agent-ui';
 import { formatTokens, validateImageAttachment } from '../workbenchHelpers.ts';
+import { extractTracebackFrames, type ParsedTracebackFrame } from './dailyWorkflowHelpers.ts';
 import {
   estimateSessionCost,
   SLASH_COMMANDS,
   type AttachedWorkspaceItem,
   type ReasoningEffort,
 } from './uiPrimitives.tsx';
+
+export interface QueuedFollowupItem {
+  readonly id: string;
+  readonly text: string;
+}
 
 export interface ComposerImageAttachment {
   readonly id: string;
@@ -92,6 +98,15 @@ export interface ComposerDockProps {
   } | null;
   readonly onRetryLastTurn?: () => void;
   readonly onResumeInterruptedTurn?: () => void;
+  readonly queuedPrompts?: readonly QueuedFollowupItem[];
+  readonly onQueuePrompt?: (text: string) => void;
+  readonly onRemoveQueuedPrompt?: (id: string) => void;
+  readonly onMoveQueuedPromptUp?: (id: string) => void;
+  readonly onSteerQueuedPrompt?: (id: string) => void;
+  readonly autoVerifyEnabled?: boolean;
+  readonly autoVerifyRunning?: boolean;
+  readonly onToggleAutoVerify?: () => void;
+  readonly onPinTracebackFrames?: (frames: readonly ParsedTracebackFrame[]) => void;
 }
 
 export function ComposerDock({
@@ -125,11 +140,21 @@ export function ComposerDock({
   retryBanner,
   onRetryLastTurn,
   onResumeInterruptedTurn,
+  queuedPrompts = [],
+  onQueuePrompt,
+  onRemoveQueuedPrompt,
+  onMoveQueuedPromptUp,
+  onSteerQueuedPrompt,
+  autoVerifyEnabled = false,
+  autoVerifyRunning = false,
+  onToggleAutoVerify,
+  onPinTracebackFrames,
 }: ComposerDockProps) {
   const [dragOverImage, setDragOverImage] = useState(false);
   const isPlanMode = activeSession?.permission_mode === 'plan';
   const isFullAccess = !isPlanMode && Boolean(activeSession?.full_access);
   const isActiveRunning = activeSession?.status === 'running' || isStreamingTurn;
+  const detectedTracebackFrames = useMemo(() => extractTracebackFrames(composerText, 5), [composerText]);
 
   const ingestImageFiles = (files: readonly File[]) => {
     if (!onAddImageAttachments || files.length === 0) return;
@@ -430,6 +455,141 @@ export function ComposerDock({
         </div>
       )}
 
+      {/* Wave 1: Zero-Wait Queued Follow-Up Strip */}
+      {queuedPrompts.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+            padding: '6px 9px',
+            borderRadius: 'var(--radius)',
+            border: '1px solid var(--line)',
+            background: 'var(--raised)',
+            fontSize: 11.5,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Queued Follow-Ups ({queuedPrompts.length}) — auto-runs when current turn settles
+            </span>
+          </div>
+          {queuedPrompts.map((item, idx) => (
+            <div
+              key={item.id}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 6,
+                padding: '3px 6px',
+                borderRadius: 6,
+                background: 'var(--surface)',
+                border: '1px solid var(--line)',
+              }}
+            >
+              <span
+                style={{
+                  minWidth: 0,
+                  flex: 1,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  color: 'var(--ink)',
+                }}
+                title={item.text}
+              >
+                <span className="tk-num" style={{ color: 'var(--ink-muted)', fontFamily: 'var(--mono)', marginRight: 5 }}>
+                  #{idx + 1}
+                </span>
+                {item.text}
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                {idx > 0 && onMoveQueuedPromptUp && (
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-xs"
+                    title="Move earlier in queue"
+                    onClick={() => onMoveQueuedPromptUp(item.id)}
+                  >
+                    ↑
+                  </button>
+                )}
+                {isActiveRunning && onSteerQueuedPrompt && (
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-xs"
+                    style={{ color: 'var(--accent)', fontWeight: 600 }}
+                    title="Inject immediately as a mid-flight steer directive"
+                    onClick={() => onSteerQueuedPrompt(item.id)}
+                  >
+                    Steer Now
+                  </button>
+                )}
+                {onRemoveQueuedPrompt && (
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-xs"
+                    aria-label="Remove queued follow-up"
+                    onClick={() => onRemoveQueuedPrompt(item.id)}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Wave 3: Smart Traceback Auto-Pin Strip */}
+      {detectedTracebackFrames.length > 0 && onPinTracebackFrames && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            flexWrap: 'wrap',
+            padding: '5px 9px',
+            borderRadius: 'var(--radius)',
+            border: '1px solid color-mix(in srgb, var(--accent) 30%, var(--line))',
+            background: 'color-mix(in srgb, var(--accent) 6%, var(--surface))',
+            fontSize: 11.5,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+            <span style={{ fontWeight: 600, color: 'var(--accent)' }}>
+              Stack trace ({detectedTracebackFrames.length} file{detectedTracebackFrames.length === 1 ? '' : 's'}):
+            </span>
+            {detectedTracebackFrames.slice(0, 3).map((fr) => (
+              <code
+                key={fr.label}
+                style={{
+                  fontFamily: 'var(--mono)',
+                  fontSize: 10.5,
+                  padding: '1px 5px',
+                  borderRadius: 4,
+                  background: 'var(--surface)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
+              >
+                {fr.label}
+              </code>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="tk-ghost tk-ghost-xs"
+            style={{ color: 'var(--accent)', fontWeight: 600, flexShrink: 0 }}
+            onClick={() => onPinTracebackFrames(detectedTracebackFrames)}
+          >
+            Pin Context
+          </button>
+        </div>
+      )}
+
       <div
         className="tk-composer-card"
         style={
@@ -474,27 +634,39 @@ export function ComposerDock({
             ev.key === 'Enter' &&
             !ev.shiftKey &&
             !ev.altKey &&
-            !ev.metaKey &&
-            !ev.ctrlKey &&
             !ev.nativeEvent.isComposing &&
             filteredMentions.length === 0 &&
             !isIncompleteSlashMenu &&
             (trimmed.length > 0 || attachments.length > 0 || imageAttachments.length > 0) &&
-            !busy &&
             activeSession &&
             activeSession.status !== 'stopped'
           ) {
-            ev.preventDefault();
-            void onSubmit(composerText);
+            if (isActiveRunning && onQueuePrompt && !ev.metaKey && !ev.ctrlKey && trimmed.length > 0) {
+              ev.preventDefault();
+              onQueuePrompt(trimmed);
+              onComposerTextChange('');
+              return;
+            }
+            if (!busy && (!ev.metaKey && !ev.ctrlKey || isActiveRunning)) {
+              ev.preventDefault();
+              void onSubmit(composerText);
+            }
           }
         }}
       >
         <AgentComposer
           value={composerText}
           onValueChange={onComposerTextChange}
-          onSubmit={onSubmit}
-          submitLabel={isActiveRunning ? 'Steer ↵' : 'Send ↵'}
-          busy={busy}
+          onSubmit={async (text) => {
+            if (isActiveRunning && onQueuePrompt && text.trim()) {
+              onQueuePrompt(text.trim());
+              onComposerTextChange('');
+              return;
+            }
+            await onSubmit(text);
+          }}
+          submitLabel={isActiveRunning ? 'Queue ↵' : 'Send ↵'}
+          busy={busy && !isActiveRunning}
           rows={2}
           disabled={!activeSession || activeSession.status === 'stopped'}
           attachments={attachments}
@@ -502,10 +674,10 @@ export function ComposerDock({
           placeholder={
             activeSession
               ? isActiveRunning
-                ? `Steer "${activeSession.title}" mid-flight… (Enter to steer)`
+                ? `Type a follow-up to queue while "${activeSession.title}" runs… (Enter to queue · ⌘↵ to steer now)`
                 : isPlanMode
                   ? `Plan architecture read-only (${activeAttached.map((a) => a.shortLabel).join(' + ')})…`
-                  : `Ask anything or describe a change… (Enter to send · Shift+Enter newline · @file)`
+                  : `Ask anything or describe a change… (Enter to send · Shift+Enter newline · @file · paste traceback/image)`
               : 'Select or start a coding session…'
           }
           slashCommands={SLASH_COMMANDS}
@@ -575,6 +747,32 @@ export function ComposerDock({
                     />
                     {isFullAccess ? 'Full' : 'Sandbox'}
                   </button>
+                  {onToggleAutoVerify && (
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm tk-composer-think-prefix"
+                      style={{ padding: '2px 6px', fontSize: 11, flexShrink: 0 }}
+                      data-active={autoVerifyEnabled ? 'true' : undefined}
+                      onClick={onToggleAutoVerify}
+                      title={
+                        autoVerifyEnabled
+                          ? 'Auto-Verify ON: runs checks after edits and self-heals failures (up to 2 passes)'
+                          : 'Auto-Verify OFF: click to automatically verify edits & self-heal errors after each turn'
+                      }
+                    >
+                      <span
+                        className="tk-dot"
+                        style={{
+                          background: autoVerifyRunning
+                            ? 'var(--accent)'
+                            : autoVerifyEnabled
+                              ? 'var(--status-good)'
+                              : 'var(--line-strong)',
+                        }}
+                      />
+                      {autoVerifyRunning ? 'Verifying…' : 'Verify'}
+                    </button>
+                  )}
                 </div>
 
                 <button

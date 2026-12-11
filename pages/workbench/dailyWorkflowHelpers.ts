@@ -282,3 +282,142 @@ export function buildPrFixCiAgentPrompt(pr: {
   }
   return lines.join('\n');
 }
+
+export interface ParsedTracebackFrame {
+  readonly path: string;
+  readonly line: number;
+  readonly column?: number;
+  readonly label: string;
+}
+
+/**
+ * Extracts deduplicated repo-relative `file:line` references from pasted JS/TS/Node,
+ * Python, Go, or Rust stack traces (ignoring node_modules, stdlib, and system paths).
+ */
+export function extractTracebackFrames(text: string, maxFrames = 6): ParsedTracebackFrame[] {
+  if (!text || text.length < 6) return [];
+  const frames: ParsedTracebackFrame[] = [];
+  const seen = new Set<string>();
+
+  const pushFrame = (rawPath: string, rawLine: string, rawCol?: string) => {
+    if (frames.length >= maxFrames) return;
+    let p = rawPath.trim().replace(/^file:\/\//, '').replace(/\\/g, '/');
+    p = p.replace(/^\.\//, '');
+    if (!p || p.startsWith('node:') || p.includes('node_modules/') || p.startsWith('/usr/') || p.startsWith('/lib/') || p.startsWith('/opt/')) {
+      return;
+    }
+    // Strip leading absolute workspace prefix if present (e.g. /home/user/repo/src/a.ts -> keep relative if contains /src/ or /pages/ etc.)
+    if (p.startsWith('/')) {
+      const relMatch = p.match(/\/((?:src|pages|server|app|lib|packages|components|tests|scripts|routes|db)\/[^\s:()"']+)$/);
+      if (!relMatch?.[1]) return;
+      p = relMatch[1];
+    }
+    if (!/\.[a-zA-Z0-9]{1,8}$/.test(p)) return;
+    const line = Number(rawLine);
+    if (!Number.isFinite(line) || line <= 0) return;
+    const column = rawCol && Number.isFinite(Number(rawCol)) ? Number(rawCol) : undefined;
+    const key = `${p}:${line}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    frames.push({
+      path: p,
+      line,
+      column,
+      label: `${p}:${line}`,
+    });
+  };
+
+  // 1. Python: File "app/main.py", line 42
+  for (const m of text.matchAll(/File\s+"([^"\n]+)",\s*line\s+(\d+)/g)) {
+    if (m[1] && m[2]) pushFrame(m[1], m[2]);
+  }
+  // 2. JS/TS/Node/Go/Rust: (path/file.ts:42:10) or path/file.go:91
+  for (const m of text.matchAll(/(?:^|[\s(])([a-zA-Z0-9_./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|php|css|html|json|sql)):(\d+)(?::(\d+))?/gm)) {
+    if (m[1] && m[2]) pushFrame(m[1], m[2], m[3]);
+  }
+
+  return frames;
+}
+
+export function formatBytesCompact(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export function buildAutoVerifyFixPrompt(opts: {
+  readonly summary: string;
+  readonly diagnosticsExcerpt: string;
+  readonly attempt: number;
+  readonly maxAttempts: number;
+}): string {
+  return [
+    `Auto-Verify self-heal pass (${opts.attempt}/${opts.maxAttempts}): ${opts.summary}`,
+    `Fix the errors below minimally without unrelated refactors, then confirm checks pass:`,
+    '```',
+    opts.diagnosticsExcerpt.trim().slice(0, 2600),
+    '```',
+  ].join('\n');
+}
+
+export interface TurnDiffBadge {
+  readonly checkpointId: string;
+  readonly filesChanged: number;
+  readonly label: string;
+}
+
+/**
+ * Correlates completed assistant messages with captured worktree checkpoints so each
+ * turn displays a crisp clickable diff/checkpoint badge when files were changed.
+ */
+export function buildTurnDiffLookup(
+  checkpoints: readonly {
+    readonly id: string;
+    readonly createdAt: string;
+    readonly filesChanged: number;
+    readonly label: string;
+  }[],
+  messages: readonly {
+    readonly id: string | number;
+    readonly role: string;
+    readonly createdAt?: string;
+  }[],
+): Record<string, TurnDiffBadge> {
+  if (checkpoints.length === 0 || messages.length === 0) return {};
+  const assistantMsgs = messages.filter((m) => m.role === 'assistant');
+  if (assistantMsgs.length === 0) return {};
+
+  const sortedCps = [...checkpoints]
+    .filter((c) => c.filesChanged > 0)
+    .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  const out: Record<string, TurnDiffBadge> = {};
+
+  for (const cp of sortedCps) {
+    const cpMs = Date.parse(cp.createdAt);
+    let bestMsg: (typeof assistantMsgs)[number] | null = null;
+    let bestDelta = Number.POSITIVE_INFINITY;
+    for (const msg of assistantMsgs) {
+      const msgMs = msg.createdAt ? Date.parse(msg.createdAt) : Number.NaN;
+      if (Number.isFinite(cpMs) && Number.isFinite(msgMs)) {
+        const delta = Math.abs(cpMs - msgMs);
+        if (delta < 120_000 && delta < bestDelta) {
+          bestDelta = delta;
+          bestMsg = msg;
+        }
+      }
+    }
+    if (!bestMsg && assistantMsgs.length > 0) {
+      bestMsg = assistantMsgs[assistantMsgs.length - 1]!;
+    }
+    if (bestMsg) {
+      out[String(bestMsg.id)] = {
+        checkpointId: cp.id,
+        filesChanged: cp.filesChanged,
+        label: cp.label,
+      };
+    }
+  }
+  return out;
+}

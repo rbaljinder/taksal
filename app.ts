@@ -128,6 +128,8 @@ const operatorCommands = [
   'inspectWorkspaceAnalytics',
   'updateRoutingPolicyCmd',
   'inspectWorktreeDiagnosticsCmd',
+  'openInExternalEditor',
+  'inspectAndSweepWorktrees',
 ] as const;
 
 const operatorFields = {
@@ -439,6 +441,12 @@ export default defineApp({
     logo: 'terminal',
     theme: { preset: 'lumen', palette: 'cobalt' },
     shell: { placement: 'side', rail: true, counts: true },
-    pwa: true,
+    pwa: {
+      offline: {
+        reads: true,
+        maxEntries: 200,
+        maxAgeMs: 86_400_000,
+      },
+    },
   },
 } satisfies App);

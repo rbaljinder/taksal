@@ -8,7 +8,30 @@
  * with 1-click Copy buttons for setup commands and instant live Re-check.
  */
 import { useEffect, useState } from 'react';
+import { formatBytesCompact } from './dailyWorkflowHelpers.ts';
 import { UiIcon } from './uiPrimitives.tsx';
+
+export interface WorktreeHygieneItemView {
+  readonly workspaceId: number;
+  readonly name: string;
+  readonly branch: string;
+  readonly baseBranch: string;
+  readonly classification: 'safe_merged' | 'stale_clean' | 'dirty_keep' | 'active_keep' | 'missing_disk';
+  readonly reason: string;
+  readonly sizeBytes: number;
+  readonly dirtyFiles: number;
+  readonly mergedIntoBase: boolean;
+  readonly canSweep: boolean;
+}
+
+export interface WorktreeHygieneReportView {
+  readonly scannedAt: string;
+  readonly totalWorktrees: number;
+  readonly totalBytes: number;
+  readonly reclaimableCount: number;
+  readonly reclaimableBytes: number;
+  readonly items: readonly WorktreeHygieneItemView[];
+}
 
 export interface DoctorCheckViewItem {
   readonly id: string;
@@ -40,6 +63,11 @@ export interface EnvironmentDoctorModalProps {
   readonly onRefresh: () => void;
   readonly onSignIn?: (target: DoctorSignInTarget) => void;
   readonly onCopyNotice?: (text: string) => void;
+  readonly worktreeHygiene?: WorktreeHygieneReportView | null;
+  readonly hygieneLoading?: boolean;
+  readonly hygieneSweeping?: boolean;
+  readonly onScanWorktrees?: () => void;
+  readonly onSweepSafeWorktrees?: () => void;
 }
 
 const SIGN_IN_ELIGIBLE = new Set<string>(['acp_claude', 'acp_codex', 'acp_gemini', 'tool_gh']);
@@ -74,6 +102,11 @@ export function EnvironmentDoctorModal({
   onRefresh,
   onSignIn,
   onCopyNotice,
+  worktreeHygiene = null,
+  hygieneLoading = false,
+  hygieneSweeping = false,
+  onScanWorktrees,
+  onSweepSafeWorktrees,
 }: EnvironmentDoctorModalProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -316,6 +349,108 @@ export function EnvironmentDoctorModal({
                 </div>
               );
             })
+          )}
+
+          {/* Wave 4a: Stale Worktree & Disk Hygiene Sweeper */}
+          {onScanWorktrees && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 600 }}>Worktree Disk Hygiene</div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                    Detects merged or inactive clean worktrees on disk without touching active, pinned, or uncommitted branches.
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    disabled={hygieneLoading || hygieneSweeping}
+                    onClick={onScanWorktrees}
+                  >
+                    {hygieneLoading ? 'Scanning…' : 'Scan Worktrees'}
+                  </button>
+                  {worktreeHygiene && worktreeHygiene.reclaimableCount > 0 && onSweepSafeWorktrees && (
+                    <button
+                      type="button"
+                      className="tk-primary-cta"
+                      style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
+                      disabled={hygieneSweeping || hygieneLoading}
+                      onClick={onSweepSafeWorktrees}
+                    >
+                      {hygieneSweeping
+                        ? 'Sweeping…'
+                        : `Sweep ${worktreeHygiene.reclaimableCount} (${formatBytesCompact(worktreeHygiene.reclaimableBytes)})`}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {worktreeHygiene && (
+                <div
+                  style={{
+                    border: '1px solid var(--line)',
+                    borderRadius: 8,
+                    background: 'var(--ground)',
+                    padding: '9px 11px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    fontSize: 11.5,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="tk-num" style={{ color: 'var(--ink-muted)' }}>
+                      {worktreeHygiene.totalWorktrees} worktree(s) · Total{' '}
+                      <strong style={{ color: 'var(--ink)' }}>{formatBytesCompact(worktreeHygiene.totalBytes)}</strong>
+                    </span>
+                    <span
+                      className="tk-num"
+                      style={{
+                        color: worktreeHygiene.reclaimableCount > 0 ? 'var(--status-warning)' : 'var(--status-good)',
+                        fontWeight: 600,
+                      }}
+                    >
+                      {worktreeHygiene.reclaimableCount > 0
+                        ? `${worktreeHygiene.reclaimableCount} safe to sweep · reclaim ${formatBytesCompact(worktreeHygiene.reclaimableBytes)}`
+                        : 'Disk clean — 0 stale worktrees'}
+                    </span>
+                  </div>
+                  {worktreeHygiene.items.slice(0, 6).map((wt) => (
+                    <div
+                      key={wt.workspaceId}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        paddingTop: 5,
+                        borderTop: '1px solid var(--line)',
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <code style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink)' }}>{wt.branch}</code>
+                          <span
+                            className="tk-badge"
+                            style={{
+                              fontSize: 9.5,
+                              color: wt.canSweep ? 'var(--status-warning)' : 'var(--ink-muted)',
+                            }}
+                          >
+                            {wt.classification.replace('_', ' ')}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginTop: 1 }}>{wt.reason}</div>
+                      </div>
+                      <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)', flexShrink: 0 }}>
+                        {formatBytesCompact(wt.sizeBytes)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </section>

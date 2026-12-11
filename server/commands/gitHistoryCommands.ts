@@ -18,6 +18,7 @@ import {
 } from '@mistriwork/mistri/commands';
 import type { Rows } from '../../mistri-schema.d.ts';
 import { reviewWorktreeDiff } from '../diffReview.ts';
+import { launchExternalEditor, type ExternalEditorTarget } from '../editorBridge.ts';
 import {
   buildAutoPrProofBundle,
   executeLocalCascadeRebase,
@@ -34,6 +35,7 @@ import {
   type WorktreeCommitOpKind,
   type WorktreeHunkOpKind,
 } from '../worktree.ts';
+import { inspectWorktreeHygiene, sweepSafeWorktrees } from '../worktreeHygiene.ts';
 
 const home = defineSource<Rows>('taksal');
 
@@ -397,6 +399,150 @@ export const draftPrProofBody = defineCommand({
     return {
       markdown: prepared.markdown.slice(0, 24_000),
       summary: `Generated PR proof body (${prepared.commitCount} commit(s)).`,
+    };
+  },
+});
+
+export const openInExternalEditor = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  sources: { taksal: ['repository'] } as const,
+  read: ['workspace'],
+  write: [],
+  input: {
+    editor: field.choice(['vscode', 'cursor', 'zed', 'terminal']),
+    file_path: field.text({ max: 400, optional: true }),
+    line: field.number({ integer: true, min: 1, max: 500_000, optional: true }),
+    dry_run: field.bool({ optional: true }),
+  },
+  output: shape({
+    ok: bool(),
+    editor: text({ max: 32 }),
+    command_preview: text({ max: 600 }),
+    message: text({ max: 300 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const repo = await sources.taksal.repository.get(record.repository_id);
+    const rootDir = existsSync(record.worktree_path) ? record.worktree_path : repo?.local_path ?? '';
+    if (!rootDir || !existsSync(rootDir)) {
+      refuse('Workspace directory does not exist on disk yet.');
+    }
+    const res = launchExternalEditor({
+      editor: input.editor as ExternalEditorTarget,
+      worktreePath: rootDir,
+      filePath: input.file_path?.trim() || undefined,
+      line: input.line != null ? Number(input.line) : undefined,
+      dryRun: Boolean(input.dry_run),
+    });
+    return { res };
+  },
+  async handle({ prepared }) {
+    return {
+      ok: prepared.res.ok,
+      editor: prepared.res.editor,
+      command_preview: prepared.res.commandPreview.slice(0, 600),
+      message: prepared.res.message.slice(0, 300),
+    };
+  },
+});
+
+export const inspectAndSweepWorktrees = defineCommand({
+  source: home,
+  target: 'repository',
+  sources: { taksal: ['workspace', 'session'] } as const,
+  read: ['repository', 'workspace', 'session'],
+  write: ['workspace'],
+  input: {
+    sweep: field.bool({ optional: true }),
+    workspace_ids_json: field.text({ max: 4000, optional: true }),
+  },
+  output: shape({
+    report_json: text({ max: 24_000 }),
+    reclaimable_count: int(),
+    reclaimable_bytes: int(),
+    removed_count: int(),
+    reclaimed_bytes: int(),
+    message: text({ max: 300 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const workspaces = await sources.taksal.workspace.where({ repository_id: record.id });
+    const sessions = await sources.taksal.session.where();
+    const sessionsByWs = new Map<number, typeof sessions>();
+    for (const s of sessions) {
+      const list = sessionsByWs.get(s.workspace_id) ?? [];
+      list.push(s);
+      sessionsByWs.set(s.workspace_id, list);
+    }
+    const hygieneInputs = workspaces.map((ws) => {
+      const linked = sessionsByWs.get(ws.id) ?? [];
+      const isActiveSession = linked.some((s) => !s.archived && (s.status === 'running' || s.status === 'awaiting_approval'));
+      const hasPinnedSession = linked.some((s) => !s.archived && Boolean(s.pinned));
+      return {
+        workspaceId: ws.id,
+        name: ws.name,
+        branch: ws.branch,
+        baseBranch: ws.base_branch || record.default_branch || 'main',
+        worktreePath: ws.worktree_path,
+        repoPath: record.local_path,
+        status: ws.status,
+        isActiveSession,
+        hasPinnedSession,
+      };
+    });
+
+    let selectedIds: number[] | undefined;
+    if (input.workspace_ids_json) {
+      try {
+        const parsed = JSON.parse(input.workspace_ids_json) as unknown;
+        if (Array.isArray(parsed)) {
+          selectedIds = parsed.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+        }
+      } catch {
+        // ignore invalid filter JSON
+      }
+    }
+
+    if (input.sweep) {
+      const swept = await sweepSafeWorktrees(hygieneInputs, selectedIds);
+      const afterReport = await inspectWorktreeHygiene(hygieneInputs);
+      return {
+        report: afterReport,
+        removedIds: swept.removedWorkspaceIds,
+        reclaimedBytes: swept.reclaimedBytes,
+      };
+    }
+
+    const report = await inspectWorktreeHygiene(hygieneInputs);
+    return {
+      report,
+      removedIds: [] as readonly number[],
+      reclaimedBytes: 0,
+    };
+  },
+  async handle({ db, prepared }) {
+    for (const wsId of prepared.removedIds) {
+      try {
+        const ws = await db.workspace.get(wsId);
+        await db.workspace.update(ws, { status: 'archived' });
+      } catch {
+        // workspace may already be archived
+      }
+    }
+    const mb = (prepared.reclaimedBytes / (1024 * 1024)).toFixed(1);
+    const reclaimMb = (prepared.report.reclaimableBytes / (1024 * 1024)).toFixed(1);
+    return {
+      report_json: JSON.stringify(prepared.report).slice(0, 24_000),
+      reclaimable_count: prepared.report.reclaimableCount,
+      reclaimable_bytes: Math.min(2_147_483_647, Math.round(prepared.report.reclaimableBytes)),
+      removed_count: prepared.removedIds.length,
+      reclaimed_bytes: Math.min(2_147_483_647, Math.round(prepared.reclaimedBytes)),
+      message:
+        prepared.removedIds.length > 0
+          ? `Swept ${prepared.removedIds.length} clean/merged worktree(s), reclaiming ${mb} MB.`
+          : prepared.report.reclaimableCount > 0
+            ? `Found ${prepared.report.reclaimableCount} safe-to-sweep worktree(s) (${reclaimMb} MB reclaimable).`
+            : `All ${prepared.report.totalWorktrees} worktree(s) are active or clean — nothing stale to sweep.`,
     };
   },
 });

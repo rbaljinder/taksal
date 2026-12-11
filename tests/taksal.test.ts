@@ -3718,7 +3718,7 @@ test('PWA: native Mistri ui.pwa enabled in app.ts and static docs/ PWA manifest 
   const { decodePng } = await import('../server/visualDiff.ts');
 
   const appSrc = await readFile(join(process.cwd(), 'app.ts'), 'utf8');
-  assert.ok(/\bpwa:\s*true\b/.test(appSrc), 'app.ts should enable Mistri native ui.pwa: true');
+  assert.ok(/\bpwa:\s*(true|\{[\s\S]*?offline:\s*\{[\s\S]*?reads:\s*true)/.test(appSrc), 'app.ts should enable Mistri native ui.pwa (with 1.9.0 offline reads)');
 
   const docsManifest = JSON.parse(
     await readFile(join(process.cwd(), 'docs', 'manifest.webmanifest'), 'utf8'),
@@ -3908,4 +3908,137 @@ test('Wave 38 Daily-Driver: hunk stepping, review progress, cross-session overla
     ciLogExcerpt: 'AssertionError: expected 200 got 500',
   });
   assert.ok(ciPrompt.includes('Failing CI Log Excerpt') && ciPrompt.includes('AssertionError'));
+});
+
+test('Wave 39: traceback auto-pin parser, turn diff lookup, external editor containment, and worktree disk hygiene sweeper', async () => {
+  const {
+    extractTracebackFrames,
+    formatBytesCompact,
+    buildAutoVerifyFixPrompt,
+    buildTurnDiffLookup,
+  } = await import('../pages/workbench/dailyWorkflowHelpers.ts');
+  const { buildExternalEditorArgs, launchExternalEditor } = await import('../server/editorBridge.ts');
+  const { inspectWorktreeHygiene, sweepSafeWorktrees } = await import('../server/worktreeHygiene.ts');
+
+  // 1. Multi-language traceback extraction (JS/TS, Python, Go, ignoring node_modules & node: internals).
+  const trace = [
+    'TypeError: Cannot read properties of undefined',
+    '    at handleSubmit (pages/workbench.page.tsx:312:14)',
+    '    at processTicks (node:internal/process/task_queues:105:5)',
+    '    at run (node_modules/react/index.js:12:4)',
+    '  File "/workspace/repo/server/agent.py", line 88, in execute',
+    'panic: nil pointer in src/router.go:45',
+  ].join('\n');
+  const frames = extractTracebackFrames(trace);
+  assert.equal(frames.length, 3);
+  assert.equal(frames[0]?.label, 'server/agent.py:88');
+  assert.equal(frames[1]?.label, 'pages/workbench.page.tsx:312');
+  assert.equal(frames[2]?.label, 'src/router.go:45');
+
+  // 2. Byte formatting & Auto-Verify self-heal prompt builder.
+  assert.equal(formatBytesCompact(0), '0 B');
+  assert.equal(formatBytesCompact(2048), '2.0 KB');
+  assert.equal(formatBytesCompact(5 * 1024 * 1024), '5.0 MB');
+  const heal = buildAutoVerifyFixPrompt({
+    summary: '2 TS errors',
+    diagnosticsExcerpt: 'src/a.ts:10 Type mismatch',
+    attempt: 1,
+    maxAttempts: 2,
+  });
+  assert.ok(heal.includes('(1/2)') && heal.includes('src/a.ts:10'));
+
+  // 3. Per-turn diff lookup correlates checkpoints to closest assistant turn.
+  const lookup = buildTurnDiffLookup(
+    [
+      { id: 'cp-1', createdAt: '2026-12-11T10:00:05.000Z', filesChanged: 3, label: 'Turn 1' },
+      { id: 'cp-0', createdAt: '2026-12-11T09:50:00.000Z', filesChanged: 0, label: 'Noop' },
+    ],
+    [
+      { id: 101, role: 'user', createdAt: '2026-12-11T10:00:00.000Z' },
+      { id: 102, role: 'assistant', createdAt: '2026-12-11T10:00:04.000Z' },
+    ],
+  );
+  assert.equal(lookup['102']?.checkpointId, 'cp-1');
+  assert.equal(lookup['102']?.filesChanged, 3);
+
+  // 4. External editor bridge enforces strict worktree containment and zero shell execution.
+  const tmpRoot = await mkdtemp(join(tmpdir(), 'taksal-w39-'));
+  try {
+    const wtDir = join(tmpRoot, 'wt-a');
+    await mkdir(join(wtDir, 'src'), { recursive: true });
+    await writeFile(join(wtDir, 'src', 'index.ts'), 'export const x = 1;\n', 'utf8');
+
+    const vsArgs = buildExternalEditorArgs({
+      editor: 'vscode',
+      bin: 'code',
+      worktreePath: wtDir,
+      filePath: 'src/index.ts',
+      line: 12,
+    });
+    assert.ok(vsArgs.includes('--goto') && vsArgs.some((a) => a.endsWith('src/index.ts:12')));
+
+    assert.throws(() =>
+      buildExternalEditorArgs({
+        editor: 'cursor',
+        bin: 'cursor',
+        worktreePath: wtDir,
+        filePath: '../../etc/passwd',
+      }),
+    );
+
+    const dry = launchExternalEditor({
+      editor: 'vscode',
+      worktreePath: wtDir,
+      filePath: 'src/index.ts',
+      line: 1,
+      dryRun: true,
+    });
+    assert.ok(dry.commandPreview.includes('src/index.ts:1'));
+
+    // 5. Worktree Disk Hygiene scanner classifies active/pinned vs clean-stale safely and only sweeps safe entries.
+    const repoDir = join(tmpRoot, 'repo');
+    const cleanWtDir = join(tmpRoot, 'wt-clean');
+    const activeWtDir = join(tmpRoot, 'wt-active');
+    await mkdir(repoDir, { recursive: true });
+    await mkdir(cleanWtDir, { recursive: true });
+    await mkdir(activeWtDir, { recursive: true });
+    await writeFile(join(cleanWtDir, 'artifact.bin'), 'x'.repeat(4096), 'utf8');
+    await writeFile(join(activeWtDir, 'live.ts'), 'export const live = true;\n', 'utf8');
+
+    const hygieneInputs = [
+      {
+        workspaceId: 1,
+        name: 'Stale Clean WT',
+        branch: 'feat/old',
+        baseBranch: 'main',
+        worktreePath: cleanWtDir,
+        repoPath: repoDir,
+        status: 'ready',
+        isActiveSession: false,
+        hasPinnedSession: false,
+      },
+      {
+        workspaceId: 2,
+        name: 'Pinned Active WT',
+        branch: 'feat/live',
+        baseBranch: 'main',
+        worktreePath: activeWtDir,
+        repoPath: repoDir,
+        status: 'ready',
+        isActiveSession: true,
+        hasPinnedSession: true,
+      },
+    ];
+    const report = await inspectWorktreeHygiene(hygieneInputs);
+    assert.equal(report.reclaimableCount, 1);
+    assert.ok(report.reclaimableBytes >= 4096);
+    assert.equal(report.items.find((i) => i.workspaceId === 1)?.canSweep, true);
+    assert.equal(report.items.find((i) => i.workspaceId === 2)?.canSweep, false);
+
+    const swept = await sweepSafeWorktrees(hygieneInputs);
+    assert.deepEqual(swept.removedWorkspaceIds, [1]);
+    assert.ok(swept.reclaimedBytes >= 4096);
+  } finally {
+    await rm(tmpRoot, { recursive: true, force: true });
+  }
 });

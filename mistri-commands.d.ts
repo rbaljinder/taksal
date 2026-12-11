@@ -39,6 +39,7 @@ export type Commands = {
   fetchFailedCi: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["fetchFailedCi"]> };
   fixAllPrThreads: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["fixAllPrThreads"]> };
   forkSession: { target: "session"; targets: "one"; input: "title" | "create_worktree" | "branch_name" | "provider_account_id" | "model_override" | "runtime_kind" | "permission_mode" | "before_message_id"; output: CommandOutput<CommandModule["forkSession"]> };
+  inspectAndSweepWorktrees: { target: "repository"; targets: "one"; input: "sweep" | "workspace_ids_json"; output: CommandOutput<CommandModule["inspectAndSweepWorktrees"]> };
   inspectCommitDiff: { target: "workspace"; targets: "one"; input: "sha"; output: CommandOutput<CommandModule["inspectCommitDiff"]> };
   inspectCommitHistory: { target: "workspace"; targets: "one"; input: "limit"; output: CommandOutput<CommandModule["inspectCommitHistory"]> };
   inspectEnvironmentDoctor: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectEnvironmentDoctor"]> };
@@ -61,6 +62,7 @@ export type Commands = {
   mergePrTrain: { target: "repository"; targets: "one"; input: "strategy" | "pr_ids_csv"; output: CommandOutput<CommandModule["mergePrTrain"]> };
   mergeWorkspace: { target: "workspace"; targets: "one"; input: "target_branch" | "commit_message"; output: CommandOutput<CommandModule["mergeWorkspace"]> };
   openDesktopAppWindow: { target: "repository"; targets: "one"; input: "url"; output: CommandOutput<CommandModule["openDesktopAppWindow"]> };
+  openInExternalEditor: { target: "workspace"; targets: "one"; input: "editor" | "file_path" | "line" | "dry_run"; output: CommandOutput<CommandModule["openInExternalEditor"]> };
   openPrInWorkbench: { target: "github_pr"; targets: "one"; input: "intent"; output: CommandOutput<CommandModule["openPrInWorkbench"]> };
   pickRaceWinner: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["pickRaceWinner"]> };
   pinExternalItemToSession: { target: "external_item"; targets: "one"; input: "session_id"; output: CommandOutput<CommandModule["pinExternalItemToSession"]> };

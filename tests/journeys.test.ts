@@ -307,4 +307,25 @@ test('Wave 38 journeys: forkSession before_message_id and openPrInWorkbench revi
       'Fix CI intent should return structured CI-fix prompt',
     );
   }
+
+  // 3. Wave 39: External editor dry-run handoff + Worktree Disk Hygiene scan.
+  const workspaces = await client.rows('workspace', { limit: 10 });
+  assert.ok(workspaces.ok && workspaces.value.length > 0);
+  const wsKey = await client.key('workspace', workspaces.value[0]!);
+  const editorRes = await client.command('openInExternalEditor', wsKey, {
+    editor: 'vscode',
+    dry_run: true,
+  });
+  assertApplied(editorRes, t);
+  const editorOut = (editorRes.value as { result?: { editor?: string; command_preview?: string } }).result;
+  assert.equal(editorOut?.editor, 'vscode');
+
+  const repos = await client.rows('repository', { limit: 5 });
+  assert.ok(repos.ok && repos.value.length > 0);
+  const repoKey = await client.key('repository', repos.value[0]!);
+  const hygieneRes = await client.command('inspectAndSweepWorktrees', repoKey, { sweep: false });
+  assertApplied(hygieneRes, t);
+  const hygieneOut = (hygieneRes.value as { result?: { report_json?: string; removed_count?: number } }).result;
+  assert.equal(hygieneOut?.removed_count, 0);
+  assert.ok(String(hygieneOut?.report_json ?? '').includes('totalWorktrees'));
 });
