@@ -568,4 +568,139 @@ export function evaluateSpendBudgetClient(opts: {
   return { todaySpendUsd, repoSpendUsd, status, shouldBlockLaunch, headline };
 }
 
+/** Wave 44.2 — Build a focused, hunk-scoped Explain or Add Test prompt. */
+export function buildHunkAiPrompt(
+  kind: 'explain' | 'test',
+  input: {
+    readonly file: string;
+    readonly startLine: number;
+    readonly header: string;
+    readonly patch: string;
+  },
+): string {
+  const snippet = input.patch.trim().slice(0, 2200);
+  if (kind === 'explain') {
+    return [
+      `Explain this specific hunk in \`${input.file}:${input.startLine}\` (${input.header}):`,
+      'Summarize intent, subtle edge cases, and whether any invariant could break. Keep it concise.',
+      '```diff',
+      snippet,
+      '```',
+    ].join('\n');
+  }
+  return [
+    `Write a focused unit test covering this exact hunk in \`${input.file}:${input.startLine}\` (${input.header}):`,
+    'Cover the happy path plus the main edge case, then run the test file to verify it passes.',
+    '```diff',
+    snippet,
+    '```',
+  ].join('\n');
+}
+
+/** Wave 44.3 — Resolve direct local imports referenced by an active source file against known worktree files. */
+export function extractRelatedImportPaths(
+  fileContent: string,
+  currentFilePath: string,
+  worktreeFiles: readonly string[],
+  limit = 4,
+): string[] {
+  if (!fileContent || !currentFilePath || worktreeFiles.length === 0) return [];
+  const fileSet = new Set(worktreeFiles);
+  const currentDir = currentFilePath.includes('/')
+    ? currentFilePath.slice(0, currentFilePath.lastIndexOf('/'))
+    : '';
+
+  const normalizeRel = (baseDir: string, spec: string): string => {
+    const parts = (baseDir ? `${baseDir}/${spec}` : spec).split('/');
+    const stack: string[] = [];
+    for (const p of parts) {
+      if (!p || p === '.') continue;
+      if (p === '..') stack.pop();
+      else stack.push(p);
+    }
+    return stack.join('/');
+  };
+
+  const specs: string[] = [];
+  for (const m of fileContent.matchAll(/(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?['"](\.[^'"]+)['"]/g)) {
+    if (m[1]) specs.push(m[1]);
+  }
+  for (const m of fileContent.matchAll(/require\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
+    if (m[1]) specs.push(m[1]);
+  }
+
+  const out: string[] = [];
+  const seen = new Set<string>([currentFilePath]);
+  const exts = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '/index.ts', '/index.tsx', '/index.js'];
+  for (const rawSpec of specs) {
+    if (out.length >= limit) break;
+    const base = normalizeRel(currentDir, rawSpec);
+    const stem = base.replace(/\.(?:js|mjs|cjs)$/, '');
+    for (const candidate of [base, ...exts.map((e) => `${stem}${e}`)]) {
+      if (fileSet.has(candidate) && !seen.has(candidate)) {
+        seen.add(candidate);
+        out.push(candidate);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+export const PALETTE_FRECENCY_KEY = 'taksal.palette_frecency.v1';
+
+export function loadPaletteFrecency(): Record<string, { readonly count: number; readonly lastMs: number }> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(PALETTE_FRECENCY_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, { count?: number; lastMs?: number }>;
+    const out: Record<string, { readonly count: number; readonly lastMs: number }> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v.count === 'number' && typeof v.lastMs === 'number') {
+        out[k] = { count: v.count, lastMs: v.lastMs };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function recordPaletteFrecency(
+  current: Readonly<Record<string, { readonly count: number; readonly lastMs: number }>>,
+  id: string,
+  nowMs = Date.now(),
+): Record<string, { readonly count: number; readonly lastMs: number }> {
+  const prev = current[id];
+  const next = {
+    ...current,
+    [id]: { count: (prev?.count ?? 0) + 1, lastMs: nowMs },
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(PALETTE_FRECENCY_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  return next;
+}
+
+export function rankPaletteItems<T extends { readonly id: string }>(
+  items: readonly T[],
+  frecency: Readonly<Record<string, { readonly count: number; readonly lastMs: number }>>,
+  nowMs = Date.now(),
+): T[] {
+  const scoreOf = (id: string): number => {
+    const entry = frecency[id];
+    if (!entry) return 0;
+    const ageHours = Math.max(0, (nowMs - entry.lastMs) / 3_600_000);
+    const decay = 1 / (1 + ageHours / 24);
+    return entry.count * 10 * decay;
+  };
+  return [...items].sort((a, b) => scoreOf(b.id) - scoreOf(a.id));
+}
+
+
 

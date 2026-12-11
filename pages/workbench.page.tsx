@@ -179,16 +179,29 @@ import {
 } from './workbench/GitBranchStashModal.tsx';
 import { useLiveSessionPresence } from './workbench/useLiveSessionPresence.ts';
 import {
+  fireDesktopTurnAlert,
+  loadNotifyChimePref,
+  playTurnCompleteChime,
+  saveNotifyChimePref,
+  type NotifyChimePref,
+} from './workbench/audioChime.ts';
+import {
   buildAutoVerifyFixPrompt,
+  buildHunkAiPrompt,
   buildTurnDiffLookup,
   computeFileOverlaps,
   computeReviewProgress,
   DRAFT_STORAGE_KEY,
   evaluateSpendBudgetClient,
+  expandPromptTemplateClient,
   extractChangedPathsFromPatch,
+  extractRelatedImportPaths,
   flattenFileHunks,
+  loadPaletteFrecency,
   loadSpendCapPolicy,
   parseDraftMap,
+  rankPaletteItems,
+  recordPaletteFrecency,
   saveSpendCapPolicy,
   stepHunkCursor,
   updateDraftMap,
@@ -370,6 +383,9 @@ const page = definePage({
     'listPromptTemplates',
     'savePromptTemplate',
     'runWorktreeBranchStashCmd',
+    'handoffSession',
+    'syncPrProofBody',
+    'runMultiRepoGitSync',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -1121,6 +1137,13 @@ function TaksalIDE() {
   const cmdListPromptTemplates = page.useCommand('listPromptTemplates');
   const cmdSavePromptTemplate = page.useCommand('savePromptTemplate');
   const cmdWorktreeBranchStash = page.useCommand('runWorktreeBranchStashCmd');
+  const cmdHandoffSession = page.useCommand('handoffSession');
+  const cmdSyncPrProofBody = page.useCommand('syncPrProofBody');
+  const cmdMultiRepoGitSync = page.useCommand('runMultiRepoGitSync');
+  const [notifyChimePref, setNotifyChimePref] = useState<NotifyChimePref>(() => loadNotifyChimePref());
+  const [paletteFrecency, setPaletteFrecency] = useState<Record<string, { readonly count: number; readonly lastMs: number }>>(() =>
+    loadPaletteFrecency(),
+  );
   const [selectedCheckpointId, setSelectedCheckpointId] = useState<string | null>(null);
   const [checkpointDiff, setCheckpointDiff] = useState<TurnCheckpointDiffView | null>(null);
   const [loadingCheckpointDiff, setLoadingCheckpointDiff] = useState(false);
@@ -3820,6 +3843,20 @@ function TaksalIDE() {
 
     if (!wasRunning || nowRunning || busy) return;
 
+    // Wave 44.4: Soft audio chime + optional desktop alert on turn settle / approval pause.
+    const needsApproval = activeSession.status === 'awaiting_approval';
+    if (notifyChimePref.audioEnabled) {
+      playTurnCompleteChime(needsApproval ? 'approval' : 'done');
+    }
+    if (notifyChimePref.desktopEnabled) {
+      fireDesktopTurnAlert(
+        needsApproval ? `Needs Approval — ${activeSession.title}` : `Turn Complete — ${activeSession.title}`,
+        needsApproval
+          ? 'An agent action is waiting for your approval in Taksal.'
+          : 'Your coding turn finished and is ready to review.',
+      );
+    }
+
     // 1. Queued follow-ups take priority when the turn finishes cleanly.
     const queue = queuedPromptsBySession[sid] ?? [];
     if (queue.length > 0) {
@@ -4225,6 +4262,71 @@ function TaksalIDE() {
     await handleRunBranchStashOp('list', { silent: true });
   }
 
+  async function handleHandoffSession() {
+    if (!activeSession) return;
+    await runAction(async () => {
+      const out = await cmdHandoffSession.run({ id: activeSession.id }, {});
+      if (out.status === 'applied' && out.output) {
+        setSessionParam(out.output.new_session_id);
+        notify('good', out.output.message);
+      }
+      return out;
+    });
+  }
+
+  async function handleSyncPrProof(prId: number) {
+    await runAction(async () => {
+      const out = await cmdSyncPrProofBody.run({ id: prId }, {});
+      if (out.status === 'applied' && out.output) {
+        notify(out.output.ok ? 'good' : 'info', out.output.message);
+      }
+      return out;
+    });
+  }
+
+  async function handleMultiRepoGitSync(
+    op: 'commit_all' | 'branch_all',
+    opts: { readonly commitMessage?: string; readonly branchName?: string },
+  ) {
+    if (!activeSession) return;
+    setBranchBusyOp(op === 'commit_all' ? 'multi_commit_all' : 'multi_branch_all');
+    try {
+      await runAction(async () => {
+        const out = await cmdMultiRepoGitSync.run(
+          { id: activeSession.id },
+          {
+            op,
+            commit_message: opts.commitMessage,
+            branch_name: opts.branchName,
+          },
+        );
+        if (out.status === 'applied' && out.output) {
+          notify(out.output.ok ? 'good' : 'bad', out.output.message);
+          if (focusedWorkspace) {
+            void handleRunBranchStashOp('list', { silent: true });
+            void cmdRefreshDiff.run({ id: focusedWorkspace.id }, {});
+          }
+        }
+        return out;
+      });
+    } finally {
+      setBranchBusyOp(null);
+    }
+  }
+
+  const relatedImportFiles = useMemo(() => {
+    if (!loadedFile?.content || !loadedFile?.path) return [];
+    const available = loadedFile.files ?? [];
+    if (available.length === 0) return [];
+    return extractRelatedImportPaths(loadedFile.content, loadedFile.path, available, 5);
+  }, [loadedFile]);
+
+  const handlePinRelatedImport = (filePath: string) => {
+    if (!activeSession) return;
+    void handleUpsertContext({ kind: 'file', ref: filePath, title: filePath, enabled: true });
+    notify('good', `Pinned ${filePath} into session context.`);
+  };
+
   useEffect(() => {
     if (!focusedWorkspace?.id) return;
     let cancelled = false;
@@ -4593,9 +4695,9 @@ function TaksalIDE() {
     );
   };
 
-  // Command palette (⌘K).
-  const paletteItems = useMemo<CommandPaletteItem[]>(
-    () => [
+  // Command palette (⌘K) with frecency ranking (Wave 46.1).
+  const paletteItems = useMemo<CommandPaletteItem[]>(() => {
+    const raw: CommandPaletteItem[] = [
       { id: 'open-settings', label: 'Settings & Appearance (Theme, Accent, Density, Chat)', shortcut: '⌘,', group: 'Appearance' },
       {
         id: 'toggle-theme',
@@ -4639,6 +4741,7 @@ function TaksalIDE() {
             { id: 'attach-repo', label: 'Attach Another Repository to Active Session', group: 'Multi-Repo' },
             { id: 'watch-fleet', label: 'Open Live Multi-Session Observer', shortcut: '⌘⇧O', group: 'Observe' },
             { id: 'fork-session', label: 'Fork Active Session', group: 'Sessions' },
+            { id: 'handoff-session', label: 'Hand Off Session to Fresh Clean Context (.taksal-handoff.md)', group: 'Sessions' },
             { id: 'spawn-subagent', label: 'Spawn Sub-Agent (Researcher / Reviewer / Coder)', group: 'Sessions' },
           ]
         : []),
@@ -4647,6 +4750,7 @@ function TaksalIDE() {
         : []),
       ...(focusedWorkspace
         ? [
+            { id: 'open-branch-drawer', label: 'Branches & Stash Drawer (Switch, Stash, Multi-Repo Sync)', shortcut: '⌘⇧B', group: 'Git' },
             {
               id: 'open-pr',
               label: isMultiRepoSession ? `Open Linked Multi-Repo PRs (${activeAttached.length})` : 'Open GitHub Pull Request',
@@ -4662,6 +4766,11 @@ function TaksalIDE() {
             },
           ]
         : []),
+      ...promptTemplates.slice(0, 8).map((tpl) => ({
+        id: `tpl:${tpl.slug}`,
+        label: `Prompt Template: /${tpl.slug} — ${tpl.name}`,
+        group: 'Prompts',
+      })),
       { id: 'open-context', label: 'Open Context Budget, Efficiency, Skills & Plugins', group: 'Context' },
       { id: 'rewind-checkpoint', label: 'Rewind Worktree to Per-Turn Checkpoint (/rewind)', group: 'Git' },
       { id: 'ai-diff-review', label: 'Run AI Pre-PR Diff Review (Pin Findings to Gutter)', group: 'Verify' },
@@ -4699,13 +4808,35 @@ function TaksalIDE() {
         group: 'Layout',
       },
       { id: 'open-overview', label: 'Open Mistri Overview Dashboard', group: 'Navigation' },
-    ],
-    [activeSession, focusedWorkspace, isMultiRepoSession, activeAttached.length, diffStyle, bottomCollapsed, sidebarMode, filesRailOpen, showDiffPane, showChatPane, chatPosition, raceCandidates.length, routineList.length, githubPrList.length, connectorList.length, doctorReport, resolvedTheme],
-  );
+    ];
+    return rankPaletteItems(raw, paletteFrecency);
+  }, [activeSession, focusedWorkspace, isMultiRepoSession, activeAttached.length, diffStyle, bottomCollapsed, sidebarMode, filesRailOpen, showDiffPane, showChatPane, chatPosition, raceCandidates.length, routineList.length, githubPrList.length, connectorList.length, doctorReport, resolvedTheme, promptTemplates, paletteFrecency]);
 
   function handlePaletteSelect(item: CommandPaletteItem) {
     setPaletteOpen(false);
+    setPaletteFrecency((prev) => recordPaletteFrecency(prev, item.id));
+    if (item.id.startsWith('tpl:')) {
+      const slug = item.id.slice(4);
+      const tpl = promptTemplates.find((t) => t.slug === slug);
+      if (tpl) {
+        const expanded = expandPromptTemplateClient(tpl.body, {
+          file: selectedDiffFile ? selectedDiffFile.split(':').slice(1).join(':') : loadedFile?.path ?? null,
+          branch: focusedWorkspace?.branch ?? null,
+          repo: focusedRepo?.name ?? null,
+        });
+        setShowChatPane(true);
+        setComposerText(expanded);
+        notify('info', `Inserted /${tpl.slug} prompt template.`);
+      }
+      return;
+    }
     switch (item.id) {
+      case 'handoff-session':
+        void handleHandoffSession();
+        break;
+      case 'open-branch-drawer':
+        void handleOpenBranchDrawer();
+        break;
       case 'open-settings':
         setSettingsOpen(true);
         break;
@@ -6109,6 +6240,50 @@ function TaksalIDE() {
                     <span style={{ color: 'var(--status-critical)' }}>-{fileItem.deletions}</span>
                   </span>
                   {(() => {
+                    const totalDelta = Math.max(1, fileItem.additions + fileItem.deletions);
+                    const addPct = Math.round((fileItem.additions / totalDelta) * 100);
+                    const delPct = 100 - addPct;
+                    const openFileCommentCount = diffCommentList.filter(
+                      (c) => c.workspace_id === fileItem.workspaceId && c.file_path === fileItem.path && c.status === 'open',
+                    ).length;
+                    return (
+                      <span
+                        className="tk-diff-secondary-action"
+                        title={`Change density: +${fileItem.additions} / -${fileItem.deletions} across ${fileHunks.length} hunk(s)${openFileCommentCount > 0 ? ` · ${openFileCommentCount} open comment(s)` : ''}`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          flexShrink: 0,
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 34,
+                            height: 5,
+                            borderRadius: 999,
+                            overflow: 'hidden',
+                            display: 'inline-flex',
+                            background: 'var(--line)',
+                          }}
+                        >
+                          {addPct > 0 && (
+                            <span style={{ width: `${addPct}%`, background: 'var(--status-good)', display: 'block' }} />
+                          )}
+                          {delPct > 0 && (
+                            <span style={{ width: `${delPct}%`, background: 'var(--status-critical)', display: 'block' }} />
+                          )}
+                        </span>
+                        {openFileCommentCount > 0 && (
+                          <span
+                            className="tk-dot"
+                            style={{ width: 6, height: 6, background: 'var(--status-warning)' }}
+                          />
+                        )}
+                      </span>
+                    );
+                  })()}
+                  {(() => {
                     const overlap = fileOverlapsByKey[fileItem.key];
                     if (!overlap) return null;
                     const names = overlap.otherSessions.map((s) => s.sessionTitle).join(', ');
@@ -6289,6 +6464,46 @@ function TaksalIDE() {
                             }}
                           >
                             Revert
+                          </button>
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-xs"
+                            disabled={busy}
+                            title="Ask agent to explain this hunk in plain language"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              const prompt = buildHunkAiPrompt('explain', {
+                                file: fileItem.path,
+                                startLine: hk.newStart,
+                                header: hk.header,
+                                patch: hk.patch,
+                              });
+                              setShowChatPane(true);
+                              setComposerText(prompt);
+                              void handleComposerSubmit(prompt);
+                            }}
+                          >
+                            Explain
+                          </button>
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-xs"
+                            disabled={busy}
+                            title="Ask agent to generate focused unit tests for this hunk"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              const prompt = buildHunkAiPrompt('test', {
+                                file: fileItem.path,
+                                startLine: hk.newStart,
+                                header: hk.header,
+                                patch: hk.patch,
+                              });
+                              setShowChatPane(true);
+                              setComposerText(prompt);
+                              void handleComposerSubmit(prompt);
+                            }}
+                          >
+                            Test
                           </button>
                           <button
                             type="button"
@@ -7380,6 +7595,16 @@ function TaksalIDE() {
                                     className="tk-popover-item"
                                     onClick={() => {
                                       setChatMoreOpen(false);
+                                      void handleHandoffSession();
+                                    }}
+                                  >
+                                    <span>Hand Off to Fresh Session</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="tk-popover-item"
+                                    onClick={() => {
+                                      setChatMoreOpen(false);
                                       setShowInlineTools((v) => !v);
                                     }}
                                   >
@@ -7694,6 +7919,27 @@ function TaksalIDE() {
                             onEditAndFork={handleEditAndForkMessage}
                             turnDiffByMessageId={turnDiffByMessageId}
                             onInspectTurnDiff={(cpId) => void handleOpenCheckpoints(cpId)}
+                            emptyContext={{
+                              repoName: focusedRepo?.name,
+                              branch: focusedWorkspace?.branch,
+                              runtimeLabel: activeSession?.runtime_kind ? `Runtime: ${activeSession.runtime_kind}` : undefined,
+                              starters:
+                                promptTemplates.length > 0
+                                  ? promptTemplates.slice(0, 4).map((t) => ({
+                                      label: `/${t.slug} — ${t.name}`,
+                                      prompt: expandPromptTemplateClient(t.body, {
+                                        file: selectedDiffFile ? selectedDiffFile.split(':').slice(1).join(':') : loadedFile?.path ?? null,
+                                        branch: focusedWorkspace?.branch ?? null,
+                                        repo: focusedRepo?.name ?? null,
+                                      }),
+                                    }))
+                                  : [
+                                      { label: 'Review current diff', prompt: 'Review the current diff for bugs, regressions, and missing edge-case tests.' },
+                                      { label: 'Write unit tests', prompt: 'Write focused unit tests covering the recent changes and verify they pass.' },
+                                      { label: 'Explain architecture', prompt: 'Summarize the architecture and key entry points of this repository.' },
+                                    ],
+                            }}
+                            onPickStarter={(promptText) => setComposerText(promptText)}
                           />
                         )}
                       </div>
@@ -7791,6 +8037,8 @@ function TaksalIDE() {
                         activeBranch={focusedWorkspace?.branch ?? null}
                         activeRepoName={focusedRepo?.name ?? null}
                         onSavePromptTemplate={handleSavePromptTemplate}
+                        relatedImportFiles={relatedImportFiles}
+                        onPinRelatedFile={handlePinRelatedImport}
                         contextSummary={{
                           utilizationPct: contextBudget.utilizationPct,
                           pinnedCount: activePinnedCount,
@@ -8205,6 +8453,7 @@ function TaksalIDE() {
                     return out;
                   })
                 }
+                onSyncPrProof={(prId) => void handleSyncPrProof(prId)}
                 busy={busy}
                 syncing={syncingCockpit}
                 onSyncCockpit={() => {
@@ -9006,6 +9255,11 @@ function TaksalIDE() {
             setSpendCapPolicy(next);
             saveSpendCapPolicy(next);
           }}
+          notifyChimePref={notifyChimePref}
+          onChangeNotifyChimePref={(next) => {
+            setNotifyChimePref(next);
+            saveNotifyChimePref(next);
+          }}
           isStandaloneApp={isStandaloneApp}
           hasDeferredInstallPrompt={Boolean(deferredInstallPrompt)}
           onChangeTheme={setThemePref}
@@ -9043,6 +9297,9 @@ function TaksalIDE() {
           busyOp={branchBusyOp}
           previewStashRef={previewStashRef}
           previewStashDiff={previewStashDiff}
+          attachedReposCount={activeAttached.length}
+          onMultiRepoCommitAll={(commitMessage) => void handleMultiRepoGitSync('commit_all', { commitMessage })}
+          onMultiRepoBranchAll={(branchName) => void handleMultiRepoGitSync('branch_all', { branchName })}
           onClose={() => setBranchDrawerOpen(false)}
           onRefresh={() => void handleRunBranchStashOp('list', { silent: true })}
           onCheckoutBranch={(branchName) => void handleRunBranchStashOp('checkout', { branchName })}

@@ -24,11 +24,14 @@ import {
   buildAutoPrProofBundle,
   executeLocalCascadeRebase,
   planStackedPrCascadeRebase,
+  updatePullRequestBody,
 } from '../github.ts';
+import { writeSessionHandoffFile } from '../handoff.ts';
 import { discoverPromptTemplates, saveWorkspacePromptTemplate } from '../promptTemplates.ts';
 import { cancelWorkspaceTerminalCommand } from '../terminalRunner.ts';
 import {
   blameWorktreeFile,
+  commitWorktree,
   inspectWorktreeCommitDiff,
   inspectWorktreeDiff,
   listWorktreeCommits,
@@ -723,5 +726,333 @@ export const runWorktreeBranchStashCmd = defineCommand({
     };
   },
 });
+
+export const handoffSession = defineCommand({
+  source: home,
+  target: 'session',
+  sources: {
+    taksal: ['workspace', 'repository', 'message', 'verification_run', 'diff_comment', 'session_workspace'],
+  } as const,
+  read: [
+    'session',
+    'workspace',
+    'repository',
+    'provider_account',
+    'message',
+    'verification_run',
+    'diff_comment',
+    'session_workspace',
+  ],
+  write: ['session', 'message', 'session_workspace', 'session_context_item'],
+  input: {
+    title: field.text({ max: 140, optional: true }),
+  },
+  output: shape({
+    new_session_id: int(),
+    file_path: text({ max: 120 }),
+    distilled_turns: int(),
+    brief_markdown: text({ max: 12_000 }),
+    message: text({ max: 280 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const ws = await sources.taksal.workspace.get(record.workspace_id);
+    if (!ws) refuse('Session workspace was not found.');
+    const repo = await sources.taksal.repository.get(ws.repository_id);
+    const [msgs, vruns, comments, links] = await Promise.all([
+      sources.taksal.message.where({ session_id: record.id }),
+      sources.taksal.verification_run.where({ session_id: record.id }),
+      sources.taksal.diff_comment.where({ workspace_id: ws.id }),
+      sources.taksal.session_workspace.where({ session_id: record.id }),
+    ]);
+
+    const diffReport = existsSync(ws.worktree_path) ? await inspectWorktreeDiff(ws.worktree_path) : null;
+    const latestVerify = [...vruns].sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')))[0];
+    const openCommentsCount = comments.filter((c) => c.status === 'open').length;
+
+    const handoff = writeSessionHandoffFile(ws.worktree_path, {
+      sessionTitle: record.title,
+      branch: ws.branch,
+      baseBranch: ws.base_branch || repo?.default_branch || 'main',
+      repoName: repo?.name ?? ws.name,
+      messages: msgs.map((m) => ({ role: m.role, content: m.content, createdAt: m.created_at })),
+      changedFiles: (diffReport?.files ?? []).map((f) => f.path),
+      insertions: diffReport?.insertions ?? ws.insertions ?? 0,
+      deletions: diffReport?.deletions ?? ws.deletions ?? 0,
+      verifySummary: latestVerify ? `${latestVerify.status}: ${latestVerify.summary ?? ''}` : null,
+      openCommentsCount,
+    });
+
+    const newTitle = (input.title?.trim() || `${record.title} (Handoff)`).slice(0, 120);
+    return { ws, repo, links, handoff, newTitle };
+  },
+  async handle({ db, record, now, prepared }) {
+    const isoNow = now().toISOString();
+    const created = await db.session.insert({
+      workspace_id: record.workspace_id,
+      parent_session_id: record.id,
+      title: prepared.newTitle,
+      agent_role: record.agent_role,
+      runtime_kind: record.runtime_kind,
+      permission_mode: record.permission_mode,
+      provider_account_id: record.provider_account_id,
+      model_override: record.model_override,
+      race_group: null,
+      acp_session_id: null,
+      checkpoint_json: null,
+      status: 'idle',
+      turns_count: 0,
+      tokens_used: 0,
+      input_tokens: 0,
+      cached_tokens: 0,
+      output_tokens: 0,
+      tokens_saved: 0,
+      estimated_cost_usd: 0,
+      token_budget: record.token_budget,
+      auto_compact_pct: record.auto_compact_pct,
+      last_error: null,
+      pinned: false,
+      archived: false,
+      full_access: record.full_access,
+      created_at: isoNow,
+      updated_at: isoNow,
+    });
+
+    // Carry over attached multi-repo workspaces
+    if (prepared.links.length > 0) {
+      for (const link of prepared.links) {
+        await db.session_workspace.insert({
+          session_id: created.id,
+          workspace_id: link.workspace_id,
+          role: link.role,
+          alias: link.alias,
+          added_by: 'auto',
+          created_at: isoNow,
+        });
+      }
+    } else {
+      await db.session_workspace.insert({
+        session_id: created.id,
+        workspace_id: record.workspace_id,
+        role: 'primary',
+        alias: prepared.repo?.slug ?? prepared.ws.name,
+        added_by: 'auto',
+        created_at: isoNow,
+      });
+    }
+
+    // Seed handoff context item + opening summary message in the fresh session
+    await db.session_context_item.insert({
+      session_id: created.id,
+      kind: 'compaction',
+      ref: prepared.handoff.filePath,
+      title: `Handoff from #${record.id} ${record.title}`.slice(0, 120),
+      content: prepared.handoff.markdown.slice(0, 12_000),
+      tokens_est: Math.max(100, Math.round(prepared.handoff.markdown.length / 4)),
+      pinned: true,
+      enabled: true,
+      created_at: isoNow,
+    });
+
+    await db.message.insert({
+      session_id: created.id,
+      role: 'assistant',
+      content: prepared.handoff.markdown.slice(0, 12_000),
+      reasoning: null,
+      tool_name: null,
+      model_used: 'taksal-handoff',
+      tokens: Math.max(80, Math.round(prepared.handoff.markdown.length / 4)),
+      created_at: isoNow,
+    });
+
+    return {
+      new_session_id: created.id,
+      file_path: prepared.handoff.filePath,
+      distilled_turns: prepared.handoff.distilledTurns,
+      brief_markdown: prepared.handoff.markdown.slice(0, 12_000),
+      message: `Handed off #${record.id} (${prepared.handoff.distilledTurns} turns) into clean session #${created.id}${prepared.handoff.writtenToDisk ? ' and wrote .taksal-handoff.md' : ''}.`,
+    };
+  },
+});
+
+export const syncPrProofBody = defineCommand({
+  source: home,
+  target: 'github_pr',
+  sources: { taksal: ['repository', 'workspace', 'verification_run'] } as const,
+  read: ['github_pr', 'repository', 'workspace', 'verification_run'],
+  write: [],
+  input: {
+    custom_body: field.text({ max: 24_000, optional: true }),
+  },
+  output: shape({
+    ok: bool(),
+    source: text({ max: 24 }),
+    markdown: text({ max: 24_000 }),
+    message: text({ max: 320 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const repoId = record.repository_id;
+    const repo = repoId != null ? await sources.taksal.repository.get(repoId) : null;
+    const workspaces = repoId != null ? await sources.taksal.workspace.where({ repository_id: repoId }) : [];
+    const matchingWs = workspaces.find((w) => w.branch === record.head_branch) ?? workspaces[0];
+    const vruns = matchingWs
+      ? await sources.taksal.verification_run.where({ workspace_id: matchingWs.id })
+      : [];
+    const latestVerify = [...vruns].sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')))[0];
+
+    let markdown = input.custom_body?.trim() || '';
+    if (!markdown) {
+      const worktreeRoot = matchingWs && existsSync(matchingWs.worktree_path) ? matchingWs.worktree_path : repo?.local_path ?? '';
+      const commits = worktreeRoot && existsSync(worktreeRoot) ? await listWorktreeCommits(worktreeRoot, 8) : [];
+      const diff = worktreeRoot && existsSync(worktreeRoot) ? await inspectWorktreeDiff(worktreeRoot) : null;
+      markdown = buildAutoPrProofBundle({
+        branch: record.head_branch,
+        baseBranch: record.base_branch || 'main',
+        commits: commits.map((c) => ({ shortSha: c.shortSha, subject: c.subject })),
+        filesChanged: diff?.filesChanged ?? record.changed_files ?? 0,
+        insertions: diff?.insertions ?? record.additions ?? 0,
+        deletions: diff?.deletions ?? record.deletions ?? 0,
+        verificationStatus: latestVerify?.status ?? undefined,
+        verificationSummary: latestVerify?.summary ?? undefined,
+      });
+    }
+
+    const res = await updatePullRequestBody({
+      repoSlug: record.repo_slug,
+      prNumber: record.pr_number,
+      body: markdown,
+    });
+    return { res, markdown };
+  },
+  async handle({ prepared }) {
+    return {
+      ok: prepared.res.ok,
+      source: prepared.res.source,
+      markdown: prepared.markdown.slice(0, 24_000),
+      message: prepared.res.summary.slice(0, 320),
+    };
+  },
+});
+
+export const runMultiRepoGitSync = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['session_workspace', 'workspace', 'repository'] } as const,
+  read: ['session', 'session_workspace', 'workspace', 'repository'],
+  write: ['workspace'],
+  input: {
+    op: field.choice(['commit_all', 'branch_all']),
+    commit_message: field.text({ max: 200, optional: true }),
+    branch_name: field.text({ max: 140, optional: true }),
+  },
+  output: shape({
+    ok: bool(),
+    succeeded_count: int(),
+    total_count: int(),
+    results_json: text({ max: 12_000 }),
+    message: text({ max: 320 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const links = await sources.taksal.session_workspace.where({ session_id: record.id });
+    const wsIds = [...new Set([record.workspace_id, ...links.map((l) => l.workspace_id)])];
+    const results: {
+      workspaceId: number;
+      alias: string;
+      ok: boolean;
+      newBranch?: string;
+      detail: string;
+    }[] = [];
+
+    for (const wsId of wsIds) {
+      const ws = await sources.taksal.workspace.get(wsId);
+      if (!ws || !existsSync(ws.worktree_path)) continue;
+      const repo = await sources.taksal.repository.get(ws.repository_id);
+      const alias = repo?.name ?? ws.name;
+      if (input.op === 'commit_all') {
+        const msg = input.commit_message?.trim() || `chore: sync multi-repo changes (${ws.branch})`;
+        try {
+          const liveDiff = await inspectWorktreeDiff(ws.worktree_path);
+          if (liveDiff.filesChanged === 0) {
+            results.push({
+              workspaceId: ws.id,
+              alias,
+              ok: true,
+              detail: 'Clean working tree (nothing to commit)',
+            });
+          } else {
+            const committed = await commitWorktree(ws.worktree_path, msg);
+            results.push({
+              workspaceId: ws.id,
+              alias,
+              ok: true,
+              detail: committed.sha ? `Committed ${committed.sha.slice(0, 7)}` : 'Committed',
+            });
+          }
+        } catch (err) {
+          results.push({
+            workspaceId: ws.id,
+            alias,
+            ok: false,
+            detail: err instanceof Error ? err.message.slice(0, 180) : 'Commit failed',
+          });
+        }
+      } else {
+        const branchName = input.branch_name?.trim() || '';
+        if (!branchName) refuse('Branch name is required for synchronized branch switch.');
+        const res = await runWorktreeBranchStashOp(ws.worktree_path, {
+          op: 'create_branch',
+          branchName,
+          baseBranch: ws.base_branch || repo?.default_branch || 'main',
+        });
+        // Fallback to checkout if branch already exists
+        if (!res.ok && /already exists/i.test(res.message)) {
+          const sw = await runWorktreeBranchStashOp(ws.worktree_path, {
+            op: 'checkout',
+            branchName,
+            baseBranch: ws.base_branch || repo?.default_branch || 'main',
+          });
+          results.push({
+            workspaceId: ws.id,
+            alias,
+            ok: sw.ok,
+            newBranch: sw.ok ? sw.snapshot.currentBranch : undefined,
+            detail: sw.message,
+          });
+        } else {
+          results.push({
+            workspaceId: ws.id,
+            alias,
+            ok: res.ok,
+            newBranch: res.ok ? res.snapshot.currentBranch : undefined,
+            detail: res.message,
+          });
+        }
+      }
+    }
+    return { results };
+  },
+  async handle({ db, prepared }) {
+    for (const r of prepared.results) {
+      if (r.ok && r.newBranch) {
+        try {
+          const ws = await db.workspace.get(r.workspaceId);
+          await db.workspace.update(ws, { branch: r.newBranch });
+        } catch {
+          // ignore
+        }
+      }
+    }
+    const succeeded = prepared.results.filter((r) => r.ok).length;
+    const total = prepared.results.length;
+    return {
+      ok: succeeded === total && total > 0,
+      succeeded_count: succeeded,
+      total_count: total,
+      results_json: JSON.stringify(prepared.results).slice(0, 12_000),
+      message: `Multi-repo sync completed: ${succeeded}/${total} worktree(s) succeeded.`,
+    };
+  },
+});
+
+
 
 

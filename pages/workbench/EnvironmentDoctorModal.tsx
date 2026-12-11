@@ -42,6 +42,14 @@ export interface DoctorCheckViewItem {
   readonly setupCommand?: string;
 }
 
+export interface DeployReadinessCheckView {
+  readonly id: string;
+  readonly label: string;
+  readonly ok: boolean;
+  readonly detail: string;
+  readonly hint: string;
+}
+
 export interface EnvironmentDoctorViewReport {
   readonly checkedAt: string;
   readonly nodeVersion: string;
@@ -51,6 +59,11 @@ export interface EnvironmentDoctorViewReport {
   readonly canRunLiveAi: boolean;
   readonly items: readonly DoctorCheckViewItem[];
   readonly summary: string;
+  readonly deployReadiness?: {
+    readonly readyCount: number;
+    readonly totalCount: number;
+    readonly checks: readonly DeployReadinessCheckView[];
+  };
 }
 
 export type DoctorSignInTarget = 'acp_claude' | 'acp_codex' | 'acp_gemini' | 'tool_gh';
@@ -349,6 +362,81 @@ export function EnvironmentDoctorModal({
                 </div>
               );
             })
+          )}
+
+          {/* Wave 45.4: Mistri 1.10.0 Team Self-Host Deploy Readiness */}
+          {report?.deployReadiness && report.deployReadiness.checks.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div>
+                  <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink)' }}>
+                    Deploy Readiness (Mistri 1.10.0)
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                    Prebuilt bundle, production overlays, Docker/Cloud Run/ECS, and Cloudflare targets.
+                  </div>
+                </div>
+                <span
+                  className="tk-badge tk-num"
+                  style={{
+                    fontFamily: 'var(--mono)',
+                    fontSize: 10.5,
+                    color:
+                      report.deployReadiness.readyCount === report.deployReadiness.totalCount
+                        ? 'var(--status-good)'
+                        : 'var(--status-warning)',
+                  }}
+                >
+                  {report.deployReadiness.readyCount}/{report.deployReadiness.totalCount} ready
+                </span>
+              </div>
+              <div
+                style={{
+                  border: '1px solid var(--line)',
+                  borderRadius: 9,
+                  background: 'var(--raised)',
+                  overflow: 'hidden',
+                }}
+              >
+                {report.deployReadiness.checks.map((chk, idx) => (
+                  <div
+                    key={chk.id}
+                    style={{
+                      padding: '8px 11px',
+                      borderBottom:
+                        idx < report.deployReadiness!.checks.length - 1 ? '1px solid var(--line)' : undefined,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                        <span
+                          className="tk-dot"
+                          style={{ background: chk.ok ? 'var(--status-good)' : 'var(--status-warning)' }}
+                        />
+                        <strong style={{ fontSize: 12 }}>{chk.label}</strong>
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontFamily: 'var(--mono)',
+                            color: chk.ok ? 'var(--status-good)' : 'var(--status-warning)',
+                          }}
+                        >
+                          {chk.ok ? 'Ready' : 'Setup'}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2, paddingLeft: 13 }}>
+                        {chk.detail} {!chk.ok ? `· ${chk.hint.replace(/`/g, '')}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
 
           {/* Wave 4a: Stale Worktree & Disk Hygiene Sweeper */}

@@ -203,6 +203,7 @@ export interface GithubCockpitViewProps {
   ) => void;
   readonly onMergePrTrain?: (repoId: number, prIds: readonly number[]) => void;
   readonly onCascadeRebasePrStack?: (repoId: number, prIds: readonly number[], dryRun: boolean) => void;
+  readonly onSyncPrProof?: (prId: number) => void;
   readonly onSendCiLogToAgent?: (summary: string) => void;
   readonly onJumpToCodeFile?: (filePath: string, line?: number) => void;
   readonly onStartSessionFromNotif: (itemId: number, repositoryId: number) => void;
@@ -311,6 +312,7 @@ export function GithubCockpitView({
   onDispatchWorkflow,
   onMergePrTrain,
   onCascadeRebasePrStack,
+  onSyncPrProof,
   onSendCiLogToAgent,
   onJumpToCodeFile,
   onStartSessionFromNotif,
@@ -743,6 +745,18 @@ export function GithubCockpitView({
                           title="Inspect PR description, commits, unified diff & review threads without creating a worktree"
                         >
                           {inspectedPrId === pr.id ? 'Hide PR' : 'Inspect'}
+                        </button>
+                      )}
+
+                      {!isMerged && onSyncPrProof && (
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          disabled={busy}
+                          onClick={() => onSyncPrProof(pr.id)}
+                          title="Generate an auto PR proof bundle (commits, diff stats, verification report) and update this GitHub PR description"
+                        >
+                          Update PR Body
                         </button>
                       )}
 

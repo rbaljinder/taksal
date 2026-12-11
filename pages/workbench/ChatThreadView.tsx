@@ -732,6 +732,8 @@ export function ChatThreadView({
   onEditAndFork,
   turnDiffByMessageId,
   onInspectTurnDiff,
+  emptyContext,
+  onPickStarter,
 }: {
   readonly messages: readonly AgentThreadMessage[];
   readonly themeMode: 'dark' | 'light';
@@ -752,6 +754,13 @@ export function ChatThreadView({
     Record<string, { readonly checkpointId: string; readonly filesChanged: number; readonly label: string }>
   >;
   readonly onInspectTurnDiff?: (checkpointId: string) => void;
+  readonly emptyContext?: {
+    readonly repoName?: string;
+    readonly branch?: string;
+    readonly runtimeLabel?: string;
+    readonly starters?: readonly { readonly label: string; readonly prompt: string }[];
+  };
+  readonly onPickStarter?: (prompt: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottomRef = useRef(true);
@@ -792,6 +801,67 @@ export function ChatThreadView({
         className="tk-thread-scroll tk-chat-list"
         onScroll={handleScroll}
       >
+        {renderedMessages.length === 0 && (
+          <div
+            style={{
+              margin: 'auto',
+              maxWidth: 520,
+              width: '100%',
+              padding: '32px 20px 24px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {emptyContext?.repoName && (
+                <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}>
+                  {emptyContext.repoName}
+                </span>
+              )}
+              {emptyContext?.branch && (
+                <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--accent)' }}>
+                  {emptyContext.branch}
+                </span>
+              )}
+              {emptyContext?.runtimeLabel && (
+                <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{emptyContext.runtimeLabel}</span>
+              )}
+            </div>
+            <div>
+              <h2
+                style={{
+                  margin: 0,
+                  fontSize: 20,
+                  fontWeight: 600,
+                  letterSpacing: '-0.025em',
+                  color: 'var(--ink)',
+                  lineHeight: 1.25,
+                }}
+              >
+                Ready in isolated worktree
+              </h2>
+              <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.55 }}>
+                Describe a task, paste a stack trace, or type <code>/</code> for prompt templates and <code>@</code> to attach files, diffs, or PR threads.
+              </p>
+            </div>
+            {onPickStarter && emptyContext?.starters && emptyContext.starters.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, marginTop: 2 }}>
+                {emptyContext.starters.slice(0, 4).map((st) => (
+                  <button
+                    key={st.label}
+                    type="button"
+                    className="tk-btn-secondary"
+                    style={{ fontSize: 11.5, padding: '6px 11px', height: 'auto', textAlign: 'left' }}
+                    onClick={() => onPickStarter(st.prompt)}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {isWindowed && (
           <div
             style={{

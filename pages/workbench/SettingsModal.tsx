@@ -5,6 +5,7 @@
  * Reasoning defaults, and quick jumps to Env & Keys / Smart Routing / Context / Shortcuts.
  */
 import { TextField } from '@mistriwork/mistri/ui';
+import { playTurnCompleteChime, type NotifyChimePref } from './audioChime.ts';
 import { UiIcon } from './uiPrimitives.tsx';
 
 export type ThemeModePref = 'system' | 'light' | 'dark';
@@ -34,6 +35,8 @@ export interface SettingsModalProps {
   readonly todaySpendUsd?: number;
   readonly repoSpendUsd?: number;
   readonly onChangeSpendCapPolicy?: (next: SpendCapSettingsPref) => void;
+  readonly notifyChimePref?: NotifyChimePref;
+  readonly onChangeNotifyChimePref?: (next: NotifyChimePref) => void;
   readonly onChangeTheme: (mode: ThemeModePref) => void;
   readonly onChangeAccent: (accent: AccentPalettePref) => void;
   readonly onChangeDensity: (density: DensityPref) => void;
@@ -77,6 +80,8 @@ export function SettingsModal({
   todaySpendUsd = 0,
   repoSpendUsd = 0,
   onChangeSpendCapPolicy,
+  notifyChimePref,
+  onChangeNotifyChimePref,
   isStandaloneApp = false,
   hasDeferredInstallPrompt = false,
   onChangeTheme,
@@ -438,6 +443,75 @@ export function SettingsModal({
                     }
                   >
                     {spendCapPolicy.hardPauseEnabled ? 'Armed' : 'Warn Only'}
+                  </button>
+                </div>
+              </section>
+            </>
+          )}
+
+          {notifyChimePref && onChangeNotifyChimePref && (
+            <>
+              <div style={{ height: 1, background: 'var(--line)' }} />
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                  Turn Alerts &amp; Audio Chime
+                </div>
+
+                <div className="tk-settings-row">
+                  <div>
+                    <div className="tk-settings-label">Completion &amp; Approval Chime</div>
+                    <div className="tk-settings-hint">Play a soft two-tone chime when an agent finishes or needs approval</div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      onClick={() => playTurnCompleteChime('done')}
+                      title="Preview soft completion chime"
+                    >
+                      Test
+                    </button>
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      data-active={notifyChimePref.audioEnabled ? 'true' : undefined}
+                      onClick={() =>
+                        onChangeNotifyChimePref({
+                          ...notifyChimePref,
+                          audioEnabled: !notifyChimePref.audioEnabled,
+                        })
+                      }
+                    >
+                      {notifyChimePref.audioEnabled ? 'On' : 'Off'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="tk-settings-row">
+                  <div>
+                    <div className="tk-settings-label">Desktop OS Notifications</div>
+                    <div className="tk-settings-hint">Fire a system alert when a background tab completes a turn</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    data-active={notifyChimePref.desktopEnabled ? 'true' : undefined}
+                    onClick={() => {
+                      const nextEnabled = !notifyChimePref.desktopEnabled;
+                      if (
+                        nextEnabled &&
+                        typeof Notification !== 'undefined' &&
+                        Notification.permission === 'default'
+                      ) {
+                        void Notification.requestPermission();
+                      }
+                      onChangeNotifyChimePref({
+                        ...notifyChimePref,
+                        desktopEnabled: nextEnabled,
+                      });
+                    }}
+                  >
+                    {notifyChimePref.desktopEnabled ? 'On' : 'Off'}
                   </button>
                 </div>
               </section>

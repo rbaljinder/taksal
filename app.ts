@@ -134,6 +134,9 @@ const operatorCommands = [
   'listPromptTemplates',
   'savePromptTemplate',
   'runWorktreeBranchStashCmd',
+  'handoffSession',
+  'syncPrProofBody',
+  'runMultiRepoGitSync',
 ] as const;
 
 const operatorFields = {

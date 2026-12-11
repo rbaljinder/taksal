@@ -37,6 +37,11 @@ export interface EnvironmentDoctorReport {
   readonly canRunLiveAi: boolean;
   readonly items: readonly DoctorCheckItem[];
   readonly summary: string;
+  readonly deployReadiness?: {
+    readonly readyCount: number;
+    readonly totalCount: number;
+    readonly checks: readonly DeployReadinessCheck[];
+  };
 }
 
 /** Zero-secret presence check for local CLI login credentials (never reads file or env contents). */
@@ -114,6 +119,7 @@ async function checkGhAuthStatus(): Promise<{ readonly authenticated: boolean; r
  */
 export async function runEnvironmentDoctor(opts?: {
   readonly extraEnvVars?: readonly string[];
+  readonly cwd?: string;
 }): Promise<EnvironmentDoctorReport> {
   const items: DoctorCheckItem[] = [];
 
@@ -289,6 +295,7 @@ export async function runEnvironmentDoctor(opts?: {
     ...(pwMod ? {} : { setupCommand: 'npm install --no-save playwright && npx playwright install chromium' }),
   });
 
+  const deployReadiness = await probeDeployReadiness(opts?.cwd ?? process.cwd());
   const readyCount = items.filter((i) => i.status === 'ready').length;
   const canRunLiveAi = anyApiKeyReady || anyAcpReady;
   const summary = canRunLiveAi
@@ -304,6 +311,7 @@ export async function runEnvironmentDoctor(opts?: {
     canRunLiveAi,
     items,
     summary,
+    deployReadiness,
   };
 }
 
@@ -373,3 +381,72 @@ export async function launchCliSignInFlow(
     message: `Run \`${spec.command}\` in your terminal to sign in to ${spec.label}, then click Re-check.`,
   };
 }
+
+export interface DeployReadinessCheck {
+  readonly id: string;
+  readonly label: string;
+  readonly ok: boolean;
+  readonly detail: string;
+  readonly hint: string;
+}
+
+/** Wave 45.4 — Probe Mistri 1.10.0 team self-host deploy readiness (dist/, docker, wrangler, cloud CLIs). */
+export async function probeDeployReadiness(cwd = process.cwd()): Promise<{
+  readonly readyCount: number;
+  readonly totalCount: number;
+  readonly checks: readonly DeployReadinessCheck[];
+}> {
+  const hasDist = existsSync(join(cwd, 'dist', 'app.json')) || existsSync(join(cwd, 'dist', 'mistri-build.json'));
+  const hasMistriJson = existsSync(join(cwd, 'mistri.json'));
+  const hasDockerfile = existsSync(join(cwd, 'Dockerfile'));
+  const hasWrangler = existsSync(join(cwd, 'wrangler.toml')) || existsSync(join(cwd, 'wrangler.jsonc'));
+
+  const [dockerVer, wranglerVer] = await Promise.all([
+    probeBinaryVersion('docker', ['--version']),
+    probeBinaryVersion('wrangler', ['--version']),
+  ]);
+
+  const checks: DeployReadinessCheck[] = [
+    {
+      id: 'dist-bundle',
+      label: 'Prebuilt dist/ Bundle',
+      ok: hasDist,
+      detail: hasDist ? 'dist/ built and ready' : 'dist/ missing',
+      hint: 'Run `npm run build` to build the precompiled Mistri 1.10.0 bundle.',
+    },
+    {
+      id: 'mistri-manifest',
+      label: 'Mistri Manifest & Overlays',
+      ok: hasMistriJson,
+      detail: hasMistriJson ? 'mistri.json present' : 'mistri.json missing',
+      hint: 'Run `npx mistri deploy doctor --env production` to validate target overlays.',
+    },
+    {
+      id: 'container-runtime',
+      label: 'Container / Cloud Run / ECS',
+      ok: dockerVer.available,
+      detail: dockerVer.available
+        ? `${dockerVer.version}${hasDockerfile ? ' · Dockerfile' : ''}`
+        : 'docker not in PATH',
+      hint: 'Run `npx mistri deploy init --target cloud-run` or `--target ecs` for CI workflows.',
+    },
+    {
+      id: 'cloudflare-pages',
+      label: 'Cloudflare Containers / Pages',
+      ok: wranglerVer.available || hasWrangler,
+      detail: wranglerVer.available
+        ? wranglerVer.version
+        : hasWrangler
+          ? 'wrangler config present'
+          : 'wrangler not installed',
+      hint: 'Run `npx mistri deploy init --target cloudflare` or `npx wrangler pages deploy`.',
+    },
+  ];
+
+  return {
+    readyCount: checks.filter((c) => c.ok).length,
+    totalCount: checks.length,
+    checks,
+  };
+}
+

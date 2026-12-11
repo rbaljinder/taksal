@@ -119,6 +119,8 @@ export interface ComposerDockProps {
   readonly activeBranch?: string | null;
   readonly activeRepoName?: string | null;
   readonly onSavePromptTemplate?: (input: { readonly name: string; readonly description: string; readonly body: string }) => Promise<void>;
+  readonly relatedImportFiles?: readonly string[];
+  readonly onPinRelatedFile?: (filePath: string) => void;
 }
 
 export function ComposerDock({
@@ -166,6 +168,8 @@ export function ComposerDock({
   activeBranch,
   activeRepoName,
   onSavePromptTemplate,
+  relatedImportFiles = [],
+  onPinRelatedFile,
 }: ComposerDockProps) {
   const [dragOverImage, setDragOverImage] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -445,6 +449,40 @@ export function ComposerDock({
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {relatedImportFiles.length > 0 && onPinRelatedFile && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 5,
+            flexWrap: 'wrap',
+            marginBottom: 6,
+            padding: '4px 8px',
+            borderRadius: 7,
+            border: '1px solid var(--line)',
+            background: 'var(--raised)',
+            fontSize: 11,
+          }}
+        >
+          <span style={{ color: 'var(--ink-muted)', fontWeight: 500, flexShrink: 0 }}>Related imports:</span>
+          {relatedImportFiles.slice(0, 5).map((relPath) => {
+            const shortName = relPath.split('/').pop() ?? relPath;
+            return (
+              <button
+                key={relPath}
+                type="button"
+                className="tk-ghost tk-ghost-xs"
+                style={{ fontFamily: 'var(--mono)', fontSize: 10.5, padding: '1px 6px' }}
+                onClick={() => onPinRelatedFile(relPath)}
+                title={`Pin ${relPath} into session context`}
+              >
+                + {shortName}
+              </button>
+            );
+          })}
         </div>
       )}
 

@@ -49,6 +49,9 @@ export interface GitBranchStashModalProps {
   readonly onStashDrop: (ref: string) => void;
   readonly onPreviewStash: (ref: string) => void;
   readonly onRebaseBase: () => void;
+  readonly attachedReposCount?: number;
+  readonly onMultiRepoCommitAll?: (commitMessage: string) => void;
+  readonly onMultiRepoBranchAll?: (branchName: string) => void;
 }
 
 export function GitBranchStashModal({
@@ -68,11 +71,15 @@ export function GitBranchStashModal({
   onStashDrop,
   onPreviewStash,
   onRebaseBase,
+  attachedReposCount = 1,
+  onMultiRepoCommitAll,
+  onMultiRepoBranchAll,
 }: GitBranchStashModalProps) {
   const [tab, setTab] = useState<'branches' | 'stashes'>('branches');
   const [filter, setFilter] = useState('');
   const [newBranch, setNewBranch] = useState('');
   const [stashMessage, setStashMessage] = useState('');
+  const [multiCommitMsg, setMultiCommitMsg] = useState('');
 
   useEffect(() => {
     if (!open) return;
@@ -204,6 +211,70 @@ export function GitBranchStashModal({
 
         {/* Body */}
         <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {attachedReposCount > 1 && (onMultiRepoCommitAll || onMultiRepoBranchAll) && (
+            <div
+              style={{
+                border: '1px solid color-mix(in srgb, var(--accent) 32%, var(--line))',
+                borderRadius: 'var(--radius)',
+                background: 'color-mix(in srgb, var(--accent) 5%, var(--raised))',
+                padding: '9px 11px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 7,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 11.5 }}>
+                  Multi-Repo Git Sync ({attachedReposCount} attached repos)
+                </strong>
+                <span style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                  Commit or branch all worktrees in this session atomically
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {onMultiRepoCommitAll && (
+                  <>
+                    <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+                      <TextField
+                        label="Multi-repo commit message"
+                        labelHidden
+                        value={multiCommitMsg}
+                        onValueChange={setMultiCommitMsg}
+                        placeholder="feat: synchronized multi-repo update…"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="tk-primary-cta"
+                      style={{ height: 28, fontSize: 11, padding: '0 10px' }}
+                      disabled={Boolean(busyOp)}
+                      onClick={() => {
+                        onMultiRepoCommitAll(multiCommitMsg.trim() || 'chore: synchronized multi-repo commit');
+                        setMultiCommitMsg('');
+                      }}
+                    >
+                      {busyOp === 'multi_commit_all' ? 'Committing…' : `Commit All (${attachedReposCount})`}
+                    </button>
+                  </>
+                )}
+                {onMultiRepoBranchAll && newBranch.trim() && (
+                  <button
+                    type="button"
+                    className="tk-btn-secondary"
+                    style={{ height: 28, fontSize: 11, padding: '0 10px' }}
+                    disabled={Boolean(busyOp)}
+                    onClick={() => {
+                      onMultiRepoBranchAll(newBranch.trim());
+                      setNewBranch('');
+                    }}
+                  >
+                    {busyOp === 'multi_branch_all' ? 'Syncing…' : `Branch All → ${newBranch.trim()}`}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {tab === 'branches' ? (
             <>
               <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 10 }}>

@@ -2193,3 +2193,40 @@ export function classifyGithubWebhookEvent(
 
   return { action: 'ignore', eventName: evt, repoSlug, summary: `Ignored event ${evt}.` };
 }
+
+/** Wave 45.1 — Sync an updated proof-of-work Markdown body onto an open GitHub Pull Request. */
+export async function updatePullRequestBody(opts: {
+  readonly repoSlug: string;
+  readonly prNumber: number;
+  readonly body: string;
+}): Promise<{ readonly ok: boolean; readonly source: 'live' | 'local'; readonly summary: string }> {
+  const trimmed = opts.body.trim();
+  if (!trimmed) {
+    return { ok: false, source: 'local', summary: 'PR proof body cannot be empty.' };
+  }
+  if (!opts.repoSlug.includes('/')) {
+    return {
+      ok: true,
+      source: 'local',
+      summary: `Synced updated PR proof body locally for ${opts.repoSlug}#${opts.prNumber} (${trimmed.length} chars).`,
+    };
+  }
+  const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 20_000 });
+  const payload = JSON.stringify({ body: trimmed.slice(0, 60_000) });
+  const res = await sandbox.exec(
+    `printf '%s' ${shellQuote(payload)} | gh api -X PATCH ${shellQuote(`repos/${opts.repoSlug}/pulls/${Math.max(1, Math.trunc(opts.prNumber))}`)} --input -`,
+  );
+  if (res.exitCode === 0) {
+    return {
+      ok: true,
+      source: 'live',
+      summary: `Updated GitHub PR ${opts.repoSlug}#${opts.prNumber} description with latest proof bundle.`,
+    };
+  }
+  return {
+    ok: false,
+    source: 'local',
+    summary: `Generated updated proof bundle locally (GitHub note: ${redactSecrets(res.stderr || 'offline/demo PR').slice(0, 120)}).`,
+  };
+}
+

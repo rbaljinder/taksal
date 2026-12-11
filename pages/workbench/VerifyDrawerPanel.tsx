@@ -7,6 +7,7 @@
  */
 
 import { useState } from 'react';
+import { VisualDiffSlider } from './VisualDiffSlider.tsx';
 
 export interface VisualDiffStatusView {
   readonly matched: boolean;
@@ -65,6 +66,7 @@ export function VerifyDrawerPanel({
     }
   }
 
+  const hasCurtainPair = Boolean(visualDiffStatus?.baselineDataUrl && visualDiffStatus?.currentDataUrl);
   const activePreviewUrl =
     diffViewMode === 'overlay'
       ? (visualDiffStatus?.diffOverlayDataUrl || visualDiffStatus?.currentDataUrl)
@@ -98,61 +100,71 @@ export function VerifyDrawerPanel({
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <code style={{ fontSize: 10.5 }}>{visualDiffStatus.baselinePath}</code>
-              {activePreviewUrl && (
+              {(hasCurtainPair || activePreviewUrl) && (
                 <>
-                  <div className="tk-seg-track">
-                    {visualDiffStatus.diffOverlayDataUrl && (
-                      <button
-                        type="button"
-                        className="tk-seg"
-                        data-active={diffViewMode === 'overlay' ? 'true' : undefined}
-                        onClick={() => {
-                          setDiffViewMode('overlay');
-                          setShowVisualPreview(true);
-                        }}
-                      >
-                        Diff Overlay
-                      </button>
-                    )}
-                    {visualDiffStatus.currentDataUrl && (
-                      <button
-                        type="button"
-                        className="tk-seg"
-                        data-active={diffViewMode === 'current' ? 'true' : undefined}
-                        onClick={() => {
-                          setDiffViewMode('current');
-                          setShowVisualPreview(true);
-                        }}
-                      >
-                        Current
-                      </button>
-                    )}
-                    {visualDiffStatus.baselineDataUrl && (
-                      <button
-                        type="button"
-                        className="tk-seg"
-                        data-active={diffViewMode === 'baseline' ? 'true' : undefined}
-                        onClick={() => {
-                          setDiffViewMode('baseline');
-                          setShowVisualPreview(true);
-                        }}
-                      >
-                        Baseline
-                      </button>
-                    )}
-                  </div>
+                  {!hasCurtainPair && (
+                    <div className="tk-seg-track">
+                      {visualDiffStatus.diffOverlayDataUrl && (
+                        <button
+                          type="button"
+                          className="tk-seg"
+                          data-active={diffViewMode === 'overlay' ? 'true' : undefined}
+                          onClick={() => {
+                            setDiffViewMode('overlay');
+                            setShowVisualPreview(true);
+                          }}
+                        >
+                          Diff Overlay
+                        </button>
+                      )}
+                      {visualDiffStatus.currentDataUrl && (
+                        <button
+                          type="button"
+                          className="tk-seg"
+                          data-active={diffViewMode === 'current' ? 'true' : undefined}
+                          onClick={() => {
+                            setDiffViewMode('current');
+                            setShowVisualPreview(true);
+                          }}
+                        >
+                          Current
+                        </button>
+                      )}
+                      {visualDiffStatus.baselineDataUrl && (
+                        <button
+                          type="button"
+                          className="tk-seg"
+                          data-active={diffViewMode === 'baseline' ? 'true' : undefined}
+                          onClick={() => {
+                            setDiffViewMode('baseline');
+                            setShowVisualPreview(true);
+                          }}
+                        >
+                          Baseline
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <button
                     type="button"
                     className="tk-ghost tk-ghost-sm"
                     onClick={() => setShowVisualPreview((v) => !v)}
                   >
-                    {showVisualPreview ? 'Hide Image' : 'Show Image'}
+                    {showVisualPreview ? 'Hide Diff' : 'Show Diff'}
                   </button>
                 </>
               )}
             </div>
           </div>
-          {showVisualPreview && activePreviewUrl && (
+          {showVisualPreview && hasCurtainPair && visualDiffStatus.baselineDataUrl && visualDiffStatus.currentDataUrl ? (
+            <VisualDiffSlider
+              beforeSrc={visualDiffStatus.baselineDataUrl}
+              afterSrc={visualDiffStatus.currentDataUrl}
+              overlaySrc={visualDiffStatus.diffOverlayDataUrl}
+              label={visualDiffStatus.baselinePath}
+              diffPct={visualDiffStatus.diffPct}
+            />
+          ) : showVisualPreview && activePreviewUrl ? (
             <div
               style={{
                 borderRadius: 6,
@@ -170,7 +182,7 @@ export function VerifyDrawerPanel({
                 style={{ maxWidth: '100%', maxHeight: 200, objectFit: 'contain', display: 'block' }}
               />
             </div>
-          )}
+          ) : null}
         </div>
       )}
 

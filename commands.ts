@@ -170,6 +170,7 @@ import {
   cancelTerminalCommand,
   cascadeRebasePrStack,
   draftPrProofBody,
+  handoffSession,
   inspectAndSweepWorktrees,
   inspectCheckpointDiff,
   inspectCommitDiff,
@@ -178,8 +179,10 @@ import {
   openInExternalEditor,
   runCommitOp,
   runGitHunkOp,
+  runMultiRepoGitSync,
   runWorktreeBranchStashCmd,
   savePromptTemplate,
+  syncPrProofBody,
 } from './server/commands/gitHistoryCommands.ts';
 import {
   compareVisualBaselineCmd,
@@ -203,6 +206,7 @@ export {
   compareVisualBaselineCmd,
   draftPrProofBody,
   exportSessionReplayCmd,
+  handoffSession,
   inspectCommitDiff,
   inspectCommitHistory,
   inspectWorkspaceAnalytics,
@@ -214,8 +218,10 @@ export {
   resolveWorktreeConflictCmd,
   runCommitOp,
   runGitHunkOp,
+  runMultiRepoGitSync,
   runWorkflowDag,
   saveWorkflowTemplateCmd,
+  syncPrProofBody,
   updateRoutingPolicyCmd,
 };
 
@@ -7190,12 +7196,12 @@ export const inspectEnvironmentDoctor = defineCommand({
     can_run_live_ai: bool(),
     message: text({ max: 240 }),
   }),
-  async prepare({ sources }) {
+  async prepare({ record, sources }) {
     const accounts = await sources.taksal.provider_account.where();
     const extraEnvVars = accounts
       .map((a) => a.api_key_env)
       .filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
-    const report = await runEnvironmentDoctor({ extraEnvVars });
+    const report = await runEnvironmentDoctor({ extraEnvVars, cwd: record.local_path || process.cwd() });
     return { report };
   },
   async handle({ prepared }) {
@@ -7692,6 +7698,9 @@ export default defineCommands({
   listPromptTemplates,
   savePromptTemplate,
   runWorktreeBranchStashCmd,
+  handoffSession,
+  syncPrProofBody,
+  runMultiRepoGitSync,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {

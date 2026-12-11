@@ -39,6 +39,7 @@ export type Commands = {
   fetchFailedCi: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["fetchFailedCi"]> };
   fixAllPrThreads: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["fixAllPrThreads"]> };
   forkSession: { target: "session"; targets: "one"; input: "title" | "create_worktree" | "branch_name" | "provider_account_id" | "model_override" | "runtime_kind" | "permission_mode" | "before_message_id"; output: CommandOutput<CommandModule["forkSession"]> };
+  handoffSession: { target: "session"; targets: "one"; input: "title"; output: CommandOutput<CommandModule["handoffSession"]> };
   inspectAndSweepWorktrees: { target: "repository"; targets: "one"; input: "sweep" | "workspace_ids_json"; output: CommandOutput<CommandModule["inspectAndSweepWorktrees"]> };
   inspectCheckpointDiff: { target: "session"; targets: "one"; input: "checkpoint_id"; output: CommandOutput<CommandModule["inspectCheckpointDiff"]> };
   inspectCommitDiff: { target: "workspace"; targets: "one"; input: "sha"; output: CommandOutput<CommandModule["inspectCommitDiff"]> };
@@ -84,6 +85,7 @@ export type Commands = {
   runCommitOp: { target: "workspace"; targets: "one"; input: "op" | "sha" | "count" | "message"; output: CommandOutput<CommandModule["runCommitOp"]> };
   runGitHunkOp: { target: "workspace"; targets: "one"; input: "op" | "patch_text"; output: CommandOutput<CommandModule["runGitHunkOp"]> };
   runGitWorktreeOp: { target: "workspace"; targets: "one"; input: "op" | "file_path" | "message" | "base_branch"; output: CommandOutput<CommandModule["runGitWorktreeOp"]> };
+  runMultiRepoGitSync: { target: "session"; targets: "one"; input: "op" | "commit_message" | "branch_name"; output: CommandOutput<CommandModule["runMultiRepoGitSync"]> };
   runRoutineNow: { target: "routine"; targets: "one"; input: "trigger_source"; output: CommandOutput<CommandModule["runRoutineNow"]> };
   runSessionEvalBenchmark: { target: "session"; targets: "one"; input: "trials" | "max_cost_usd" | "save_baseline"; output: CommandOutput<CommandModule["runSessionEvalBenchmark"]> };
   runSessionVerification: { target: "session"; targets: "one"; input: "spec_path" | "seed_plan" | "color_scheme"; output: CommandOutput<CommandModule["runSessionVerification"]> };
@@ -116,6 +118,7 @@ export type Commands = {
   syncConnector: { target: "connector"; targets: "one"; input: never; output: CommandOutput<CommandModule["syncConnector"]> };
   syncGithubCockpit: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["syncGithubCockpit"]> };
   syncGithubPr: { target: "workspace"; targets: "one"; input: "import_comments"; output: CommandOutput<CommandModule["syncGithubPr"]> };
+  syncPrProofBody: { target: "github_pr"; targets: "one"; input: "custom_body"; output: CommandOutput<CommandModule["syncPrProofBody"]> };
   syncSessionServices: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["syncSessionServices"]> };
   syncSessionSkills: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["syncSessionSkills"]> };
   togglePinSession: { target: "session"; targets: "one"; input: "pinned"; output: CommandOutput<CommandModule["togglePinSession"]> };
