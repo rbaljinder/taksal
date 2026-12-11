@@ -227,7 +227,7 @@ export default defineApp({
   id: 'taksal',
   name: 'Taksal',
   connection: 'taksal',
-  live: true,
+  live: { presence: true },
   auth: {
     mode: 'local',
     defaultRole: 'owner',
@@ -448,6 +448,7 @@ export default defineApp({
     pwa: {
       offline: {
         reads: true,
+        queue: true,
         maxEntries: 200,
         maxAgeMs: 86_400_000,
       },
