@@ -5,14 +5,21 @@
  * - Minimal Plan (Shift+Tab) + Sandbox / Full Access permission switch beside Send/Steer
  */
 import { useMemo, useState } from 'react';
+import { TextField } from '@mistriwork/mistri/ui';
 import {
   AgentComposer,
   ModelPicker,
   type ComposerAttachment,
+  type ComposerSlashCommand,
   type ModelOption,
 } from '@mistriwork/agent-ui';
 import { formatTokens, validateImageAttachment } from '../workbenchHelpers.ts';
-import { extractTracebackFrames, type ParsedTracebackFrame } from './dailyWorkflowHelpers.ts';
+import {
+  expandPromptTemplateClient,
+  extractTracebackFrames,
+  type ParsedTracebackFrame,
+  type PromptTemplateUiItem,
+} from './dailyWorkflowHelpers.ts';
 import {
   estimateSessionCost,
   SLASH_COMMANDS,
@@ -107,6 +114,11 @@ export interface ComposerDockProps {
   readonly autoVerifyRunning?: boolean;
   readonly onToggleAutoVerify?: () => void;
   readonly onPinTracebackFrames?: (frames: readonly ParsedTracebackFrame[]) => void;
+  readonly promptTemplates?: readonly PromptTemplateUiItem[];
+  readonly activeDiffFile?: string | null;
+  readonly activeBranch?: string | null;
+  readonly activeRepoName?: string | null;
+  readonly onSavePromptTemplate?: (input: { readonly name: string; readonly description: string; readonly body: string }) => Promise<void>;
 }
 
 export function ComposerDock({
@@ -149,12 +161,36 @@ export function ComposerDock({
   autoVerifyRunning = false,
   onToggleAutoVerify,
   onPinTracebackFrames,
+  promptTemplates = [],
+  activeDiffFile,
+  activeBranch,
+  activeRepoName,
+  onSavePromptTemplate,
 }: ComposerDockProps) {
   const [dragOverImage, setDragOverImage] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [newTplName, setNewTplName] = useState('');
+  const [savingTpl, setSavingTpl] = useState(false);
   const isPlanMode = activeSession?.permission_mode === 'plan';
   const isFullAccess = !isPlanMode && Boolean(activeSession?.full_access);
   const isActiveRunning = activeSession?.status === 'running' || isStreamingTurn;
   const detectedTracebackFrames = useMemo(() => extractTracebackFrames(composerText, 5), [composerText]);
+
+  const mergedSlashCommands = useMemo<readonly ComposerSlashCommand[]>(() => {
+    const existingNames = new Set(SLASH_COMMANDS.map((c) => c.name));
+    const templateSlash: ComposerSlashCommand[] = promptTemplates
+      .filter((t) => !existingNames.has(t.slug))
+      .map((t) => ({
+        name: t.slug,
+        description: `[${t.source}] ${t.description}`,
+        insertText: expandPromptTemplateClient(t.body, {
+          file: activeDiffFile,
+          branch: activeBranch,
+          repo: activeRepoName,
+        }),
+      }));
+    return [...SLASH_COMMANDS, ...templateSlash];
+  }, [promptTemplates, activeDiffFile, activeBranch, activeRepoName]);
 
   const ingestImageFiles = (files: readonly File[]) => {
     if (!onAddImageAttachments || files.length === 0) return;
@@ -590,6 +626,115 @@ export function ComposerDock({
         </div>
       )}
 
+      {/* Prompt Templates & Snippets Popover (Wave 41.3) */}
+      {templatesOpen && promptTemplates.length > 0 && (
+        <div
+          style={{
+            position: 'absolute',
+            left: 14,
+            right: 14,
+            bottom: 'calc(100% + 4px)',
+            zIndex: 32,
+            border: '1px solid var(--line-strong)',
+            borderRadius: 10,
+            background: 'var(--surface)',
+            boxShadow: '0 10px 28px color-mix(in srgb, var(--ink) 16%, transparent)',
+            padding: '10px 12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            maxHeight: 280,
+            overflow: 'auto',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink)' }}>
+              Prompt Templates <span style={{ fontWeight: 400, color: 'var(--ink-muted)' }}>· type /slug or click to insert</span>
+            </div>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-xs"
+              onClick={() => setTemplatesOpen(false)}
+            >
+              Close
+            </button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 6 }}>
+            {promptTemplates.map((tpl) => (
+              <button
+                key={tpl.slug}
+                type="button"
+                className="tk-welcome-chip"
+                style={{ padding: '7px 9px' }}
+                onClick={() => {
+                  const expanded = expandPromptTemplateClient(tpl.body, {
+                    file: activeDiffFile,
+                    branch: activeBranch,
+                    repo: activeRepoName,
+                  });
+                  onComposerTextChange(composerText.trim() ? `${composerText.trim()}\n\n${expanded}` : expanded);
+                  setTemplatesOpen(false);
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <code style={{ fontSize: 11, fontWeight: 600, color: 'var(--accent)' }}>/{tpl.slug}</code>
+                  <span style={{ fontSize: 9.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', textTransform: 'uppercase' }}>
+                    {tpl.source}
+                  </span>
+                </div>
+                <span style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.35 }}>
+                  {tpl.description}
+                </span>
+              </button>
+            ))}
+          </div>
+          {onSavePromptTemplate && composerText.trim().length > 0 && (
+            <div
+              style={{
+                borderTop: '1px solid var(--line)',
+                paddingTop: 8,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ flex: '1 1 160px', minWidth: 140 }}>
+                <TextField
+                  label="Save current draft as template"
+                  labelHidden
+                  value={newTplName}
+                  onValueChange={setNewTplName}
+                  placeholder="Save draft as .taksal/prompts/name.md…"
+                />
+              </div>
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                style={{ fontSize: 11, height: 26, padding: '0 10px' }}
+                disabled={savingTpl || !newTplName.trim()}
+                onClick={async () => {
+                  if (!newTplName.trim() || !composerText.trim()) return;
+                  setSavingTpl(true);
+                  try {
+                    await onSavePromptTemplate({
+                      name: newTplName.trim(),
+                      description: composerText.trim().slice(0, 88),
+                      body: composerText.trim(),
+                    });
+                    setNewTplName('');
+                  } finally {
+                    setSavingTpl(false);
+                  }
+                }}
+              >
+                {savingTpl ? 'Saving…' : 'Save Template'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       <div
         className="tk-composer-card"
         style={
@@ -625,7 +770,7 @@ export function ComposerDock({
         }}
         onKeyDownCapture={(ev) => {
           const trimmed = composerText.trim();
-          const isExactZeroArgSlash = SLASH_COMMANDS.some(
+          const isExactZeroArgSlash = mergedSlashCommands.some(
             (c) => `/${c.name}` === trimmed && c.insertText && !c.insertText.endsWith(' '),
           );
           const isIncompleteSlashMenu =
@@ -677,10 +822,10 @@ export function ComposerDock({
                 ? `Type a follow-up to queue while "${activeSession.title}" runs… (Enter to queue · ⌘↵ to steer now)`
                 : isPlanMode
                   ? `Plan architecture read-only (${activeAttached.map((a) => a.shortLabel).join(' + ')})…`
-                  : `Ask anything or describe a change… (Enter to send · Shift+Enter newline · @file · paste traceback/image)`
+                  : `Ask anything or describe a change… (Enter to send · /templates · @file · paste traceback/image)`
               : 'Select or start a coding session…'
           }
-          slashCommands={SLASH_COMMANDS}
+          slashCommands={mergedSlashCommands}
           onStop={activeSession && isActiveRunning ? onStopSession : undefined}
           slots={
             activeSession ? (
@@ -771,6 +916,18 @@ export function ComposerDock({
                         }}
                       />
                       {autoVerifyRunning ? 'Verifying…' : 'Verify'}
+                    </button>
+                  )}
+                  {promptTemplates.length > 0 && (
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm tk-composer-think-prefix"
+                      style={{ padding: '2px 6px', fontSize: 11, flexShrink: 0 }}
+                      data-active={templatesOpen ? 'true' : undefined}
+                      onClick={() => setTemplatesOpen((prev) => !prev)}
+                      title="Reusable prompt templates (.taksal/prompts/*.md) with {{file}} & {{branch}} slots"
+                    >
+                      Prompts
                     </button>
                   )}
                 </div>

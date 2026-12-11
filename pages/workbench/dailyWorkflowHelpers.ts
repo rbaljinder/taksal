@@ -421,3 +421,60 @@ export function buildTurnDiffLookup(
   }
   return out;
 }
+
+export interface PromptTemplateUiItem {
+  readonly slug: string;
+  readonly name: string;
+  readonly description: string;
+  readonly body: string;
+  readonly source: 'builtin' | 'workspace' | 'user';
+  readonly filePath?: string;
+}
+
+/** Client-safe variable expansion for prompt templates (`{{file}}`, `{{branch}}`, `{{repo}}`). */
+export function expandPromptTemplateClient(
+  body: string,
+  vars: { readonly file?: string | null; readonly branch?: string | null; readonly repo?: string | null },
+): string {
+  const fileVal = vars.file?.trim() || 'the active changes';
+  const branchVal = vars.branch?.trim() || 'current branch';
+  const repoVal = vars.repo?.trim() || 'this repository';
+  return body
+    .replace(/\{\{\s*file\s*\}\}/gi, fileVal)
+    .replace(/\{\{\s*branch\s*\}\}/gi, branchVal)
+    .replace(/\{\{\s*repo\s*\}\}/gi, repoVal);
+}
+
+export interface MultiAgentFileOverlapRow {
+  readonly file: string;
+  readonly sessionIds: readonly number[];
+  readonly contested: boolean;
+}
+
+/** Build a sorted file-overlap heatmap across racing/parallel candidate sessions (contested files first). */
+export function buildMultiAgentOverlapMatrix(
+  filesBySession: Readonly<Record<number, readonly string[]>>,
+): MultiAgentFileOverlapRow[] {
+  const byFile = new Map<string, Set<number>>();
+  for (const [sidStr, files] of Object.entries(filesBySession)) {
+    const sid = Number(sidStr);
+    if (!Number.isFinite(sid)) continue;
+    for (const rawFile of files) {
+      const f = rawFile.trim();
+      if (!f) continue;
+      let set = byFile.get(f);
+      if (!set) {
+        set = new Set<number>();
+        byFile.set(f, set);
+      }
+      set.add(sid);
+    }
+  }
+  return [...byFile.entries()]
+    .map(([file, set]) => {
+      const sessionIds = [...set].sort((a, b) => a - b);
+      return { file, sessionIds, contested: sessionIds.length >= 2 };
+    })
+    .sort((a, b) => Number(b.contested) - Number(a.contested) || b.sessionIds.length - a.sessionIds.length || a.file.localeCompare(b.file));
+}
+

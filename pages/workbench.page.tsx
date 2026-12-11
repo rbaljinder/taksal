@@ -70,6 +70,7 @@ import {
 } from './workbench/AppPreviewPane.tsx';
 import {
   CheckpointsModal,
+  type TurnCheckpointDiffView,
   type WorktreeCheckpointView,
 } from './workbench/CheckpointsModal.tsx';
 import { CodeOutlineStrip } from './workbench/CodeOutlineStrip.tsx';
@@ -184,6 +185,7 @@ import {
   stepHunkCursor,
   updateDraftMap,
   type ParsedTracebackFrame,
+  type PromptTemplateUiItem,
 } from './workbench/dailyWorkflowHelpers.ts';
 import {
   ciToneColor,
@@ -355,6 +357,9 @@ const page = definePage({
     'inspectWorktreeDiagnosticsCmd',
     'openInExternalEditor',
     'inspectAndSweepWorktrees',
+    'inspectCheckpointDiff',
+    'listPromptTemplates',
+    'savePromptTemplate',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -1102,6 +1107,13 @@ function TaksalIDE() {
   const cmdInspectDiagnostics = page.useCommand('inspectWorktreeDiagnosticsCmd');
   const cmdOpenInExternalEditor = page.useCommand('openInExternalEditor');
   const cmdInspectAndSweepWorktrees = page.useCommand('inspectAndSweepWorktrees');
+  const cmdInspectCheckpointDiff = page.useCommand('inspectCheckpointDiff');
+  const cmdListPromptTemplates = page.useCommand('listPromptTemplates');
+  const cmdSavePromptTemplate = page.useCommand('savePromptTemplate');
+  const [selectedCheckpointId, setSelectedCheckpointId] = useState<string | null>(null);
+  const [checkpointDiff, setCheckpointDiff] = useState<TurnCheckpointDiffView | null>(null);
+  const [loadingCheckpointDiff, setLoadingCheckpointDiff] = useState(false);
+  const [promptTemplates, setPromptTemplates] = useState<readonly PromptTemplateUiItem[]>([]);
   const [queuedPromptsBySession, setQueuedPromptsBySession] = useState<Record<number, QueuedFollowupItem[]>>({});
   const [autoVerifyBySession, setAutoVerifyBySession] = useState<Record<number, boolean>>({});
   const [autoVerifyRunning, setAutoVerifyRunning] = useState(false);
@@ -3970,16 +3982,49 @@ function TaksalIDE() {
     }
   }
 
-  async function handleOpenCheckpoints() {
+  async function handleInspectCheckpointDiff(checkpointId: string) {
+    if (!activeSession || !checkpointId) return;
+    setSelectedCheckpointId(checkpointId);
+    setLoadingCheckpointDiff(true);
+    try {
+      const res = await cmdInspectCheckpointDiff.run({ id: activeSession.id }, { checkpoint_id: checkpointId });
+      if (res.status === 'applied' && res.output) {
+        let files: string[] = [];
+        try {
+          const parsed = JSON.parse(res.output.files_json) as unknown;
+          if (Array.isArray(parsed)) files = parsed.map(String);
+        } catch {
+          files = [];
+        }
+        setCheckpointDiff({
+          ok: Boolean(res.output.ok),
+          checkpointId: res.output.checkpoint_id,
+          undoCheckpointId: res.output.undo_checkpoint_id,
+          label: res.output.label,
+          files,
+          insertions: res.output.insertions,
+          deletions: res.output.deletions,
+          patch: res.output.patch,
+          summary: res.output.summary,
+        });
+      }
+    } finally {
+      setLoadingCheckpointDiff(false);
+    }
+  }
+
+  async function handleOpenCheckpoints(initialCheckpointId?: string) {
     if (!activeSession) return;
     setCheckpointsOpen(true);
     setCheckpointsLoading(true);
     try {
       const res = await cmdListCheckpoints.run({ id: activeSession.id }, {});
+      let loadedList: WorktreeCheckpointView[] = [];
       if (res.status === 'applied' && res.output) {
         try {
           const parsed = JSON.parse(res.output.checkpoints_json) as WorktreeCheckpointView[];
-          setCheckpointsList(Array.isArray(parsed) ? parsed : []);
+          loadedList = Array.isArray(parsed) ? parsed : [];
+          setCheckpointsList(loadedList);
         } catch {
           setCheckpointsList([]);
         }
@@ -3994,10 +4039,54 @@ function TaksalIDE() {
           // ignore
         }
       }
+      const focusId = initialCheckpointId || selectedCheckpointId || loadedList[0]?.id || null;
+      if (focusId) {
+        void handleInspectCheckpointDiff(focusId);
+      } else {
+        setSelectedCheckpointId(null);
+        setCheckpointDiff(null);
+      }
     } finally {
       setCheckpointsLoading(false);
     }
   }
+
+  async function handleSavePromptTemplate(input: { readonly name: string; readonly description: string; readonly body: string }) {
+    const targetRepoId = focusedWorkspace?.repository_id ?? focusedRepo?.id ?? repoList[0]?.id;
+    if (!targetRepoId) return;
+    const res = await cmdSavePromptTemplate.run({ id: targetRepoId }, {
+      name: input.name,
+      description: input.description,
+      body: input.body,
+    });
+    if (res.status === 'applied' && res.output) {
+      try {
+        const parsed = JSON.parse(res.output.templates_json) as PromptTemplateUiItem[];
+        if (Array.isArray(parsed)) setPromptTemplates(parsed);
+      } catch {
+        // ignore
+      }
+      notify(res.output.ok ? 'good' : 'bad', res.output.message);
+    }
+  }
+
+  useEffect(() => {
+    const targetRepoId = focusedWorkspace?.repository_id ?? focusedRepo?.id ?? repoList[0]?.id;
+    if (!targetRepoId) return;
+    let cancelled = false;
+    void cmdListPromptTemplates.run({ id: targetRepoId }, {}).then((res) => {
+      if (cancelled || res.status !== 'applied' || !res.output) return;
+      try {
+        const parsed = JSON.parse(res.output.templates_json) as PromptTemplateUiItem[];
+        if (Array.isArray(parsed)) setPromptTemplates(parsed);
+      } catch {
+        // ignore
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [focusedWorkspace?.repository_id, focusedRepo?.id, repoList.length]);
 
   async function handleRewindCheckpoint(checkpointId: string) {
     if (!activeSession || rewindingCheckpointId) return;
@@ -7188,7 +7277,7 @@ function TaksalIDE() {
                             onStop={() => void handleCancelActiveTurn()}
                             onEditAndFork={handleEditAndForkMessage}
                             turnDiffByMessageId={turnDiffByMessageId}
-                            onInspectTurnDiff={() => void handleOpenCheckpoints()}
+                            onInspectTurnDiff={(cpId) => void handleOpenCheckpoints(cpId)}
                           />
                         )}
                       </div>
@@ -7281,6 +7370,11 @@ function TaksalIDE() {
                           );
                         }}
                         onPinTracebackFrames={handlePinTracebackFrames}
+                        promptTemplates={promptTemplates}
+                        activeDiffFile={selectedDiffFile ? selectedDiffFile.split(':').slice(1).join(':') : loadedFile?.path ?? null}
+                        activeBranch={focusedWorkspace?.branch ?? null}
+                        activeRepoName={focusedRepo?.name ?? null}
+                        onSavePromptTemplate={handleSavePromptTemplate}
                         contextSummary={{
                           utilizationPct: contextBudget.utilizationPct,
                           pinnedCount: activePinnedCount,
@@ -7446,6 +7540,16 @@ function TaksalIDE() {
                 raceGroupName={raceGroupName}
                 raceWinnerId={raceWinnerId}
                 candidates={raceCandidates}
+                filesBySession={(() => {
+                  const map: Record<number, readonly string[]> = {};
+                  if (!raceGroupName) return map;
+                  for (const racer of sessionList) {
+                    if (racer.race_group !== raceGroupName) continue;
+                    const ws = workspaceById.get(racer.workspace_id);
+                    map[racer.id] = extractChangedPathsFromPatch(extractPatchFromDiffSummary(ws?.diff_summary ?? null));
+                  }
+                  return map;
+                })()}
                 scorecards={
                   raceGroupName
                     ? sessionList
@@ -7455,6 +7559,7 @@ function TaksalIDE() {
                           const ws = workspaceById.get(racer.workspace_id);
                           return {
                             sessionId: racer.id,
+                            workspaceId: racer.workspace_id,
                             title: racer.title,
                             insertions: ws?.insertions ?? 0,
                             deletions: ws?.deletions ?? 0,
@@ -8509,6 +8614,10 @@ function TaksalIDE() {
             checkpoints={checkpointsList}
             loading={checkpointsLoading}
             rewindingId={rewindingCheckpointId}
+            selectedCheckpointId={selectedCheckpointId}
+            checkpointDiff={checkpointDiff}
+            loadingDiff={loadingCheckpointDiff}
+            onInspectDiff={(id) => void handleInspectCheckpointDiff(id)}
             onClose={() => setCheckpointsOpen(false)}
             onRefresh={() => void handleOpenCheckpoints()}
             onRewind={(id) => void handleRewindCheckpoint(id)}

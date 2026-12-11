@@ -171,11 +171,14 @@ import {
   cascadeRebasePrStack,
   draftPrProofBody,
   inspectAndSweepWorktrees,
+  inspectCheckpointDiff,
   inspectCommitDiff,
   inspectCommitHistory,
+  listPromptTemplates,
   openInExternalEditor,
   runCommitOp,
   runGitHunkOp,
+  savePromptTemplate,
 } from './server/commands/gitHistoryCommands.ts';
 import {
   compareVisualBaselineCmd,
@@ -7684,6 +7687,9 @@ export default defineCommands({
   inspectWorktreeDiagnosticsCmd,
   openInExternalEditor,
   inspectAndSweepWorktrees,
+  inspectCheckpointDiff,
+  listPromptTemplates,
+  savePromptTemplate,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {

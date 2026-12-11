@@ -130,6 +130,9 @@ const operatorCommands = [
   'inspectWorktreeDiagnosticsCmd',
   'openInExternalEditor',
   'inspectAndSweepWorktrees',
+  'inspectCheckpointDiff',
+  'listPromptTemplates',
+  'savePromptTemplate',
 ] as const;
 
 const operatorFields = {

@@ -40,6 +40,7 @@ export type Commands = {
   fixAllPrThreads: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["fixAllPrThreads"]> };
   forkSession: { target: "session"; targets: "one"; input: "title" | "create_worktree" | "branch_name" | "provider_account_id" | "model_override" | "runtime_kind" | "permission_mode" | "before_message_id"; output: CommandOutput<CommandModule["forkSession"]> };
   inspectAndSweepWorktrees: { target: "repository"; targets: "one"; input: "sweep" | "workspace_ids_json"; output: CommandOutput<CommandModule["inspectAndSweepWorktrees"]> };
+  inspectCheckpointDiff: { target: "session"; targets: "one"; input: "checkpoint_id"; output: CommandOutput<CommandModule["inspectCheckpointDiff"]> };
   inspectCommitDiff: { target: "workspace"; targets: "one"; input: "sha"; output: CommandOutput<CommandModule["inspectCommitDiff"]> };
   inspectCommitHistory: { target: "workspace"; targets: "one"; input: "limit"; output: CommandOutput<CommandModule["inspectCommitHistory"]> };
   inspectEnvironmentDoctor: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectEnvironmentDoctor"]> };
@@ -54,6 +55,7 @@ export type Commands = {
   launchCliSignIn: { target: "repository"; targets: "one"; input: "target"; output: CommandOutput<CommandModule["launchCliSignIn"]> };
   launchRace: { target: "repository"; targets: "one"; input: "title" | "prompt" | "permission_mode"; output: CommandOutput<CommandModule["launchRace"]> };
   listGithubActionsRuns: { target: "repository"; targets: "one"; input: "repo_slug" | "branch" | "limit"; output: CommandOutput<CommandModule["listGithubActionsRuns"]> };
+  listPromptTemplates: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["listPromptTemplates"]> };
   listSessionCheckpoints: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["listSessionCheckpoints"]> };
   listWorkflowTemplates: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["listWorkflowTemplates"]> };
   manageRepoMemory: { target: "repository"; targets: "one"; input: "action" | "category" | "title" | "content" | "tags" | "entry_id"; output: CommandOutput<CommandModule["manageRepoMemory"]> };
@@ -88,6 +90,7 @@ export type Commands = {
   runTerminalCommand: { target: "workspace"; targets: "one"; input: "command" | "session_id" | "cwd_rel"; output: CommandOutput<CommandModule["runTerminalCommand"]> };
   runWorkflowDag: { target: "session"; targets: "one"; input: "template_slug" | "nodes_json" | "goal"; output: CommandOutput<CommandModule["runWorkflowDag"]> };
   runWorktreeDbHook: { target: "session"; targets: "one"; input: "command" | "name"; output: CommandOutput<CommandModule["runWorktreeDbHook"]> };
+  savePromptTemplate: { target: "repository"; targets: "one"; input: "name" | "description" | "body"; output: CommandOutput<CommandModule["savePromptTemplate"]> };
   saveSessionContextPack: { target: "session"; targets: "one"; input: "name" | "description"; output: CommandOutput<CommandModule["saveSessionContextPack"]> };
   saveWorkflowTemplateCmd: { target: "repository"; targets: "one"; input: "name" | "description" | "nodes_json"; output: CommandOutput<CommandModule["saveWorkflowTemplateCmd"]> };
   saveWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path" | "content"; output: CommandOutput<CommandModule["saveWorktreeFile"]> };

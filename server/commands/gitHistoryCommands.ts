@@ -17,6 +17,7 @@ import {
   text,
 } from '@mistriwork/mistri/commands';
 import type { Rows } from '../../mistri-schema.d.ts';
+import { inspectWorktreeCheckpointDiff } from '../checkpoints.ts';
 import { reviewWorktreeDiff } from '../diffReview.ts';
 import { launchExternalEditor, type ExternalEditorTarget } from '../editorBridge.ts';
 import {
@@ -24,6 +25,7 @@ import {
   executeLocalCascadeRebase,
   planStackedPrCascadeRebase,
 } from '../github.ts';
+import { discoverPromptTemplates, saveWorkspacePromptTemplate } from '../promptTemplates.ts';
 import { cancelWorkspaceTerminalCommand } from '../terminalRunner.ts';
 import {
   blameWorktreeFile,
@@ -546,3 +548,115 @@ export const inspectAndSweepWorktrees = defineCommand({
     };
   },
 });
+
+export const inspectCheckpointDiff = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['workspace'] } as const,
+  read: ['session', 'workspace'],
+  write: [],
+  input: {
+    checkpoint_id: field.text({ min: 1, max: 160 }),
+  },
+  output: shape({
+    ok: bool(),
+    checkpoint_id: text({ max: 160 }),
+    undo_checkpoint_id: text({ max: 160 }),
+    label: text({ max: 200 }),
+    files_json: text({ max: 8000 }),
+    insertions: int(),
+    deletions: int(),
+    patch: text({ max: 26_000 }),
+    summary: text({ max: 320 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const ws = await sources.taksal.workspace.get(record.workspace_id);
+    if (!ws || !existsSync(ws.worktree_path)) {
+      refuse('Session worktree is not provisioned on disk.');
+    }
+    const diff = await inspectWorktreeCheckpointDiff({
+      worktreePath: ws.worktree_path,
+      sessionId: record.id,
+      checkpointId: input.checkpoint_id.trim(),
+    });
+    return { diff };
+  },
+  async handle({ prepared }) {
+    const d = prepared.diff;
+    return {
+      ok: d.ok,
+      checkpoint_id: d.checkpointId.slice(0, 160),
+      undo_checkpoint_id: d.undoCheckpointId.slice(0, 160),
+      label: d.label.slice(0, 200),
+      files_json: JSON.stringify(d.files).slice(0, 8000),
+      insertions: d.insertions,
+      deletions: d.deletions,
+      patch: d.patch.slice(0, 26_000),
+      summary: d.summary.slice(0, 320),
+    };
+  },
+});
+
+export const listPromptTemplates = defineCommand({
+  source: home,
+  target: 'repository',
+  read: ['repository'],
+  write: [],
+  input: {},
+  output: shape({
+    templates_json: text({ max: 48_000 }),
+    count: int(),
+  }),
+  async prepare({ record }) {
+    const templates = discoverPromptTemplates(record.local_path);
+    return { templates };
+  },
+  async handle({ prepared }) {
+    return {
+      templates_json: JSON.stringify(prepared.templates).slice(0, 48_000),
+      count: prepared.templates.length,
+    };
+  },
+});
+
+export const savePromptTemplate = defineCommand({
+  source: home,
+  target: 'repository',
+  read: ['repository'],
+  write: [],
+  input: {
+    name: field.text({ min: 1, max: 64 }),
+    description: field.text({ max: 140, optional: true }),
+    body: field.text({ min: 1, max: 6000 }),
+  },
+  output: shape({
+    ok: bool(),
+    slug: text({ max: 64 }),
+    file_path: text({ max: 200 }),
+    templates_json: text({ max: 48_000 }),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record }, input) {
+    if (!record.local_path || !existsSync(record.local_path)) {
+      refuse('Repository path does not exist on disk.');
+    }
+    const saved = saveWorkspacePromptTemplate({
+      repoPath: record.local_path,
+      name: input.name,
+      description: input.description,
+      body: input.body,
+    });
+    const templates = discoverPromptTemplates(record.local_path);
+    return { saved, templates };
+  },
+  async handle({ prepared }) {
+    return {
+      ok: prepared.saved.ok,
+      slug: prepared.saved.slug.slice(0, 64),
+      file_path: prepared.saved.filePath.slice(0, 200),
+      templates_json: JSON.stringify(prepared.templates).slice(0, 48_000),
+      message: prepared.saved.message.slice(0, 240),
+    };
+  },
+});
+

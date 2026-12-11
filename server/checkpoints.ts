@@ -319,6 +319,137 @@ export async function restoreWorktreeCheckpoint(options: {
   };
 }
 
+export interface WorktreeCheckpointDiffResult {
+  readonly ok: boolean;
+  readonly checkpointId: string;
+  readonly prevCheckpointId: string | null;
+  readonly undoCheckpointId: string;
+  readonly label: string;
+  readonly files: readonly string[];
+  readonly insertions: number;
+  readonly deletions: number;
+  readonly patch: string;
+  readonly summary: string;
+}
+
+/**
+ * Inspect the exact file diff scoped to a single turn checkpoint relative to the
+ * immediately preceding checkpoint (or HEAD for the first turn), plus the safe
+ * undo target checkpoint ID for 1-click Undo This Turn.
+ */
+export async function inspectWorktreeCheckpointDiff(options: {
+  readonly worktreePath: string;
+  readonly sessionId: number;
+  readonly checkpointId: string;
+}): Promise<WorktreeCheckpointDiffResult> {
+  const root = resolve(options.worktreePath);
+  const storePath = await checkpointStorePath(root, options.sessionId);
+  if (!storePath) {
+    return {
+      ok: false,
+      checkpointId: options.checkpointId,
+      prevCheckpointId: null,
+      undoCheckpointId: options.checkpointId,
+      label: '',
+      files: [],
+      insertions: 0,
+      deletions: 0,
+      patch: '',
+      summary: 'Worktree is not a valid Git directory.',
+    };
+  }
+
+  const all = readCheckpointFile(storePath);
+  const idx = all.findIndex((c) => c.id === options.checkpointId);
+  if (idx < 0) {
+    return {
+      ok: false,
+      checkpointId: options.checkpointId,
+      prevCheckpointId: null,
+      undoCheckpointId: options.checkpointId,
+      label: '',
+      files: [],
+      insertions: 0,
+      deletions: 0,
+      patch: '',
+      summary: `Checkpoint "${options.checkpointId}" was not found.`,
+    };
+  }
+
+  const target = all[idx]!;
+  // Find the next chronological checkpoint (or current working tree) vs this turn snapshot.
+  // Because Taksal captures a snapshot right before each turn begins, comparing target -> nextCp
+  // (or target -> working tree if latest) shows the exact changes introduced during that turn!
+  const nextCp = all.slice(idx + 1).find((c) => c.kind === 'turn') ?? null;
+  const prevCp = [...all.slice(0, idx)].reverse().find((c) => c.kind === 'turn') ?? null;
+
+  let diffArgs: string[];
+  let numstatArgs: string[];
+  let scopeNote: string;
+
+  if (nextCp) {
+    diffArgs = ['diff', target.treeOid, nextCp.treeOid];
+    numstatArgs = ['diff', '--numstat', target.treeOid, nextCp.treeOid];
+    scopeNote = `Turn #${target.turnNumber} delta (${target.treeOid.slice(0, 7)} → ${nextCp.treeOid.slice(0, 7)})`;
+  } else {
+    // Latest turn: compare pre-turn snapshot tree against current worktree state
+    const currentSnap = await writeWorktreeSnapshotTree(root);
+    if (currentSnap && currentSnap.treeOid !== target.treeOid) {
+      diffArgs = ['diff', target.treeOid, currentSnap.treeOid];
+      numstatArgs = ['diff', '--numstat', target.treeOid, currentSnap.treeOid];
+      scopeNote = `Turn #${target.turnNumber} delta (${target.treeOid.slice(0, 7)} → working tree)`;
+    } else if (prevCp) {
+      diffArgs = ['diff', prevCp.treeOid, target.treeOid];
+      numstatArgs = ['diff', '--numstat', prevCp.treeOid, target.treeOid];
+      scopeNote = `Snapshot delta (${prevCp.treeOid.slice(0, 7)} → ${target.treeOid.slice(0, 7)})`;
+    } else {
+      diffArgs = ['diff', target.headSha, target.treeOid];
+      numstatArgs = ['diff', '--numstat', target.headSha, target.treeOid];
+      scopeNote = `Snapshot vs HEAD (${target.headSha.slice(0, 7)} → ${target.treeOid.slice(0, 7)})`;
+    }
+  }
+
+  const [patchRes, statRes] = await Promise.all([
+    runGit(root, diffArgs),
+    runGit(root, numstatArgs),
+  ]);
+
+  const files: string[] = [];
+  let insertions = 0;
+  let deletions = 0;
+  if (statRes.exitCode === 0) {
+    for (const line of statRes.stdout.split('\n')) {
+      const parts = line.split('\t');
+      if (parts.length < 3) continue;
+      const ins = Number.parseInt(parts[0]!, 10);
+      const del = Number.parseInt(parts[1]!, 10);
+      const file = parts.slice(2).join('\t').trim();
+      if (Number.isFinite(ins)) insertions += ins;
+      if (Number.isFinite(del)) deletions += del;
+      if (file) files.push(file);
+    }
+  }
+
+  const rawPatch = patchRes.exitCode === 0 ? patchRes.stdout : '';
+  const patch = rawPatch.length > 24_000 ? `${rawPatch.slice(0, 24_000)}\n... (diff truncated at 24 KB)` : rawPatch;
+
+  return {
+    ok: true,
+    checkpointId: target.id,
+    prevCheckpointId: prevCp?.id ?? null,
+    undoCheckpointId: target.id,
+    label: target.label,
+    files,
+    insertions,
+    deletions,
+    patch,
+    summary:
+      files.length > 0
+        ? `${scopeNote} · ${files.length} file(s), +${insertions}/-${deletions}`
+        : `${scopeNote} · No file delta recorded for this turn.`,
+  };
+}
+
 export interface InterruptedStepSnapshot {
   readonly sessionId: number;
   readonly prompt: string;
