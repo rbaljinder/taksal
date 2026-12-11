@@ -48,6 +48,10 @@ const SHORTCUT_GROUPS: readonly { readonly title: string; readonly items: readon
     items: [
       { keys: ['⇧', 'Tab'], label: 'Toggle Plan Mode vs. Execute Mode' },
       { keys: ['j', '/', 'k'], label: 'Next / Previous changed file in Diff view' },
+      { keys: ['[', '/', ']'], label: 'Previous / Next hunk across changed files' },
+      { keys: ['a'], label: 'Accept (Stage) focused hunk or file' },
+      { keys: ['x'], label: 'Revert focused hunk (asks confirmation first)' },
+      { keys: ['c'], label: 'Add inline review comment on focused hunk/file' },
       { keys: ['v'], label: 'Toggle Viewed checkmark on focused diff file' },
       { keys: ['s'], label: 'Stage / Unstage focused diff file' },
       { keys: ['r'], label: 'Run Pre-PR Diff Review on active worktree' },

@@ -2908,6 +2908,7 @@ export const forkSession = defineCommand({
     model_override: field.text({ optional: true, max: 120 }),
     runtime_kind: field.choice(['native', 'acp_claude', 'acp_codex', 'acp_gemini', 'acp_custom'], { optional: true }),
     permission_mode: field.choice(['plan', 'ask', 'auto'], { optional: true }),
+    before_message_id: field.number({ optional: true, integer: true }),
   },
   output: shape({
     session_id: int(),
@@ -2972,6 +2973,7 @@ export const forkSession = defineCommand({
       runtimeKind: (input.runtime_kind ?? record.runtime_kind ?? 'native') as RuntimeKind,
       permissionMode: (input.permission_mode ?? record.permission_mode ?? 'ask') as PermissionMode,
       title: input.title?.trim() || `${record.title} (fork)`.slice(0, 140),
+      beforeMessageId: input.before_message_id != null ? Number(input.before_message_id) : null,
       newWorktree,
     };
   },
@@ -3040,9 +3042,16 @@ export const forkSession = defineCommand({
       });
     }
 
-    const priorMessages = (await db.message.where({ session_id: record.id }))
-      .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
-      .slice(-40);
+    const allSortedMessages = (await db.message.where({ session_id: record.id }))
+      .sort((a, b) => {
+        const cmp = String(a.created_at).localeCompare(String(b.created_at));
+        return cmp !== 0 ? cmp : a.id - b.id;
+      });
+    const cutoffIdx =
+      prepared.beforeMessageId != null
+        ? allSortedMessages.findIndex((m) => m.id === prepared.beforeMessageId)
+        : -1;
+    const priorMessages = (cutoffIdx >= 0 ? allSortedMessages.slice(0, cutoffIdx) : allSortedMessages).slice(-40);
     for (const msg of priorMessages) {
       await db.message.insert({
         session_id: forked.id,
@@ -5172,12 +5181,17 @@ export const openPrInWorkbench = defineCommand({
   read: ['repository', 'workspace', 'session', 'provider_account'],
   sources: { taksal: ['repository', 'workspace', 'session', 'provider_account'] } as const,
   write: ['workspace', 'session', 'session_workspace', 'session_context_item', 'message'],
+  input: {
+    intent: field.choice(['open', 'review', 'fix_ci'], { optional: true }),
+  },
   output: shape({
     session_id: int(),
     workspace_id: int(),
     message: text({ max: 240 }),
+    suggested_prompt: text({ max: 4000 }),
   }),
-  async prepare({ record, sources }) {
+  async prepare({ record, sources }, input) {
+    const intent = (input.intent ?? 'open') as 'open' | 'review' | 'fix_ci';
     const repos = await sources.taksal.repository.where();
     const repo =
       (record.repository_id != null ? repos.find((r) => r.id === record.repository_id) : undefined) ??
@@ -5217,18 +5231,62 @@ export const openPrInWorkbench = defineCommand({
       }
     }
 
+    let failedCiExcerpt = '';
+    if (intent === 'fix_ci') {
+      try {
+        const ci = await fetchFailedCiLogs(existingWs?.worktree_path || provisionedPath || repo.local_path, record.head_branch);
+        if (ci.ok && ci.excerpt.trim()) {
+          failedCiExcerpt = ci.excerpt.trim().slice(0, 2600);
+        }
+      } catch {
+        // Best-effort CI log fetch; continue gracefully when offline or without gh auth.
+      }
+    }
+
+    let suggestedPrompt = '';
+    if (intent === 'review') {
+      suggestedPrompt = [
+        `Review GitHub PR #${record.pr_number} (${record.repo_slug}: ${record.head_branch} -> ${record.base_branch}): "${record.title}".`,
+        `Inspect the worktree diff against ${record.base_branch}, verify edge cases, regressions, security/typing bugs, and missing tests.`,
+        (record.unresolved_comments ?? 0) > 0
+          ? `Also verify all ${record.unresolved_comments} unresolved review thread(s) and confirm whether each is addressed.`
+          : null,
+        record.ci_status && record.ci_status !== 'passing'
+          ? `Current CI status is ${record.ci_status} — call out any root cause visible in the diff.`
+          : null,
+        `Respond with concise, actionable findings anchored to file:line references and a clear Approve / Request Changes recommendation.`,
+      ]
+        .filter(Boolean)
+        .join('\n')
+        .slice(0, 3900);
+    } else if (intent === 'fix_ci') {
+      const parts = [
+        `Fix failing CI checks on GitHub PR #${record.pr_number} (${record.repo_slug}: ${record.head_branch} -> ${record.base_branch}): "${record.title}".`,
+        `1. Inspect the failing CI logs and reproduce the failure locally in this worktree.`,
+        `2. Apply the minimal, clean fix without unrelated refactors.`,
+        `3. Re-run the failing build/test check to confirm it passes and summarize the fix.`,
+      ];
+      if (failedCiExcerpt) {
+        parts.push('', '### Failing CI Log Excerpt', '```', failedCiExcerpt, '```');
+      }
+      suggestedPrompt = parts.join('\n').slice(0, 3900);
+    }
+
     return {
+      intent,
       repo,
       existingWs: existingWs ?? null,
       existingSession: existingSessions[0] ?? null,
       defaultAccount: accounts[0] ?? null,
       uniqueBranch,
       provisionedPath,
+      failedCiExcerpt,
+      suggestedPrompt,
     };
   },
   async handle({ db, record, prepared, now }) {
     const stamp = isoNow(now);
-    const isInbound = record.direction === 'inbound';
+    const isInbound = record.direction === 'inbound' || prepared.intent === 'review';
 
     let wsId: number;
     if (prepared.existingWs) {
@@ -5240,7 +5298,7 @@ export const openPrInWorkbench = defineCommand({
         branch: prepared.uniqueBranch,
         base_branch: record.base_branch,
         worktree_path: prepared.provisionedPath,
-        status: isInbound ? 'needs_review' : 'ready',
+        status: 'ready',
         files_changed: record.changed_files ?? 0,
         insertions: record.additions ?? 0,
         deletions: record.deletions ?? 0,
@@ -5253,20 +5311,39 @@ export const openPrInWorkbench = defineCommand({
     }
 
     if (prepared.existingSession) {
+      if (prepared.intent === 'fix_ci' && prepared.failedCiExcerpt) {
+        await db.session_context_item.insert({
+          session_id: prepared.existingSession.id,
+          kind: 'note',
+          ref: `${record.repo_slug}#${record.pr_number}:ci`,
+          title: `Failed CI Logs — PR #${record.pr_number}`,
+          content: prepared.failedCiExcerpt,
+          tokens_est: estimateTokens(prepared.failedCiExcerpt),
+          pinned: true,
+          enabled: true,
+          created_at: stamp,
+        });
+      }
       return {
         session_id: prepared.existingSession.id,
         workspace_id: wsId,
-        message: `Opened existing session for PR #${record.pr_number}.`,
+        message:
+          prepared.intent === 'review'
+            ? `Opened PR #${record.pr_number} in Reviewer flow.`
+            : prepared.intent === 'fix_ci'
+              ? `Opened PR #${record.pr_number} with CI failure context ready.`
+              : `Opened existing session for PR #${record.pr_number}.`,
+        suggested_prompt: prepared.suggestedPrompt,
       };
     }
 
     const sess = await db.session.insert({
       workspace_id: wsId,
       parent_session_id: null,
-      title: `${isInbound ? 'Review' : 'PR'} #${record.pr_number}: ${record.title}`.slice(0, 110),
-      agent_role: isInbound ? 'reviewer' : 'lead',
+      title: `${prepared.intent === 'fix_ci' ? 'Fix CI' : isInbound ? 'Review' : 'PR'} #${record.pr_number}: ${record.title}`.slice(0, 110),
+      agent_role: prepared.intent === 'review' ? 'reviewer' : isInbound ? 'reviewer' : 'lead',
       runtime_kind: 'native',
-      permission_mode: isInbound ? 'plan' : 'ask',
+      permission_mode: prepared.intent === 'review' ? 'plan' : prepared.intent === 'fix_ci' ? 'ask' : isInbound ? 'plan' : 'ask',
       provider_account_id: prepared.defaultAccount?.id ?? null,
       model_override: prepared.defaultAccount?.model_id ?? 'claude-sonnet-4-6',
       race_group: null,
@@ -5321,12 +5398,29 @@ export const openPrInWorkbench = defineCommand({
       created_at: stamp,
     });
 
+    if (prepared.intent === 'fix_ci' && prepared.failedCiExcerpt) {
+      await db.session_context_item.insert({
+        session_id: sessId,
+        kind: 'note',
+        ref: `${record.repo_slug}#${record.pr_number}:ci`,
+        title: `Failed CI Logs — PR #${record.pr_number}`,
+        content: prepared.failedCiExcerpt,
+        tokens_est: estimateTokens(prepared.failedCiExcerpt),
+        pinned: true,
+        enabled: true,
+        created_at: stamp,
+      });
+    }
+
     await db.message.insert({
       session_id: sessId,
       role: 'system',
-      content: isInbound
-        ? `Opened Inbound Review Queue session for PR #${record.pr_number} by @${record.author}. Inspect the diff or run a reviewer audit, then submit Approve / Request Changes from GitHub Hub.`
-        : `Opened Outbound PR #${record.pr_number} in worktree (${record.unresolved_comments ?? 0} unresolved comment(s), CI: ${record.ci_status}).`,
+      content:
+        prepared.intent === 'fix_ci'
+          ? `Opened PR #${record.pr_number} in CI-Fix mode${prepared.failedCiExcerpt ? ' with failed workflow log tail attached' : ''}. Ready to diagnose and patch.`
+          : isInbound
+            ? `Opened Inbound Review Queue session for PR #${record.pr_number} by @${record.author}. Inspect the diff or run a reviewer audit, then submit Approve / Request Changes from GitHub Hub.`
+            : `Opened Outbound PR #${record.pr_number} in worktree (${record.unresolved_comments ?? 0} unresolved comment(s), CI: ${record.ci_status}).`,
       reasoning: null,
       tool_name: 'github_pr',
       model_used: null,
@@ -5340,7 +5434,13 @@ export const openPrInWorkbench = defineCommand({
     return {
       session_id: sessId,
       workspace_id: wsId,
-      message: `Opened PR #${record.pr_number} in Taksal (${isInbound ? 'Review mode' : 'Fix worktree'}).`,
+      message:
+        prepared.intent === 'review'
+          ? `Opened PR #${record.pr_number} for 1-click Agent Review.`
+          : prepared.intent === 'fix_ci'
+            ? `Opened PR #${record.pr_number} for 1-click CI Fix.`
+            : `Opened PR #${record.pr_number} in Taksal (${isInbound ? 'Review mode' : 'Fix worktree'}).`,
+      suggested_prompt: prepared.suggestedPrompt,
     };
   },
 });

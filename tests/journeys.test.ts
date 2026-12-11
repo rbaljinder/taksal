@@ -246,3 +246,65 @@ test('full two-phase sendPrompt -> native { pause } checkpoint -> approveRequest
     await client.command('archiveWorkspace', wsKey, {}).catch(() => undefined);
   }
 });
+
+test('Wave 38 journeys: forkSession before_message_id and openPrInWorkbench review/fix_ci intents', async (t) => {
+  const host = await startApp(t);
+  const client = host.client();
+
+  // 1. Fork strictly before a chosen message ID (Edit & Fork From Any Turn).
+  const sessions = await client.rows('session', { limit: 10 });
+  assert.ok(sessions.ok && sessions.value.length > 0);
+  const targetSession = sessions.value[0]!;
+  const targetSessionId = Number(targetSession.id);
+  const sessKey = await client.key('session', targetSession);
+
+  const allMsgs = await client.rows('message', { limit: 200 });
+  assert.ok(allMsgs.ok);
+  const sessionMsgs = allMsgs.value
+    .filter((m) => Number(m.session_id) === targetSessionId)
+    .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || Number(a.id) - Number(b.id));
+
+  if (sessionMsgs.length >= 2) {
+    const pivotMsg = sessionMsgs[1]!;
+    const forkRes = await client.command('forkSession', sessKey, {
+      title: 'Edited turn fork test',
+      create_worktree: false,
+      before_message_id: Number(pivotMsg.id),
+    });
+    assertApplied(forkRes, t);
+    const forkedId = Number((forkRes.value as { result?: { session_id?: number } }).result?.session_id);
+    assert.ok(forkedId > 0);
+
+    const afterMsgs = await client.rows('message', { limit: 300 });
+    assert.ok(afterMsgs.ok);
+    const clonedMsgs = afterMsgs.value.filter(
+      (m) => Number(m.session_id) === forkedId && m.tool_name !== 'fork_session',
+    );
+    assert.equal(clonedMsgs.length, 1, 'Expected only messages strictly prior to before_message_id to be cloned');
+  }
+
+  // 2. 1-Click PR Review & CI-Fix intents via openPrInWorkbench.
+  const prs = await client.rows('github_pr', { limit: 10 });
+  assert.ok(prs.ok);
+  if (prs.value.length > 0) {
+    const pr = prs.value[0]!;
+    const prKey = await client.key('github_pr', pr);
+
+    const reviewRes = await client.command('openPrInWorkbench', prKey, { intent: 'review' });
+    assertApplied(reviewRes, t);
+    const reviewOut = (reviewRes.value as { result?: { session_id?: number; suggested_prompt?: string } }).result;
+    assert.ok((reviewOut?.session_id ?? 0) > 0);
+    assert.ok(
+      String(reviewOut?.suggested_prompt ?? '').includes(`PR #${pr.pr_number}`),
+      'Review intent should return grounded PR review prompt',
+    );
+
+    const fixCiRes = await client.command('openPrInWorkbench', prKey, { intent: 'fix_ci' });
+    assertApplied(fixCiRes, t);
+    const fixCiOut = (fixCiRes.value as { result?: { session_id?: number; suggested_prompt?: string } }).result;
+    assert.ok(
+      String(fixCiOut?.suggested_prompt ?? '').includes('Fix failing CI checks'),
+      'Fix CI intent should return structured CI-fix prompt',
+    );
+  }
+});

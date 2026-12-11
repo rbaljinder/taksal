@@ -11,6 +11,7 @@
  * - Sticky auto-scroll that respects manual user scroll-up.
  */
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Checkbox, TextArea } from '@mistriwork/mistri/page';
 import { marked, type Token, type Tokens } from 'marked';
 import {
   normalizeStreamingMarkdown,
@@ -418,6 +419,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onApprove,
   onDeny,
   onStop,
+  onEditAndFork,
 }: {
   readonly msg: AgentThreadMessage;
   readonly themeMode: 'dark' | 'light';
@@ -429,8 +431,17 @@ const ChatMessageRow = memo(function ChatMessageRow({
   readonly onApprove: (approvalId: string) => void;
   readonly onDeny: (approvalId: string) => void;
   readonly onStop?: () => void;
+  readonly onEditAndFork?: (
+    messageId: number,
+    editedPrompt: string,
+    createWorktree: boolean,
+  ) => Promise<void> | void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [editingFork, setEditingFork] = useState(false);
+  const [forkDraft, setForkDraft] = useState('');
+  const [forkWorktree, setForkWorktree] = useState(true);
+  const [forkSubmitting, setForkSubmitting] = useState(false);
   const isStreaming = Boolean(msg.streaming);
   const segments = useMemo(() => parseStreamingMarkdownSegments(msg.content || ''), [msg.content]);
 
@@ -444,11 +455,105 @@ const ChatMessageRow = memo(function ChatMessageRow({
 
   if (msg.role === 'user' || msg.role === 'steer') {
     const isSteer = msg.role === 'steer';
+    const numericId = Number(msg.id);
+    const canEditFork = !isSteer && Boolean(onEditAndFork) && Number.isFinite(numericId) && numericId > 0;
     return (
       <article className={`tk-chat-row ${isSteer ? 'tk-chat-steer' : 'tk-chat-user'}`} data-role={msg.role}>
-        <div className="tk-chat-user-bubble">
-          {isSteer && <div className="tk-chat-steer-kicker">Follow-up</div>}
-          <div className="tk-chat-user-text">{msg.content}</div>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, width: '100%' }}>
+          {editingFork ? (
+            <div
+              className="tk-fork-turn-editor"
+              style={{
+                width: 'min(100%, 560px)',
+                border: '1px solid color-mix(in srgb, var(--accent) 55%, var(--line))',
+                borderRadius: 10,
+                background: 'var(--surface)',
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5 }}>
+                <strong style={{ color: 'var(--accent)', fontWeight: 600 }}>
+                  Edit &amp; Fork from this turn
+                </strong>
+                <span style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                  Keeps original thread intact
+                </span>
+              </div>
+              <TextArea
+                label="Edited prompt for forked session"
+                labelHidden
+                value={forkDraft}
+                onValueChange={setForkDraft}
+                rows={3}
+              />
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <Checkbox
+                  label="Isolate in new worktree branch"
+                  checked={forkWorktree}
+                  onCheckedChange={setForkWorktree}
+                />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-xs"
+                    disabled={forkSubmitting}
+                    onClick={() => setEditingFork(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-primary-cta"
+                    style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
+                    disabled={forkSubmitting || forkDraft.trim().length === 0}
+                    onClick={async () => {
+                      if (!onEditAndFork || !forkDraft.trim()) return;
+                      setForkSubmitting(true);
+                      try {
+                        await onEditAndFork(numericId, forkDraft.trim(), forkWorktree);
+                        setEditingFork(false);
+                      } finally {
+                        setForkSubmitting(false);
+                      }
+                    }}
+                  >
+                    {forkSubmitting ? 'Forking…' : 'Fork & Run'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="tk-chat-user-bubble">
+                {isSteer && <div className="tk-chat-steer-kicker">Follow-up</div>}
+                <div className="tk-chat-user-text">{msg.content}</div>
+              </div>
+              <div className="tk-chat-user-actions">
+                {canEditFork && (
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-xs"
+                    onClick={() => {
+                      setForkDraft(msg.content || '');
+                      setForkWorktree(true);
+                      setEditingFork(true);
+                    }}
+                    title="Branch a new session from right before this message with an edited prompt"
+                  >
+                    Edit &amp; Fork
+                  </button>
+                )}
+                {msg.content && (
+                  <button type="button" className="tk-ghost tk-ghost-xs" onClick={handleCopy}>
+                    {copied ? 'Copied' : 'Copy'}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
       </article>
     );
@@ -586,6 +691,9 @@ const ChatMessageRow = memo(function ChatMessageRow({
   );
 });
 
+const THREAD_WINDOW_THRESHOLD = 36;
+const THREAD_WINDOW_STEP = 30;
+
 export function ChatThreadView({
   messages,
   themeMode,
@@ -597,6 +705,7 @@ export function ChatThreadView({
   onApprove,
   onDeny,
   onStop,
+  onEditAndFork,
 }: {
   readonly messages: readonly AgentThreadMessage[];
   readonly themeMode: 'dark' | 'light';
@@ -608,10 +717,25 @@ export function ChatThreadView({
   readonly onApprove: (approvalId: string) => void;
   readonly onDeny: (approvalId: string) => void;
   readonly onStop?: () => void;
+  readonly onEditAndFork?: (
+    messageId: number,
+    editedPrompt: string,
+    createWorktree: boolean,
+  ) => Promise<void> | void;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottomRef = useRef(true);
   const [showJumpBtn, setShowJumpBtn] = useState(false);
+  const [visibleTailCount, setVisibleTailCount] = useState(THREAD_WINDOW_STEP);
+
+  const firstMessageKey = messages[0]?.id ?? '';
+  useEffect(() => {
+    setVisibleTailCount(THREAD_WINDOW_STEP);
+  }, [firstMessageKey]);
+
+  const isWindowed = messages.length > THREAD_WINDOW_THRESHOLD && visibleTailCount < messages.length;
+  const hiddenCount = isWindowed ? messages.length - visibleTailCount : 0;
+  const renderedMessages = isWindowed ? messages.slice(messages.length - visibleTailCount) : messages;
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -638,7 +762,42 @@ export function ChatThreadView({
         className="tk-thread-scroll tk-chat-list"
         onScroll={handleScroll}
       >
-        {messages.map((msg) => (
+        {isWindowed && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              padding: '6px 10px',
+              marginBottom: 8,
+              borderRadius: 8,
+              border: '1px solid var(--line)',
+              background: 'var(--raised)',
+              fontSize: 11.5,
+              color: 'var(--ink-muted)',
+            }}
+          >
+            <span className="tk-num">
+              {hiddenCount} earlier message{hiddenCount === 1 ? '' : 's'} collapsed for speed
+            </span>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-xs"
+              onClick={() => setVisibleTailCount((c) => c + THREAD_WINDOW_STEP)}
+            >
+              Load {Math.min(THREAD_WINDOW_STEP, hiddenCount)} more
+            </button>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-xs"
+              onClick={() => setVisibleTailCount(messages.length)}
+            >
+              Show all
+            </button>
+          </div>
+        )}
+        {renderedMessages.map((msg) => (
           <ChatMessageRow
             key={msg.id}
             msg={msg}
@@ -651,6 +810,7 @@ export function ChatThreadView({
             onApprove={onApprove}
             onDeny={onDeny}
             onStop={msg.streaming ? onStop : undefined}
+            onEditAndFork={onEditAndFork}
           />
         ))}
       </div>

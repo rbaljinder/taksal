@@ -155,7 +155,7 @@ try {
   if (await hunksBtn.isVisible().catch(() => false)) {
     await hunksBtn.click();
     await page.waitForTimeout(250);
-    assertions.stageHunkVisible = await page.getByRole('button', { name: 'Stage Hunk' }).first().isVisible().catch(() => false);
+    assertions.stageHunkVisible = await page.getByRole('button', { name: 'Accept', exact: true }).first().isVisible().catch(() => false);
   }
   const reviewBtn = page.getByRole('button', { name: 'Review', exact: true }).first();
   if (await reviewBtn.isVisible().catch(() => false)) {

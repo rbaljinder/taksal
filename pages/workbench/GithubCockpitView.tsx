@@ -173,8 +173,9 @@ export interface GithubCockpitViewProps {
     defaultBranch?: string;
     remoteUrl?: string;
   }) => void;
-  readonly onOpenPrInWorkbench: (prId: number) => void;
+  readonly onOpenPrInWorkbench: (prId: number, intent?: 'open' | 'review' | 'fix_ci') => void;
   readonly onInspectPr?: (prId: number) => void;
+  readonly onOpenDoctor?: () => void;
   readonly onSubmitPrReview: (prId: number, event: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT', body: string) => void;
   readonly onMergePr: (prId: number, method: 'squash' | 'merge' | 'rebase') => void;
   readonly onRerunChecks: (prId: number) => void;
@@ -293,6 +294,7 @@ export function GithubCockpitView({
   onRegisterRepo,
   onOpenPrInWorkbench,
   onInspectPr,
+  onOpenDoctor,
   onSubmitPrReview,
   onMergePr,
   onRerunChecks,
@@ -600,14 +602,25 @@ export function GithubCockpitView({
                   Click <strong>Sync GitHub</strong> to pull PRs &amp; CI checks from watched repos. If unauthenticated, run <code>gh auth login</code> or set <code>GITHUB_TOKEN</code>.
                 </span>
               </div>
-              <button
-                type="button"
-                className="tk-primary-cta"
-                disabled={busy}
-                onClick={onSyncCockpit}
-              >
-                Sync GitHub Now
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {onOpenDoctor && (
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    onClick={onOpenDoctor}
+                  >
+                    Check gh in Doctor
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="tk-primary-cta"
+                  disabled={busy}
+                  onClick={onSyncCockpit}
+                >
+                  Sync GitHub Now
+                </button>
+              </div>
             </div>
           ) : (
             activePrList.map((pr) => {
@@ -618,6 +631,9 @@ export function GithubCockpitView({
               const mergeMethod = mergeMethodByPr[pr.id] ?? 'squash';
               const isMerged = pr.state === 'merged';
               const unresolved = pr.unresolved_comments ?? threads.length;
+              const isCiFailing = ['failing', 'failure', 'error', 'timed_out'].includes(
+                String(pr.ci_status || '').toLowerCase(),
+              );
 
               return (
                 <div
@@ -671,15 +687,45 @@ export function GithubCockpitView({
 
                     {/* Primary Action Cluster */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
+                      {!isMerged && isCiFailing && (
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          style={{
+                            borderRadius: 999,
+                            padding: '0 10px',
+                            border: '1px solid color-mix(in srgb, var(--status-critical) 42%, var(--line))',
+                            background: 'color-mix(in srgb, var(--status-critical) 10%, transparent)',
+                            color: 'var(--status-critical)',
+                            fontWeight: 600,
+                          }}
+                          disabled={busy}
+                          onClick={() => onOpenPrInWorkbench(pr.id, 'fix_ci')}
+                          title="Check out PR worktree, attach failing GitHub Actions logs, and launch CI-fix prompt"
+                        >
+                          Fix Failing CI
+                        </button>
+                      )}
+                      {!isMerged && (
+                        <button
+                          type="button"
+                          className="tk-subtle-accent-btn"
+                          style={{ borderRadius: 999, padding: '0 12px' }}
+                          disabled={busy}
+                          onClick={() => onOpenPrInWorkbench(pr.id, 'review')}
+                          title="Check out PR worktree and start a grounded agent review against the PR diff & threads"
+                        >
+                          Review with Agent
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className="tk-subtle-accent-btn"
-                        style={{ borderRadius: 999, padding: '0 12px' }}
+                        className="tk-ghost tk-ghost-sm"
                         disabled={busy}
-                        onClick={() => onOpenPrInWorkbench(pr.id)}
+                        onClick={() => onOpenPrInWorkbench(pr.id, 'open')}
                         title="Check out PR worktree and open diff + chat session in Taksal"
                       >
-                        {subTab === 'inbound' ? 'Review in Worktree' : 'Open in Worktree'}
+                        Worktree
                       </button>
 
                       {onInspectPr && (

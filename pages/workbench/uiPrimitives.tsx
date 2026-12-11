@@ -2018,6 +2018,92 @@ export const TAKSAL_CSS = `
   .tk-chat-assistant:focus-within .tk-chat-copy-btn {
     opacity: 1;
   }
+  .tk-chat-user-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    opacity: 0;
+    transition: opacity 120ms var(--tk-ease-out);
+    min-height: 20px;
+  }
+  .tk-chat-user:hover .tk-chat-user-actions,
+  .tk-chat-user:focus-within .tk-chat-user-actions,
+  .tk-chat-steer:hover .tk-chat-user-actions,
+  .tk-chat-steer:focus-within .tk-chat-user-actions {
+    opacity: 1;
+  }
+  .tk-hunk-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    padding: 4px 7px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    transition: border-color 110ms var(--tk-ease-out), background 110ms var(--tk-ease-out);
+  }
+  .tk-hunk-row[data-active="true"] {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  }
+  .tk-review-progress {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    font-size: 11px;
+    color: var(--ink-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .tk-review-progress-track {
+    width: 34px;
+    height: 4px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ink) 12%, transparent);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .tk-review-progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--status-good);
+    transition: width 160ms var(--tk-ease-out);
+  }
+  .tk-overlap-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--status-warning) 35%, var(--line));
+    background: color-mix(in srgb, var(--status-warning) 10%, var(--surface));
+    color: var(--status-warning);
+    font-size: 10.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .tk-overlap-pill:hover {
+    background: color-mix(in srgb, var(--status-warning) 18%, var(--surface));
+  }
+  @keyframes tkTouchPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.85); }
+  }
+  .tk-touch-pulse {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--status-good);
+    display: inline-block;
+    animation: tkTouchPulse 1.5s ease-in-out infinite;
+    flex-shrink: 0;
+  }
   /* Whisper-quiet single-line reasoning + tool activity trace (ZERO card boxes!) */
   .tk-turn-trace {
     display: flex;

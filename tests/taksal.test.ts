@@ -3782,3 +3782,130 @@ test('Streaming Markdown: splits unclosed fences cleanly and balances partial in
   assert.equal(normalizeStreamingMarkdown('Inspecting `pages/app.ts', true), 'Inspecting `pages/app.ts`');
   assert.equal(normalizeStreamingMarkdown('Checking **unclosed bold', false), 'Checking **unclosed bold');
 });
+
+test('Wave 38 Daily-Driver: hunk stepping, review progress, cross-session overlaps, draft map, and PR prompts', async () => {
+  const {
+    flattenFileHunks,
+    stepHunkCursor,
+    computeReviewProgress,
+    computeFileOverlaps,
+    extractChangedPathsFromPatch,
+    parseDraftMap,
+    updateDraftMap,
+    buildPrReviewAgentPrompt,
+    buildPrFixCiAgentPrompt,
+  } = await import('../pages/workbench/dailyWorkflowHelpers.ts');
+  const { splitFilePatchIntoHunks } = await import('../pages/workbenchHelpers.ts');
+
+  const samplePatchA = [
+    'diff --git a/src/auth.ts b/src/auth.ts',
+    '--- a/src/auth.ts',
+    '+++ b/src/auth.ts',
+    '@@ -1,3 +1,4 @@',
+    ' export const ok = true;',
+    '+export const v = 2;',
+    '@@ -20,3 +21,4 @@',
+    ' export function login() {}',
+    '+export function logout() {}',
+  ].join('\n');
+
+  const samplePatchB = [
+    'diff --git a/src/ui.ts b/src/ui.ts',
+    '--- a/src/ui.ts',
+    '+++ b/src/ui.ts',
+    '@@ -5,2 +5,3 @@',
+    ' const theme = "light";',
+    '+const contrast = "aa";',
+  ].join('\n');
+
+  // 1. Flat hunk stepping across files wraps cleanly both forward & backward.
+  const flat = flattenFileHunks(
+    [
+      { key: '1:src/auth.ts', workspaceId: 1, path: 'src/auth.ts', patch: samplePatchA },
+      { key: '1:src/ui.ts', workspaceId: 1, path: 'src/ui.ts', patch: samplePatchB },
+    ],
+    splitFilePatchIntoHunks,
+  );
+  assert.equal(flat.length, 3);
+  const first = stepHunkCursor(flat, null, 1);
+  assert.equal(first?.filePath, 'src/auth.ts');
+  assert.equal(first?.hunkIndex, 0);
+  const second = stepHunkCursor(flat, first, 1);
+  assert.equal(second?.hunkIndex, 1);
+  const third = stepHunkCursor(flat, second, 1);
+  assert.equal(third?.filePath, 'src/ui.ts');
+  const wrapped = stepHunkCursor(flat, third, 1);
+  assert.equal(wrapped?.filePath, 'src/auth.ts');
+  const prevWrap = stepHunkCursor(flat, first, -1);
+  assert.equal(prevWrap?.filePath, 'src/ui.ts');
+
+  // 2. Review progress calculation.
+  const prog = computeReviewProgress(['1:src/auth.ts', '1:src/ui.ts'], { '1:src/auth.ts': true });
+  assert.deepEqual(prog, { viewed: 1, total: 2, pct: 50 });
+
+  // 3. Cross-session file overlap detection + patch path extraction.
+  const extracted = extractChangedPathsFromPatch(`${samplePatchA}\n${samplePatchB}`);
+  assert.deepEqual(extracted.sort(), ['src/auth.ts', 'src/ui.ts']);
+  const overlaps = computeFileOverlaps(10, [
+    {
+      sessionId: 10,
+      sessionTitle: 'Auth refactor',
+      sessionStatus: 'running',
+      repositoryId: 1,
+      workspaceId: 1,
+      branch: 'feat/auth',
+      changedPaths: ['src/auth.ts', 'src/ui.ts'],
+    },
+    {
+      sessionId: 11,
+      sessionTitle: 'Session timeout fix',
+      sessionStatus: 'idle',
+      repositoryId: 1,
+      workspaceId: 2,
+      branch: 'fix/timeout',
+      changedPaths: ['src/auth.ts'],
+    },
+    {
+      sessionId: 12,
+      sessionTitle: 'Other repo auth',
+      sessionStatus: 'idle',
+      repositoryId: 2,
+      workspaceId: 3,
+      branch: 'feat/other',
+      changedPaths: ['src/auth.ts'],
+    },
+  ]);
+  assert.equal(Object.keys(overlaps).length, 1);
+  assert.equal(overlaps['1:src/auth.ts']?.otherSessions.length, 1);
+  assert.equal(overlaps['1:src/auth.ts']?.otherSessions[0]?.sessionId, 11);
+
+  // 4. Per-session draft persistence helpers.
+  const emptyParsed = parseDraftMap('not-valid-json');
+  assert.deepEqual(emptyParsed, {});
+  const withDraft = updateDraftMap({}, 42, 'Fix the light mode border contrast');
+  assert.equal(withDraft['42'], 'Fix the light mode border contrast');
+  const cleared = updateDraftMap(withDraft, 42, '   ');
+  assert.equal(cleared['42'], undefined);
+
+  // 5. PR review & CI-fix prompt builders.
+  const revPrompt = buildPrReviewAgentPrompt({
+    prNumber: 128,
+    repoSlug: 'rbaljinder/taksal',
+    title: 'Add hunk review shortcuts',
+    headBranch: 'feat/hunks',
+    baseBranch: 'main',
+    unresolvedComments: 2,
+    ciStatus: 'failing',
+  });
+  assert.ok(revPrompt.includes('PR #128') && revPrompt.includes('2 unresolved review thread'));
+
+  const ciPrompt = buildPrFixCiAgentPrompt({
+    prNumber: 128,
+    repoSlug: 'rbaljinder/taksal',
+    title: 'Add hunk review shortcuts',
+    headBranch: 'feat/hunks',
+    baseBranch: 'main',
+    ciLogExcerpt: 'AssertionError: expected 200 got 500',
+  });
+  assert.ok(ciPrompt.includes('Failing CI Log Excerpt') && ciPrompt.includes('AssertionError'));
+});

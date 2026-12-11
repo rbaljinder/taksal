@@ -52,6 +52,19 @@ export interface ReviewFileTreeProps {
   readonly onToggleSelectFile?: (key: string) => void;
   readonly onBulkStageSelected?: () => void;
   readonly onBulkUnstageSelected?: () => void;
+  readonly fileOverlapsByKey?: Readonly<
+    Record<
+      string,
+      {
+        readonly otherSessions: readonly {
+          readonly sessionId: number;
+          readonly sessionTitle: string;
+          readonly branch: string;
+        }[];
+      }
+    >
+  >;
+  readonly onOpenConflicts?: () => void;
 }
 
 export function ReviewFileTree({
@@ -90,6 +103,8 @@ export function ReviewFileTree({
   onToggleSelectFile,
   onBulkStageSelected,
   onBulkUnstageSelected,
+  fileOverlapsByKey,
+  onOpenConflicts,
 }: ReviewFileTreeProps) {
   const [fileFilter, setFileFilter] = useState('');
   const renderNode = (node: ReviewTreeNode<MultiRepoFilePatch>): ReactNode => {
@@ -135,6 +150,7 @@ export function ReviewFileTree({
     const active = reviewPane === 'diff' && !diffShowAllStacked && activeDiffKey === f.key;
     const isViewed = Boolean(viewedFiles[f.key]);
     const isChecked = selectedFileKeys.includes(f.key);
+    const overlap = fileOverlapsByKey?.[f.key];
     return (
       <button
         key={f.key}
@@ -159,7 +175,9 @@ export function ReviewFileTree({
         title={
           bulkMode
             ? `Toggle ${f.path} for bulk Git action`
-            : `${f.path} (+${f.additions} -${f.deletions}) · Click for diff · Double-click to edit`
+            : overlap
+              ? `${f.path} (+${f.additions} -${f.deletions}) · Overlap: also edited in ${overlap.otherSessions.map((s) => s.sessionTitle).join(', ')}`
+              : `${f.path} (+${f.additions} -${f.deletions}) · Click for diff · Double-click to edit`
         }
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, overflow: 'hidden', flex: 1 }}>
@@ -213,6 +231,27 @@ export function ReviewFileTree({
           >
             {node.name}
           </span>
+          {overlap && (
+            <span
+              onClick={(ev) => {
+                if (!onOpenConflicts) return;
+                ev.stopPropagation();
+                onOpenConflicts();
+              }}
+              style={{
+                color: 'var(--status-warning)',
+                fontSize: 10,
+                fontWeight: 700,
+                flexShrink: 0,
+                padding: '0 4px',
+                borderRadius: 4,
+                background: 'color-mix(in srgb, var(--status-warning) 14%, transparent)',
+              }}
+              title={`Overlap: also edited in ${overlap.otherSessions.map((s) => `${s.sessionTitle} (${s.branch})`).join(', ')}`}
+            >
+              ⚡{overlap.otherSessions.length}
+            </span>
+          )}
         </span>
         {width >= 205 && (
           <span className="tk-file-stats tk-num" style={{ fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', flexShrink: 0 }}>
@@ -308,6 +347,34 @@ export function ReviewFileTree({
 
         {fileBrowserTab === 'changed' ? (
           <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '6px 6px', display: 'flex', flexDirection: 'column', gap: 3 }}>
+            {multiRepoFilePatches.length > 0 && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 6,
+                  padding: '3px 6px',
+                  marginBottom: 2,
+                  borderRadius: 6,
+                  background: 'var(--raised)',
+                  border: '1px solid var(--line)',
+                  fontSize: 10.5,
+                  color: 'var(--ink-muted)',
+                }}
+                title="Keyboard review: j/k files · [/] hunks · a accept · x revert · c comment · v viewed"
+              >
+                <span className="tk-num">
+                  Reviewed <strong style={{ color: 'var(--ink)' }}>{viewedFileCount}/{multiRepoFilePatches.length}</strong>
+                </span>
+                <span className="tk-review-progress-track" aria-hidden="true">
+                  <span
+                    className="tk-review-progress-fill"
+                    style={{ width: `${Math.round((viewedFileCount / multiRepoFilePatches.length) * 100)}%` }}
+                  />
+                </span>
+              </div>
+            )}
             {multiRepoFilePatches.length > 4 && (
               <div className="tk-compact-field" style={{ marginBottom: 2 }}>
                 <TextField

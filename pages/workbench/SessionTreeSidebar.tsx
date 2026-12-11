@@ -4,7 +4,7 @@
  * smooth rotating chevrons, tabular counts, and pointer-captured drag resizing.
  */
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
-import { TextField } from '@mistriwork/mistri/page';
+import { Select, TextField } from '@mistriwork/mistri/page';
 import {
   sessionMonogram,
   statusDotColor,
@@ -76,6 +76,11 @@ export interface SessionTreeSidebarProps<T extends SidebarSessionRecord = Sideba
   readonly onToggleSelectSession?: (id: number) => void;
   readonly onBulkArchiveSelected?: () => void;
   readonly onOpenAnalytics?: () => void;
+  readonly projects?: readonly { readonly id: number; readonly label: string; readonly slug: string }[];
+  readonly selectedProjectId?: number | 'all';
+  readonly onSelectProject?: (repoId: number | 'all') => void;
+  readonly onAddProject?: () => void;
+  readonly draftSessionIds?: ReadonlySet<number>;
 }
 
 export function SessionTreeSidebar<T extends SidebarSessionRecord>({
@@ -121,6 +126,11 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
   onToggleBulkMode,
   onToggleSelectSession,
   onBulkArchiveSelected,
+  projects = [],
+  selectedProjectId = 'all',
+  onSelectProject,
+  onAddProject,
+  draftSessionIds,
 }: SessionTreeSidebarProps<T>) {
   if (mode === 'hidden') return null;
 
@@ -461,6 +471,48 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                   · {repoSummary}
                 </span>
               )}
+              {(() => {
+                const isRunning = s.status === 'running' || s.status === 'busy';
+                const totalChanged = attached.reduce((acc, a) => acc + (a.filesChanged ?? 0), 0);
+                if (!isRunning && !draftSessionIds?.has(s.id)) return null;
+                return (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                    {isRunning && totalChanged > 0 && (
+                      <span
+                        className="tk-num"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 3,
+                          fontSize: 10,
+                          color: 'var(--status-good)',
+                          fontFamily: 'var(--mono)',
+                        }}
+                        title={`Agent actively touching ${totalChanged} file(s)`}
+                      >
+                        <span className="tk-touch-pulse" aria-hidden="true" />
+                        <span>{totalChanged}f</span>
+                      </span>
+                    )}
+                    {draftSessionIds?.has(s.id) && (
+                      <span
+                        style={{
+                          fontSize: 9.5,
+                          fontWeight: 600,
+                          padding: '0 4px',
+                          borderRadius: 4,
+                          background: 'color-mix(in srgb, var(--accent) 14%, transparent)',
+                          color: 'var(--accent)',
+                          lineHeight: 1.4,
+                        }}
+                        title="Unsent composer draft saved locally"
+                      >
+                        Draft
+                      </span>
+                    )}
+                  </span>
+                );
+              })()}
             </div>
 
             <div className="tk-row-actions" style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
@@ -617,6 +669,44 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
             )}
           </div>
         </div>
+
+        {/* Multi-Project Switcher */}
+        {projects.length > 0 && onSelectProject && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '6px 8px 2px',
+              flexShrink: 0,
+            }}
+          >
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <Select
+                label="Filter sessions by project repository"
+                labelHidden
+                value={selectedProjectId === 'all' ? 'all' : String(selectedProjectId)}
+                onValueChange={(v) => onSelectProject(v === 'all' ? 'all' : Number(v))}
+                options={[
+                  { value: 'all', label: `All projects (${projects.length})` },
+                  ...projects.map((p) => ({ value: String(p.id), label: p.label })),
+                ]}
+              />
+            </div>
+            {onAddProject && (
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-xs"
+                style={{ height: 26, padding: '0 6px', flexShrink: 0 }}
+                onClick={onAddProject}
+                title="Register or open a local Git repository"
+                aria-label="Add project repository"
+              >
+                <UiIcon name="plus" size={11} />
+              </button>
+            )}
+          </div>
+        )}
 
         {bulkMode && (
           <div

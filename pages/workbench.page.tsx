@@ -167,6 +167,16 @@ import {
 } from './workbench/DiagnosticsStrip.tsx';
 import { SessionTreeSidebar } from './workbench/SessionTreeSidebar.tsx';
 import {
+  computeFileOverlaps,
+  computeReviewProgress,
+  DRAFT_STORAGE_KEY,
+  extractChangedPathsFromPatch,
+  flattenFileHunks,
+  parseDraftMap,
+  stepHunkCursor,
+  updateDraftMap,
+} from './workbench/dailyWorkflowHelpers.ts';
+import {
   ciToneColor,
   EMPTY_LIVE_STREAM_SNAPSHOT,
   PaneIcon,
@@ -496,10 +506,21 @@ function TaksalIDE() {
   const [watchedSessionIds, setWatchedSessionIds] = useState<number[]>([]);
   const [observerDrawerOpen, setObserverDrawerOpen] = useState(false);
 
-  // Multi-repo scope state (`'all'` or a specific workspaceId).
+  // Multi-repo scope state (`'all'` or a specific workspaceId) + sidebar project filter.
   const [scopedWorkspaceId, setScopedWorkspaceId] = useState<number | 'all'>('all');
+  const [selectedProjectId, setSelectedProjectId] = useState<number | 'all'>('all');
 
-  // Composer, reasoning effort & attachments state.
+  // Composer, per-session draft persistence, reasoning effort & attachments state.
+  const [draftsBySession, setDraftsBySession] = useState<Record<string, string>>(() => {
+    try {
+      return parseDraftMap(
+        typeof window !== 'undefined' ? window.localStorage.getItem(DRAFT_STORAGE_KEY) : null,
+      );
+    } catch {
+      return {};
+    }
+  });
+  const lastDraftSessionIdRef = useRef<number | null>(null);
   const [composerText, setComposerText] = useState('');
   const [reasoningEffort, setReasoningEffort] = useState<'off' | 'low' | 'medium' | 'high'>(
     savedLayout?.reasoningEffort ?? 'medium',
@@ -508,9 +529,28 @@ function TaksalIDE() {
   const [imageAttachments, setImageAttachments] = useState<ComposerImageAttachment[]>([]);
   const [dagRunning, setDagRunning] = useState(false);
 
+  // Browser online/offline resilience state.
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOffline = () => setIsOffline(true);
+    const onOnline = () => {
+      setIsOffline(false);
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, []);
+
   // Diff review & Pierre code viewer/editor state.
   const [diffStyle, setDiffStyle] = useState<DiffStyleMode>(savedLayout?.diffStyle ?? 'unified');
   const [selectedDiffFile, setSelectedDiffFile] = useState<string | undefined>(undefined);
+  const [activeHunkCursor, setActiveHunkCursor] = useState<{ fileKey: string; hunkIndex: number } | null>(null);
   const [diffShowAllStacked, setDiffShowAllStacked] = useState(true);
   const [viewedFiles, setViewedFiles] = useState<Record<string, boolean>>({});
   const [collapsedDiffFiles, setCollapsedDiffFiles] = useState<Record<string, boolean>>({});
@@ -1851,6 +1891,101 @@ function TaksalIDE() {
     multiRepoFilePatches.find((f) => f.key === selectedDiffFile || f.path === selectedDiffFile) ??
     multiRepoFilePatches[0];
 
+  const flatDiffHunks = useMemo(
+    () => flattenFileHunks(multiRepoFilePatches, splitFilePatchIntoHunks),
+    [multiRepoFilePatches],
+  );
+
+  const reviewProgress = useMemo(
+    () =>
+      computeReviewProgress(
+        multiRepoFilePatches.map((f) => f.key),
+        viewedFiles,
+      ),
+    [multiRepoFilePatches, viewedFiles],
+  );
+
+  const fileOverlapsByKey = useMemo(() => {
+    if (!activeSession) return {} as Record<string, { otherSessions: readonly { sessionId: number; sessionTitle: string; sessionStatus: string; workspaceId: number; branch: string }[] }>;
+    const inputs: {
+      sessionId: number;
+      sessionTitle: string;
+      sessionStatus: string;
+      repositoryId: number;
+      workspaceId: number;
+      branch: string;
+      changedPaths: string[];
+    }[] = [];
+    for (const sess of sessionList) {
+      if (sess.archived) continue;
+      const att = attachedBySession.get(sess.id) ?? [];
+      for (const item of att) {
+        const ws = workspaceById.get(item.workspaceId);
+        if (!ws) continue;
+        const patchText = extractPatchFromDiffSummary(item.diffSummary);
+        const changedPaths = extractChangedPathsFromPatch(patchText);
+        if (changedPaths.length === 0) continue;
+        inputs.push({
+          sessionId: sess.id,
+          sessionTitle: sess.title,
+          sessionStatus: sess.status,
+          repositoryId: ws.repository_id,
+          workspaceId: ws.id,
+          branch: ws.branch,
+          changedPaths,
+        });
+      }
+    }
+    const rawOverlaps = computeFileOverlaps(activeSession.id, inputs);
+    const byFileKey: Record<
+      string,
+      { otherSessions: readonly { sessionId: number; sessionTitle: string; sessionStatus: string; workspaceId: number; branch: string }[] }
+    > = {};
+    for (const fileItem of multiRepoFilePatches) {
+      const ws = workspaceById.get(fileItem.workspaceId);
+      if (!ws) continue;
+      const hit = rawOverlaps[`${ws.repository_id}:${fileItem.path}`];
+      if (hit) byFileKey[fileItem.key] = { otherSessions: hit.otherSessions };
+    }
+    return byFileKey;
+  }, [activeSession?.id, sessionList, attachedBySession, workspaceById, multiRepoFilePatches]);
+
+  const overlapCount = Object.keys(fileOverlapsByKey).length;
+
+  const draftSessionIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const [k, v] of Object.entries(draftsBySession)) {
+      const n = Number(k);
+      if (Number.isFinite(n) && v.trim().length > 0) ids.add(n);
+    }
+    return ids;
+  }, [draftsBySession]);
+
+  // Hydrate composer draft when switching sessions.
+  useEffect(() => {
+    const sid = activeSession?.id ?? null;
+    if (sid === lastDraftSessionIdRef.current) return;
+    lastDraftSessionIdRef.current = sid;
+    setComposerText(sid != null ? draftsBySession[String(sid)] ?? '' : '');
+  }, [activeSession?.id]);
+
+  // Persist composer draft per session to localStorage so switching threads or reloading never loses text.
+  useEffect(() => {
+    const sid = activeSession?.id;
+    if (sid == null || lastDraftSessionIdRef.current !== sid) return;
+    setDraftsBySession((prev) => {
+      const currentSaved = prev[String(sid)] ?? '';
+      if (currentSaved === composerText) return prev;
+      const next = updateDraftMap(prev, sid, composerText);
+      try {
+        window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota failures
+      }
+      return next;
+    });
+  }, [activeSession?.id, composerText]);
+
   // Build file tree entries for focused workspace.
   const fileTreeEntries = useMemo<FileTreeEntry[]>(() => {
     const focusedPatchFiles = multiRepoFilePatches.filter((f) => f.workspaceId === focusedWorkspace?.id);
@@ -2213,6 +2348,14 @@ function TaksalIDE() {
     const deepIds = deepSearchHits ? new Set(deepSearchHits.map((h) => h.session_id)) : null;
 
     const matches = (s: (typeof sessionList)[number]): boolean => {
+      if (selectedProjectId !== 'all') {
+        const attached = attachedBySession.get(s.id) ?? [];
+        const matchesRepo = attached.some((a) => {
+          const ws = workspaceById.get(a.workspaceId);
+          return ws?.repository_id === selectedProjectId;
+        });
+        if (!matchesRepo) return false;
+      }
       if (!q) return true;
       if (deepIds?.has(s.id)) return true;
       const attached = attachedBySession.get(s.id) ?? [];
@@ -2244,7 +2387,7 @@ function TaksalIDE() {
         if (sDiff !== 0) return sDiff;
         return String(b.updated_at).localeCompare(String(a.updated_at));
       });
-  }, [sessionList, sidebarQuery, deepSearchHits, attachedBySession]);
+  }, [sessionList, sidebarQuery, deepSearchHits, attachedBySession, selectedProjectId, workspaceById]);
 
   const sidebarTree = useMemo(() => {
     const visibleIds = new Set(matchedSessions.map((s) => s.id));
@@ -3316,7 +3459,8 @@ function TaksalIDE() {
     notify('good', `Downloaded ${slug}.patch (${multiRepoFilePatches.length} file(s)).`);
   }
 
-  // Wave 14: Keyboard-first Diff Review navigation (j/k cycle files, v toggle Viewed, s Stage/Unstage, r Pre-PR Review).
+  // Wave 14 + Daily-Driver Hunk Review: Keyboard-first Diff Review navigation
+  // (j/k cycle files, [/] step hunks, a accept/stage, x revert hunk, c inline comment, v Viewed, s Stage, r Pre-PR Review).
   useEffect(() => {
     const onDiffKey = (ev: KeyboardEvent) => {
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -3350,8 +3494,83 @@ function TaksalIDE() {
         const target = multiRepoFilePatches[nextIdx];
         if (target) {
           setSelectedDiffFile(target.key);
+          setActiveHunkCursor(null);
           const cardEl = document.getElementById(`tk-diff-file-${target.key.replace(/[^a-zA-Z0-9_-]/g, '_')}`);
           cardEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      } else if (ev.key === ']' || ev.key === '[') {
+        if (flatDiffHunks.length === 0) return;
+        ev.preventDefault();
+        const nextHunk = stepHunkCursor(flatDiffHunks, activeHunkCursor, ev.key === ']' ? 1 : -1);
+        if (nextHunk) {
+          setSelectedDiffFile(nextHunk.fileKey);
+          setActiveHunkCursor({ fileKey: nextHunk.fileKey, hunkIndex: nextHunk.hunkIndex });
+          setCollapsedDiffFiles((prev) => ({ ...prev, [nextHunk.fileKey]: false }));
+          setExpandedHunksByFile((prev) => ({ ...prev, [nextHunk.fileKey]: true }));
+          const domId = `tk-hunk-${nextHunk.fileKey.replace(/[^a-zA-Z0-9_-]/g, '_')}-${nextHunk.hunkIndex}`;
+          setTimeout(() => {
+            document.getElementById(domId)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }, 30);
+        }
+      } else if (key === 'a' && !busy) {
+        const activeHunk = activeHunkCursor
+          ? flatDiffHunks.find(
+              (h) => h.fileKey === activeHunkCursor.fileKey && h.hunkIndex === activeHunkCursor.hunkIndex,
+            )
+          : undefined;
+        if (activeHunk) {
+          ev.preventDefault();
+          void handleGitHunkOp(activeHunk.workspaceId, 'stage_hunk', activeHunk.patch).then((out) => {
+            if (out?.ok) notify('good', `Accepted hunk ${activeHunk.hunkIndex + 1} in ${activeHunk.filePath}`);
+          });
+        } else {
+          const cur =
+            multiRepoFilePatches.find((f) => f.key === selectedDiffFile || f.path === selectedDiffFile) ??
+            multiRepoFilePatches[0];
+          if (cur) {
+            ev.preventDefault();
+            void handleGitWorktreeOp(cur.workspaceId, 'stage', { filePath: cur.path });
+          }
+        }
+      } else if (key === 'x' && !busy) {
+        const activeHunk = activeHunkCursor
+          ? flatDiffHunks.find(
+              (h) => h.fileKey === activeHunkCursor.fileKey && h.hunkIndex === activeHunkCursor.hunkIndex,
+            )
+          : undefined;
+        if (activeHunk) {
+          ev.preventDefault();
+          const ok = typeof window === 'undefined' || window.confirm(`Revert hunk ${activeHunk.hunkIndex + 1} in ${activeHunk.filePath}?`);
+          if (ok) {
+            void handleGitHunkOp(activeHunk.workspaceId, 'revert_hunk', activeHunk.patch).then((out) => {
+              if (out?.ok) notify('info', `Reverted hunk ${activeHunk.hunkIndex + 1} in ${activeHunk.filePath}`);
+            });
+          }
+        }
+      } else if (key === 'c') {
+        const activeHunk = activeHunkCursor
+          ? flatDiffHunks.find(
+              (h) => h.fileKey === activeHunkCursor.fileKey && h.hunkIndex === activeHunkCursor.hunkIndex,
+            )
+          : undefined;
+        if (activeHunk) {
+          ev.preventDefault();
+          setPendingComment({
+            workspaceId: activeHunk.workspaceId,
+            file: activeHunk.filePath,
+            line: activeHunk.newStart,
+            code: activeHunk.header,
+          });
+          setCommentBody('');
+        } else {
+          const cur =
+            multiRepoFilePatches.find((f) => f.key === selectedDiffFile || f.path === selectedDiffFile) ??
+            multiRepoFilePatches[0];
+          if (cur) {
+            ev.preventDefault();
+            setPendingComment({ workspaceId: cur.workspaceId, file: cur.path, line: 1, code: '' });
+            setCommentBody('');
+          }
         }
       } else if (key === 'v') {
         const cur =
@@ -3388,12 +3607,64 @@ function TaksalIDE() {
     shortcutsOpen,
     inboxOpen,
     multiRepoFilePatches,
+    flatDiffHunks,
+    activeHunkCursor,
     selectedDiffFile,
     stagedFilesByWs,
     busy,
     runningAiReview,
     focusedWorkspace?.id,
   ]);
+
+  async function handleEditAndForkMessage(
+    messageId: number,
+    editedPrompt: string,
+    createWorktree: boolean,
+  ) {
+    if (!activeSession || !editedPrompt.trim()) return;
+    await runAction(async () => {
+      const outcome = await cmdForkSession.run(
+        { id: activeSession.id },
+        {
+          title: `${activeSession.title} (fork)`.slice(0, 120),
+          create_worktree: createWorktree,
+          before_message_id: messageId,
+          runtime_kind: (activeSession.runtime_kind || 'native') as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini' | 'acp_custom',
+          permission_mode: (activeSession.permission_mode || 'ask') as 'plan' | 'ask' | 'auto',
+        },
+      );
+      if (outcome.status === 'applied' && outcome.output?.session_id) {
+        const forkedSessionId = outcome.output.session_id;
+        setSessionParam(forkedSessionId);
+        notify('good', `Forked session #${forkedSessionId} — running edited prompt…`);
+        await cmdSendPrompt.run(
+          { id: forkedSessionId },
+          {
+            prompt: editedPrompt.trim(),
+          },
+        );
+      }
+      return outcome;
+    });
+  }
+
+  async function handleInspectConflicts() {
+    if (!focusedWorkspace) return;
+    const out = await cmdInspectConflicts.run({ id: focusedWorkspace.id }, {});
+    if (out.status === 'applied') {
+      try {
+        setWorktreeConflicts(JSON.parse(out.output.conflicts_json) as ConflictedFileView[]);
+      } catch {
+        // ignore parse error
+      }
+      notify(
+        out.output.hunk_count > 0 ? 'info' : 'good',
+        out.output.hunk_count > 0
+          ? `Found ${out.output.hunk_count} conflict hunk(s) across ${out.output.file_count} file(s).`
+          : 'No merge conflict markers found in this worktree.',
+      );
+    }
+  }
 
   async function handleOpenCheckpoints() {
     if (!activeSession) return;
@@ -4330,6 +4601,33 @@ function TaksalIDE() {
               <span>{focusedPrState.ciFailed}</span>
             </button>
           )}
+          {!filesRailOpen && reviewProgress.total > 0 && (
+            <span
+              className="tk-review-progress tk-num"
+              title={`${reviewProgress.viewed} of ${reviewProgress.total} changed file(s) marked reviewed (${reviewProgress.pct}%)`}
+            >
+              <span>
+                {reviewProgress.viewed}/{reviewProgress.total}
+              </span>
+              <span className="tk-review-progress-track" aria-hidden="true">
+                <span className="tk-review-progress-fill" style={{ width: `${reviewProgress.pct}%` }} />
+              </span>
+            </span>
+          )}
+
+          {overlapCount > 0 && (
+            <button
+              type="button"
+              className="tk-overlap-pill tk-num"
+              onClick={() => {
+                setConflictsPanelOpen(true);
+                void handleInspectConflicts();
+              }}
+              title={`${overlapCount} file(s) are also being edited by another active session — click to inspect or resolve overlaps`}
+            >
+              <span>⚡{overlapCount}</span>
+            </button>
+          )}
         </div>
 
         {/* Right: Clean Primary View Controls + Single Primary CTA + Overflow Menu */}
@@ -4715,7 +5013,21 @@ function TaksalIDE() {
             rows={2}
             placeholder="Describe the change you want the agent to make on this line…"
           />
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              disabled={commentBody.trim().length < 2}
+              onClick={() => {
+                const snippet = `- \`${pendingComment.file}:${pendingComment.line}\`: ${commentBody.trim()}`;
+                setComposerText((prev) => (prev.trim() ? `${prev.trim()}\n${snippet}` : snippet));
+                setPendingComment(null);
+                setCommentBody('');
+                notify('good', `Queued review note for ${pendingComment.file}:${pendingComment.line} in composer.`);
+              }}
+            >
+              Queue in Composer
+            </button>
             <button
               type="button"
               className="tk-ghost tk-ghost-sm"
@@ -4961,6 +5273,25 @@ function TaksalIDE() {
                     <span style={{ color: 'var(--status-good)' }}>+{fileItem.additions}</span>{' '}
                     <span style={{ color: 'var(--status-critical)' }}>-{fileItem.deletions}</span>
                   </span>
+                  {(() => {
+                    const overlap = fileOverlapsByKey[fileItem.key];
+                    if (!overlap) return null;
+                    const names = overlap.otherSessions.map((s) => s.sessionTitle).join(', ');
+                    return (
+                      <button
+                        type="button"
+                        className="tk-overlap-pill tk-num tk-diff-secondary-action"
+                        style={{ flexShrink: 0, padding: '0 5px' }}
+                        onClick={() => {
+                          setConflictsPanelOpen(true);
+                          void handleInspectConflicts();
+                        }}
+                        title={`Overlap warning: also edited in ${names} — click to inspect conflicts`}
+                      >
+                        <span>⚡{overlap.otherSessions.length}</span>
+                      </button>
+                    );
+                  })()}
                 </div>
                 <div className="tk-diff-card-actions" style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
                   {fileHunks.length > 0 && (
@@ -4974,7 +5305,7 @@ function TaksalIDE() {
                           [fileItem.key]: !prev[fileItem.key],
                         }))
                       }
-                      title="Toggle per-hunk Stage / Revert controls"
+                      title="Toggle per-hunk Accept / Revert / Comment controls ([ / ] to step hunks)"
                     >
                       Hunks ({fileHunks.length})
                     </button>
@@ -5059,63 +5390,93 @@ function TaksalIDE() {
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 4,
-                    padding: '6px 10px',
+                    padding: '6px 8px',
                     borderBottom: '1px solid var(--line)',
                     background: 'var(--ground)',
                   }}
                 >
-                  {fileHunks.map((hk) => (
-                    <div
-                      key={`${fileItem.key}:hunk:${hk.index}`}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        fontSize: 11,
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
-                        <span className="tk-badge tk-num" style={{ fontFamily: 'var(--mono)' }}>
-                          Hunk {hk.index + 1} · L{hk.newStart}
-                        </span>
-                        <code
-                          style={{
-                            fontFamily: 'var(--mono)',
-                            fontSize: 10.5,
-                            color: 'var(--ink-muted)',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {hk.header}
-                        </code>
-                        <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, flexShrink: 0 }}>
-                          <span style={{ color: 'var(--status-good)' }}>+{hk.additions}</span>{' '}
-                          <span style={{ color: 'var(--status-critical)' }}>-{hk.deletions}</span>
-                        </span>
+                  {fileHunks.map((hk) => {
+                    const isHunkFocused =
+                      activeHunkCursor?.fileKey === fileItem.key && activeHunkCursor?.hunkIndex === hk.index;
+                    return (
+                      <div
+                        key={`${fileItem.key}:hunk:${hk.index}`}
+                        id={`tk-hunk-${fileItem.key.replace(/[^a-zA-Z0-9_-]/g, '_')}-${hk.index}`}
+                        className="tk-hunk-row"
+                        data-active={isHunkFocused ? 'true' : undefined}
+                        onClick={() => {
+                          setSelectedDiffFile(fileItem.key);
+                          setActiveHunkCursor({ fileKey: fileItem.key, hunkIndex: hk.index });
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
+                          <span className="tk-badge tk-num" style={{ fontFamily: 'var(--mono)' }}>
+                            Hunk {hk.index + 1}/{fileHunks.length} · L{hk.newStart}
+                          </span>
+                          <code
+                            style={{
+                              fontFamily: 'var(--mono)',
+                              fontSize: 10.5,
+                              color: 'var(--ink-muted)',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {hk.header}
+                          </code>
+                          <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, flexShrink: 0 }}>
+                            <span style={{ color: 'var(--status-good)' }}>+{hk.additions}</span>{' '}
+                            <span style={{ color: 'var(--status-critical)' }}>-{hk.deletions}</span>
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-xs"
+                            style={{ color: 'var(--status-good)', fontWeight: 600 }}
+                            disabled={busy}
+                            title="Accept (Stage) this hunk (shortcut: a)"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              void handleGitHunkOp(fileItem.workspaceId, 'stage_hunk', hk.patch);
+                            }}
+                          >
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-xs"
+                            disabled={busy}
+                            title="Revert this hunk (shortcut: x)"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              void handleGitHunkOp(fileItem.workspaceId, 'revert_hunk', hk.patch);
+                            }}
+                          >
+                            Revert
+                          </button>
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-xs"
+                            title="Add inline review comment on this hunk (shortcut: c)"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              setPendingComment({
+                                workspaceId: fileItem.workspaceId,
+                                file: fileItem.path,
+                                line: hk.newStart,
+                                code: hk.header,
+                              });
+                              setCommentBody('');
+                            }}
+                          >
+                            Comment
+                          </button>
+                        </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                        <button
-                          type="button"
-                          className="tk-ghost tk-ghost-xs"
-                          disabled={busy}
-                          onClick={() => void handleGitHunkOp(fileItem.workspaceId, 'stage_hunk', hk.patch)}
-                        >
-                          Stage Hunk
-                        </button>
-                        <button
-                          type="button"
-                          className="tk-ghost tk-ghost-xs"
-                          disabled={busy}
-                          onClick={() => void handleGitHunkOp(fileItem.workspaceId, 'revert_hunk', hk.patch)}
-                        >
-                          Revert Hunk
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
               {!isCollapsed && (
@@ -5374,10 +5735,51 @@ function TaksalIDE() {
               setSelectedSessionIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
             }
             onBulkArchiveSelected={() => void handleBulkArchiveSessions()}
+            projects={repoList.map((r) => ({
+              id: r.id,
+              label: r.name || r.slug.split('/').pop() || r.slug,
+              slug: r.slug,
+            }))}
+            selectedProjectId={selectedProjectId}
+            onSelectProject={(repoId) => {
+              setSelectedProjectId(repoId);
+              if (repoId !== 'all') {
+                setWtRepoId(String(repoId));
+                const matchingWs = workspaceList.find((w) => w.repository_id === repoId);
+                if (matchingWs) setSessWsId(String(matchingWs.id));
+              }
+            }}
+            onAddProject={() => {
+              setMainTab('github');
+              notify('info', 'Register or discover repositories in GitHub Cockpit, or attach a worktree from any session.');
+            }}
+            draftSessionIds={draftSessionIds}
           />
 
           {/* === MAIN STAGE === */}
           <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
+            {isOffline && (
+              <div
+                role="status"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  padding: '5px 12px',
+                  borderBottom: '1px solid color-mix(in srgb, var(--status-warning) 35%, var(--line))',
+                  background: 'color-mix(in srgb, var(--status-warning) 10%, var(--surface))',
+                  color: 'var(--ink)',
+                  fontSize: 11.5,
+                  flexShrink: 0,
+                }}
+              >
+                <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
+                <span>
+                  <strong>Offline mode</strong> — composer drafts are saved locally and will sync automatically when reconnected.
+                </span>
+              </div>
+            )}
             {toast && (
               <div
                 className="tk-toast tk-toast-float"
@@ -5506,6 +5908,11 @@ function TaksalIDE() {
                           fileTreeRoots={fileTreeRoots}
                           loadedFilePath={loadedFile?.path}
                           busy={busy}
+                          fileOverlapsByKey={fileOverlapsByKey}
+                          onOpenConflicts={() => {
+                            setConflictsPanelOpen(true);
+                            void handleInspectConflicts();
+                          }}
                           onChangeTab={(tab) => {
                             setFileBrowserTab(tab);
                             if (tab === 'changed') {
@@ -6332,33 +6739,90 @@ function TaksalIDE() {
                               ))}
                             </div>
 
-                            {doctorReport && !doctorReport.canRunLiveAi && (
+                            {doctorReport && (
                               <div
                                 style={{
-                                  border: '1px solid color-mix(in srgb, var(--status-warning) 35%, var(--line))',
+                                  border: doctorReport.canRunLiveAi
+                                    ? '1px solid var(--line)'
+                                    : '1px solid color-mix(in srgb, var(--status-warning) 35%, var(--line))',
                                   borderRadius: 'var(--radius)',
-                                  background: 'color-mix(in srgb, var(--status-warning) 7%, var(--surface))',
-                                  padding: '9px 12px',
+                                  background: doctorReport.canRunLiveAi
+                                    ? 'var(--raised)'
+                                    : 'color-mix(in srgb, var(--status-warning) 7%, var(--surface))',
+                                  padding: '10px 12px',
                                   display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'space-between',
-                                  gap: 10,
+                                  flexDirection: 'column',
+                                  gap: 8,
                                   fontSize: 12,
                                 }}
                               >
-                                <span style={{ color: 'var(--ink-muted)' }}>
-                                  <strong style={{ color: 'var(--ink)' }}>Offline sandbox mode:</strong> Export an LLM API key or sign in to a bundled ACP worker (Claude Code / Codex / Gemini CLI) for live edits.
-                                </span>
-                                <button
-                                  type="button"
-                                  className="tk-btn-secondary"
-                                  onClick={() => {
-                                    setDoctorOpen(true);
-                                    void handleRunDoctor();
-                                  }}
-                                >
-                                  Open Env &amp; Keys
-                                </button>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                                  <span style={{ color: 'var(--ink-muted)' }}>
+                                    {doctorReport.canRunLiveAi ? (
+                                      <>
+                                        <strong style={{ color: 'var(--ink)' }}>Quick-start ready:</strong>{' '}
+                                        {doctorReport.readyCount}/{doctorReport.totalCount} providers &amp; local tools detected.
+                                      </>
+                                    ) : (
+                                      <>
+                                        <strong style={{ color: 'var(--ink)' }}>10-second setup:</strong> Export an API key or sign in to a local CLI (Claude Code / Codex / Gemini) for live edits.
+                                      </>
+                                    )}
+                                  </span>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    <button
+                                      type="button"
+                                      className="tk-ghost tk-ghost-xs"
+                                      onClick={() => openAttachRepoModal()}
+                                    >
+                                      + Attach Repo
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="tk-btn-secondary"
+                                      onClick={() => {
+                                        setDoctorOpen(true);
+                                        void handleRunDoctor();
+                                      }}
+                                    >
+                                      Env &amp; Keys
+                                    </button>
+                                  </div>
+                                </div>
+                                {doctorReport.items.length > 0 && (
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    {doctorReport.items.slice(0, 6).map((chk) => (
+                                      <span
+                                        key={chk.id}
+                                        style={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 5,
+                                          fontSize: 11,
+                                          padding: '2px 7px',
+                                          borderRadius: 999,
+                                          border: '1px solid var(--line)',
+                                          background: 'var(--surface)',
+                                          color: chk.status === 'ready' ? 'var(--ink)' : 'var(--ink-muted)',
+                                        }}
+                                        title={chk.detail}
+                                      >
+                                        <span
+                                          className="tk-dot"
+                                          style={{
+                                            background:
+                                              chk.status === 'ready'
+                                                ? 'var(--status-good)'
+                                                : chk.status === 'warning'
+                                                  ? 'var(--status-warning)'
+                                                  : 'var(--ink-muted)',
+                                          }}
+                                        />
+                                        <span>{chk.name}</span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             )}
 
@@ -6390,6 +6854,7 @@ function TaksalIDE() {
                               }
                             }}
                             onStop={() => void handleCancelActiveTurn()}
+                            onEditAndFork={handleEditAndForkMessage}
                           />
                         )}
                       </div>
@@ -6906,19 +7371,42 @@ function TaksalIDE() {
                   if (payload.remoteUrl) input.remote_url = payload.remoteUrl;
                   void runAction(() => cmdRegisterGithubRepo.run({ id: targetRepoId }, input));
                 }}
-                onOpenPrInWorkbench={(prId) => {
+                onOpenPrInWorkbench={(prId, intent = 'open') => {
                   void runAction(async () => {
-                    const out = await cmdOpenPrInWorkbench.run({ id: prId }, {});
+                    const out = await cmdOpenPrInWorkbench.run({ id: prId }, { intent });
                     if (out.status === 'applied' && out.output?.session_id) {
-                      setSessionParam(out.output.session_id);
+                      const targetSessionId = out.output.session_id;
+                      setSessionParam(targetSessionId);
                       setMainTab('workspace');
                       setShowDiffPane(true);
+                      setShowChatPane(true);
                       setReviewPane('diff');
+                      if (
+                        (intent === 'review' || intent === 'fix_ci') &&
+                        out.output.suggested_prompt?.trim()
+                      ) {
+                        notify(
+                          'good',
+                          intent === 'fix_ci'
+                            ? 'PR worktree & CI logs ready — launching CI fix turn…'
+                            : 'PR worktree ready — starting grounded agent review…',
+                        );
+                        await cmdSendPrompt.run(
+                          { id: targetSessionId },
+                          {
+                            prompt: out.output.suggested_prompt.trim(),
+                          },
+                        );
+                      }
                     }
                     return out;
                   });
                 }}
                 onInspectPr={(prId) => void handleInspectPr(prId)}
+                onOpenDoctor={() => {
+                  setDoctorOpen(true);
+                  void handleRunDoctor(true);
+                }}
                 onSubmitPrReview={(prId, event, body) =>
                   void runAction(() =>
                     cmdSubmitPrReview.run({ id: prId }, body ? { event, body } : { event }),
