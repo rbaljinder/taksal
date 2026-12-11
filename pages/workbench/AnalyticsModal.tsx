@@ -82,6 +82,7 @@ export interface AnalyticsModalProps {
     dailyUsdCap: number;
     budgetStepDownPct: number;
   }) => void;
+  readonly onDownloadDigest?: (days: number) => void;
 }
 
 const PRESET_OPTIONS: readonly {
@@ -104,6 +105,7 @@ export function AnalyticsModal({
   onChangeDays,
   onRefresh,
   onSavePolicy,
+  onDownloadDigest,
 }: AnalyticsModalProps) {
   const [selectedPreset, setSelectedPreset] = useState<RoutingPresetView>(policy?.preset ?? 'balanced');
   const [dailyCapInput, setDailyCapInput] = useState(String(policy?.dailyUsdCap ?? 25));
@@ -201,6 +203,17 @@ export function AnalyticsModal({
             >
               .ndjson
             </a>
+            {onDownloadDigest && (
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                disabled={loading}
+                onClick={() => onDownloadDigest(days)}
+                title="Generate & download structured Engineering Digest (.md) for this period"
+              >
+                Digest .md
+              </button>
+            )}
             <div className="tk-seg-track">
               {[7, 30].map((d) => (
                 <button

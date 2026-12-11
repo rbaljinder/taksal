@@ -2053,4 +2053,70 @@ export const TAKSAL_CSS = `
     cursor: pointer;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
   }
+  /* Wave 50.2: Accessible keyboard focus rings across all interactive workbench controls */
+  .tk-root button:focus-visible,
+  .tk-root a:focus-visible,
+  .tk-root [tabindex]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  /* Wave 50.1: Responsive Mobile / Tablet PWA Companion Mode (<= 900px, zero overflow at 390px) */
+  .tk-mobile-nav {
+    display: none;
+  }
+  @media (max-width: 900px) {
+    .tk-root {
+      overflow-x: hidden;
+    }
+    .tk-topbar {
+      padding: 0 10px !important;
+      gap: 6px !important;
+    }
+    .tk-topbar nav[aria-label="Primary views"],
+    .tk-topbar .tk-topbar-context,
+    .tk-topbar .tk-topbar-presence,
+    .tk-topbar .tk-topbar-desktop-only {
+      display: none !important;
+    }
+    .tk-resizer-v {
+      display: none !important;
+    }
+    .tk-mobile-nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-around;
+      gap: 4px;
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+      border-top: 1px solid var(--line);
+      background: var(--surface);
+      flex-shrink: 0;
+      z-index: 30;
+    }
+    .tk-mobile-nav-btn {
+      flex: 1 1 0;
+      min-width: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 34px;
+      padding: 0 4px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-muted);
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+    }
+    .tk-mobile-nav-btn[data-active="true"] {
+      color: var(--ink);
+      background: color-mix(in srgb, var(--accent) 12%, var(--raised));
+      border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
+      font-weight: 600;
+    }
+  }
 `;

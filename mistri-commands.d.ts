@@ -12,7 +12,7 @@ export type Commands = {
   addDiffComment: { target: "workspace"; targets: "one"; input: "file_path" | "line_number" | "body" | "session_id" | "dispatch_immediately"; output: CommandOutput<CommandModule["addDiffComment"]> };
   adoptDiscoveredPort: { target: "session"; targets: "one"; input: "port" | "name" | "pid"; output: CommandOutput<CommandModule["adoptDiscoveredPort"]> };
   applySessionContextPack: { target: "session"; targets: "one"; input: "slug"; output: CommandOutput<CommandModule["applySessionContextPack"]> };
-  approveRequest: { target: "approval"; targets: "one"; input: "decision_note" | "always_allow"; output: CommandOutput<CommandModule["approveRequest"]> };
+  approveRequest: { target: "approval"; targets: "one"; input: "decision_note" | "always_allow" | "edited_command"; output: CommandOutput<CommandModule["approveRequest"]> };
   archiveSession: { target: "session"; targets: "one"; input: "archived"; output: CommandOutput<CommandModule["archiveSession"]> };
   archiveWorkspace: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["archiveWorkspace"]> };
   attachWorkspaceToSession: { target: "session"; targets: "one"; input: "repository_id" | "workspace_id" | "branch" | "alias" | "added_by"; output: CommandOutput<CommandModule["attachWorkspaceToSession"]> };
@@ -37,8 +37,10 @@ export type Commands = {
   draftPrProofBody: { target: "workspace"; targets: "one"; input: "ticket_refs_json"; output: CommandOutput<CommandModule["draftPrProofBody"]> };
   exportSessionReplayCmd: { target: "session"; targets: "one"; input: "format"; output: CommandOutput<CommandModule["exportSessionReplayCmd"]> };
   fetchFailedCi: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["fetchFailedCi"]> };
+  findSymbolReferencesCmd: { target: "workspace"; targets: "one"; input: "symbol"; output: CommandOutput<CommandModule["findSymbolReferencesCmd"]> };
   fixAllPrThreads: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["fixAllPrThreads"]> };
   forkSession: { target: "session"; targets: "one"; input: "title" | "create_worktree" | "branch_name" | "provider_account_id" | "model_override" | "runtime_kind" | "permission_mode" | "before_message_id"; output: CommandOutput<CommandModule["forkSession"]> };
+  generateEngineeringDigest: { target: "repository"; targets: "one"; input: "window_days"; output: CommandOutput<CommandModule["generateEngineeringDigest"]> };
   handoffSession: { target: "session"; targets: "one"; input: "title"; output: CommandOutput<CommandModule["handoffSession"]> };
   inspectAndSweepWorktrees: { target: "repository"; targets: "one"; input: "sweep" | "workspace_ids_json"; output: CommandOutput<CommandModule["inspectAndSweepWorktrees"]> };
   inspectCheckpointDiff: { target: "session"; targets: "one"; input: "checkpoint_id"; output: CommandOutput<CommandModule["inspectCheckpointDiff"]> };
@@ -48,6 +50,7 @@ export type Commands = {
   inspectGithubActionJob: { target: "repository"; targets: "one"; input: "repo_slug" | "run_id" | "job_id"; output: CommandOutput<CommandModule["inspectGithubActionJob"]> };
   inspectGithubPr: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectGithubPr"]> };
   inspectPreviewApp: { target: "session"; targets: "one"; input: "url" | "path" | "capture_screenshot" | "viewport_width"; output: CommandOutput<CommandModule["inspectPreviewApp"]> };
+  inspectScopedWorktreeDiff: { target: "workspace"; targets: "one"; input: "scope"; output: CommandOutput<CommandModule["inspectScopedWorktreeDiff"]> };
   inspectSessionPrompt: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectSessionPrompt"]> };
   inspectWorkspaceAnalytics: { target: "repository"; targets: "one"; input: "days"; output: CommandOutput<CommandModule["inspectWorkspaceAnalytics"]> };
   inspectWorktreeConflicts: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectWorktreeConflicts"]> };
@@ -60,7 +63,9 @@ export type Commands = {
   listSessionCheckpoints: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["listSessionCheckpoints"]> };
   listWorkflowTemplates: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["listWorkflowTemplates"]> };
   manageRepoMemory: { target: "repository"; targets: "one"; input: "action" | "category" | "title" | "content" | "tags" | "entry_id"; output: CommandOutput<CommandModule["manageRepoMemory"]> };
+  manageRepoPermissions: { target: "repository"; targets: "one"; input: "action" | "allow_csv" | "ask_csv" | "deny_csv" | "deny_paths_csv"; output: CommandOutput<CommandModule["manageRepoPermissions"]> };
   manageRepoPersonas: { target: "repository"; targets: "one"; input: "action" | "slug" | "name" | "role" | "summary" | "instructions" | "recommended_tier"; output: CommandOutput<CommandModule["manageRepoPersonas"]> };
+  manageWorklistTasks: { target: "repository"; targets: "one"; input: "action" | "task_id" | "title" | "prompt" | "branch" | "source_kind" | "status" | "summary"; output: CommandOutput<CommandModule["manageWorklistTasks"]> };
   mergeGithubPullRequest: { target: "github_pr"; targets: "one"; input: "method"; output: CommandOutput<CommandModule["mergeGithubPullRequest"]> };
   mergePrTrain: { target: "repository"; targets: "one"; input: "strategy" | "pr_ids_csv"; output: CommandOutput<CommandModule["mergePrTrain"]> };
   mergeWorkspace: { target: "workspace"; targets: "one"; input: "target_branch" | "commit_message"; output: CommandOutput<CommandModule["mergeWorkspace"]> };
@@ -93,6 +98,7 @@ export type Commands = {
   runWorkflowDag: { target: "session"; targets: "one"; input: "template_slug" | "nodes_json" | "goal"; output: CommandOutput<CommandModule["runWorkflowDag"]> };
   runWorktreeBranchStashCmd: { target: "workspace"; targets: "one"; input: "op" | "branch_name" | "stash_ref" | "message"; output: CommandOutput<CommandModule["runWorktreeBranchStashCmd"]> };
   runWorktreeDbHook: { target: "session"; targets: "one"; input: "command" | "name"; output: CommandOutput<CommandModule["runWorktreeDbHook"]> };
+  runWorktreeTestSuite: { target: "workspace"; targets: "one"; input: "target_file"; output: CommandOutput<CommandModule["runWorktreeTestSuite"]> };
   savePromptTemplate: { target: "repository"; targets: "one"; input: "name" | "description" | "body"; output: CommandOutput<CommandModule["savePromptTemplate"]> };
   saveSessionContextPack: { target: "session"; targets: "one"; input: "name" | "description"; output: CommandOutput<CommandModule["saveSessionContextPack"]> };
   saveWorkflowTemplateCmd: { target: "repository"; targets: "one"; input: "name" | "description" | "nodes_json"; output: CommandOutput<CommandModule["saveWorkflowTemplateCmd"]> };

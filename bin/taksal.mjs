@@ -480,6 +480,8 @@ async function runCommand(command, key, input = {}) {
 }
 
 const WRITE_COMMANDS = new Set([
+  'ask',
+  'handoff',
   'prompt',
   'steer',
   'rename',
@@ -1073,7 +1075,26 @@ if (cmd === 'start' || cmd === 'dev' || cmd === 'up') {
 
 if (WRITE_COMMANDS.has(cmd)) {
   try {
-    if (cmd === 'prompt') {
+    if (cmd === 'ask') {
+      const prompt = positionals.slice(1).join(' ').trim();
+      if (!prompt) throw new Error('Usage: taksal ask "<prompt>" [--session <id>] [--json]');
+      let targetSessionId = Number(getFlagValue('--session') ?? 0) || 0;
+      if (!targetSessionId) {
+        const listRes = await apiRequest('/api/rows/session?sort=updated_at+desc&limit=1');
+        const firstRow = Array.isArray(listRes?.rows) ? listRes.rows[0] : null;
+        targetSessionId = Number(firstRow?.id ?? 0);
+      }
+      if (!targetSessionId) {
+        throw new Error('No active session found. Start Taksal or pass --session <id>.');
+      }
+      const res = await runCommand('sendPrompt', { id: targetSessionId }, { prompt });
+      print(res, (r) => console.log(r.result?.message ?? JSON.stringify(r.result)));
+    } else if (cmd === 'handoff') {
+      const id = requireInt(positionals[1], 'sessionId');
+      const title = getFlagValue('--title');
+      const res = await runCommand('handoffSession', { id }, title ? { title } : {});
+      print(res, (r) => console.log(r.result?.message ?? `Handed off session #${id}.`));
+    } else if (cmd === 'prompt') {
       const id = requireInt(positionals[1], 'sessionId');
       const prompt = positionals.slice(2).join(' ').trim();
       if (!prompt) throw new Error('Usage: taksal prompt <sessionId> "<prompt>"');

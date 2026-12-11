@@ -178,6 +178,8 @@ import {
   type WorktreeBranchStashSnapshot,
 } from './workbench/GitBranchStashModal.tsx';
 import { BottomDrawerShell } from './workbench/BottomDrawerShell.tsx';
+import { TestRunnerPanel, type TestRunReportView } from './workbench/TestRunnerPanel.tsx';
+import { WorklistModal, type WorklistTaskUiItem } from './workbench/WorklistModal.tsx';
 import { useLiveSessionPresence } from './workbench/useLiveSessionPresence.ts';
 import { useWorkbenchShortcuts } from './workbench/useWorkbenchShortcuts.ts';
 import {
@@ -388,6 +390,12 @@ const page = definePage({
     'handoffSession',
     'syncPrProofBody',
     'runMultiRepoGitSync',
+    'manageRepoPermissions',
+    'manageWorklistTasks',
+    'inspectScopedWorktreeDiff',
+    'runWorktreeTestSuite',
+    'findSymbolReferencesCmd',
+    'generateEngineeringDigest',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -1142,6 +1150,30 @@ function TaksalIDE() {
   const cmdHandoffSession = page.useCommand('handoffSession');
   const cmdSyncPrProofBody = page.useCommand('syncPrProofBody');
   const cmdMultiRepoGitSync = page.useCommand('runMultiRepoGitSync');
+  const cmdManageRepoPermissions = page.useCommand('manageRepoPermissions');
+  const cmdManageWorklistTasks = page.useCommand('manageWorklistTasks');
+  const cmdInspectScopedDiff = page.useCommand('inspectScopedWorktreeDiff');
+  const cmdRunWorktreeTests = page.useCommand('runWorktreeTestSuite');
+  const cmdGenerateDigest = page.useCommand('generateEngineeringDigest');
+  const [repoPermissions, setRepoPermissions] = useState<{
+    readonly allowCommands: readonly string[];
+    readonly askCommands: readonly string[];
+    readonly denyCommands: readonly string[];
+    readonly denyPaths: readonly string[];
+    readonly existsOnDisk: boolean;
+  } | null>(null);
+  const [worklistOpen, setWorklistOpen] = useState(false);
+  const [worklistTasks, setWorklistTasks] = useState<readonly WorklistTaskUiItem[]>([]);
+  const [worklistDigest, setWorklistDigest] = useState('');
+  const [diffScope, setDiffScope] = useState<'working' | 'staged' | 'branch_base'>('working');
+  const [scopedDiffOverride, setScopedDiffOverride] = useState<{
+    readonly workspaceId: number;
+    readonly scope: 'staged' | 'branch_base';
+    readonly patch: string;
+  } | null>(null);
+  const [testRunReport, setTestRunReport] = useState<TestRunReportView | null>(null);
+  const [testTargetFile, setTestTargetFile] = useState('');
+  const [testRunning, setTestRunning] = useState(false);
   const [notifyChimePref, setNotifyChimePref] = useState<NotifyChimePref>(() => loadNotifyChimePref());
   const [paletteFrecency, setPaletteFrecency] = useState<Record<string, { readonly count: number; readonly lastMs: number }>>(() =>
     loadPaletteFrecency(),
@@ -1859,7 +1891,10 @@ function TaksalIDE() {
   const multiRepoFilePatches = useMemo<MultiRepoFilePatch[]>(() => {
     const out: MultiRepoFilePatch[] = [];
     for (const item of scopedWorkspacesForDiff) {
-      const raw = extractPatchFromDiffSummary(item.diffSummary);
+      const raw =
+        scopedDiffOverride && scopedDiffOverride.workspaceId === item.workspaceId && diffScope !== 'working'
+          ? scopedDiffOverride.patch
+          : extractPatchFromDiffSummary(item.diffSummary);
       const sliced = splitUnifiedPatchByFile(raw);
       for (const f of sliced) {
         out.push({
@@ -1872,7 +1907,7 @@ function TaksalIDE() {
       }
     }
     return out;
-  }, [scopedWorkspacesForDiff]);
+  }, [scopedWorkspacesForDiff, scopedDiffOverride, diffScope]);
 
   const reviewFileTree = useMemo(
     () => buildCompactReviewTree(multiRepoFilePatches),
@@ -4247,6 +4282,199 @@ function TaksalIDE() {
     notify('good', `Pinned ${filePath} into session context.`);
   };
 
+  async function handleLoadRepoPermissions() {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    const out = await cmdManageRepoPermissions.run({ id: repoId }, { action: 'get' });
+    if (out.status === 'applied' && out.output) {
+      try {
+        const parsed = JSON.parse(out.output.policy_json) as {
+          allowCommands?: string[];
+          askCommands?: string[];
+          denyCommands?: string[];
+          denyPaths?: string[];
+        };
+        setRepoPermissions({
+          allowCommands: parsed.allowCommands ?? [],
+          askCommands: parsed.askCommands ?? [],
+          denyCommands: parsed.denyCommands ?? [],
+          denyPaths: parsed.denyPaths ?? [],
+          existsOnDisk: out.output.exists_on_disk,
+        });
+      } catch {
+        // ignore malformed policy json
+      }
+    }
+  }
+
+  async function handleSaveRepoPermissions(patch: {
+    readonly allowCsv: string;
+    readonly askCsv: string;
+    readonly denyCsv: string;
+    readonly denyPathsCsv: string;
+  }) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    await runAction(async () => {
+      const out = await cmdManageRepoPermissions.run(
+        { id: repoId },
+        {
+          action: 'save',
+          allow_csv: patch.allowCsv,
+          ask_csv: patch.askCsv,
+          deny_csv: patch.denyCsv,
+          deny_paths_csv: patch.denyPathsCsv,
+        },
+      );
+      if (out.status === 'applied' && out.output) {
+        notify('good', out.output.message);
+        void handleLoadRepoPermissions();
+      }
+      return out;
+    });
+  }
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    void handleLoadRepoPermissions();
+  }, [settingsOpen, focusedRepo?.id]);
+
+  async function handleOpenWorklist() {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    setWorklistOpen(true);
+    const out = await cmdManageWorklistTasks.run({ id: repoId }, { action: 'list' });
+    if (out.status === 'applied' && out.output) {
+      try {
+        setWorklistTasks(JSON.parse(out.output.tasks_json) as WorklistTaskUiItem[]);
+      } catch {
+        setWorklistTasks([]);
+      }
+      setWorklistDigest(out.output.digest_markdown || '');
+    }
+  }
+
+  async function handleAddWorklistTask(input: { readonly title: string; readonly prompt: string; readonly branch?: string }) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    await runAction(async () => {
+      const out = await cmdManageWorklistTasks.run(
+        { id: repoId },
+        { action: 'add', title: input.title, prompt: input.prompt, ...(input.branch ? { branch: input.branch } : {}) },
+      );
+      if (out.status === 'applied' && out.output) {
+        try {
+          setWorklistTasks(JSON.parse(out.output.tasks_json) as WorklistTaskUiItem[]);
+        } catch {
+          // keep current
+        }
+        setWorklistDigest(out.output.digest_markdown || '');
+        notify('good', out.output.message);
+      }
+      return out;
+    });
+  }
+
+  async function handleRemoveWorklistTask(taskId: string) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    await runAction(async () => {
+      const out = await cmdManageWorklistTasks.run({ id: repoId }, { action: 'remove', task_id: taskId });
+      if (out.status === 'applied' && out.output) {
+        try {
+          setWorklistTasks(JSON.parse(out.output.tasks_json) as WorklistTaskUiItem[]);
+        } catch {
+          // keep current
+        }
+        setWorklistDigest(out.output.digest_markdown || '');
+      }
+      return out;
+    });
+  }
+
+  async function handleUpdateWorklistStatus(taskId: string, status: WorklistTaskUiItem['status']) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    const out = await cmdManageWorklistTasks.run({ id: repoId }, { action: 'update_status', task_id: taskId, status });
+    if (out.status === 'applied' && out.output) {
+      try {
+        setWorklistTasks(JSON.parse(out.output.tasks_json) as WorklistTaskUiItem[]);
+      } catch {
+        // ignore
+      }
+      setWorklistDigest(out.output.digest_markdown || '');
+    }
+  }
+
+  async function handleSwitchDiffScope(scope: 'working' | 'staged' | 'branch_base') {
+    setDiffScope(scope);
+    if (!focusedWorkspace) return;
+    if (scope === 'working') {
+      setScopedDiffOverride(null);
+      return;
+    }
+    const out = await cmdInspectScopedDiff.run({ id: focusedWorkspace.id }, { scope });
+    if (out.status === 'applied' && out.output) {
+      setScopedDiffOverride({
+        workspaceId: focusedWorkspace.id,
+        scope,
+        patch: out.output.unified_diff,
+      });
+      notify('info', out.output.message);
+    }
+  }
+
+  async function handleRunTestSuite(targetFile?: string) {
+    if (!focusedWorkspace) return;
+    setTestRunning(true);
+    try {
+      await runAction(async () => {
+        const out = await cmdRunWorktreeTests.run(
+          { id: focusedWorkspace.id },
+          targetFile ? { target_file: targetFile } : {},
+        );
+        if (out.status === 'applied' && out.output) {
+          let cases: TestRunReportView['cases'] = [];
+          try {
+            cases = JSON.parse(out.output.cases_json || '[]') as TestRunReportView['cases'];
+          } catch {
+            cases = [];
+          }
+          setTestRunReport({
+            ok: out.output.ok,
+            framework: out.output.framework,
+            command: out.output.command,
+            passedCount: out.output.passed_count,
+            failedCount: out.output.failed_count,
+            skippedCount: out.output.skipped_count,
+            durationMs: out.output.duration_ms,
+            cases,
+            failureExcerpt: out.output.failure_excerpt,
+            fixPrompt: out.output.fix_prompt,
+            summary: out.output.summary,
+          });
+          notify(out.output.ok ? 'good' : 'bad', out.output.summary);
+        }
+        return out;
+      });
+    } finally {
+      setTestRunning(false);
+    }
+  }
+
+  async function handleDownloadDigest(windowDays: number) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    await runAction(async () => {
+      const out = await cmdGenerateDigest.run({ id: repoId }, { window_days: windowDays });
+      if (out.status === 'applied' && out.output) {
+        triggerTextDownload(`taksal-digest-${windowDays}d.md`, out.output.markdown, 'text/markdown;charset=utf-8');
+        notify('good', out.output.message);
+      }
+      return out;
+    });
+  }
+
   useEffect(() => {
     if (!focusedWorkspace?.id) return;
     let cancelled = false;
@@ -4691,6 +4919,9 @@ function TaksalIDE() {
         label: `Prompt Template: /${tpl.slug} — ${tpl.name}`,
         group: 'Prompts',
       })),
+      { id: 'open-worklist', label: 'Open Autonomous Task Worklist (.taksal/worklist.json)', group: 'Sessions' },
+      { id: 'run-tests', label: 'Run Interactive Test Suite (Bottom Drawer → Tests)', group: 'Verify' },
+      { id: 'download-digest', label: 'Download Engineering Digest Report (.md)', group: 'Analytics' },
       { id: 'open-context', label: 'Open Context Budget, Efficiency, Skills & Plugins', group: 'Context' },
       { id: 'rewind-checkpoint', label: 'Rewind Worktree to Per-Turn Checkpoint (/rewind)', group: 'Git' },
       { id: 'ai-diff-review', label: 'Run AI Pre-PR Diff Review (Pin Findings to Gutter)', group: 'Verify' },
@@ -4751,6 +4982,17 @@ function TaksalIDE() {
       return;
     }
     switch (item.id) {
+      case 'open-worklist':
+        void handleOpenWorklist();
+        break;
+      case 'run-tests':
+        setBottomCollapsed(false);
+        setBottomTab('tests');
+        void handleRunTestSuite();
+        break;
+      case 'download-digest':
+        void handleDownloadDigest(7);
+        break;
       case 'handoff-session':
         void handleHandoffSession();
         break;
@@ -6883,6 +7125,8 @@ function TaksalIDE() {
                           loadedFilePath={loadedFile?.path}
                           busy={busy}
                           fileOverlapsByKey={fileOverlapsByKey}
+                          diffScope={diffScope}
+                          onChangeDiffScope={(sc) => void handleSwitchDiffScope(sc)}
                           onOpenConflicts={() => {
                             setConflictsPanelOpen(true);
                             void handleInspectConflicts();
@@ -7841,6 +8085,15 @@ function TaksalIDE() {
                             onEditAndFork={handleEditAndForkMessage}
                             turnDiffByMessageId={turnDiffByMessageId}
                             onInspectTurnDiff={(cpId) => void handleOpenCheckpoints(cpId)}
+                            onApplyPatchBlock={
+                              focusedWorkspace
+                                ? (patchText) => {
+                                    void handleGitHunkOp(focusedWorkspace.id, 'apply_patch', patchText).then((out) => {
+                                      if (out?.ok) notify('good', `Applied patch from chat to ${focusedWorkspace.branch}.`);
+                                    });
+                                  }
+                                : undefined
+                            }
                             emptyContext={{
                               repoName: focusedRepo?.name,
                               branch: focusedWorkspace?.branch,
@@ -7928,8 +8181,18 @@ function TaksalIDE() {
                         onTogglePlan={togglePlanMode}
                         onToggleFullAccess={toggleFullAccess}
                         onStopSession={() => void handleCancelActiveTurn()}
-                        onApprove={(id) =>
-                          void runAction(() => cmdApprove.run({ id }, { decision_note: 'Approved from Chat composer' }))
+                        onApprove={(id, editedCommand) =>
+                          void runAction(() =>
+                            cmdApprove.run(
+                              { id },
+                              {
+                                decision_note: editedCommand
+                                  ? 'Approved with edited command from Chat composer'
+                                  : 'Approved from Chat composer',
+                                ...(editedCommand ? { edited_command: editedCommand } : {}),
+                              },
+                            ),
+                          )
                         }
                         onDeny={(id) =>
                           void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied from Chat composer' }))
@@ -8694,6 +8957,12 @@ function TaksalIDE() {
                       ? 'warning'
                       : undefined,
             },
+            {
+              id: 'tests',
+              label: 'Tests',
+              badge: testRunReport ? `${testRunReport.passedCount}/${testRunReport.passedCount + testRunReport.failedCount}` : '0',
+              tone: testRunReport ? (testRunReport.ok ? 'good' : 'critical') : undefined,
+            },
             { id: 'terminal', label: 'Terminal', badge: String(terminalLogList.length) },
           ]}
           headerActions={
@@ -9024,6 +9293,21 @@ function TaksalIDE() {
                       notify('info', `Loaded ${targetProc.name} logs into chat composer.`);
                     }}
                   />
+                ) : bottomTab === 'tests' ? (
+                  <TestRunnerPanel
+                    report={testRunReport}
+                    targetFile={testTargetFile}
+                    running={testRunning}
+                    disabled={!focusedWorkspace}
+                    onTargetFileChange={setTestTargetFile}
+                    onRunTests={(tf) => void handleRunTestSuite(tf)}
+                    onSendFailureToAgent={(prompt) => {
+                      setComposerText(prompt);
+                      setMainTab('workspace');
+                      setShowChatPane(true);
+                      notify('info', 'Loaded failing test report into chat composer — press Enter to fix.');
+                    }}
+                  />
                 ) : (
                   <TerminalPanel
                     workspaceId={focusedWorkspace?.id}
@@ -9133,6 +9417,7 @@ function TaksalIDE() {
             }}
             onRefresh={() => void loadWorkspaceAnalytics()}
             onSavePolicy={(patch) => void handleSaveRoutingPolicy(patch)}
+            onDownloadDigest={(d) => void handleDownloadDigest(d)}
           />
         )}
 
@@ -9161,6 +9446,8 @@ function TaksalIDE() {
             setNotifyChimePref(next);
             saveNotifyChimePref(next);
           }}
+          repoPermissions={repoPermissions}
+          onSaveRepoPermissions={(patch) => void handleSaveRepoPermissions(patch)}
           isStandaloneApp={isStandaloneApp}
           hasDeferredInstallPrompt={Boolean(deferredInstallPrompt)}
           onChangeTheme={setThemePref}
@@ -9780,6 +10067,101 @@ function TaksalIDE() {
             onClose={() => setModal(null)}
           />
         )}
+
+        {/* === MODAL: AUTONOMOUS TASK WORKLIST (Wave 48.3) === */}
+        <WorklistModal
+          open={worklistOpen}
+          repoName={focusedRepo?.name ?? repoList[0]?.name ?? 'Repository'}
+          tasks={worklistTasks}
+          digestMarkdown={worklistDigest}
+          busy={busy}
+          spendBlocked={spendBudget.shouldBlockLaunch}
+          onAddTask={(input) => void handleAddWorklistTask(input)}
+          onRemoveTask={(taskId) => void handleRemoveWorklistTask(taskId)}
+          onMarkStatus={(taskId, status) => void handleUpdateWorklistStatus(taskId, status)}
+          onRunTaskNow={(task) => {
+            setWorklistOpen(false);
+            setMainTab('workspace');
+            setShowChatPane(true);
+            setComposerText(task.prompt);
+            void handleUpdateWorklistStatus(task.id, 'running');
+            void handleComposerSubmit(task.prompt);
+          }}
+          onCopyDigest={() => {
+            if (!worklistDigest) return;
+            void navigator.clipboard?.writeText(worklistDigest);
+            notify('good', 'Copied Worklist Digest Markdown to clipboard.');
+          }}
+          onClose={() => setWorklistOpen(false)}
+        />
+
+        {/* === MOBILE / TABLET PWA BOTTOM NAV BAR (<= 900px, Wave 50.1) === */}
+        <nav className="tk-mobile-nav" aria-label="Mobile workspace navigation">
+          <button
+            type="button"
+            className="tk-mobile-nav-btn"
+            data-active={sidebarMode !== 'hidden' ? 'true' : undefined}
+            onClick={() => {
+              setMainTab('workspace');
+              setSidebarMode((m) => (m === 'hidden' ? 'wide' : 'hidden'));
+            }}
+          >
+            Sessions
+          </button>
+          <button
+            type="button"
+            className="tk-mobile-nav-btn"
+            data-active={mainTab === 'workspace' && showChatPane && !showDiffPane ? 'true' : undefined}
+            onClick={() => {
+              setMainTab('workspace');
+              setSidebarMode('hidden');
+              setShowChatPane(true);
+              setShowDiffPane(false);
+            }}
+          >
+            Chat
+          </button>
+          <button
+            type="button"
+            className="tk-mobile-nav-btn"
+            data-active={mainTab === 'workspace' && showDiffPane && !showChatPane ? 'true' : undefined}
+            onClick={() => {
+              setMainTab('workspace');
+              setSidebarMode('hidden');
+              setShowChatPane(false);
+              setShowDiffPane(true);
+            }}
+          >
+            Diff ({multiRepoFilePatches.length})
+          </button>
+          <button
+            type="button"
+            className="tk-mobile-nav-btn"
+            data-active={!bottomCollapsed && bottomTab === 'approvals' ? 'true' : undefined}
+            onClick={() => {
+              setBottomTab('approvals');
+              setBottomCollapsed(false);
+            }}
+          >
+            Needs You{approvalItems.length > 0 ? ` (${approvalItems.length})` : ''}
+          </button>
+        </nav>
+
+        {/* Wave 50.2: Screen-reader ARIA live announcements for status & approvals */}
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'absolute',
+            width: 1,
+            height: 1,
+            overflow: 'hidden',
+            clipPath: 'inset(50%)',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {toast?.text ?? ''}
+        </div>
       </div>
     </AgentUiProvider>
   );

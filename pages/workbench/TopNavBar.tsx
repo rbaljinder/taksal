@@ -104,8 +104,9 @@ export function TopNavBar({
 
         {activeContextLabel && (
           <>
-            <span className="tk-sep" />
+            <span className="tk-sep tk-topbar-context" />
             <span
+              className="tk-topbar-context"
               style={{
                 fontFamily: 'var(--mono)',
                 fontSize: 11.5,
@@ -123,7 +124,7 @@ export function TopNavBar({
 
         {presencePeerCount > 0 && (
           <span
-            className="tk-badge tk-num"
+            className="tk-badge tk-num tk-topbar-presence"
             style={{
               fontFamily: 'var(--mono)',
               fontSize: 10,
@@ -239,7 +240,7 @@ export function TopNavBar({
 
         <button
           type="button"
-          className="tk-pane-btn"
+          className="tk-pane-btn tk-topbar-desktop-only"
           data-active={sidebarMode !== 'hidden' ? 'true' : undefined}
           onClick={onCycleSidebar}
           title={`Sidebar: ${sidebarMode} — click or press ⌘B`}
@@ -248,7 +249,7 @@ export function TopNavBar({
         </button>
         <button
           type="button"
-          className="tk-pane-btn"
+          className="tk-pane-btn tk-topbar-desktop-only"
           data-active={mainTab === 'workspace' && showDiffPane && filesRailOpen ? 'true' : undefined}
           onClick={onToggleFileTree}
           title="Toggle File Tree Browser (⌘⇧E)"
@@ -258,7 +259,7 @@ export function TopNavBar({
         </button>
         <button
           type="button"
-          className="tk-pane-btn"
+          className="tk-pane-btn tk-topbar-desktop-only"
           data-active={mainTab === 'workspace' && showDiffPane ? 'true' : undefined}
           onClick={onToggleDiffPane}
           title="Toggle Code & Diff Inspector (⌘E)"
@@ -269,7 +270,7 @@ export function TopNavBar({
         {mainTab === 'workspace' && !showChatPane && (
           <button
             type="button"
-            className="tk-pane-btn"
+            className="tk-pane-btn tk-topbar-desktop-only"
             onClick={onToggleChatPane}
             title="Show Assistant Chat (⌘L)"
           >
@@ -279,7 +280,7 @@ export function TopNavBar({
         )}
         <button
           type="button"
-          className="tk-pane-btn"
+          className="tk-pane-btn tk-topbar-desktop-only"
           data-active={!bottomCollapsed ? 'true' : undefined}
           onClick={onToggleBottomDrawer}
           title="Toggle Needs You, Processes, Verify & Terminal drawer (⌘J)"
@@ -287,7 +288,7 @@ export function TopNavBar({
           <PaneIcon kind="drawer" />
         </button>
 
-        <span className="tk-sep" />
+        <span className="tk-sep tk-topbar-desktop-only" />
 
         <button
           type="button"

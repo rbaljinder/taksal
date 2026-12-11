@@ -319,6 +319,29 @@ try {
   await maybeShot(pageCompact, '17-workspace-compact-1024.png');
   await ctxCompact.close();
 
+  // Wave 50.4: Mobile PWA Companion Mode (390x844) — verify bottom nav bar & 0px document overflow
+  const ctxMobile = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'light' });
+  const pageMobile = await ctxMobile.newPage();
+  pageMobile.on('pageerror', (e) => errors.push(`mobile pageerror: ${e.message}`));
+  pageMobile.on('console', (m) => {
+    if (m.type() === 'error') errors.push(`mobile-console: ${m.text()}`);
+  });
+  await pageMobile.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+  await pageMobile.waitForSelector('.tk-mobile-nav', { timeout: 15_000 });
+  await pageMobile.waitForTimeout(800);
+  await pageMobile.click('.tk-mobile-nav button:has-text("Chat")').catch(() => {});
+  await pageMobile.waitForTimeout(450);
+  assertions.mobilePwa = await pageMobile.evaluate(() => {
+    const nav = document.querySelector('.tk-mobile-nav');
+    const navRect = nav ? nav.getBoundingClientRect() : null;
+    return {
+      navVisible: Boolean(navRect && navRect.height >= 34),
+      docX: document.documentElement.scrollWidth - window.innerWidth,
+    };
+  });
+  await maybeShot(pageMobile, '25-mobile-pwa-390.png');
+  await ctxMobile.close();
+
   const failed = [];
   if (errors.length > 0) failed.push(`console/page errors: ${errors.join('; ')}`);
   if ((assertions.darkOverflow?.topbar ?? 0) > 0 || (assertions.darkOverflow?.docX ?? 0) > 0) {
@@ -329,6 +352,9 @@ try {
   }
   if ((assertions.compactOverflow?.topbar ?? 0) > 0 || (assertions.compactOverflow?.docX ?? 0) > 0) {
     failed.push(`compact overflow: ${JSON.stringify(assertions.compactOverflow)}`);
+  }
+  if (assertions.mobilePwa && (!assertions.mobilePwa.navVisible || assertions.mobilePwa.docX > 0)) {
+    failed.push(`mobile 390px PWA check failed: ${JSON.stringify(assertions.mobilePwa)}`);
   }
   if (assertions.compactDiffFileMinWidth !== null && assertions.compactDiffFileMinWidth < 55) {
     failed.push(`compact 1024px diff filename too narrow (${assertions.compactDiffFileMinWidth}px < 55px)`);

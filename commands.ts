@@ -194,8 +194,22 @@ import {
   saveWorkflowTemplateCmd,
   updateRoutingPolicyCmd,
 } from './server/commands/intelligenceCommands.ts';
+import {
+  findSymbolReferencesCmd,
+  generateEngineeringDigest,
+  inspectScopedWorktreeDiff,
+  manageRepoPermissions,
+  manageWorklistTasks,
+  runWorktreeTestSuite,
+} from './server/commands/wave48To50Commands.ts';
 
 export {
+  findSymbolReferencesCmd,
+  generateEngineeringDigest,
+  inspectScopedWorktreeDiff,
+  manageRepoPermissions,
+  manageWorklistTasks,
+  runWorktreeTestSuite,
   cancelGithubActionRun,
   createMultiRepoPRs,
   createPullRequest,
@@ -1984,9 +1998,10 @@ export const approveRequest = defineCommand({
   input: {
     decision_note: field.text({ label: 'Approval note', optional: true, max: 300, placeholder: 'Looks safe to run' }),
     always_allow: field.bool({ optional: true }),
+    edited_command: field.text({ label: 'Edited command override', optional: true, max: 1200 }),
   },
   output: shape({ message: text({ max: 240 }) }),
-  async prepare({ record, sources, actor, now }) {
+  async prepare({ record, sources, actor, now }, input) {
     if (record.status !== 'pending') refuse('Approval request is no longer pending.');
 
     const ws = await sources.taksal.workspace.get(record.workspace_id);
@@ -1994,8 +2009,9 @@ export const approveRequest = defineCommand({
     const checkpoint = parseCheckpoint(sess.checkpoint_json);
     const toolCalls: CapturedToolCall[] = [];
     const terminalLogs: CapturedTerminalLog[] = [];
+    const effectivePreview = input.edited_command?.trim() || record.command_preview;
 
-    if (checkpoint && checkpoint.pendingToolCalls.length > 0) {
+    if (checkpoint && checkpoint.pendingToolCalls.length > 0 && !input.edited_command?.trim()) {
       const accounts = await sources.taksal.provider_account.where().orderBy('priority', 'asc');
       const priorMessages = await sources.taksal.message.where({ session_id: sess.id }).orderBy('created_at', 'asc').limit(20);
       const steeringNotes = priorMessages
@@ -2059,7 +2075,7 @@ export const approveRequest = defineCommand({
       };
     }
 
-    const standalone = await executeStandaloneApprovedTool(ws.worktree_path, record.command_preview);
+    const standalone = await executeStandaloneApprovedTool(ws.worktree_path, effectivePreview);
     if (standalone.terminal) terminalLogs.push(standalone.terminal);
     const diff = await inspectWorktreeDiff(ws.worktree_path);
 
@@ -3032,6 +3048,12 @@ export default defineCommands({
   handoffSession,
   syncPrProofBody,
   runMultiRepoGitSync,
+  manageRepoPermissions,
+  manageWorklistTasks,
+  inspectScopedWorktreeDiff,
+  runWorktreeTestSuite,
+  findSymbolReferencesCmd,
+  generateEngineeringDigest,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {

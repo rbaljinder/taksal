@@ -89,7 +89,7 @@ export interface ComposerDockProps {
   readonly onTogglePlan: () => void;
   readonly onToggleFullAccess: () => void;
   readonly onStopSession: () => void;
-  readonly onApprove: (approvalId: number) => void;
+  readonly onApprove: (approvalId: number, editedCommand?: string) => void;
   readonly onDeny: (approvalId: number) => void;
   readonly contextSummary?: {
     readonly utilizationPct: number;
@@ -175,6 +175,8 @@ export function ComposerDock({
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [newTplName, setNewTplName] = useState('');
   const [savingTpl, setSavingTpl] = useState(false);
+  const [editingApprovalId, setEditingApprovalId] = useState<string | null>(null);
+  const [editedApprovalText, setEditedApprovalText] = useState('');
   const isPlanMode = activeSession?.permission_mode === 'plan';
   const isFullAccess = !isPlanMode && Boolean(activeSession?.full_access);
   const isActiveRunning = activeSession?.status === 'running' || isStreamingTurn;
@@ -337,60 +339,95 @@ export function ComposerDock({
             gap: 5,
           }}
         >
-          {activeSessionApprovals.slice(0, 2).map((ap) => (
-            <div
-              key={ap.id}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                fontSize: 12,
-                letterSpacing: '-0.008em',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
-                <span
+          {activeSessionApprovals.slice(0, 2).map((ap) => {
+            const isEditing = editingApprovalId === ap.id;
+            return (
+              <div key={ap.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div
                   style={{
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    color: 'var(--ink)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    fontSize: 12,
+                    letterSpacing: '-0.008em',
                   }}
-                  title={`${ap.tool}: ${ap.summary}`}
                 >
-                  <strong style={{ fontWeight: 600, color: 'var(--status-warning)' }}>Needs You</strong>{' '}
-                  <span style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--ink)' }}>{ap.summary}</span>
-                </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                    <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
+                    <span
+                      style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        color: 'var(--ink)',
+                      }}
+                      title={`${ap.tool}: ${ap.summary}`}
+                    >
+                      <strong style={{ fontWeight: 600, color: 'var(--status-warning)' }}>Needs You</strong>{' '}
+                      <span style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--ink)' }}>{ap.summary}</span>
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      disabled={busy}
+                      onClick={() => {
+                        if (isEditing) {
+                          setEditingApprovalId(null);
+                        } else {
+                          setEditingApprovalId(ap.id);
+                          setEditedApprovalText(ap.summary);
+                        }
+                      }}
+                      title="Edit command arguments before approving"
+                    >
+                      {isEditing ? 'Cancel' : 'Edit'}
+                    </button>
+                    <button
+                      type="button"
+                      className="tk-primary-cta"
+                      style={{ padding: '0 10px', height: 24, fontSize: 11.5 }}
+                      disabled={busy}
+                      onClick={() => {
+                        const numId = Number(ap.id);
+                        if (Number.isFinite(numId)) {
+                          onApprove(numId, isEditing && editedApprovalText.trim() ? editedApprovalText.trim() : undefined);
+                          setEditingApprovalId(null);
+                        }
+                      }}
+                    >
+                      {isEditing ? 'Run Edited' : 'Approve'}
+                    </button>
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      disabled={busy}
+                      onClick={() => {
+                        const numId = Number(ap.id);
+                        if (Number.isFinite(numId)) {
+                          onDeny(numId);
+                          setEditingApprovalId(null);
+                        }
+                      }}
+                    >
+                      Deny
+                    </button>
+                  </div>
+                </div>
+                {isEditing && (
+                  <TextField
+                    label="Edited command preview"
+                    labelHidden
+                    value={editedApprovalText}
+                    onValueChange={setEditedApprovalText}
+                    placeholder="Edit command before approving…"
+                  />
+                )}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                <button
-                  type="button"
-                  className="tk-primary-cta"
-                  style={{ padding: '0 10px', height: 24, fontSize: 11.5 }}
-                  disabled={busy}
-                  onClick={() => {
-                    const numId = Number(ap.id);
-                    if (Number.isFinite(numId)) onApprove(numId);
-                  }}
-                >
-                  Approve
-                </button>
-                <button
-                  type="button"
-                  className="tk-ghost tk-ghost-sm"
-                  disabled={busy}
-                  onClick={() => {
-                    const numId = Number(ap.id);
-                    if (Number.isFinite(numId)) onDeny(numId);
-                  }}
-                >
-                  Deny
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

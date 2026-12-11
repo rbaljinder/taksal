@@ -4,6 +4,7 @@
  * Exposes Theme (System / Light / Dark), Accent Palette, UI Density, Diff layout,
  * Reasoning defaults, and quick jumps to Env & Keys / Smart Routing / Context / Shortcuts.
  */
+import { useEffect, useState } from 'react';
 import { TextField } from '@mistriwork/mistri/ui';
 import { playTurnCompleteChime, type NotifyChimePref } from './audioChime.ts';
 import { UiIcon } from './uiPrimitives.tsx';
@@ -37,6 +38,19 @@ export interface SettingsModalProps {
   readonly onChangeSpendCapPolicy?: (next: SpendCapSettingsPref) => void;
   readonly notifyChimePref?: NotifyChimePref;
   readonly onChangeNotifyChimePref?: (next: NotifyChimePref) => void;
+  readonly repoPermissions?: {
+    readonly allowCommands: readonly string[];
+    readonly askCommands: readonly string[];
+    readonly denyCommands: readonly string[];
+    readonly denyPaths: readonly string[];
+    readonly existsOnDisk: boolean;
+  } | null;
+  readonly onSaveRepoPermissions?: (patch: {
+    readonly allowCsv: string;
+    readonly askCsv: string;
+    readonly denyCsv: string;
+    readonly denyPathsCsv: string;
+  }) => void;
   readonly onChangeTheme: (mode: ThemeModePref) => void;
   readonly onChangeAccent: (accent: AccentPalettePref) => void;
   readonly onChangeDensity: (density: DensityPref) => void;
@@ -82,6 +96,8 @@ export function SettingsModal({
   onChangeSpendCapPolicy,
   notifyChimePref,
   onChangeNotifyChimePref,
+  repoPermissions,
+  onSaveRepoPermissions,
   isStandaloneApp = false,
   hasDeferredInstallPrompt = false,
   onChangeTheme,
@@ -100,6 +116,19 @@ export function SettingsModal({
   onOpenAsApp,
   onClose,
 }: SettingsModalProps) {
+  const [allowRules, setAllowRules] = useState('');
+  const [askRules, setAskRules] = useState('');
+  const [denyRules, setDenyRules] = useState('');
+  const [denyPaths, setDenyPaths] = useState('');
+
+  useEffect(() => {
+    if (!repoPermissions) return;
+    setAllowRules(repoPermissions.allowCommands.join(', '));
+    setAskRules(repoPermissions.askCommands.join(', '));
+    setDenyRules(repoPermissions.denyCommands.join(', '));
+    setDenyPaths(repoPermissions.denyPaths.join(', '));
+  }, [repoPermissions]);
+
   if (!open) return null;
 
   return (
@@ -512,6 +541,45 @@ export function SettingsModal({
                     }}
                   >
                     {notifyChimePref.desktopEnabled ? 'On' : 'Off'}
+                  </button>
+                </div>
+              </section>
+            </>
+          )}
+
+          {repoPermissions && onSaveRepoPermissions && (
+            <>
+              <div style={{ height: 1, background: 'var(--line)' }} />
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                    Repo Permission Rules (.taksal/permissions.json)
+                  </div>
+                  <span className="tk-badge" style={{ fontSize: 10, fontFamily: 'var(--mono)' }}>
+                    {repoPermissions.existsOnDisk ? 'repo file' : 'defaults'}
+                  </span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                  <TextField label="Auto-allow commands" value={allowRules} onValueChange={setAllowRules} />
+                  <TextField label="Always ask commands" value={askRules} onValueChange={setAskRules} />
+                  <TextField label="Deny commands" value={denyRules} onValueChange={setDenyRules} />
+                  <TextField label="Protected file globs" value={denyPaths} onValueChange={setDenyPaths} />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="tk-btn-secondary"
+                    style={{ fontSize: 11.5 }}
+                    onClick={() =>
+                      onSaveRepoPermissions({
+                        allowCsv: allowRules,
+                        askCsv: askRules,
+                        denyCsv: denyRules,
+                        denyPathsCsv: denyPaths,
+                      })
+                    }
+                  >
+                    Save .taksal/permissions.json
                   </button>
                 </div>
               </section>

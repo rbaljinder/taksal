@@ -137,6 +137,12 @@ const operatorCommands = [
   'handoffSession',
   'syncPrProofBody',
   'runMultiRepoGitSync',
+  'manageRepoPermissions',
+  'manageWorklistTasks',
+  'inspectScopedWorktreeDiff',
+  'runWorktreeTestSuite',
+  'findSymbolReferencesCmd',
+  'generateEngineeringDigest',
 ] as const;
 
 const operatorFields = {

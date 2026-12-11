@@ -423,6 +423,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onEditAndFork,
   turnDiffBadge,
   onInspectTurnDiff,
+  onApplyPatchBlock,
 }: {
   readonly msg: AgentThreadMessage;
   readonly themeMode: 'dark' | 'light';
@@ -441,6 +442,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   ) => Promise<void> | void;
   readonly turnDiffBadge?: { readonly checkpointId: string; readonly filesChanged: number; readonly label: string } | null;
   readonly onInspectTurnDiff?: (checkpointId: string) => void;
+  readonly onApplyPatchBlock?: (patchText: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [editingFork, setEditingFork] = useState(false);
@@ -661,6 +663,19 @@ const ChatMessageRow = memo(function ChatMessageRow({
           {segments.map((seg, idx) =>
             seg.kind === 'code' ? (
               <div key={idx} className="tk-chat-code-slot">
+                {onApplyPatchBlock && (seg.lang === 'diff' || seg.lang === 'patch') && seg.code.includes('@@') && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 4 }}>
+                    <button
+                      type="button"
+                      className="tk-btn-secondary"
+                      style={{ height: 22, fontSize: 11, padding: '0 8px' }}
+                      onClick={() => onApplyPatchBlock(seg.code)}
+                      title="Checkpoint worktree and apply this unified diff patch directly"
+                    >
+                      Apply Patch to Worktree
+                    </button>
+                  </div>
+                )}
                 <AgentCodeBlockRenderer
                   block={{ messageId: String(msg.id), index: idx, lang: seg.lang, code: seg.code }}
                   themeMode={themeMode}
@@ -732,6 +747,7 @@ export function ChatThreadView({
   onEditAndFork,
   turnDiffByMessageId,
   onInspectTurnDiff,
+  onApplyPatchBlock,
   emptyContext,
   onPickStarter,
 }: {
@@ -754,6 +770,7 @@ export function ChatThreadView({
     Record<string, { readonly checkpointId: string; readonly filesChanged: number; readonly label: string }>
   >;
   readonly onInspectTurnDiff?: (checkpointId: string) => void;
+  readonly onApplyPatchBlock?: (patchText: string) => void;
   readonly emptyContext?: {
     readonly repoName?: string;
     readonly branch?: string;
@@ -913,6 +930,7 @@ export function ChatThreadView({
             onEditAndFork={onEditAndFork}
             turnDiffBadge={turnDiffByMessageId?.[String(msg.id)] ?? null}
             onInspectTurnDiff={onInspectTurnDiff}
+            onApplyPatchBlock={onApplyPatchBlock}
           />
         ))}
       </div>

@@ -65,6 +65,8 @@ export interface ReviewFileTreeProps {
     >
   >;
   readonly onOpenConflicts?: () => void;
+  readonly diffScope?: 'working' | 'staged' | 'branch_base';
+  readonly onChangeDiffScope?: (scope: 'working' | 'staged' | 'branch_base') => void;
 }
 
 export function ReviewFileTree({
@@ -105,6 +107,8 @@ export function ReviewFileTree({
   onBulkUnstageSelected,
   fileOverlapsByKey,
   onOpenConflicts,
+  diffScope = 'working',
+  onChangeDiffScope,
 }: ReviewFileTreeProps) {
   const [fileFilter, setFileFilter] = useState('');
   const renderNode = (node: ReviewTreeNode<MultiRepoFilePatch>): ReactNode => {
@@ -373,6 +377,26 @@ export function ReviewFileTree({
                     style={{ width: `${Math.round((viewedFileCount / multiRepoFilePatches.length) * 100)}%` }}
                   />
                 </span>
+              </div>
+            )}
+            {onChangeDiffScope && (
+              <div
+                className="tk-seg-track"
+                style={{ display: 'flex', width: '100%', marginBottom: 4 }}
+                title="Switch diff scope: Working tree, Staged index, or vs Base branch"
+              >
+                {(['working', 'staged', 'branch_base'] as const).map((sc) => (
+                  <button
+                    key={sc}
+                    type="button"
+                    className="tk-seg"
+                    style={{ flex: 1, fontSize: 10.5, padding: '2px 4px', justifyContent: 'center' }}
+                    data-active={diffScope === sc ? 'true' : undefined}
+                    onClick={() => onChangeDiffScope(sc)}
+                  >
+                    {sc === 'working' ? 'Working' : sc === 'staged' ? 'Staged' : 'vs Base'}
+                  </button>
+                ))}
               </div>
             )}
             {multiRepoFilePatches.length > 4 && (
