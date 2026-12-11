@@ -271,25 +271,55 @@ export function ConnectorsView({
       )}
 
       {/* Connectors Card Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(215px, 1fr))', gap: 9 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(215px, 1fr))', gap: 9, alignItems: 'stretch' }}>
         {connectors.map((conn) => {
           const isAlertProvider = conn.provider === 'slack' || conn.provider === 'teams';
+          const renderProviderGlyph = (provider: string) => {
+            const p = provider.toLowerCase();
+            if (p === 'github') {
+              return (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M6 12.7c-2.8.9-2.8-1.4-4-1.7m8 2.8v-2.2c0-.7-.2-1.2-.6-1.5 2-.2 4.1-1 4.1-4.4 0-1-.3-1.8-.9-2.4.1-.2.4-1.2-.1-2.4 0 0-.7-.2-2.4.9a8.3 8.3 0 0 0-4.4 0C4 2 3.3 2.2 3.3 2.2c-.5 1.2-.2 2.2-.1 2.4-.6.6-.9 1.4-.9 2.4 0 3.4 2.1 4.2 4.1 4.4-.4.3-.6.8-.6 1.5v2.2" />
+                </svg>
+              );
+            }
+            if (p === 'jira') {
+              return (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M8.4 2.2 13.8 7.6a.6.6 0 0 1 0 .8L8.4 13.8 5.8 11.2 9 8 5.8 4.8 8.4 2.2Z" />
+                  <path d="M5.2 5.4 2.6 8l2.6 2.6" />
+                </svg>
+              );
+            }
+            if (p === 'confluence') {
+              return (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M2.5 11.2c1.8 1.5 4.2 1.8 6.4.6l4.6-2.4M13.5 4.8c-1.8-1.5-4.2-1.8-6.4-.6L2.5 6.6" />
+                </svg>
+              );
+            }
+            if (p === 'slack') {
+              return (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M6 2.5v11M10 2.5v11M2.5 6h11M2.5 10h11" />
+                </svg>
+              );
+            }
+            return (
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="2.2" y="3.2" width="11.6" height="9.6" rx="2" />
+                <path d="M5.5 6.5h5M8 6.5v4.2" />
+              </svg>
+            );
+          };
           return (
-            <div
-              key={conn.id}
-              style={{
-                border: '1px solid var(--line)',
-                borderRadius: 'var(--radius)',
-                background: 'var(--surface)',
-                padding: '10px 12px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-              }}
-            >
+            <div key={conn.id} className="tk-conn-card">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                 <span
                   style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
                     fontSize: 10,
                     fontWeight: 600,
                     fontFamily: 'var(--mono)',
@@ -298,6 +328,7 @@ export function ConnectorsView({
                     color: 'var(--ink-muted)',
                   }}
                 >
+                  <span style={{ color: 'var(--ink)', display: 'inline-flex' }}>{renderProviderGlyph(conn.provider)}</span>
                   {providerLabel(conn.provider)}
                 </span>
                 <span
@@ -343,7 +374,7 @@ export function ConnectorsView({
                 )}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 'auto', paddingTop: 4 }}>
+              <div className="tk-conn-footer">
                 <button
                   type="button"
                   className="tk-btn-secondary"
@@ -457,17 +488,7 @@ export function ConnectorsView({
                         style={{ background: priorityTone(item.priority) }}
                         title={item.priority ? `Priority: ${item.priority}` : undefined}
                       />
-                      <span
-                        style={{
-                          fontSize: 10.5,
-                          fontWeight: 700,
-                          fontFamily: 'var(--mono)',
-                          padding: '1px 6px',
-                          borderRadius: 4,
-                          background: 'var(--raised)',
-                          color: 'var(--accent)',
-                        }}
-                      >
+                      <span className="tk-conn-source-pill" data-provider={item.provider}>
                         {item.external_key}
                       </span>
                       <span

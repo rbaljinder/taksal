@@ -417,7 +417,7 @@ export function FleetClusterView({
       const ox = w * 0.5;
       const oy = Math.max(46, h * 0.14);
 
-      // Whisper-quiet isometric floor diamonds (tuned for both dark and light modes)
+      // Whisper-quiet isometric floor diamonds + soft concentric telemetry rings around MCP · GIT CORE
       for (let gx = 0; gx < 8; gx++) {
         for (let gy = 0; gy < 8; gy++) {
           if ((gx + gy) % 2 !== 0) continue;
@@ -432,15 +432,27 @@ export function FleetClusterView({
           ctx.lineTo(p3.x, p3.y);
           ctx.closePath();
           ctx.fillStyle = pal.ink;
-          ctx.globalAlpha = themeMode === 'light' ? 0.032 : 0.018;
+          ctx.globalAlpha = themeMode === 'light' ? 0.022 : 0.015;
           ctx.fill();
           ctx.strokeStyle = pal.line;
-          ctx.globalAlpha = themeMode === 'light' ? 0.55 : 0.28;
-          ctx.lineWidth = 0.75;
+          ctx.globalAlpha = themeMode === 'light' ? 0.36 : 0.24;
+          ctx.lineWidth = 0.7;
           ctx.stroke();
           ctx.globalAlpha = 1;
         }
       }
+
+      const coreGround = isoProject(4.0, 4.0, 0, ox, oy, tw, thTile);
+      ctx.save();
+      for (const ringMul of [1.15, 2.05, 2.95]) {
+        ctx.beginPath();
+        ctx.ellipse(coreGround.x, coreGround.y + 4 * scale, 56 * scale * ringMul, 28 * scale * ringMul, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = pal.line;
+        ctx.globalAlpha = themeMode === 'light' ? 0.42 : 0.28;
+        ctx.lineWidth = 0.85;
+        ctx.stroke();
+      }
+      ctx.restore();
 
       // Central MCP · GIT CORE geometric prism
       const core = drawIsoPrism(
@@ -523,7 +535,7 @@ export function FleetClusterView({
         }
       }
 
-      // Draw minimalist geometric isometric bays sorted back-to-front
+      // Draw floating crisp Agent Bay cards sorted back-to-front (Juice-1 Daylight + Dark Parity)
       const sortedBays = [...bayEntries].sort(
         (a, b) => a.slot.gx + a.slot.gy - (b.slot.gx + b.slot.gy),
       );
@@ -535,67 +547,74 @@ export function FleetClusterView({
         const pending = s.pendingApprovals[0] ?? null;
 
         const pt = isoProject(b.slot.gx + 0.65, b.slot.gy + 0.65, 2, ox, oy, tw, thTile);
-        const boxW = 24;
-        const boxH = 18;
-
-        // Minimalist status node frame (Juice-1 style)
-        ctx.save();
-        ctx.fillStyle = pal.surface;
-        ctx.beginPath();
-        ctx.roundRect(pt.x - boxW / 2, pt.y - boxH / 2, boxW, boxH, 5);
-        ctx.fill();
-        ctx.strokeStyle = col;
-        ctx.globalAlpha = isSel ? 1 : 0.82;
-        ctx.lineWidth = isSel ? 1.8 : 1.25;
-        ctx.stroke();
-
-        // Center live indicator dot
-        const dotR = isRunning ? 2.4 + Math.sin(t * 5 + s.id) * 0.6 : 2.1;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, dotR, 0, Math.PI * 2);
-        ctx.fillStyle = col;
-        ctx.globalAlpha = 0.95;
-        ctx.fill();
-        ctx.restore();
-
-        // Bay title + quiet tool/status subtitle cleanly below the node
         const shortName = s.title.length > 18 ? `${s.title.slice(0, 17)}…` : s.title;
-        ctx.font = '600 11.5px ui-monospace, SFMono-Regular, monospace';
-        ctx.fillStyle = pal.ink;
-        ctx.globalAlpha = isSel ? 1 : 0.92;
-        ctx.textAlign = 'center';
-        ctx.fillText(`#${s.id} ${shortName}`, pt.x, pt.y + 24);
-        ctx.globalAlpha = 1;
-
+        const titleLine = `#${s.id} ${shortName}`;
         const latestTool = s.tools[0]?.tool_name ?? (isRunning ? 'streaming' : s.status);
         const liveProc = s.processes.find((p) => p.port != null);
         const subText = liveProc?.port ? `${latestTool} · :${liveProc.port}` : latestTool;
-        ctx.font = '400 10.5px ui-monospace, SFMono-Regular, monospace';
-        ctx.fillStyle = pal.muted;
-        ctx.fillText(subText, pt.x, pt.y + 37);
 
-        // Translucent amber-glass "Approve?" pill right above blocked bay
+        ctx.font = '600 11.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif';
+        const titleW = ctx.measureText(titleLine).width;
+        ctx.font = '400 10.5px ui-monospace, SFMono-Regular, monospace';
+        const subW = ctx.measureText(subText).width;
+        const cardW = Math.max(124, Math.min(196, Math.max(titleW, subW) + 34));
+        const cardH = 44;
+        const cx = pt.x - cardW / 2;
+        const cy = pt.y - cardH / 2;
+
+        ctx.save();
+        ctx.shadowColor = themeMode === 'light' ? 'rgba(23, 23, 21, 0.08)' : 'rgba(0, 0, 0, 0.42)';
+        ctx.shadowBlur = isSel ? 14 : 8;
+        ctx.shadowOffsetY = 3;
+        ctx.fillStyle = themeMode === 'light' ? '#ffffff' : '#161820';
+        ctx.beginPath();
+        ctx.roundRect(cx, cy, cardW, cardH, 9);
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+        ctx.strokeStyle = isSel
+          ? themeMode === 'light'
+            ? '#171715'
+            : '#f5f5f6'
+          : themeMode === 'light'
+            ? '#e5e7eb'
+            : '#2c2f3b';
+        ctx.lineWidth = isSel ? 1.6 : 1;
+        ctx.stroke();
+
+        // Status indicator dot on left inside bay card
+        const dotR = isRunning ? 3.2 + Math.sin(t * 5 + s.id) * 0.55 : 2.8;
+        ctx.beginPath();
+        ctx.arc(cx + 13, cy + 16, dotR, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+
+        // Card title + muted tool/status subtitle
+        ctx.font = '600 11.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif';
+        ctx.fillStyle = pal.ink;
+        ctx.textAlign = 'left';
+        ctx.fillText(titleLine, cx + 23, cy + 19.5, cardW - 30);
+
+        ctx.font = '400 10.25px ui-monospace, SFMono-Regular, monospace';
+        ctx.fillStyle = pal.muted;
+        ctx.fillText(subText, cx + 23, cy + 34, cardW - 30);
+        ctx.restore();
+
+        // Translucent amber-glass "Approve?" pill right above blocked bay card
         if (pending) {
           const bx = pt.x;
-          const by = pt.y - 24;
+          const by = cy - 16;
           const msg = `Approve ${pending.tool_name}?`;
           ctx.font = '600 10.5px ui-monospace, SFMono-Regular, monospace';
           const bw = ctx.measureText(msg).width + 24;
-          ctx.fillStyle = pal.surface;
-          ctx.beginPath();
-          ctx.roundRect(bx - bw / 2, by - 11, bw, 22, 6);
-          ctx.fill();
-          ctx.fillStyle = pal.warning;
-          ctx.globalAlpha = themeMode === 'light' ? 0.12 : 0.15;
+          ctx.fillStyle = themeMode === 'light' ? '#fef9ee' : pal.surface;
           ctx.beginPath();
           ctx.roundRect(bx - bw / 2, by - 11, bw, 22, 6);
           ctx.fill();
           ctx.strokeStyle = pal.warning;
-          ctx.globalAlpha = 0.62;
+          ctx.globalAlpha = 0.65;
           ctx.lineWidth = 1;
           ctx.stroke();
           ctx.globalAlpha = 1;
-          // Small status dot inside pill
           ctx.beginPath();
           ctx.arc(bx - bw / 2 + 9, by, 2.5, 0, Math.PI * 2);
           ctx.fillStyle = pal.warning;
@@ -609,7 +628,7 @@ export function FleetClusterView({
           hits.push({ kind: 'approve', sessionId: s.id, approvalId: pending.id, x: bx, y: by, r: bw / 2 });
         }
 
-        hits.push({ kind: 'agent', sessionId: s.id, x: pt.x, y: pt.y, r: 34 });
+        hits.push({ kind: 'agent', sessionId: s.id, x: pt.x, y: pt.y, r: Math.max(cardW / 2, 48) });
       }
 
       // Merge-Conflict Overlap Radar: crisp red dashed line + subtle red badge
@@ -754,11 +773,13 @@ export function FleetClusterView({
         const isSel = selectedSession?.id === s.id;
         const col = sessionAccent(s, pal);
 
-        // Subtle selected row wash + crisp bottom hairline divider (Juice-1 style)
+        // Subtle selected row wash + crisp left accent rail (Juice-1 style)
         if (isSel) {
-          ctx.fillStyle = pal.ink;
-          ctx.globalAlpha = 0.035;
+          ctx.fillStyle = pal.accent;
+          ctx.globalAlpha = themeMode === 'light' ? 0.055 : 0.08;
           ctx.fillRect(0, yTop, w, rowH);
+          ctx.globalAlpha = 0.9;
+          ctx.fillRect(0, yTop + 3, 2.5, Math.max(0, rowH - 6));
           ctx.globalAlpha = 1;
         }
         ctx.beginPath();

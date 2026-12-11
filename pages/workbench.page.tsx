@@ -5766,8 +5766,7 @@ function TaksalIDE() {
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                           <button
                             type="button"
-                            className="tk-ghost tk-ghost-xs"
-                            style={{ color: 'var(--status-good)', fontWeight: 600 }}
+                            className="tk-hunk-accept-btn"
                             disabled={busy}
                             title="Accept (Stage) this hunk (shortcut: a)"
                             onClick={(ev) => {

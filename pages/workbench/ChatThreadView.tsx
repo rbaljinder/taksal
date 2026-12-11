@@ -64,7 +64,8 @@ function renderInlineTokens(
               title={`Open ${refAttr}`}
               onClick={() => onOpenFileRef(refAttr)}
             >
-              {t.text}
+              <span>{t.text}</span>
+              <span className="tk-file-ref-arrow" aria-hidden="true">→</span>
             </button>,
           );
         } else {

@@ -534,18 +534,11 @@ export function GithubCockpitView({
                     return (
                       <span
                         key={p.id}
-                        style={{
-                          fontFamily: 'var(--mono)',
-                          fontSize: 10.5,
-                          padding: '2px 7px',
-                          borderRadius: 6,
-                          border: '1px solid var(--line)',
-                          background: 'var(--surface)',
-                          color: ready ? 'var(--status-good)' : 'var(--ink-muted)',
-                        }}
+                        className="tk-gh-train-pill"
+                        data-ready={ready ? 'true' : 'false'}
                         title={parent ? `Stacked on #${parent.pr_number} (${parent.head_branch})` : `${p.head_branch} -> ${p.base_branch}`}
                       >
-                        {idx > 0 && parent ? `↳ ` : ''}#{p.pr_number} ({ready ? 'ready' : 'gated'})
+                        {idx > 0 && parent ? `↳ ` : ''}#{p.pr_number} ({ready ? 'READY' : 'GATED'})
                       </span>
                     );
                   })}
@@ -692,7 +685,7 @@ export function GithubCockpitView({
                           type="button"
                           className="tk-ghost tk-ghost-sm"
                           style={{
-                            borderRadius: 999,
+                            borderRadius: 6,
                             padding: '0 10px',
                             border: '1px solid color-mix(in srgb, var(--status-critical) 42%, var(--line))',
                             background: 'color-mix(in srgb, var(--status-critical) 10%, transparent)',
@@ -709,13 +702,18 @@ export function GithubCockpitView({
                       {!isMerged && (
                         <button
                           type="button"
-                          className="tk-subtle-accent-btn"
-                          style={{ borderRadius: 999, padding: '0 12px' }}
+                          className="tk-gh-review-btn"
                           disabled={busy}
                           onClick={() => onOpenPrInWorkbench(pr.id, 'review')}
                           title="Check out PR worktree and start a grounded agent review against the PR diff & threads"
                         >
-                          Review with Agent
+                          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <circle cx="4.5" cy="3.5" r="1.75" />
+                            <circle cx="4.5" cy="12.5" r="1.75" />
+                            <circle cx="11.5" cy="5.5" r="1.75" />
+                            <path d="M4.5 5.25v5.5M11.5 7.25v1.25a3 3 0 0 1-3 3H6.25" />
+                          </svg>
+                          <span>Review with Agent</span>
                         </button>
                       )}
                       <button
@@ -984,17 +982,8 @@ export function GithubCockpitView({
                     const allGreen = gateItems.every((g) => g.ok);
                     return (
                       <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          flexWrap: 'wrap',
-                          fontSize: 11,
-                          padding: '6px 10px',
-                          borderRadius: 'var(--radius)',
-                          border: '1px solid color-mix(in srgb, var(--line) 80%, transparent)',
-                          background: 'var(--raised)',
-                        }}
+                        className="tk-gh-gate"
+                        data-ready={allGreen ? 'true' : 'false'}
                       >
                         <span
                           style={{
