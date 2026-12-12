@@ -12,6 +12,7 @@
 import { useEffect, useState } from 'react';
 import { TerminalOutput } from '@mistriwork/agent-ui';
 import { TextField } from '@mistriwork/mistri/page';
+import { postPtyInput, PtyTerminalCanvas } from './PtyTerminalCanvas.tsx';
 
 export interface TerminalLogRow {
   readonly id: number;
@@ -38,6 +39,7 @@ export interface TerminalPanelProps {
   readonly title: string;
   readonly branchLabel: string;
   readonly cwdRel: string;
+  readonly resolvedTheme?: 'light' | 'dark';
   readonly logs: readonly TerminalLogRow[];
   readonly parsedLocations: readonly ParsedTerminalLocation[];
   readonly commandText: string;
@@ -58,6 +60,7 @@ export function TerminalPanel({
   title,
   branchLabel,
   cwdRel,
+  resolvedTheme = 'dark',
   logs,
   parsedLocations,
   commandText,
@@ -77,6 +80,20 @@ export function TerminalPanel({
   const [liveStreamCommand, setLiveStreamCommand] = useState<string>('');
   const [liveStreamOutput, setLiveStreamOutput] = useState<string>('');
   const [streamConnected, setStreamConnected] = useState<boolean>(false);
+  const [terminalMode, setTerminalMode] = useState<'pty' | 'log'>('pty');
+  const [ptyTabs, setPtyTabs] = useState<readonly { readonly id: string; readonly label: string }[]>([
+    { id: 'shell-1', label: 'Shell 1' },
+  ]);
+  const [activePtyTabId, setActivePtyTabId] = useState<string>('shell-1');
+  const [ptyReconnectNonce, setPtyReconnectNonce] = useState<number>(0);
+  const [ptyStatus, setPtyStatus] = useState<{
+    readonly connected: boolean;
+    readonly pid: number | null;
+    readonly exitCode: number | null;
+    readonly error: string | null;
+  }>({ connected: false, pid: null, exitCode: null, error: null });
+
+  const canUsePty = typeof workspaceId === 'number' && workspaceId > 0;
 
   useEffect(() => {
     if (!running) {
@@ -97,7 +114,8 @@ export function TerminalPanel({
     if (!running || !workspaceId || typeof window === 'undefined' || typeof EventSource === 'undefined') {
       return;
     }
-    const es = new EventSource(`/taksal/terminal-stream?workspaceId=${workspaceId}`);
+    const basePrefix = window.location.pathname.startsWith('/taksal/') ? '/taksal' : '';
+    const es = new EventSource(`${basePrefix}/terminal-stream?workspaceId=${workspaceId}`);
     es.onopen = () => setStreamConnected(true);
     es.addEventListener('start', (ev) => {
       try {
@@ -180,27 +198,186 @@ export function TerminalPanel({
     [renderedHistory, liveChunkBlock].filter(Boolean).join('\n\n') ||
     'Run a command inside the isolated Git worktree (supports live SSE streaming, cd, ↑/↓ history, Stop Ctrl+C, clickable file:line traces)…';
 
+  const activePtyTab = ptyTabs.find((t) => t.id === activePtyTabId) ?? ptyTabs[0]!;
+  const showInteractivePty = terminalMode === 'pty' && canUsePty;
+
+  const handleAddPtyTab = () => {
+    if (ptyTabs.length >= 6) return;
+    const nextNum = ptyTabs.length + 1;
+    const id = `shell-${Date.now().toString(36).slice(-4)}`;
+    const nextTabs = [...ptyTabs, { id, label: `Shell ${nextNum}` }];
+    setPtyTabs(nextTabs);
+    setActivePtyTabId(id);
+  };
+
+  const handleClosePtyTab = (tabId: string) => {
+    if (workspaceId) {
+      void postPtyInput({ action: 'close', workspaceId, tabId });
+    }
+    const remaining = ptyTabs.filter((t) => t.id !== tabId);
+    if (remaining.length === 0) {
+      const freshId = `shell-${Date.now().toString(36).slice(-4)}`;
+      setPtyTabs([{ id: freshId, label: 'Shell 1' }]);
+      setActivePtyTabId(freshId);
+    } else {
+      setPtyTabs(remaining);
+      if (activePtyTabId === tabId) {
+        setActivePtyTabId(remaining[remaining.length - 1]!.id);
+      }
+    }
+  };
+
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-      {attachedWorkspaces.length > 1 && onSwitchWorkspace && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', fontWeight: 600 }}>Worktree:</span>
-          {attachedWorkspaces.map((aw) => (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <div className="tk-seg-track">
             <button
-              key={aw.workspaceId}
               type="button"
-              className="tk-ghost tk-ghost-sm"
-              data-active={aw.workspaceId === workspaceId ? 'true' : undefined}
-              style={{ fontFamily: 'var(--mono)', fontSize: 10.5, padding: '1px 7px' }}
-              onClick={() => onSwitchWorkspace(aw.workspaceId)}
-              title={`Switch terminal target to ${aw.shortLabel} (${aw.branch})`}
+              className="tk-seg"
+              data-active={showInteractivePty ? 'true' : undefined}
+              disabled={!canUsePty}
+              onClick={() => setTerminalMode('pty')}
+              title="Real persistent interactive PTY shell (node-pty + xterm.js)"
             >
-              {aw.shortLabel}
+              Interactive PTY
             </button>
-          ))}
+            <button
+              type="button"
+              className="tk-seg"
+              data-active={!showInteractivePty ? 'true' : undefined}
+              onClick={() => setTerminalMode('log')}
+              title="Saved SQLite command audit log with clickable file:line traces"
+            >
+              Command Log ({visibleLogs.length})
+            </button>
+          </div>
+          {showInteractivePty && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+              {ptyTabs.map((tab) => (
+                <div
+                  key={tab.id}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 2,
+                    borderRadius: 'var(--radius)',
+                    border: `1px solid ${tab.id === activePtyTab.id ? 'var(--accent)' : 'var(--line)'}`,
+                    background: tab.id === activePtyTab.id ? 'var(--accent-soft)' : 'var(--raised)',
+                    padding: '1px 6px',
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    style={{
+                      padding: '1px 3px',
+                      fontSize: 10.5,
+                      fontFamily: 'var(--mono)',
+                      border: 'none',
+                      background: 'transparent',
+                    }}
+                    onClick={() => setActivePtyTabId(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                  {ptyTabs.length > 1 && (
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      style={{ padding: '0 2px', fontSize: 10, border: 'none', background: 'transparent' }}
+                      aria-label={`Close ${tab.label}`}
+                      onClick={() => handleClosePtyTab(tab.id)}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              ))}
+              {ptyTabs.length < 6 && (
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  style={{ fontSize: 10.5, fontFamily: 'var(--mono)', padding: '1px 6px' }}
+                  onClick={handleAddPtyTab}
+                  title="Open another persistent interactive shell tab in this worktree"
+                >
+                  + Tab
+                </button>
+              )}
+            </div>
+          )}
         </div>
-      )}
-      {(parsedLocations.length > 0 || latestFailed || running) && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {showInteractivePty && workspaceId && (
+            <>
+              <span
+                className="tk-badge tk-num"
+                style={{
+                  fontSize: 10,
+                  fontFamily: 'var(--mono)',
+                  color: ptyStatus.connected ? 'var(--status-good)' : 'var(--ink-muted)',
+                }}
+              >
+                {ptyStatus.connected
+                  ? `PTY live${ptyStatus.pid ? ` · pid ${ptyStatus.pid}` : ''}`
+                  : ptyStatus.exitCode !== null
+                    ? `exited ${ptyStatus.exitCode}`
+                    : 'connecting…'}
+              </span>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                style={{ fontSize: 10.5, fontFamily: 'var(--mono)' }}
+                onClick={() => {
+                  void postPtyInput({
+                    action: 'input',
+                    workspaceId,
+                    tabId: activePtyTab.id,
+                    data: '\x03',
+                  });
+                }}
+                title="Send SIGINT (Ctrl+C) to active interactive shell"
+              >
+                Ctrl+C
+              </button>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                style={{ fontSize: 10.5 }}
+                onClick={() => {
+                  void postPtyInput({ action: 'close', workspaceId, tabId: activePtyTab.id }).finally(() => {
+                    setPtyReconnectNonce((n) => n + 1);
+                  });
+                }}
+                title="Restart this interactive shell cleanly"
+              >
+                Restart
+              </button>
+            </>
+          )}
+          {attachedWorkspaces.length > 1 && onSwitchWorkspace && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', fontWeight: 600 }}>Worktree:</span>
+              {attachedWorkspaces.map((aw) => (
+                <button
+                  key={aw.workspaceId}
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  data-active={aw.workspaceId === workspaceId ? 'true' : undefined}
+                  style={{ fontFamily: 'var(--mono)', fontSize: 10.5, padding: '1px 7px' }}
+                  onClick={() => onSwitchWorkspace(aw.workspaceId)}
+                  title={`Switch terminal target to ${aw.shortLabel} (${aw.branch})`}
+                >
+                  {aw.shortLabel}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {!showInteractivePty && (parsedLocations.length > 0 || latestFailed || running) && (
         <div
           style={{
             display: 'flex',
@@ -288,15 +465,26 @@ export function TerminalPanel({
         </div>
       )}
 
-      <div className="tk-terminal-wrap" style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-        <TerminalOutput
-          title={cwdRel ? `${title} · /${cwdRel}` : title}
-          text={terminalText}
-          searchable
-          autoFollow
-          virtualizeThreshold={200}
+      {showInteractivePty && workspaceId ? (
+        <PtyTerminalCanvas
+          key={`${workspaceId}:${activePtyTab.id}:${ptyReconnectNonce}`}
+          workspaceId={workspaceId}
+          tabId={activePtyTab.id}
+          label={activePtyTab.label}
+          resolvedTheme={resolvedTheme}
+          onStatusChange={setPtyStatus}
         />
-      </div>
+      ) : (
+        <div className="tk-terminal-wrap" style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+          <TerminalOutput
+            title={cwdRel ? `${title} · /${cwdRel}` : title}
+            text={terminalText}
+            searchable
+            autoFollow
+            virtualizeThreshold={200}
+          />
+        </div>
+      )}
 
       <form
         style={{ display: 'flex', alignItems: 'center', gap: 6 }}
@@ -306,6 +494,16 @@ export function TerminalPanel({
           if (!trimmed) return;
           setHistoryCursor(-1);
           setDraftBeforeHistory('');
+          if (showInteractivePty && workspaceId) {
+            void postPtyInput({
+              action: 'input',
+              workspaceId,
+              tabId: activePtyTab.id,
+              data: `${trimmed}\r`,
+            });
+            onCommandTextChange('');
+            return;
+          }
           onRunCommand(trimmed);
         }}
       >
@@ -333,10 +531,14 @@ export function TerminalPanel({
               setHistoryCursor(-1);
               onCommandTextChange(val);
             }}
-            placeholder={`Run in ${branchLabel} (↑/↓ history, cd <dir>)…`}
+            placeholder={
+              showInteractivePty
+                ? `Click canvas to type live, or send a command to ${activePtyTab.label}…`
+                : `Run in ${branchLabel} (↑/↓ history, cd <dir>)…`
+            }
           />
         </div>
-        {running && onStopCommand ? (
+        {!showInteractivePty && running && onStopCommand ? (
           <button
             type="button"
             className="tk-btn-secondary"
@@ -347,23 +549,38 @@ export function TerminalPanel({
           </button>
         ) : (
           <button type="submit" className="tk-primary-cta" disabled={busy || disabled || !commandText.trim()}>
-            Run
+            {showInteractivePty ? 'Send' : 'Run'}
           </button>
         )}
         <button
           type="button"
           className="tk-ghost tk-ghost-sm"
-          disabled={visibleLogs.length === 0 && clearedAfterId === 0}
+          disabled={!showInteractivePty && visibleLogs.length === 0 && clearedAfterId === 0}
           onClick={() => {
+            if (showInteractivePty && workspaceId) {
+              void postPtyInput({
+                action: 'input',
+                workspaceId,
+                tabId: activePtyTab.id,
+                data: '\x0c',
+              });
+              return;
+            }
             if (visibleLogs.length > 0) {
               setClearedAfterId(visibleLogs[visibleLogs.length - 1]!.id);
             } else {
               setClearedAfterId(0);
             }
           }}
-          title={visibleLogs.length > 0 ? 'Clear terminal view (history stays saved)' : 'Restore cleared terminal history'}
+          title={
+            showInteractivePty
+              ? 'Send Ctrl+L clear screen to active PTY'
+              : visibleLogs.length > 0
+                ? 'Clear terminal view (history stays saved)'
+                : 'Restore cleared terminal history'
+          }
         >
-          {visibleLogs.length > 0 ? 'Clear' : 'Restore'}
+          {showInteractivePty ? 'Clear' : visibleLogs.length > 0 ? 'Clear' : 'Restore'}
         </button>
       </form>
     </div>

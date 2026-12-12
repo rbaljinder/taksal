@@ -88,7 +88,8 @@ export function WorkflowDagPanel({
       if (!dagRunning) setLiveNodes({});
       return;
     }
-    const es = new EventSource(`/taksal/workflow-stream?sessionId=${sessionId}`);
+    const basePrefix = window.location.pathname.startsWith('/taksal/') ? '/taksal' : '';
+    const es = new EventSource(`${basePrefix}/workflow-stream?sessionId=${sessionId}`);
     const handleNode = (ev: Event) => {
       try {
         const parsed = JSON.parse((ev as MessageEvent).data) as {

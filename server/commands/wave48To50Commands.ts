@@ -19,6 +19,12 @@ import {
 } from '@mistriwork/mistri/commands';
 import { buildEngineeringDigest } from '../digest.ts';
 import {
+  listKnowledgeDocs,
+  removeKnowledgeDoc,
+  saveKnowledgeDoc,
+  searchKnowledgeDocs,
+} from '../knowledgeBase.ts';
+import {
   loadRepoPermissionPolicy,
   saveRepoPermissionPolicy,
 } from '../permissions.ts';
@@ -459,9 +465,6 @@ export const manageKnowledgeBase = defineCommand({
     message: text({ max: 240 }),
   }),
   async prepare({ record }, input) {
-    const { listKnowledgeDocs, removeKnowledgeDoc, saveKnowledgeDoc, searchKnowledgeDocs } = await import(
-      '../knowledgeBase.ts'
-    );
     if (input.action === 'save') {
       const filename = input.filename?.trim() ?? '';
       if (!filename) refuse('filename is required to save a knowledge document.');

@@ -61,6 +61,12 @@ import {
 } from './verify.ts';
 import { buildAcpSelfMcpConfig, callTaksalMcpTool, listTaksalMcpTools } from './selfMcp.ts';
 import { callExternalMcpTool, loadExternalMcpConfigs } from './mcpClient.ts';
+import { runRepoLifecycleHooks } from './hooks.ts';
+import {
+  evaluateCommandPermission,
+  evaluatePathPermission,
+  loadRepoPermissionPolicy,
+} from './permissions.ts';
 
 export type { AgentTurnCheckpoint, AgentTurnResult, PermissionMode, ViewportCaptureResult };
 export type AgentRoleKind = 'lead' | 'coder' | 'researcher' | 'reviewer' | 'cli_worker';
@@ -946,7 +952,7 @@ export function buildCodingAgent(ctx: CodingAgentRunContext): AgentDefinition {
     subagents,
     limits: { maxSteps: 8, maxOutputTokens: 4096 },
     hooks: {
-      beforeTurn() {
+      async beforeTurn() {
         const extra: string[] = [
           `Workspace: ${ctx.workspaceName} (branch: ${ctx.branch}, mode: ${ctx.permissionMode}).`,
           'Self-MCP Control Plane: You can inspect Taksal state with `taksal_mcp_list` and `taksal_mcp_read`, or orchestrate Taksal itself (spawn sub-agents, launch races, sync GitHub PRs, run routines, start sessions from Jira/Slack) with `taksal_mcp_run` (approval-gated; self-approval is forbidden).',
@@ -1004,9 +1010,47 @@ export function buildCodingAgent(ctx: CodingAgentRunContext): AgentDefinition {
             ...ctx.steeringNotes.map((note, idx) => `${idx + 1}. ${note}`),
           );
         }
+        try {
+          const startHooks = await runRepoLifecycleHooks(ctx.worktreePath, {
+            event: 'SessionStart',
+            sessionId: ctx.sessionId,
+            workspaceName: ctx.workspaceName,
+            branch: ctx.branch,
+            worktreePath: ctx.worktreePath,
+          });
+          if (startHooks.additionalContext.length > 0) {
+            extra.push(
+              'Lifecycle hook context (SessionStart):',
+              ...startHooks.additionalContext,
+            );
+          }
+        } catch {
+          // non-fatal SessionStart hook failure
+        }
         return { extraSystem: extra.join('\n') };
       },
-      beforeTool(call: { name: string; input: Record<string, unknown> }) {
+      async beforeTool(call: { name: string; input: Record<string, unknown> }) {
+        // Wave 59: Run programmable PreToolUse lifecycle hooks from `.taksal/hooks.json` first.
+        try {
+          const hookOut = await runRepoLifecycleHooks(ctx.worktreePath, {
+            event: 'PreToolUse',
+            sessionId: ctx.sessionId,
+            workspaceName: ctx.workspaceName,
+            branch: ctx.branch,
+            worktreePath: ctx.worktreePath,
+            toolName: call.name,
+            toolInput: call.input,
+          });
+          if (hookOut.decision === 'block') {
+            return {
+              allow: false,
+              reason: hookOut.reason ?? `Blocked by PreToolUse hook "${hookOut.blockedBy ?? 'hook'}".`,
+            };
+          }
+        } catch {
+          // ignore hook runner errors so tool execution stays resilient
+        }
+
         if (!MUTATING_TOOLS.has(call.name)) return undefined;
 
         if (ctx.permissionMode === 'plan') {
@@ -1016,14 +1060,42 @@ export function buildCodingAgent(ctx: CodingAgentRunContext): AgentDefinition {
           };
         }
 
-        // Full Access explicitly bypasses Sandbox approval pauses.
+        // Enforce `.taksal/permissions.json` deny/ask/allow policy deterministically.
+        const { policy } = loadRepoPermissionPolicy(ctx.worktreePath);
+        let policyCommandDecision: 'allow' | 'ask' | 'deny' | 'default' = 'default';
+        if (call.name === 'write_file' || call.name === 'edit_file') {
+          const relPath = String(call.input.path ?? '');
+          const pathCheck = evaluatePathPermission(policy, relPath);
+          if (pathCheck.decision === 'deny') {
+            return {
+              allow: false,
+              reason: `Protected path "${relPath}" is denied by .taksal/permissions.json (rule "${pathCheck.matchedRule ?? ''}").`,
+            };
+          }
+        } else if (call.name === 'run_shell') {
+          const cmd = String(call.input.command ?? '');
+          const cmdCheck = evaluateCommandPermission(policy, cmd);
+          policyCommandDecision = cmdCheck.decision;
+          if (cmdCheck.decision === 'deny') {
+            return {
+              allow: false,
+              reason: `Command denied by .taksal/permissions.json (rule "${cmdCheck.matchedRule ?? ''}").`,
+            };
+          }
+        }
+
+        // Full Access explicitly bypasses Sandbox approval pauses (after deny rules & PreToolUse hooks).
         if (ctx.fullAccess) {
+          return undefined;
+        }
+        if (policyCommandDecision === 'allow') {
           return undefined;
         }
 
         const risk = assessRisk(call.name, call.input);
         const isExternalOrScopeChange = risk === 'high' || call.name === 'attach_repository';
         const needsGate =
+          policyCommandDecision === 'ask' ||
           ctx.permissionMode === 'ask' ||
           (ctx.permissionMode === 'auto' && isExternalOrScopeChange);
 
@@ -1039,10 +1111,29 @@ export function buildCodingAgent(ctx: CodingAgentRunContext): AgentDefinition {
 
         return undefined;
       },
-      afterTool(_call: { name: string }, outcome: { result: string }) {
-        const sanitized = redactSecrets(outcome.result);
-        if (sanitized !== outcome.result) {
-          return { result: sanitized };
+      async afterTool(call: { name: string; input?: Record<string, unknown> }, outcome: { result: string }) {
+        let nextResult = redactSecrets(outcome.result);
+        try {
+          const hookOut = await runRepoLifecycleHooks(ctx.worktreePath, {
+            event: 'PostToolUse',
+            sessionId: ctx.sessionId,
+            workspaceName: ctx.workspaceName,
+            branch: ctx.branch,
+            worktreePath: ctx.worktreePath,
+            toolName: call.name,
+            toolInput: call.input,
+            toolOutput: nextResult.slice(0, 4000),
+          });
+          if (hookOut.decision === 'block' && hookOut.reason) {
+            nextResult = `${nextResult}\n\n[PostToolUse Hook Warning: ${hookOut.reason}]`;
+          } else if (hookOut.additionalContext.length > 0) {
+            nextResult = `${nextResult}\n\n${hookOut.additionalContext.join('\n')}`;
+          }
+        } catch {
+          // non-fatal PostToolUse hook failure
+        }
+        if (nextResult !== outcome.result) {
+          return { result: nextResult };
         }
         return undefined;
       },
@@ -1598,10 +1689,31 @@ export async function executeCodingTurn(options: {
           text: `${nativeTurn.text ? `${nativeTurn.text}\n\n` : ''}Turn paused: reached the session spend ceiling (${cap}). Increase the session budget in Context & Budget to continue.`,
         };
       }
-      if (fallbackNotice && 'text' in nativeTurn && typeof nativeTurn.text === 'string') {
+      let stopHookNote = '';
+      if (!('paused' in nativeTurn && nativeTurn.paused)) {
+        try {
+          const stopEvent = options.context.agentRole === 'lead' ? 'Stop' : 'SubagentStop';
+          const stopOut = await runRepoLifecycleHooks(options.context.worktreePath, {
+            event: stopEvent,
+            sessionId: options.context.sessionId,
+            workspaceName: options.context.workspaceName,
+            branch: options.context.branch,
+            worktreePath: options.context.worktreePath,
+            stopReason: 'stopReason' in nativeTurn ? String(nativeTurn.stopReason ?? 'completed') : 'completed',
+          });
+          if (stopOut.decision === 'block' && stopOut.reason) {
+            stopHookNote = `\n\n> **Lifecycle Hook (${stopEvent} Gate):** ${stopOut.reason}`;
+          } else if (stopOut.additionalContext.length > 0) {
+            stopHookNote = `\n\n> **Lifecycle Hook (${stopEvent}):** ${stopOut.additionalContext.join(' · ')}`;
+          }
+        } catch {
+          // non-fatal Stop hook failure
+        }
+      }
+      if ((fallbackNotice || stopHookNote) && 'text' in nativeTurn && typeof nativeTurn.text === 'string') {
         return {
           ...nativeTurn,
-          text: `${fallbackNotice}${nativeTurn.text}`,
+          text: `${fallbackNotice}${nativeTurn.text}${stopHookNote}`,
         };
       }
       return nativeTurn;

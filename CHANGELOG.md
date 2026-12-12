@@ -6,19 +6,23 @@ All notable changes to **Taksal** are documented in this file.
 
 ### Platform & Architecture
 - Upgraded core runtime to **Mistri `1.12.0`** (`@mistriwork/mistri`, `@mistriwork/agent-ui`, `@mistriwork/acp`) and **`@pierre/diffs@^1.7.3`**.
+- **Real Interactive PTY Terminal (`node-pty` + `@xterm/xterm`):** Multi-tab persistent pseudo-TTY worktree shells (`GET /taksal/pty-stream`, `POST /taksal/pty-input`, `PtyTerminalCanvas.tsx`) with ANSI/256-color TUI support (`vim`, `vitest --watch`, `git rebase -i`), `Ctrl+C`, `SIGWINCH` auto-resize, scrollback replay on reconnect, Light/Dark theme sync, and instant toggle to saved Command Log mode.
 - Modularized `commands.ts` (7,716 → 3,069 lines) into focused domain modules under `server/commands/`.
 - Extracted `BottomDrawerShell.tsx`, `SessionCrudModals.tsx`, `DiffReviewHeaderBar.tsx`, `MobileWorkspaceNav.tsx`, `useWorkbenchShortcuts.ts`, `useWorkbenchCommandPalette.ts`, `useWorkbenchInboxAlerts.ts`, and `workbenchCss.ts` out of `pages/workbench.page.tsx`.
 - Wired Mistri `1.12.0` live cross-resource search (`GET /api/search`) into `⌘K` (`Jump · Sessions`, `Jump · Worktrees`, `Jump · Pull Requests`).
 - Upgraded live multi-window presence (`useLiveSessionPresence.ts`) to heartbeat Mistri `/api/live/presence` alongside `BroadcastChannel`, plus a collaborative soft-lock warning banner in `ComposerDock.tsx` with 1-click **Fork Session**.
 - Upgraded `taksal doctor` and added `taksal deploy-verify` wrapping `mistri deploy verify --local` with Fly.io and Kubernetes readiness probes.
 
-### Autonomous Workflows, Guardrails, Knowledge Base & Multimodal
+### Autonomous Workflows, Guardrails, Lifecycle Hooks & Onboarding
+- **Programmable Agent Lifecycle Hooks (`.taksal/hooks.json`):** Deterministic repo-native hook engine (`server/hooks.ts`) wired into `SessionStart`, `PreToolUse`, `PostToolUse`, `Stop`, and `SubagentStop` with structured JSON stdin/stdout (`allow`/`block`/`additionalContext`), exit-code-2 blocking, 1-click presets + Dry-Run Test in Settings, and `taksal hooks [list|install|test]` CLI.
+- **Zero-Friction Rules & CLI Session Importer (`server/onboardingImport.ts`):** 1-click discovery and import of `.cursor/rules/*.mdc`, `.cursorrules`, `CLAUDE.md`, `AGENTS.md`, Copilot instructions, and secret-redacted local `~/.claude` / `~/.codex` CLI sessions (`Settings` + `taksal import [scan|rules]`).
+- **Composer Voice Dictation:** Native browser `SpeechRecognition` voice-to-prompt mic toggle inside `ComposerDock.tsx`.
 - **Workspace Knowledge Base (`.taksal/knowledge/`):** Store repo-native `.md`, `.txt`, and `FlateDecode` `.pdf` specs with verifiable numbered citations (`[1] .taksal/knowledge/...`) and 1-click **Pin Citation** inside **Context & Skills → Knowledge**.
 - **Multimodal Vision & PDF Attachments:** Paste or drag-drop PNG, JPEG, WebP, GIF, and **PDF** specs directly into the composer with magic-byte signature validation.
 - **Edit & Approve:** Inline `Edit` / `Run Edited` command override on `Needs You` approval cards.
-- **Repo-Native Permission Rules (`.taksal/permissions.json`):** Enforce `allow` / `ask` / `deny` command and path rules via `server/permissions.ts` and the inline Settings editor.
+- **Repo-Native Permission Rules (`.taksal/permissions.json`):** Enforce `allow` / `ask` / `deny` command and path rules deterministically in `server/agent.ts` and the inline Settings editor.
 - **Autonomous Worklist Agent Factory (`.taksal/worklist.json`):** Enqueue tasks and run unattended sequential batches (`Run Queue ▶` or `taksal worklist run`) with `.taksal/permissions.json` guardrails, daily USD spend caps, automatic failing-test retry-fix loops (`maxTestRetries`), deterministic branch slugs, and Draft PR creation hooks.
-- **Headless CLI Parity:** Added `taksal ask`, `taksal handoff`, `taksal deploy-verify`, and `taksal worklist [list|add|run]` subcommands.
+- **Headless CLI Parity:** Added `taksal ask`, `taksal handoff`, `taksal deploy-verify`, `taksal worklist`, `taksal hooks`, and `taksal import` subcommands.
 
 ### Code Intelligence, Diffs & Live Testing
 - **Diff Scope Switcher (`Working` / `Staged` / `vs Base`):** Integrated directly into the Changed files rail (`ReviewFileTree.tsx`).

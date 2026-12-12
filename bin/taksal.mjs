@@ -628,6 +628,76 @@ if (cmd === 'worklist') {
   process.exit(0);
 }
 
+if (cmd === 'hooks') {
+  const sub = (positionals[1] || 'list').trim().toLowerCase();
+  const repoDir = resolve(process.cwd());
+  const { HOOK_PRESETS, loadRepoHooksConfig, runRepoLifecycleHooks, saveRepoHooksConfig } = await import(
+    new URL('../server/hooks.ts', import.meta.url).href
+  );
+  if (sub === 'install') {
+    const presetId = (positionals[2] || '').trim();
+    const preset = HOOK_PRESETS.find((p) => p.id === presetId);
+    if (!preset) {
+      console.error(`Unknown preset "${presetId}". Available: ${HOOK_PRESETS.map((p) => p.id).join(', ')}`);
+      process.exit(2);
+    }
+    const cur = loadRepoHooksConfig(repoDir).config;
+    const saved = saveRepoHooksConfig(repoDir, [...cur.hooks.filter((h) => h.id !== preset.entry.id), preset.entry]);
+    if (asJson) console.log(JSON.stringify({ ok: true, preset: preset.id, hooks: saved.hooks }, null, 2));
+    else console.log(`Installed hook preset "${preset.title}" into .taksal/hooks.json (${saved.hooks.length} total).`);
+    process.exit(0);
+  }
+  if (sub === 'test') {
+    const event = getFlagValue('--event') || 'PreToolUse';
+    const toolName = getFlagValue('--tool') || 'write_file';
+    const samplePath = getFlagValue('--path') || 'package-lock.json';
+    const out = await runRepoLifecycleHooks(repoDir, {
+      event,
+      worktreePath: repoDir,
+      toolName,
+      toolInput: { path: samplePath },
+      dryRun: true,
+    });
+    if (asJson) console.log(JSON.stringify(out, null, 2));
+    else console.log(`Lifecycle hook dry-run (${event}/${toolName}) -> decision=${out.decision}${out.reason ? ` · ${out.reason}` : ''}`);
+    process.exit(0);
+  }
+  const loaded = loadRepoHooksConfig(repoDir);
+  if (asJson) console.log(JSON.stringify({ ...loaded, presets: HOOK_PRESETS.map((p) => ({ id: p.id, title: p.title, event: p.entry.event })) }, null, 2));
+  else if (loaded.config.hooks.length === 0) {
+    console.log(`No hooks in .taksal/hooks.json. Install a preset with: taksal hooks install <${HOOK_PRESETS.map((p) => p.id).join('|')}>`);
+  } else {
+    for (const h of loaded.config.hooks) {
+      console.log(`[${h.event}] ${h.id} (match: ${h.matcher ?? '*'}) — ${h.description ?? h.command.slice(0, 80)}`);
+    }
+  }
+  process.exit(0);
+}
+
+if (cmd === 'import') {
+  const sub = (positionals[1] || 'scan').trim().toLowerCase();
+  const repoDir = resolve(process.cwd());
+  const { discoverExternalRepoRules, discoverLocalCliSessions, importExternalRepoRules } = await import(
+    new URL('../server/onboardingImport.ts', import.meta.url).href
+  );
+  if (sub === 'rules') {
+    const target = getFlagValue('--target') || 'both';
+    const res = importExternalRepoRules(repoDir, { target });
+    if (asJson) console.log(JSON.stringify(res, null, 2));
+    else console.log(`Imported ${res.importedCount} external rule file(s) into Taksal ${res.target}: ${res.importedPaths.join(', ') || 'none'}`);
+    process.exit(0);
+  }
+  const rules = discoverExternalRepoRules(repoDir);
+  const sessions = discoverLocalCliSessions({ limit: 12 });
+  if (asJson) console.log(JSON.stringify({ rules, sessions }, null, 2));
+  else {
+    console.log(`Discovered ${rules.length} external rule file(s) and ${sessions.length} local CLI session(s).`);
+    for (const r of rules) console.log(`  [rule:${r.source}] ${r.relativePath}`);
+    for (const s of sessions) console.log(`  [${s.tool}] ${s.title} (${s.messageCount} msgs)`);
+  }
+  process.exit(0);
+}
+
 if (cmd === 'review') {
   const targetDir = resolve(positionals[1] || process.cwd());
   const failOnHigh = rawArgs.includes('--fail-on-high');

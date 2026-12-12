@@ -42,6 +42,7 @@ export type Commands = {
   forkSession: { target: "session"; targets: "one"; input: "title" | "create_worktree" | "branch_name" | "provider_account_id" | "model_override" | "runtime_kind" | "permission_mode" | "before_message_id"; output: CommandOutput<CommandModule["forkSession"]> };
   generateEngineeringDigest: { target: "repository"; targets: "one"; input: "window_days"; output: CommandOutput<CommandModule["generateEngineeringDigest"]> };
   handoffSession: { target: "session"; targets: "one"; input: "title"; output: CommandOutput<CommandModule["handoffSession"]> };
+  importExternalSetup: { target: "repository"; targets: "one"; input: "action" | "target_store" | "cli_session_path"; output: CommandOutput<CommandModule["importExternalSetup"]> };
   inspectAndSweepWorktrees: { target: "repository"; targets: "one"; input: "sweep" | "workspace_ids_json"; output: CommandOutput<CommandModule["inspectAndSweepWorktrees"]> };
   inspectCheckpointDiff: { target: "session"; targets: "one"; input: "checkpoint_id"; output: CommandOutput<CommandModule["inspectCheckpointDiff"]> };
   inspectCommitDiff: { target: "workspace"; targets: "one"; input: "sha"; output: CommandOutput<CommandModule["inspectCommitDiff"]> };
@@ -63,6 +64,7 @@ export type Commands = {
   listSessionCheckpoints: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["listSessionCheckpoints"]> };
   listWorkflowTemplates: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["listWorkflowTemplates"]> };
   manageKnowledgeBase: { target: "repository"; targets: "one"; input: "action" | "filename" | "text_content" | "base64_content" | "query"; output: CommandOutput<CommandModule["manageKnowledgeBase"]> };
+  manageRepoHooks: { target: "repository"; targets: "one"; input: "action" | "hooks_json" | "preset_id" | "hook_id" | "event" | "tool_name" | "tool_input_json"; output: CommandOutput<CommandModule["manageRepoHooks"]> };
   manageRepoMemory: { target: "repository"; targets: "one"; input: "action" | "category" | "title" | "content" | "tags" | "entry_id"; output: CommandOutput<CommandModule["manageRepoMemory"]> };
   manageRepoPermissions: { target: "repository"; targets: "one"; input: "action" | "allow_csv" | "ask_csv" | "deny_csv" | "deny_paths_csv"; output: CommandOutput<CommandModule["manageRepoPermissions"]> };
   manageRepoPersonas: { target: "repository"; targets: "one"; input: "action" | "slug" | "name" | "role" | "summary" | "instructions" | "recommended_tier"; output: CommandOutput<CommandModule["manageRepoPersonas"]> };

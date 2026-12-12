@@ -4,7 +4,7 @@
  * - Docked ModelPicker + Think effort + tabular session token/cost telemetry
  * - Minimal Plan (Shift+Tab) + Sandbox / Full Access permission switch beside Send/Steer
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { TextField } from '@mistriwork/mistri/ui';
 import {
   AgentComposer,
@@ -184,6 +184,89 @@ export function ComposerDock({
   const [savingTpl, setSavingTpl] = useState(false);
   const [editingApprovalId, setEditingApprovalId] = useState<string | null>(null);
   const [editedApprovalText, setEditedApprovalText] = useState('');
+  const [voiceSupported, setVoiceSupported] = useState(false);
+  const [voiceListening, setVoiceListening] = useState(false);
+  const voiceRecRef = useRef<{ stop: () => void } | null>(null);
+  const composerTextRef = useRef(composerText);
+  composerTextRef.current = composerText;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const w = window as unknown as Record<string, unknown>;
+    setVoiceSupported(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
+    return () => {
+      try {
+        voiceRecRef.current?.stop();
+      } catch {
+        // ignore stop error
+      }
+      voiceRecRef.current = null;
+    };
+  }, []);
+
+  const toggleVoiceDictation = () => {
+    if (typeof window === 'undefined') return;
+    if (voiceListening && voiceRecRef.current) {
+      try {
+        voiceRecRef.current.stop();
+      } catch {
+        // ignore
+      }
+      voiceRecRef.current = null;
+      setVoiceListening(false);
+      return;
+    }
+    const w = window as unknown as {
+      SpeechRecognition?: new () => Record<string, unknown>;
+      webkitSpeechRecognition?: new () => Record<string, unknown>;
+    };
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Ctor) return;
+    try {
+      const rec = new Ctor() as {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((ev: { results: ArrayLike<{ isFinal?: boolean; 0?: { transcript?: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      rec.continuous = true;
+      rec.interimResults = false;
+      rec.lang = 'en-US';
+      rec.onresult = (ev) => {
+        const chunks: string[] = [];
+        for (let i = 0; i < ev.results.length; i += 1) {
+          const r = ev.results[i];
+          if (r?.isFinal && r[0]?.transcript) {
+            chunks.push(r[0].transcript.trim());
+          }
+        }
+        const spoken = chunks.join(' ').trim();
+        if (spoken) {
+          const base = composerTextRef.current.trimEnd();
+          onComposerTextChange(base ? `${base} ${spoken}` : spoken);
+        }
+      };
+      rec.onerror = () => {
+        setVoiceListening(false);
+        voiceRecRef.current = null;
+      };
+      rec.onend = () => {
+        setVoiceListening(false);
+        voiceRecRef.current = null;
+      };
+      voiceRecRef.current = rec;
+      setVoiceListening(true);
+      rec.start();
+    } catch {
+      setVoiceListening(false);
+      voiceRecRef.current = null;
+    }
+  };
+
   const isPlanMode = activeSession?.permission_mode === 'plan';
   const isFullAccess = !isPlanMode && Boolean(activeSession?.full_access);
   const isActiveRunning = activeSession?.status === 'running' || isStreamingTurn;
@@ -1079,29 +1162,49 @@ export function ComposerDock({
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  className="tk-ghost tk-ghost-sm tk-num tk-composer-ctx-btn"
-                  style={{
-                    fontFamily: 'var(--mono)',
-                    fontSize: 10.5,
-                    padding: '2px 6px',
-                    flexShrink: 0,
-                    color:
-                      contextSummary?.status === 'critical'
-                        ? 'var(--status-critical)'
-                        : contextSummary?.status === 'warn'
-                          ? 'var(--status-warning)'
-                          : 'var(--ink-muted)',
-                    whiteSpace: 'nowrap',
-                  }}
-                  onClick={() => onOpenContextSkills?.('context')}
-                  title={`Context (${contextSummary?.utilizationPct ?? 0}%), ${contextSummary?.skillsCount ?? 0} skills & Prompt Inspector · Usage: ${formatTokens(activeSession.tokens_used)} (${estimateSessionCost(activeSession.tokens_used, activeSession.model_override)})`}
-                >
-                  {contextSummary
-                    ? `Ctx ${contextSummary.utilizationPct}%`
-                    : `${formatTokens(activeSession.tokens_used)}`}
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                  {voiceSupported && (
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm tk-composer-think-prefix"
+                      data-active={voiceListening ? 'true' : undefined}
+                      style={{
+                        fontSize: 11,
+                        padding: '2px 5px',
+                        minWidth: 22,
+                        color: voiceListening ? 'var(--status-critical)' : 'var(--ink-muted)',
+                      }}
+                      onClick={toggleVoiceDictation}
+                      aria-label={voiceListening ? 'Stop voice dictation' : 'Voice dictation'}
+                      title={voiceListening ? 'Stop voice dictation' : 'Dictate prompt with browser microphone'}
+                    >
+                      {voiceListening ? '●' : '🎙'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm tk-num tk-composer-ctx-btn"
+                    style={{
+                      fontFamily: 'var(--mono)',
+                      fontSize: 10.5,
+                      padding: '2px 6px',
+                      flexShrink: 0,
+                      color:
+                        contextSummary?.status === 'critical'
+                          ? 'var(--status-critical)'
+                          : contextSummary?.status === 'warn'
+                            ? 'var(--status-warning)'
+                            : 'var(--ink-muted)',
+                      whiteSpace: 'nowrap',
+                    }}
+                    onClick={() => onOpenContextSkills?.('context')}
+                    title={`Context (${contextSummary?.utilizationPct ?? 0}%), ${contextSummary?.skillsCount ?? 0} skills & Prompt Inspector · Usage: ${formatTokens(activeSession.tokens_used)} (${estimateSessionCost(activeSession.tokens_used, activeSession.model_override)})`}
+                  >
+                    {contextSummary
+                      ? `Ctx ${contextSummary.utilizationPct}%`
+                      : `${formatTokens(activeSession.tokens_used)}`}
+                  </button>
+                </div>
               </div>
             ) : undefined
           }

@@ -203,12 +203,18 @@ import {
   manageWorklistTasks,
   runWorktreeTestSuite,
 } from './server/commands/wave48To50Commands.ts';
+import {
+  importExternalSetup,
+  manageRepoHooks,
+} from './server/commands/wave58To59Commands.ts';
 
 export {
   findSymbolReferencesCmd,
   generateEngineeringDigest,
+  importExternalSetup,
   inspectScopedWorktreeDiff,
   manageKnowledgeBase,
+  manageRepoHooks,
   manageRepoPermissions,
   manageWorklistTasks,
   runWorktreeTestSuite,
@@ -3053,6 +3059,8 @@ export default defineCommands({
   manageRepoPermissions,
   manageWorklistTasks,
   manageKnowledgeBase,
+  manageRepoHooks,
+  importExternalSetup,
   inspectScopedWorktreeDiff,
   runWorktreeTestSuite,
   findSymbolReferencesCmd,

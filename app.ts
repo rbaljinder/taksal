@@ -140,6 +140,8 @@ const operatorCommands = [
   'manageRepoPermissions',
   'manageWorklistTasks',
   'manageKnowledgeBase',
+  'manageRepoHooks',
+  'importExternalSetup',
   'inspectScopedWorktreeDiff',
   'runWorktreeTestSuite',
   'findSymbolReferencesCmd',

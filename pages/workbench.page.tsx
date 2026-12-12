@@ -382,6 +382,8 @@ const page = definePage({
     'manageRepoPermissions',
     'manageWorklistTasks',
     'manageKnowledgeBase',
+    'manageRepoHooks',
+    'importExternalSetup',
     'inspectScopedWorktreeDiff',
     'runWorktreeTestSuite',
     'findSymbolReferencesCmd',
@@ -1143,11 +1145,47 @@ function TaksalIDE() {
   const cmdManageRepoPermissions = page.useCommand('manageRepoPermissions');
   const cmdManageWorklistTasks = page.useCommand('manageWorklistTasks');
   const cmdManageKnowledgeBase = page.useCommand('manageKnowledgeBase');
+  const cmdManageRepoHooks = page.useCommand('manageRepoHooks');
+  const cmdImportExternalSetup = page.useCommand('importExternalSetup');
   const cmdInspectScopedDiff = page.useCommand('inspectScopedWorktreeDiff');
   const cmdRunWorktreeTests = page.useCommand('runWorktreeTestSuite');
   const cmdGenerateDigest = page.useCommand('generateEngineeringDigest');
   const [knowledgeDocs, setKnowledgeDocs] = useState<readonly KnowledgeDocUiItem[]>([]);
   const [knowledgeCitations, setKnowledgeCitations] = useState<readonly KnowledgeCitationUiItem[]>([]);
+  const [repoHooks, setRepoHooks] = useState<{
+    readonly hooks: readonly {
+      readonly id: string;
+      readonly event: string;
+      readonly matcher?: string;
+      readonly command: string;
+      readonly description?: string;
+      readonly enabled: boolean;
+    }[];
+    readonly presets: readonly {
+      readonly id: string;
+      readonly title: string;
+      readonly description: string;
+      readonly event: string;
+    }[];
+    readonly existsOnDisk: boolean;
+    readonly lastTestMessage?: string | null;
+  } | null>(null);
+  const [externalSetup, setExternalSetup] = useState<{
+    readonly rules: readonly {
+      readonly source: string;
+      readonly relativePath: string;
+      readonly title: string;
+      readonly preview: string;
+    }[];
+    readonly cliSessions: readonly {
+      readonly id: string;
+      readonly tool: string;
+      readonly filePath: string;
+      readonly title: string;
+      readonly messageCount: number;
+    }[];
+    readonly lastMessage?: string | null;
+  } | null>(null);
   const [repoPermissions, setRepoPermissions] = useState<{
     readonly allowCommands: readonly string[];
     readonly askCommands: readonly string[];
@@ -4327,9 +4365,115 @@ function TaksalIDE() {
     });
   }
 
+  async function handleLoadRepoHooks(lastTestMessage?: string | null) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    const out = await cmdManageRepoHooks.run({ id: repoId }, { action: 'get' });
+    if (out.status === 'applied' && out.output) {
+      try {
+        const hooks = JSON.parse(out.output.hooks_json) as NonNullable<typeof repoHooks>['hooks'];
+        const presets = JSON.parse(out.output.presets_json) as NonNullable<typeof repoHooks>['presets'];
+        setRepoHooks({
+          hooks: Array.isArray(hooks) ? hooks : [],
+          presets: Array.isArray(presets) ? presets : [],
+          existsOnDisk: out.output.exists_on_disk,
+          lastTestMessage: lastTestMessage ?? null,
+        });
+      } catch {
+        // ignore parse error
+      }
+    }
+  }
+
+  async function handleInstallHookPreset(presetId: string) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    await runAction(async () => {
+      const out = await cmdManageRepoHooks.run({ id: repoId }, { action: 'install_preset', preset_id: presetId });
+      if (out.status === 'applied' && out.output) {
+        notify('good', out.output.message);
+        void handleLoadRepoHooks(out.output.message);
+      }
+      return out;
+    });
+  }
+
+  async function handleRemoveHook(hookId: string) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    await runAction(async () => {
+      const out = await cmdManageRepoHooks.run({ id: repoId }, { action: 'remove', hook_id: hookId });
+      if (out.status === 'applied' && out.output) {
+        notify('info', out.output.message);
+        void handleLoadRepoHooks(out.output.message);
+      }
+      return out;
+    });
+  }
+
+  async function handleTestHooks(event: 'SessionStart' | 'PreToolUse' | 'PostToolUse' | 'Stop' | 'SubagentStop') {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    await runAction(async () => {
+      const out = await cmdManageRepoHooks.run({ id: repoId }, { action: 'test', event, tool_name: 'write_file' });
+      if (out.status === 'applied' && out.output) {
+        notify('info', out.output.message);
+        void handleLoadRepoHooks(out.output.message);
+      }
+      return out;
+    });
+  }
+
+  async function handleScanExternalSetup(lastMessage?: string | null) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    const out = await cmdImportExternalSetup.run({ id: repoId }, { action: 'scan' });
+    if (out.status === 'applied' && out.output) {
+      try {
+        const rules = JSON.parse(out.output.rules_json) as NonNullable<typeof externalSetup>['rules'];
+        const cliSessions = JSON.parse(out.output.cli_sessions_json) as NonNullable<typeof externalSetup>['cliSessions'];
+        setExternalSetup({
+          rules: Array.isArray(rules) ? rules : [],
+          cliSessions: Array.isArray(cliSessions) ? cliSessions : [],
+          lastMessage: lastMessage ?? null,
+        });
+      } catch {
+        // ignore parse error
+      }
+    }
+  }
+
+  async function handleImportExternalRules() {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    await runAction(async () => {
+      const out = await cmdImportExternalSetup.run({ id: repoId }, { action: 'import_rules', target_store: 'both' });
+      if (out.status === 'applied' && out.output) {
+        notify('good', out.output.message);
+        void handleScanExternalSetup(out.output.message);
+      }
+      return out;
+    });
+  }
+
+  async function handleImportCliSession(filePath: string) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    await runAction(async () => {
+      const out = await cmdImportExternalSetup.run({ id: repoId }, { action: 'import_cli_session', cli_session_path: filePath });
+      if (out.status === 'applied' && out.output) {
+        notify('good', out.output.message);
+        void handleScanExternalSetup(out.output.message);
+      }
+      return out;
+    });
+  }
+
   useEffect(() => {
     if (!settingsOpen) return;
     void handleLoadRepoPermissions();
+    void handleLoadRepoHooks();
+    void handleScanExternalSetup();
   }, [settingsOpen, focusedRepo?.id]);
 
   async function handleOpenWorklist() {
@@ -8639,6 +8783,7 @@ function TaksalIDE() {
                     title={focusedWorkspace ? `${shortRepoLabel(focusedRepo?.slug)} (${focusedWorkspace.branch})` : 'Worktree Terminal'}
                     branchLabel={focusedWorkspace?.branch ?? 'worktree'}
                     cwdRel={focusedWorkspace ? (termCwdByWs[focusedWorkspace.id] ?? '') : ''}
+                    resolvedTheme={resolvedTheme}
                     logs={terminalLogList.map((l) => ({
                       id: l.id,
                       command: l.command,
@@ -8767,6 +8912,13 @@ function TaksalIDE() {
           }}
           repoPermissions={repoPermissions}
           onSaveRepoPermissions={(patch) => void handleSaveRepoPermissions(patch)}
+          repoHooks={repoHooks}
+          onInstallHookPreset={(presetId) => void handleInstallHookPreset(presetId)}
+          onRemoveHook={(hookId) => void handleRemoveHook(hookId)}
+          onTestHooks={(ev) => void handleTestHooks(ev)}
+          externalSetup={externalSetup}
+          onImportExternalRules={() => void handleImportExternalRules()}
+          onImportCliSession={(filePath) => void handleImportCliSession(filePath)}
           isStandaloneApp={isStandaloneApp}
           hasDeferredInstallPrompt={Boolean(deferredInstallPrompt)}
           onChangeTheme={setThemePref}

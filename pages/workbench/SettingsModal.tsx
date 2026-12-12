@@ -51,6 +51,45 @@ export interface SettingsModalProps {
     readonly denyCsv: string;
     readonly denyPathsCsv: string;
   }) => void;
+  readonly repoHooks?: {
+    readonly hooks: readonly {
+      readonly id: string;
+      readonly event: string;
+      readonly matcher?: string;
+      readonly command: string;
+      readonly description?: string;
+      readonly enabled: boolean;
+    }[];
+    readonly presets: readonly {
+      readonly id: string;
+      readonly title: string;
+      readonly description: string;
+      readonly event: string;
+    }[];
+    readonly existsOnDisk: boolean;
+    readonly lastTestMessage?: string | null;
+  } | null;
+  readonly onInstallHookPreset?: (presetId: string) => void;
+  readonly onRemoveHook?: (hookId: string) => void;
+  readonly onTestHooks?: (event: 'SessionStart' | 'PreToolUse' | 'PostToolUse' | 'Stop' | 'SubagentStop') => void;
+  readonly externalSetup?: {
+    readonly rules: readonly {
+      readonly source: string;
+      readonly relativePath: string;
+      readonly title: string;
+      readonly preview: string;
+    }[];
+    readonly cliSessions: readonly {
+      readonly id: string;
+      readonly tool: string;
+      readonly filePath: string;
+      readonly title: string;
+      readonly messageCount: number;
+    }[];
+    readonly lastMessage?: string | null;
+  } | null;
+  readonly onImportExternalRules?: () => void;
+  readonly onImportCliSession?: (filePath: string) => void;
   readonly onChangeTheme: (mode: ThemeModePref) => void;
   readonly onChangeAccent: (accent: AccentPalettePref) => void;
   readonly onChangeDensity: (density: DensityPref) => void;
@@ -98,6 +137,13 @@ export function SettingsModal({
   onChangeNotifyChimePref,
   repoPermissions,
   onSaveRepoPermissions,
+  repoHooks,
+  onInstallHookPreset,
+  onRemoveHook,
+  onTestHooks,
+  externalSetup,
+  onImportExternalRules,
+  onImportCliSession,
   isStandaloneApp = false,
   hasDeferredInstallPrompt = false,
   onChangeTheme,
@@ -582,6 +628,185 @@ export function SettingsModal({
                     Save .taksal/permissions.json
                   </button>
                 </div>
+              </section>
+            </>
+          )}
+
+          {repoHooks && onInstallHookPreset && (
+            <>
+              <div style={{ height: 1, background: 'var(--line)' }} />
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                    Lifecycle Hooks (.taksal/hooks.json)
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span className="tk-badge tk-num" style={{ fontSize: 10, fontFamily: 'var(--mono)' }}>
+                      {repoHooks.hooks.length} active
+                    </span>
+                    {onTestHooks && (
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        style={{ fontSize: 10.5 }}
+                        onClick={() => onTestHooks('PreToolUse')}
+                        title="Run a dry-run PreToolUse test against active hooks"
+                      >
+                        Dry-Run Test
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {repoHooks.hooks.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    {repoHooks.hooks.map((h) => (
+                      <div
+                        key={h.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '6px 9px',
+                          borderRadius: 'var(--radius)',
+                          border: '1px solid var(--line)',
+                          background: 'var(--raised)',
+                        }}
+                      >
+                        <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span className="tk-badge" style={{ fontSize: 9.5, fontFamily: 'var(--mono)' }}>
+                              {h.event}
+                            </span>
+                            <strong style={{ fontSize: 11.5 }}>{h.id}</strong>
+                            {h.matcher && h.matcher !== '*' && (
+                              <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                                match: {h.matcher}
+                              </span>
+                            )}
+                          </div>
+                          {h.description && (
+                            <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{h.description}</span>
+                          )}
+                        </div>
+                        {onRemoveHook && (
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-sm"
+                            style={{ fontSize: 10.5, flexShrink: 0 }}
+                            onClick={() => onRemoveHook(h.id)}
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    Run deterministic shell hooks on SessionStart, PreToolUse, PostToolUse, Stop, or SubagentStop.
+                  </div>
+                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  {repoHooks.presets.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      style={{ fontSize: 10.5 }}
+                      onClick={() => onInstallHookPreset(p.id)}
+                      title={p.description}
+                    >
+                      + {p.title}
+                    </button>
+                  ))}
+                </div>
+                {repoHooks.lastTestMessage && (
+                  <div style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                    {repoHooks.lastTestMessage}
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+
+          {externalSetup && (onImportExternalRules || onImportCliSession) && (
+            <>
+              <div style={{ height: 1, background: 'var(--line)' }} />
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                    Import Rules &amp; Local CLI Sessions
+                  </div>
+                  {onImportExternalRules && externalSetup.rules.length > 0 && (
+                    <button
+                      type="button"
+                      className="tk-btn-secondary"
+                      style={{ fontSize: 11 }}
+                      onClick={onImportExternalRules}
+                    >
+                      Import {externalSetup.rules.length} Rule File(s)
+                    </button>
+                  )}
+                </div>
+                {externalSetup.rules.length > 0 ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    {externalSetup.rules.map((r) => (
+                      <span
+                        key={r.relativePath}
+                        className="tk-badge"
+                        style={{ fontSize: 10.5, fontFamily: 'var(--mono)' }}
+                        title={r.preview}
+                      >
+                        {r.relativePath}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    No `.cursor/rules`, `CLAUDE.md`, or `AGENTS.md` files found in this repo.
+                  </div>
+                )}
+                {externalSetup.cliSessions.length > 0 && onImportCliSession && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                      Recent local CLI threads (`~/.claude` / `~/.codex`):
+                    </div>
+                    {externalSetup.cliSessions.slice(0, 4).map((s) => (
+                      <div
+                        key={s.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '5px 8px',
+                          borderRadius: 'var(--radius)',
+                          border: '1px solid var(--line)',
+                          background: 'var(--raised)',
+                        }}
+                      >
+                        <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 11.5 }}>
+                          <span className="tk-badge" style={{ fontSize: 9.5, fontFamily: 'var(--mono)', marginRight: 6 }}>
+                            {s.tool === 'claude_code' ? 'Claude' : 'Codex'}
+                          </span>
+                          {s.title}
+                        </div>
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          style={{ fontSize: 10.5, flexShrink: 0 }}
+                          onClick={() => onImportCliSession(s.filePath)}
+                        >
+                          Import
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {externalSetup.lastMessage && (
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{externalSetup.lastMessage}</div>
+                )}
               </section>
             </>
           )}

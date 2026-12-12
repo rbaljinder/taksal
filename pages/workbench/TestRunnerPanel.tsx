@@ -70,7 +70,8 @@ export function TestRunnerPanel({
 
   useEffect(() => {
     if (!running || !workspaceId || typeof window === 'undefined' || typeof EventSource === 'undefined') return;
-    const es = new EventSource(`/taksal/terminal-stream?workspaceId=${workspaceId}`);
+    const basePrefix = window.location.pathname.startsWith('/taksal/') ? '/taksal' : '';
+    const es = new EventSource(`${basePrefix}/terminal-stream?workspaceId=${workspaceId}`);
     es.addEventListener('chunk', (ev) => {
       try {
         const parsed = JSON.parse((ev as MessageEvent).data) as { data?: string };
