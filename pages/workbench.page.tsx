@@ -10,7 +10,6 @@ import * as pierreDiffs from '@pierre/diffs/react';
 import { Editor as PierreEditor } from '@pierre/diffs/edit';
 import {
   AgentUiProvider,
-  ApprovalQueue,
   CodeSurface,
   CommandPalette,
   DiffSurface,
@@ -73,12 +72,7 @@ import {
   type TurnCheckpointDiffView,
   type WorktreeCheckpointView,
 } from './workbench/CheckpointsModal.tsx';
-import {
-  CodeOutlineStrip,
-  type InlineCompletionUi,
-  type SymbolDefinitionUi,
-  type SymbolRenamePreviewUi,
-} from './workbench/CodeOutlineStrip.tsx';
+import { CodeOutlineStrip } from './workbench/CodeOutlineStrip.tsx';
 import {
   ComposerDock,
   type ComposerImageAttachment,
@@ -106,6 +100,9 @@ import { SessionCrudModals } from './workbench/SessionCrudModals.tsx';
 import type { KnowledgeCitationUiItem, KnowledgeDocUiItem } from './workbench/KnowledgeBasePanel.tsx';
 import { useWorkbenchCommandPalette } from './workbench/useWorkbenchCommandPalette.ts';
 import { useWorkbenchIntelligenceState } from './workbench/useWorkbenchIntelligence.ts';
+import { useWorkbenchCodeIntelActions } from './workbench/useWorkbenchCodeIntelActions.ts';
+import { useWorkbenchGovernanceActions } from './workbench/useWorkbenchGovernanceActions.ts';
+import { WorkbenchBottomDrawer } from './workbench/WorkbenchBottomDrawer.tsx';
 import { ChatThreadView } from './workbench/ChatThreadView.tsx';
 import {
   SettingsModal,
@@ -119,12 +116,8 @@ import {
   UnifiedSearchView,
   type SearchScopeMode,
   type SemanticHitUi,
-  type SemanticIndexStatsUi,
 } from './workbench/UnifiedSearchView.tsx';
-import {
-  TerminalPanel,
-  type ParsedTerminalLocation,
-} from './workbench/TerminalPanel.tsx';
+import type { ParsedTerminalLocation } from './workbench/TerminalPanel.tsx';
 import { BlameGutterPanel, CommitHistoryPanel } from './workbench/CommitHistoryPanel.tsx';
 import {
   ConnectorsView,
@@ -143,7 +136,6 @@ import {
   type WorktreeHygieneReportView,
 } from './workbench/EnvironmentDoctorModal.tsx';
 import { ClusterStudioTab } from './workbench/ClusterStudioTab.tsx';
-import type { ClusterMeshState, LivingSpecUiState } from './workbench/ClusterMeshPanel.tsx';
 import {
   GithubCockpitView,
   type ActionRunDetailViewData,
@@ -167,8 +159,7 @@ import { RichPreviewSurface } from './workbench/RichPreviewSurface.tsx';
 import { ReviewFileTree } from './workbench/ReviewFileTree.tsx';
 import { RoutinesView, type RoutineRow, type RoutineRunRow } from './workbench/RoutinesView.tsx';
 import { type DagNodeOutcomeView, type DagRunSnapshotView } from './workbench/WorkflowDagPanel.tsx';
-import { ProcessesDrawerPanel } from './workbench/ProcessesDrawerPanel.tsx';
-import { VerifyDrawerPanel, type VisualDiffStatusView } from './workbench/VerifyDrawerPanel.tsx';
+import { type VisualDiffStatusView } from './workbench/VerifyDrawerPanel.tsx';
 import {
   DiagnosticsStrip,
   type DiagnosticItemView,
@@ -179,8 +170,7 @@ import {
   GitBranchStashModal,
   type WorktreeBranchStashSnapshot,
 } from './workbench/GitBranchStashModal.tsx';
-import { BottomDrawerShell } from './workbench/BottomDrawerShell.tsx';
-import { TestRunnerPanel, type TestRunReportView } from './workbench/TestRunnerPanel.tsx';
+import { type TestRunReportView } from './workbench/TestRunnerPanel.tsx';
 import { WorklistModal, type WorklistTaskUiItem } from './workbench/WorklistModal.tsx';
 import { useLiveSessionPresence } from './workbench/useLiveSessionPresence.ts';
 import { useWorkbenchInboxAlerts } from './workbench/useWorkbenchInboxAlerts.ts';
@@ -220,7 +210,6 @@ import {
   PaneIcon,
   statusDotColor,
   TAKSAL_CSS,
-  TERMINAL_PRESETS,
   UiIcon,
   type AttachedWorkspaceItem,
   type BottomTab,
@@ -1196,50 +1185,6 @@ function TaksalIDE() {
   const cmdGenerateDigest = page.useCommand('generateEngineeringDigest');
   const [knowledgeDocs, setKnowledgeDocs] = useState<readonly KnowledgeDocUiItem[]>([]);
   const [knowledgeCitations, setKnowledgeCitations] = useState<readonly KnowledgeCitationUiItem[]>([]);
-  const [repoHooks, setRepoHooks] = useState<{
-    readonly hooks: readonly {
-      readonly id: string;
-      readonly event: string;
-      readonly matcher?: string;
-      readonly command: string;
-      readonly description?: string;
-      readonly enabled: boolean;
-    }[];
-    readonly presets: readonly {
-      readonly id: string;
-      readonly title: string;
-      readonly description: string;
-      readonly event: string;
-    }[];
-    readonly existsOnDisk: boolean;
-    readonly lastTestMessage?: string | null;
-  } | null>(null);
-  const [externalSetup, setExternalSetup] = useState<{
-    readonly rules: readonly {
-      readonly source: string;
-      readonly relativePath: string;
-      readonly title: string;
-      readonly preview: string;
-    }[];
-    readonly cliSessions: readonly {
-      readonly id: string;
-      readonly tool: string;
-      readonly filePath: string;
-      readonly title: string;
-      readonly messageCount: number;
-    }[];
-    readonly lastMessage?: string | null;
-  } | null>(null);
-  const [repoPermissions, setRepoPermissions] = useState<{
-    readonly allowCommands: readonly string[];
-    readonly askCommands: readonly string[];
-    readonly denyCommands: readonly string[];
-    readonly denyPaths: readonly string[];
-    readonly existsOnDisk: boolean;
-  } | null>(null);
-  const [worklistOpen, setWorklistOpen] = useState(false);
-  const [worklistTasks, setWorklistTasks] = useState<readonly WorklistTaskUiItem[]>([]);
-  const [worklistDigest, setWorklistDigest] = useState('');
   const [diffScope, setDiffScope] = useState<'working' | 'staged' | 'branch_base'>('working');
   const [scopedDiffOverride, setScopedDiffOverride] = useState<{
     readonly workspaceId: number;
@@ -2774,192 +2719,39 @@ function TaksalIDE() {
     notify('info', `Attached ${label} to chat composer.`);
   }
 
-  async function handleSearchCode(rawQuery: string, overrideScope?: SearchScopeMode) {
-    const q = rawQuery.trim();
-    if (!q || !activeSession) return;
-    const effectiveScope = overrideScope ?? searchScope;
-    setSearchLoading(true);
-    try {
-      if (effectiveScope === 'semantic') {
-        const repoId = focusedRepo?.id ?? repoList[0]?.id;
-        if (!repoId) {
-          notify('bad', 'No repository selected for semantic codebase search.');
-          return;
-        }
-        const outcome = await cmdQueryCodeIntelligence.run(
-          { id: repoId },
-          { action: 'semantic_search', query: q, limit: 15 },
-        );
-        if (outcome.status === 'applied' && outcome.output) {
-          try {
-            setSemanticHits(JSON.parse(outcome.output.results_json) as readonly SemanticHitUi[]);
-          } catch {
-            setSemanticHits([]);
-          }
-          try {
-            setSemanticStats(JSON.parse(outcome.output.stats_json) as SemanticIndexStatsUi);
-          } catch {
-            setSemanticStats(null);
-          }
-          setSearchMeta({
-            total: outcome.output.total,
-            truncated: false,
-            label: 'semantic index (BM25 + symbols + import graph)',
-          });
-        } else if (outcome.status === 'refused') {
-          notify('bad', outcome.message);
-        }
-        return;
-      }
-
-      if (effectiveScope === 'history') {
-        const outcome = await cmdSearchUnifiedHistory.run({ id: activeSession.id }, { query: q, limit: 40 });
-        if (outcome.status === 'applied' && outcome.output) {
-          try {
-            setHistoryHits(JSON.parse(outcome.output.hits_json) as typeof historyHits);
-          } catch {
-            setHistoryHits([]);
-          }
-          setSearchMeta({
-            total: outcome.output.total,
-            truncated: outcome.output.total > 40,
-            label: 'unified history (sessions, transcripts, comments, terminals, connectors)',
-          });
-        } else if (outcome.status === 'refused') {
-          notify('bad', outcome.message);
-        }
-        return;
-      }
-
-      const inputPayload: {
-        query: string;
-        max_hits: number;
-        regex?: boolean;
-        case_sensitive?: boolean;
-        glob?: string;
-        scope?: string;
-      } = {
-        query: q,
-        max_hits: 90,
-        scope: effectiveScope,
-      };
-      if (searchRegex) inputPayload.regex = true;
-      if (searchCaseSensitive) inputPayload.case_sensitive = true;
-      if (searchGlob.trim()) inputPayload.glob = searchGlob.trim();
-
-      const outcome = await cmdSearchSessionWorkspaces.run({ id: activeSession.id }, inputPayload);
-      if (outcome.status === 'applied' && outcome.output) {
-        setSearchHits(
-          outcome.output.hits.map((h) => ({
-            workspaceId: h.workspace_id,
-            repositoryId: h.repository_id,
-            repoAlias: shortRepoLabel(h.repo_alias),
-            attached: h.attached,
-            path: h.path,
-            line: h.line,
-            column: h.column,
-            preview: h.preview,
-          })),
-        );
-        setSearchMeta({
-          total: outcome.output.total_matches,
-          truncated: outcome.output.truncated,
-          label: `${outcome.output.repos_searched} ${effectiveScope === 'all_registered' ? 'registered' : 'attached'} repo(s) via ${outcome.output.engine}`,
-        });
-      } else if (outcome.status === 'refused') {
-        notify('bad', outcome.message);
-      }
-    } catch (err) {
-      notify('bad', err instanceof Error ? err.message : String(err));
-    } finally {
-      setSearchLoading(false);
-    }
-  }
-
-  async function handleInspectSymbolDefinition(symbolName: string) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId || !symbolName.trim()) return;
-    setInspectSymbolLoading(true);
-    try {
-      const outcome = await cmdQueryCodeIntelligence.run(
-        { id: repoId },
-        {
-          action: 'resolve_symbol',
-          symbol_name: symbolName.trim(),
-          ...(loadedFile?.path ? { from_file: loadedFile.path } : {}),
-        },
-      );
-      if (outcome.status === 'applied' && outcome.output) {
-        const defs = JSON.parse(outcome.output.definitions_json) as readonly SymbolDefinitionUi[];
-        if (defs.length > 0) {
-          setInspectedSymbol(defs[0]!);
-        } else {
-          setInspectedSymbol(null);
-          notify('info', `No indexed definition found for ${symbolName}; try Find Refs.`);
-        }
-      }
-    } catch (err) {
-      notify('bad', err instanceof Error ? err.message : String(err));
-    } finally {
-      setInspectSymbolLoading(false);
-    }
-  }
-
-  async function handleSymbolRename(oldName: string, newName: string, apply: boolean) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    try {
-      const outcome = await cmdManageLspIntelligence.run(
-        { id: repoId },
-        {
-          action: apply ? 'rename_apply' : 'rename_preview',
-          symbol_name: oldName,
-          new_name: newName,
-        },
-      );
-      if (outcome.status === 'applied' && outcome.output) {
-        const parsed = JSON.parse(outcome.output.rename_json) as SymbolRenamePreviewUi;
-        setRenamePreview(apply ? null : parsed);
-        notify('good', outcome.output.message);
-        if (apply && focusedWorkspace && loadedFile?.path) {
-          setInspectedSymbol(null);
-          void loadWorkspaceFile(focusedWorkspace.id, loadedFile.path);
-        }
-      } else if (outcome.status === 'refused') {
-        notify('bad', outcome.message);
-      }
-    } catch (err) {
-      notify('bad', err instanceof Error ? err.message : String(err));
-    }
-  }
-
-  async function handleRequestInlineComplete() {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId || !loadedFile) return;
-    const text = draftFileContent;
-    try {
-      const outcome = await cmdManageLspIntelligence.run(
-        { id: repoId },
-        {
-          action: 'inline_complete',
-          file_path: loadedFile.path,
-          content: text.slice(-30_000),
-          cursor_offset: Math.min(text.length, 30_000),
-        },
-      );
-      if (outcome.status === 'applied' && outcome.output) {
-        const parsed = JSON.parse(outcome.output.completion_json) as InlineCompletionUi & { ok?: boolean };
-        if (parsed?.ok && parsed.insertText) {
-          setInlineCompletion({ insertText: parsed.insertText, label: parsed.label, source: parsed.source });
-        } else {
-          setInlineCompletion(null);
-          notify('info', 'No inline completion available at the end of the current draft.');
-        }
-      }
-    } catch (err) {
-      notify('bad', err instanceof Error ? err.message : String(err));
-    }
-  }
+  const {
+    handleSearchCode,
+    handleInspectSymbolDefinition,
+    handleSymbolRename,
+    handleRequestInlineComplete,
+  } = useWorkbenchCodeIntelActions({
+    activeSessionId: activeSession?.id,
+    focusedRepoId: focusedRepo?.id,
+    fallbackRepoId: repoList[0]?.id,
+    focusedWorkspaceId: focusedWorkspace?.id,
+    loadedFile,
+    draftFileContent,
+    searchScope,
+    searchRegex,
+    searchCaseSensitive,
+    searchGlob,
+    notify,
+    loadWorkspaceFile,
+    setSearchLoading,
+    setSearchHits,
+    setHistoryHits,
+    setSemanticHits,
+    setSemanticStats,
+    setSearchMeta,
+    setInspectedSymbol,
+    setInspectSymbolLoading,
+    setRenamePreview,
+    setInlineCompletion,
+    cmdQueryCodeIntelligence,
+    cmdSearchUnifiedHistory,
+    cmdSearchSessionWorkspaces,
+    cmdManageLspIntelligence,
+  });
 
   async function handleInspectPrompt() {
     if (!activeSession) return;
@@ -4474,435 +4266,56 @@ function TaksalIDE() {
     notify('good', `Pinned ${filePath} into session context.`);
   };
 
-  async function handleLoadRepoPermissions() {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    const out = await cmdManageRepoPermissions.run({ id: repoId }, { action: 'get' });
-    if (out.status === 'applied' && out.output) {
-      try {
-        const parsed = JSON.parse(out.output.policy_json) as {
-          allowCommands?: string[];
-          askCommands?: string[];
-          denyCommands?: string[];
-          denyPaths?: string[];
-        };
-        setRepoPermissions({
-          allowCommands: parsed.allowCommands ?? [],
-          askCommands: parsed.askCommands ?? [],
-          denyCommands: parsed.denyCommands ?? [],
-          denyPaths: parsed.denyPaths ?? [],
-          existsOnDisk: out.output.exists_on_disk,
-        });
-      } catch {
-        // ignore malformed policy json
-      }
-    }
-  }
-
-  async function handleSaveRepoPermissions(patch: {
-    readonly allowCsv: string;
-    readonly askCsv: string;
-    readonly denyCsv: string;
-    readonly denyPathsCsv: string;
-  }) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    await runAction(async () => {
-      const out = await cmdManageRepoPermissions.run(
-        { id: repoId },
-        {
-          action: 'save',
-          allow_csv: patch.allowCsv,
-          ask_csv: patch.askCsv,
-          deny_csv: patch.denyCsv,
-          deny_paths_csv: patch.denyPathsCsv,
-        },
-      );
-      if (out.status === 'applied' && out.output) {
-        notify('good', out.output.message);
-        void handleLoadRepoPermissions();
-      }
-      return out;
-    });
-  }
-
-  async function handleLoadRepoHooks(lastTestMessage?: string | null) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    const out = await cmdManageRepoHooks.run({ id: repoId }, { action: 'get' });
-    if (out.status === 'applied' && out.output) {
-      try {
-        const hooks = JSON.parse(out.output.hooks_json) as NonNullable<typeof repoHooks>['hooks'];
-        const presets = JSON.parse(out.output.presets_json) as NonNullable<typeof repoHooks>['presets'];
-        setRepoHooks({
-          hooks: Array.isArray(hooks) ? hooks : [],
-          presets: Array.isArray(presets) ? presets : [],
-          existsOnDisk: out.output.exists_on_disk,
-          lastTestMessage: lastTestMessage ?? null,
-        });
-      } catch {
-        // ignore parse error
-      }
-    }
-    void handleLoadRemoteRunners();
-  }
-
-  async function handleLoadRemoteRunners(lastMessage?: string | null) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    const out = await cmdManageAutoFixAndRunners.run({ id: repoId }, { action: 'snapshot' });
-    if (out.status === 'applied' && out.output) {
-      try {
-        const runners = JSON.parse(out.output.runners_json) as NonNullable<typeof remoteRunnersState>['runners'];
-        const docker = JSON.parse(out.output.docker_json) as {
-          dockerInstalled?: boolean;
-          daemonReachable?: boolean;
-          note?: string;
-        };
-        setRemoteRunnersState({
-          runners: Array.isArray(runners) ? runners : [],
-          dockerInstalled: Boolean(docker?.dockerInstalled),
-          dockerDaemonReachable: Boolean(docker?.daemonReachable),
-          dockerNote: docker?.note ?? '',
-          lastMessage: lastMessage ?? null,
-        });
-      } catch {
-        // ignore malformed json
-      }
-    }
-  }
-
-  async function handleSaveRemoteRunner(input: {
-    name: string;
-    host: string;
-    user: string;
-    port: number;
-    remoteWorkdir: string;
-  }) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    await runAction(async () => {
-      const out = await cmdManageAutoFixAndRunners.run(
-        { id: repoId },
-        {
-          action: 'save_runner',
-          runner_name: input.name,
-          host: input.host,
-          ssh_user: input.user,
-          port: input.port,
-          remote_workdir: input.remoteWorkdir,
-        },
-      );
-      if (out.status === 'applied' && out.output) {
-        notify('good', out.output.message);
-        void handleLoadRemoteRunners(out.output.message);
-      }
-      return out;
-    });
-  }
-
-  async function handleRemoveRemoteRunner(name: string) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    await runAction(async () => {
-      const out = await cmdManageAutoFixAndRunners.run(
-        { id: repoId },
-        { action: 'remove_runner', runner_name: name },
-      );
-      if (out.status === 'applied' && out.output) {
-        notify('info', out.output.message);
-        void handleLoadRemoteRunners(out.output.message);
-      }
-      return out;
-    });
-  }
-
-  async function handleProbeRemoteRunner(name: string) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    await runAction(async () => {
-      const out = await cmdManageAutoFixAndRunners.run(
-        { id: repoId },
-        { action: 'probe_runner', runner_name: name },
-      );
-      if (out.status === 'applied' && out.output) {
-        notify(out.output.ok ? 'good' : 'info', out.output.message);
-        void handleLoadRemoteRunners(out.output.message);
-      }
-      return out;
-    });
-  }
-
-  async function handlePlanPrAutoFix(pr: {
-    readonly id: number;
-    readonly repository_id?: number | null;
-    readonly repo_slug: string;
-    readonly pr_number: number;
-    readonly threads_json: string | null;
-  }) {
-    const repoId = pr.repository_id ?? focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    await runAction(async () => {
-      const out = await cmdManageAutoFixAndRunners.run(
-        { id: repoId },
-        {
-          action: 'plan_pr_autofix',
-          pr_number: pr.pr_number,
-          repo_slug: pr.repo_slug,
-          threads_json: pr.threads_json ?? '[]',
-        },
-      );
-      if (out.status === 'applied' && out.output) {
-        try {
-          const plan = JSON.parse(out.output.autofix_plan_json) as { scopedPrompt?: string };
-          if (plan?.scopedPrompt) {
-            setComposerText(plan.scopedPrompt);
-            setMainTab('workspace');
-            setShowChatPane(true);
-          }
-        } catch {
-          // ignore
-        }
-        notify('good', out.output.message);
-      }
-      return out;
-    });
-  }
-
-  async function handleInstallHookPreset(presetId: string) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    await runAction(async () => {
-      const out = await cmdManageRepoHooks.run({ id: repoId }, { action: 'install_preset', preset_id: presetId });
-      if (out.status === 'applied' && out.output) {
-        notify('good', out.output.message);
-        void handleLoadRepoHooks(out.output.message);
-      }
-      return out;
-    });
-  }
-
-  async function handleRemoveHook(hookId: string) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    await runAction(async () => {
-      const out = await cmdManageRepoHooks.run({ id: repoId }, { action: 'remove', hook_id: hookId });
-      if (out.status === 'applied' && out.output) {
-        notify('info', out.output.message);
-        void handleLoadRepoHooks(out.output.message);
-      }
-      return out;
-    });
-  }
-
-  async function handleTestHooks(event: 'SessionStart' | 'PreToolUse' | 'PostToolUse' | 'Stop' | 'SubagentStop') {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    await runAction(async () => {
-      const out = await cmdManageRepoHooks.run({ id: repoId }, { action: 'test', event, tool_name: 'write_file' });
-      if (out.status === 'applied' && out.output) {
-        notify('info', out.output.message);
-        void handleLoadRepoHooks(out.output.message);
-      }
-      return out;
-    });
-  }
-
-  async function handleScanExternalSetup(lastMessage?: string | null) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    const out = await cmdImportExternalSetup.run({ id: repoId }, { action: 'scan' });
-    if (out.status === 'applied' && out.output) {
-      try {
-        const rules = JSON.parse(out.output.rules_json) as NonNullable<typeof externalSetup>['rules'];
-        const cliSessions = JSON.parse(out.output.cli_sessions_json) as NonNullable<typeof externalSetup>['cliSessions'];
-        setExternalSetup({
-          rules: Array.isArray(rules) ? rules : [],
-          cliSessions: Array.isArray(cliSessions) ? cliSessions : [],
-          lastMessage: lastMessage ?? null,
-        });
-      } catch {
-        // ignore parse error
-      }
-    }
-  }
-
-  async function handleImportExternalRules() {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    await runAction(async () => {
-      const out = await cmdImportExternalSetup.run({ id: repoId }, { action: 'import_rules', target_store: 'both' });
-      if (out.status === 'applied' && out.output) {
-        notify('good', out.output.message);
-        void handleScanExternalSetup(out.output.message);
-      }
-      return out;
-    });
-  }
-
-  async function handleImportCliSession(filePath: string) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    await runAction(async () => {
-      const out = await cmdImportExternalSetup.run({ id: repoId }, { action: 'import_cli_session', cli_session_path: filePath });
-      if (out.status === 'applied' && out.output) {
-        notify('good', out.output.message);
-        void handleScanExternalSetup(out.output.message);
-      }
-      return out;
-    });
-  }
-
-  async function handleRunAgentMesh(
-    input: Parameters<typeof cmdManageAgentMesh.run>[1],
-    options?: { readonly silent?: boolean },
-  ) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    const exec = async () => {
-      const out = await cmdManageAgentMesh.run({ id: repoId }, input);
-      if (out.status === 'applied' && out.output) {
-        try {
-          const leases = JSON.parse(out.output.leases_json) as ClusterMeshState['leases'];
-          const mailbox = JSON.parse(out.output.mailbox_json) as ClusterMeshState['mailbox'];
-          const mergeQueue = JSON.parse(out.output.merge_queue_json) as ClusterMeshState['mergeQueue'];
-          setMeshState({
-            leases: Array.isArray(leases) ? leases : [],
-            mailbox: Array.isArray(mailbox) ? mailbox : [],
-            mergeQueue: Array.isArray(mergeQueue) ? mergeQueue : [],
-            lastMessage: out.output.message,
-          });
-          if (!options?.silent) {
-            notify(out.output.conflict ? 'bad' : 'good', out.output.message);
-          }
-        } catch {
-          // ignore malformed json
-        }
-      }
-      return out;
-    };
-    if (options?.silent) {
-      await exec();
-      if (input?.action === 'snapshot') {
-        void handleLivingSpecSteering({ action: 'snapshot' }, { silent: true });
-      }
-    } else {
-      await runAction(exec);
-    }
-  }
-
-  async function handleLivingSpecSteering(
-    input: NonNullable<Parameters<typeof cmdManageLivingSpec.run>[1]>,
-    options?: { readonly silent?: boolean },
-  ) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    const payload = {
-      ...input,
-      ...(activeSession && !input.session_id ? { session_id: activeSession.id } : {}),
-    };
-    const exec = async () => {
-      const out = await cmdManageLivingSpec.run({ id: repoId }, payload);
-      if (out.status === 'applied' && out.output) {
-        try {
-          setLivingSpecState(JSON.parse(out.output.spec_json) as LivingSpecUiState);
-        } catch {
-          // ignore
-        }
-        try {
-          setSteeringNotesState(JSON.parse(out.output.steering_json) as typeof steeringNotesState);
-        } catch {
-          // ignore
-        }
-        if (!options?.silent) notify('good', out.output.message);
-      }
-      return out;
-    };
-    if (options?.silent) {
-      await exec();
-    } else {
-      await runAction(exec);
-    }
-  }
-
-  useEffect(() => {
-    if (mainTab !== 'observe') return;
-    void handleRunAgentMesh({ action: 'snapshot' }, { silent: true });
-  }, [mainTab, observeViewMode, focusedRepo?.id]);
-
-  useEffect(() => {
-    if (!settingsOpen) return;
-    void handleLoadRepoPermissions();
-    void handleLoadRepoHooks();
-    void handleScanExternalSetup();
-  }, [settingsOpen, focusedRepo?.id]);
-
-  async function handleOpenWorklist() {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    setWorklistOpen(true);
-    const out = await cmdManageWorklistTasks.run({ id: repoId }, { action: 'list' });
-    if (out.status === 'applied' && out.output) {
-      try {
-        setWorklistTasks(JSON.parse(out.output.tasks_json) as WorklistTaskUiItem[]);
-      } catch {
-        setWorklistTasks([]);
-      }
-      setWorklistDigest(out.output.digest_markdown || '');
-    }
-  }
-
-  async function handleAddWorklistTask(input: { readonly title: string; readonly prompt: string; readonly branch?: string }) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    await runAction(async () => {
-      const out = await cmdManageWorklistTasks.run(
-        { id: repoId },
-        { action: 'add', title: input.title, prompt: input.prompt, ...(input.branch ? { branch: input.branch } : {}) },
-      );
-      if (out.status === 'applied' && out.output) {
-        try {
-          setWorklistTasks(JSON.parse(out.output.tasks_json) as WorklistTaskUiItem[]);
-        } catch {
-          // keep current
-        }
-        setWorklistDigest(out.output.digest_markdown || '');
-        notify('good', out.output.message);
-      }
-      return out;
-    });
-  }
-
-  async function handleRemoveWorklistTask(taskId: string) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    await runAction(async () => {
-      const out = await cmdManageWorklistTasks.run({ id: repoId }, { action: 'remove', task_id: taskId });
-      if (out.status === 'applied' && out.output) {
-        try {
-          setWorklistTasks(JSON.parse(out.output.tasks_json) as WorklistTaskUiItem[]);
-        } catch {
-          // keep current
-        }
-        setWorklistDigest(out.output.digest_markdown || '');
-      }
-      return out;
-    });
-  }
-
-  async function handleUpdateWorklistStatus(taskId: string, status: WorklistTaskUiItem['status']) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    const out = await cmdManageWorklistTasks.run({ id: repoId }, { action: 'update_status', task_id: taskId, status });
-    if (out.status === 'applied' && out.output) {
-      try {
-        setWorklistTasks(JSON.parse(out.output.tasks_json) as WorklistTaskUiItem[]);
-      } catch {
-        // ignore
-      }
-      setWorklistDigest(out.output.digest_markdown || '');
-    }
-  }
+  const {
+    repoHooks,
+    externalSetup,
+    repoPermissions,
+    worklistOpen,
+    setWorklistOpen,
+    worklistTasks,
+    setWorklistTasks,
+    worklistDigest,
+    setWorklistDigest,
+    handleSaveRepoPermissions,
+    handleSaveRemoteRunner,
+    handleRemoveRemoteRunner,
+    handleProbeRemoteRunner,
+    handlePlanPrAutoFix,
+    handleInstallHookPreset,
+    handleRemoveHook,
+    handleTestHooks,
+    handleImportExternalRules,
+    handleImportCliSession,
+    handleRunAgentMesh,
+    handleLivingSpecSteering,
+    handleOpenWorklist,
+    handleAddWorklistTask,
+    handleRemoveWorklistTask,
+    handleUpdateWorklistStatus,
+  } = useWorkbenchGovernanceActions({
+    focusedRepoId: focusedRepo?.id,
+    fallbackRepoId: repoList[0]?.id,
+    activeSessionId: activeSession?.id,
+    mainTab,
+    observeViewMode,
+    settingsOpen,
+    notify,
+    runAction,
+    setComposerText,
+    setMainTab,
+    setShowChatPane,
+    setRemoteRunnersState,
+    setMeshState,
+    setLivingSpecState,
+    setSteeringNotesState,
+    cmdManageRepoPermissions,
+    cmdManageRepoHooks,
+    cmdImportExternalSetup,
+    cmdManageAutoFixAndRunners,
+    cmdManageAgentMesh,
+    cmdManageLivingSpec,
+    cmdManageWorklistTasks,
+  });
 
   async function handleSwitchDiffScope(scope: 'working' | 'staged' | 'branch_base') {
     setDiffScope(scope);
@@ -8919,441 +8332,191 @@ function TaksalIDE() {
           </div>
         </div>
 
-        {/* === DRAG-RESIZABLE BOTTOM DRAWER (NEEDS YOU / TERMINAL) === */}
-        <BottomDrawerShell
+        {/* === DRAG-RESIZABLE BOTTOM DRAWER (NEEDS YOU / TERMINAL, extracted Wave 68) === */}
+        <WorkbenchBottomDrawer
           open={!bottomCollapsed}
           height={bottomHeight}
           dragging={draggingPane === 'bottom'}
           activeTab={bottomTab}
+          busy={busy}
+          resolvedTheme={resolvedTheme}
+          activeSessionId={activeSession?.id}
+          focusedWorkspace={focusedWorkspace}
+          focusedRepoSlug={focusedRepo?.slug}
+          activeAttached={activeAttached}
+          approvalItems={approvalItems}
+          activeProcessCount={activeProcessCount}
+          sessionProcessList={sessionProcessList}
+          fleetProcessList={(fleetProcesses.data ?? []) as typeof sessionProcessList}
+          processScope={processScope}
+          serviceNameInput={serviceNameInput}
+          serviceCmdInput={serviceCmdInput}
+          servicePresets={servicePresets}
+          discoveredDbHooks={discoveredDbHooks}
+          discoveredPorts={discoveredPorts}
+          selectedLogProcId={selectedLogProcId}
+          procTelemetry={procTelemetry}
+          latestVerification={latestVerification ?? null}
+          visualDiffStatus={visualDiffStatus}
+          testRunReport={testRunReport}
+          testTargetFile={testTargetFile}
+          testRunning={testRunning}
+          terminalLogList={terminalLogList}
+          termCwdRel={focusedWorkspace ? (termCwdByWs[focusedWorkspace.id] ?? '') : ''}
+          termLocations={focusedWorkspace ? (termLocationsByWs[focusedWorkspace.id] ?? []) : []}
+          termCommand={termCommand}
+          terminalRunning={terminalRunning}
           onStartResize={startResizeDrag('bottom')}
           onResetHeight={() => setBottomHeight(240)}
-          onSelectTab={(id) => setBottomTab(id as BottomTab)}
+          onSelectTab={setBottomTab}
           onHide={() => setBottomCollapsed(true)}
-          tabs={[
-            {
-              id: 'approvals',
-              label: 'Needs You',
-              badge: String(approvalItems.length),
-              tone: approvalItems.length > 0 ? 'warning' : 'good',
-            },
-            {
-              id: 'processes',
-              label: 'Processes',
-              badge: activeProcessCount > 0 ? `${activeProcessCount}/${sessionProcessList.length}` : String(sessionProcessList.length),
-              tone: activeProcessCount > 0 ? 'good' : undefined,
-            },
-            {
-              id: 'verify',
-              label: 'Verify',
-              badge: latestVerification
-                ? `${latestVerification.passed_checks ?? 0}/${latestVerification.total_checks ?? 0}`
-                : '0',
-              tone:
-                latestVerification?.status === 'passed'
-                  ? 'good'
-                  : latestVerification?.status === 'failed'
-                    ? 'critical'
-                    : latestVerification?.status === 'warning'
-                      ? 'warning'
-                      : undefined,
-            },
-            {
-              id: 'tests',
-              label: 'Tests',
-              badge: testRunReport ? `${testRunReport.passedCount}/${testRunReport.passedCount + testRunReport.failedCount}` : '0',
-              tone: testRunReport ? (testRunReport.ok ? 'good' : 'critical') : undefined,
-            },
-            { id: 'terminal', label: 'Terminal', badge: String(terminalLogList.length) },
-          ]}
-          headerActions={
-            <>
-              {bottomTab === 'approvals' && approvalItems.length >= 2 && (
-                <button
-                  type="button"
-                  className="tk-primary-cta"
-                  disabled={busy}
-                  onClick={() => {
-                    const ids = approvalItems.map((a) => Number(a.id)).filter(Number.isFinite);
-                    void runAction(async () => {
-                      for (const id of ids) {
-                        await cmdApprove.run({ id }, { decision_note: 'Batch approved in Needs You queue' });
-                      }
-                      return { message: `Approved all ${ids.length} pending request(s).` };
-                    });
-                  }}
-                >
-                  Approve All ({approvalItems.length})
-                </button>
-              )}
-              {bottomTab === 'processes' && activeSession && (
-                <>
-                  <div className="tk-seg-track">
-                    <button
-                      type="button"
-                      className="tk-seg"
-                      data-active={processScope === 'session' ? 'true' : undefined}
-                      onClick={() => setProcessScope('session')}
-                    >
-                      Session ({sessionProcessList.length})
-                    </button>
-                    <button
-                      type="button"
-                      className="tk-seg"
-                      data-active={processScope === 'fleet' ? 'true' : undefined}
-                      onClick={() => setProcessScope('fleet')}
-                    >
-                      All Worktrees ({(fleetProcesses.data ?? []).length})
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    disabled={busy}
-                    onClick={() => void handleSyncServices()}
-                    title="Reconcile running PIDs, listening ports, and session-labeled Docker containers"
-                  >
-                    <UiIcon name="refresh" size={11.5} />
-                    <span>Sync PIDs & Docker</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    onClick={() => {
-                      setMainTab('workspace');
-                      setShowDiffPane(true);
-                      setReviewPane('preview');
-                    }}
-                  >
-                    Open Preview
-                  </button>
-                </>
-              )}
-              {bottomTab === 'verify' && activeSession && (
-                <>
-                  <button
-                    type="button"
-                    className="tk-primary-cta"
-                    style={{ padding: '2px 9px', fontSize: 11 }}
-                    disabled={busy}
-                    onClick={() => void handleRunVerification(false)}
-                  >
-                    Run Verify (SPEC.md)
-                  </button>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    disabled={busy}
-                    onClick={() => void handleRunVerification(true)}
-                    title="Run verification and seed unchecked SPEC.md acceptance items into the session Plan"
-                  >
-                    Seed Plan
-                  </button>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    disabled={busy}
-                    onClick={() => {
-                      setMainTab('workspace');
-                      setShowDiffPane(true);
-                      setReviewPane('preview');
-                      void handleCaptureViewports();
-                    }}
-                  >
-                    Capture 3 Viewports
-                  </button>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    disabled={busy}
-                    title="Save latest viewport PNG as repo visual baseline (.taksal/baselines/*.png)"
-                    onClick={() => {
-                      void runAction(async () => {
-                        const out = await cmdCompareVisualBaseline.run(
-                          { id: activeSession.id },
-                          { update_baseline: true },
-                        );
-                        if (out.status === 'applied' && out.output) {
-                          setVisualDiffStatus({
-                            matched: out.output.matched,
-                            baselineSaved: out.output.baseline_saved,
-                            diffPct: out.output.diff_pct,
-                            baselinePath: out.output.baseline_path,
-                            summary: out.output.summary,
-                            baselineDataUrl: out.output.baseline_data_url || undefined,
-                            currentDataUrl: out.output.current_data_url || undefined,
-                            diffOverlayDataUrl: out.output.diff_overlay_data_url || undefined,
-                          });
-                          notify('good', out.output.summary);
-                        }
-                        return out;
-                      });
-                    }}
-                  >
-                    Save Baseline
-                  </button>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    disabled={busy}
-                    title="Compare latest viewport PNG pixel-by-pixel against saved baseline"
-                    onClick={() => {
-                      void runAction(async () => {
-                        const out = await cmdCompareVisualBaseline.run(
-                          { id: activeSession.id },
-                          { update_baseline: false },
-                        );
-                        if (out.status === 'applied' && out.output) {
-                          setVisualDiffStatus({
-                            matched: out.output.matched,
-                            baselineSaved: out.output.baseline_saved,
-                            diffPct: out.output.diff_pct,
-                            baselinePath: out.output.baseline_path,
-                            summary: out.output.summary,
-                            baselineDataUrl: out.output.baseline_data_url || undefined,
-                            currentDataUrl: out.output.current_data_url || undefined,
-                            diffOverlayDataUrl: out.output.diff_overlay_data_url || undefined,
-                          });
-                          notify(out.output.matched ? 'good' : 'bad', out.output.summary);
-                        }
-                        return out;
-                      });
-                    }}
-                  >
-                    Diff Baseline
-                  </button>
-                  {latestVerification && (
-                    <button
-                      type="button"
-                      className="tk-ghost tk-ghost-sm"
-                      onClick={() => {
-                        let rows: Array<{ kind: string; name: string; status: string; detail: string }> = [];
-                        try {
-                          rows = JSON.parse(latestVerification.checks_json || '[]') as typeof rows;
-                        } catch {
-                          rows = [];
-                        }
-                        const statusGlyph = latestVerification.status === 'passed' ? '✅' : latestVerification.status === 'warning' ? '⚠️' : '❌';
-                        const md = [
-                          `### ${statusGlyph} Taksal Verification Proof (\`${latestVerification.spec_path}\`)`,
-                          '',
-                          `- **Checks:** ${latestVerification.passed_checks ?? 0}/${latestVerification.total_checks ?? 0} passed · **Console Errors:** ${latestVerification.console_errors ?? 0} · **Viewports:** ${latestVerification.viewports_captured ?? 0}`,
-                          '',
-                          '| Status | Kind | Check | Detail |',
-                          '| --- | --- | --- | --- |',
-                          ...rows.map(
-                            (r) =>
-                              `| ${r.status === 'passed' ? '✅' : r.status === 'warning' ? '⚠️' : '❌'} | \`${r.kind}\` | ${r.name} | ${r.detail.replace(/\|/g, '\\|')} |`,
-                          ),
-                        ].join('\n');
-                        void navigator.clipboard?.writeText(md);
-                        notify('good', 'Copied Verification Proof Markdown table for your GitHub PR!');
-                      }}
-                      title="Copy formatted Verification Proof Markdown table to paste into your GitHub PR"
-                    >
-                      Copy PR Proof
-                    </button>
-                  )}
-                </>
-              )}
-              {bottomTab === 'terminal' && focusedWorkspace && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  {TERMINAL_PRESETS.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      className="tk-ghost tk-ghost-sm"
-                      style={{ fontFamily: 'var(--mono)', fontSize: 10.5, padding: '0 7px', whiteSpace: 'nowrap' }}
-                      disabled={busy}
-                      onClick={() => void handleRunTerminal(preset)}
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </>
+          onSetProcessScope={setProcessScope}
+          onSyncServices={() => void handleSyncServices()}
+          onOpenPreviewPane={() => {
+            setMainTab('workspace');
+            setShowDiffPane(true);
+            setReviewPane('preview');
+          }}
+          onRunVerification={(seedPlan) => void handleRunVerification(seedPlan)}
+          onCaptureViewports={() => {
+            setMainTab('workspace');
+            setShowDiffPane(true);
+            setReviewPane('preview');
+            void handleCaptureViewports();
+          }}
+          onCompareVisualBaseline={(updateBaseline) => {
+            if (!activeSession) return;
+            void runAction(async () => {
+              const out = await cmdCompareVisualBaseline.run(
+                { id: activeSession.id },
+                { update_baseline: updateBaseline },
+              );
+              if (out.status === 'applied' && out.output) {
+                setVisualDiffStatus({
+                  matched: out.output.matched,
+                  baselineSaved: out.output.baseline_saved,
+                  diffPct: out.output.diff_pct,
+                  baselinePath: out.output.baseline_path,
+                  summary: out.output.summary,
+                  baselineDataUrl: out.output.baseline_data_url || undefined,
+                  currentDataUrl: out.output.current_data_url || undefined,
+                  diffOverlayDataUrl: out.output.diff_overlay_data_url || undefined,
+                });
+                notify(updateBaseline || out.output.matched ? 'good' : 'bad', out.output.summary);
+              }
+              return out;
+            });
+          }}
+          onCopyPrProof={(md) => {
+            void navigator.clipboard?.writeText(md);
+            notify('good', 'Copied Verification Proof Markdown table for your GitHub PR!');
+          }}
+          onBatchApproveHeader={(ids) => {
+            void runAction(async () => {
+              for (const id of ids) {
+                await cmdApprove.run({ id }, { decision_note: 'Batch approved in Needs You queue' });
+              }
+              return { message: `Approved all ${ids.length} pending request(s).` };
+            });
+          }}
+          onApproveOne={(id) =>
+            void runAction(() => cmdApprove.run({ id }, { decision_note: 'Approved in Needs You queue' }))
           }
-        >
-                {bottomTab === 'approvals' ? (
-                  <ApprovalQueue
-                    approvals={approvalItems}
-                    onApprove={(id) =>
-                      void runAction(() => cmdApprove.run({ id: Number(id) }, { decision_note: 'Approved in Needs You queue' }))
-                    }
-                    onDeny={(id) =>
-                      void runAction(() => cmdDeny.run({ id: Number(id) }, { decision_note: 'Denied in Needs You queue' }))
-                    }
-                    onAlwaysAllow={(approval) =>
-                      void runAction(() =>
-                        cmdApprove.run(
-                          { id: Number(approval.id) },
-                          { decision_note: `Always Allow enabled for ${approval.tool}`, always_allow: true },
-                        ),
-                      )
-                    }
-                    onApproveAllLowRisk={(ids) => {
-                      void runAction(async () => {
-                        const summary = await bulkApproveRequest.run(
-                          ids.map((id) => ({ id: Number(id) })),
-                          () => ({ decision_note: 'Batch approved (low risk)' }),
-                        );
-                        return { message: `Approved ${summary.succeeded}/${summary.total} low-risk request(s).` };
-                      });
-                    }}
-                    onApproveAll={(ids) => {
-                      void runAction(async () => {
-                        const summary = await bulkApproveRequest.run(
-                          ids.map((id) => ({ id: Number(id) })),
-                          () => ({ decision_note: 'Batch approved in Needs You queue' }),
-                        );
-                        return { message: `Approved ${summary.succeeded}/${summary.total} pending request(s).` };
-                      });
-                    }}
-                    onDenyAll={(ids) => {
-                      void runAction(async () => {
-                        const summary = await bulkDenyRequest.run(
-                          ids.map((id) => ({ id: Number(id) })),
-                          () => ({ decision_note: 'Batch denied in Needs You queue' }),
-                        );
-                        return { message: `Denied ${summary.succeeded}/${summary.total} pending request(s).` };
-                      });
-                    }}
-                  />
-                ) : bottomTab === 'verify' ? (
-                  <VerifyDrawerPanel
-                    visualDiffStatus={visualDiffStatus}
-                    latestVerification={latestVerification ?? null}
-                    hasFocusedWorkspace={Boolean(focusedWorkspace)}
-                    onOpenFile={(fp) => {
-                      if (!focusedWorkspace) return;
-                      setMainTab('workspace');
-                      setShowDiffPane(true);
-                      setReviewPane('code');
-                      void loadWorkspaceFile(focusedWorkspace.id, fp);
-                    }}
-                  />
-                ) : bottomTab === 'processes' ? (
-                  <ProcessesDrawerPanel
-                    hasActiveSession={Boolean(activeSession)}
-                    busy={busy}
-                    processScope={processScope}
-                    sessionProcesses={sessionProcessList}
-                    allFleetProcesses={(fleetProcesses.data ?? []) as typeof sessionProcessList}
-                    serviceNameInput={serviceNameInput}
-                    serviceCmdInput={serviceCmdInput}
-                    servicePresets={servicePresets}
-                    discoveredDbHooks={discoveredDbHooks}
-                    discoveredPorts={discoveredPorts}
-                    selectedLogProcId={selectedLogProcId}
-                    procTelemetry={procTelemetry}
-                    onServiceNameChange={setServiceNameInput}
-                    onServiceCmdChange={setServiceCmdInput}
-                    onStartService={(opts) => void handleStartService(opts)}
-                    onStopService={(id) => void handleStopService(id)}
-                    onDiscoverServices={() => void handleDiscoverServices()}
-                    onRunDbHook={(hk) => {
-                      if (!activeSession) return;
-                      void runAction(() =>
-                        cmdRunWorktreeDbHook.run(
-                          { id: activeSession.id },
-                          { name: hk.name, command: hk.command },
-                        ),
-                      );
-                    }}
-                    onAdoptPort={(dp) => {
-                      if (!activeSession) return;
-                      void runAction(() =>
-                        cmdAdoptDiscoveredPort.run(
-                          { id: activeSession.id },
-                          {
-                            port: dp.port,
-                            name: dp.processName,
-                            ...(dp.pid ? { pid: dp.pid } : {}),
-                          },
-                        ),
-                      );
-                    }}
-                    onOpenPreview={(proc, active) => {
-                      setSelectedProcessId(proc.id);
-                      setMainTab('workspace');
-                      setShowDiffPane(true);
-                      setReviewPane('preview');
-                      if (active) {
-                        void handleInspectPreview(proc.preview_url || `http://127.0.0.1:${proc.port}`);
-                      }
-                    }}
-                    onToggleLogProc={setSelectedLogProcId}
-                    onSendLogsToAgent={(targetProc) => {
-                      const tail = (targetProc.log_tail || '').slice(-2200);
-                      setComposerText(
-                        `Investigate ${targetProc.status} service \`${targetProc.name}\` (\`${targetProc.command}\`):\n\`\`\`\n${tail}\n\`\`\`\nIdentify the root cause and fix it.`,
-                      );
-                      setMainTab('workspace');
-                      setShowChatPane(true);
-                      notify('info', `Loaded ${targetProc.name} logs into chat composer.`);
-                    }}
-                  />
-                ) : bottomTab === 'tests' ? (
-                  <TestRunnerPanel
-                    workspaceId={focusedWorkspace?.id}
-                    report={testRunReport}
-                    targetFile={testTargetFile}
-                    running={testRunning}
-                    disabled={!focusedWorkspace}
-                    onTargetFileChange={setTestTargetFile}
-                    onRunTests={(tf) => void handleRunTestSuite(tf)}
-                    onStopTests={() => void handleStopTerminal()}
-                    onSendFailureToAgent={(prompt) => {
-                      setComposerText(prompt);
-                      setMainTab('workspace');
-                      setShowChatPane(true);
-                      notify('info', 'Loaded failing test report into chat composer — press Enter to fix.');
-                    }}
-                  />
-                ) : (
-                  <TerminalPanel
-                    workspaceId={focusedWorkspace?.id}
-                    attachedWorkspaces={activeAttached.map((a) => ({
-                      workspaceId: a.workspaceId,
-                      shortLabel: a.shortLabel,
-                      branch: a.branch,
-                    }))}
-                    onSwitchWorkspace={(wsId) => setScopedWorkspaceId(wsId)}
-                    title={focusedWorkspace ? `${shortRepoLabel(focusedRepo?.slug)} (${focusedWorkspace.branch})` : 'Worktree Terminal'}
-                    branchLabel={focusedWorkspace?.branch ?? 'worktree'}
-                    cwdRel={focusedWorkspace ? (termCwdByWs[focusedWorkspace.id] ?? '') : ''}
-                    resolvedTheme={resolvedTheme}
-                    logs={terminalLogList.map((l) => ({
-                      id: l.id,
-                      command: l.command,
-                      output: l.output,
-                      exit_code: l.exit_code ?? 0,
-                      created_at: String(l.created_at),
-                    }))}
-                    parsedLocations={focusedWorkspace ? (termLocationsByWs[focusedWorkspace.id] ?? []) : []}
-                    commandText={termCommand}
-                    busy={busy}
-                    running={terminalRunning}
-                    disabled={!focusedWorkspace}
-                    onCommandTextChange={setTermCommand}
-                    onRunCommand={(cmd) => void handleRunTerminal(cmd)}
-                    onStopCommand={() => void handleStopTerminal()}
-                    onJumpToFileLine={(file, line) => {
-                      if (!focusedWorkspace) return;
-                      setMainTab('workspace');
-                      setShowDiffPane(true);
-                      setReviewPane('code');
-                      void loadWorkspaceFile(focusedWorkspace.id, file);
-                      notify('info', `Opened ${file}:${line} in code viewer.`);
-                    }}
-                    onSendFailureToAgent={(prompt) => {
-                      setComposerText(prompt);
-                      setShowChatPane(true);
-                      notify('info', 'Loaded terminal failure into chat composer — press Enter to fix.');
-                    }}
-                  />
-                )}
-        </BottomDrawerShell>
+          onDenyOne={(id) =>
+            void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied in Needs You queue' }))
+          }
+          onAlwaysAllow={(approval) =>
+            void runAction(() =>
+              cmdApprove.run(
+                { id: Number(approval.id) },
+                { decision_note: `Always Allow enabled for ${approval.tool}`, always_allow: true },
+              ),
+            )
+          }
+          onApproveAllLowRisk={(ids) => {
+            void runAction(async () => {
+              const summary = await bulkApproveRequest.run(
+                ids.map((id) => ({ id: Number(id) })),
+                () => ({ decision_note: 'Batch approved (low risk)' }),
+              );
+              return { message: `Approved ${summary.succeeded}/${summary.total} low-risk request(s).` };
+            });
+          }}
+          onApproveAll={(ids) => {
+            void runAction(async () => {
+              const summary = await bulkApproveRequest.run(
+                ids.map((id) => ({ id: Number(id) })),
+                () => ({ decision_note: 'Batch approved in Needs You queue' }),
+              );
+              return { message: `Approved ${summary.succeeded}/${summary.total} pending request(s).` };
+            });
+          }}
+          onDenyAll={(ids) => {
+            void runAction(async () => {
+              const summary = await bulkDenyRequest.run(
+                ids.map((id) => ({ id: Number(id) })),
+                () => ({ decision_note: 'Batch denied in Needs You queue' }),
+              );
+              return { message: `Denied ${summary.succeeded}/${summary.total} pending request(s).` };
+            });
+          }}
+          onOpenCodeFile={(fp, line) => {
+            if (!focusedWorkspace) return;
+            setMainTab('workspace');
+            setShowDiffPane(true);
+            setReviewPane('code');
+            void loadWorkspaceFile(focusedWorkspace.id, fp);
+            if (typeof line === 'number') {
+              notify('info', `Opened ${fp}:${line} in code viewer.`);
+            }
+          }}
+          onServiceNameChange={setServiceNameInput}
+          onServiceCmdChange={setServiceCmdInput}
+          onStartService={(opts) => void handleStartService(opts)}
+          onStopService={(id) => void handleStopService(id)}
+          onDiscoverServices={() => void handleDiscoverServices()}
+          onRunDbHook={(hk) => {
+            if (!activeSession) return;
+            void runAction(() =>
+              cmdRunWorktreeDbHook.run({ id: activeSession.id }, { name: hk.name, command: hk.command }),
+            );
+          }}
+          onAdoptPort={(dp) => {
+            if (!activeSession) return;
+            void runAction(() =>
+              cmdAdoptDiscoveredPort.run(
+                { id: activeSession.id },
+                {
+                  port: dp.port,
+                  name: dp.processName,
+                  ...(dp.pid ? { pid: dp.pid } : {}),
+                },
+              ),
+            );
+          }}
+          onOpenProcessPreview={(proc, active) => {
+            setSelectedProcessId(proc.id);
+            setMainTab('workspace');
+            setShowDiffPane(true);
+            setReviewPane('preview');
+            if (active) {
+              void handleInspectPreview(proc.preview_url || `http://127.0.0.1:${proc.port}`);
+            }
+          }}
+          onToggleLogProc={setSelectedLogProcId}
+          onSendPromptToAgent={(prompt, toastMessage, switchToWorkspace) => {
+            setComposerText(prompt);
+            if (switchToWorkspace) setMainTab('workspace');
+            setShowChatPane(true);
+            notify('info', toastMessage);
+          }}
+          onTestTargetFileChange={setTestTargetFile}
+          onRunTestSuite={(tf) => void handleRunTestSuite(tf)}
+          onStopTerminal={() => void handleStopTerminal()}
+          onSwitchWorkspace={(wsId) => setScopedWorkspaceId(wsId)}
+          onTermCommandChange={setTermCommand}
+          onRunTerminal={(cmd) => void handleRunTerminal(cmd)}
+        />
 
         <CommandPalette
           open={paletteOpen}
