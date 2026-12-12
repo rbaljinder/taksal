@@ -352,6 +352,9 @@ export function ComposerDock({
     });
   };
 
+  const [activeMentionIdx, setActiveMentionIdx] = useState(0);
+  const [dismissedMentionText, setDismissedMentionText] = useState<string | null>(null);
+
   const activeMentionQuery = useMemo(() => {
     const m = /(?:^|\s)@([A-Za-z0-9_./:-]*)$/.exec(composerText);
     return m ? m[1]!.toLowerCase() : null;
@@ -359,6 +362,7 @@ export function ComposerDock({
 
   const filteredMentions = useMemo(() => {
     if (activeMentionQuery === null || mentionCandidates.length === 0) return [];
+    if (dismissedMentionText === composerText) return [];
     return mentionCandidates
       .filter(
         (c) =>
@@ -368,10 +372,19 @@ export function ComposerDock({
           c.detail.toLowerCase().includes(activeMentionQuery),
       )
       .slice(0, 7);
-  }, [activeMentionQuery, mentionCandidates]);
+  }, [activeMentionQuery, mentionCandidates, dismissedMentionText, composerText]);
+
+  useEffect(() => {
+    setActiveMentionIdx(0);
+  }, [activeMentionQuery, filteredMentions.length]);
+
+  const safeMentionIdx =
+    filteredMentions.length > 0 ? Math.min(activeMentionIdx, filteredMentions.length - 1) : 0;
 
   const handleSelectMention = (cand: ComposerMentionCandidate) => {
     const replaced = composerText.replace(/(^|\s)@[A-Za-z0-9_./:-]*$/, `$1${cand.token} `);
+    setDismissedMentionText(null);
+    setActiveMentionIdx(0);
     onComposerTextChange(replaced);
     onPickMention?.(cand);
   };
@@ -389,46 +402,89 @@ export function ComposerDock({
     <div className="tk-composer-shell">
       {filteredMentions.length > 0 && (
         <div
+          aria-label="Attach repository context"
           style={{
             position: 'absolute',
             left: 14,
             right: 14,
-            bottom: 'calc(100% - 4px)',
+            bottom: 'calc(100% - 2px)',
             zIndex: 25,
-            border: '1px solid var(--line)',
+            border: '1px solid var(--line-strong)',
             borderRadius: 10,
             background: 'var(--surface)',
-            boxShadow: '0 8px 24px color-mix(in srgb, var(--ink) 14%, transparent)',
+            boxShadow: '0 10px 28px color-mix(in srgb, var(--ink) 14%, transparent)',
             overflow: 'hidden',
           }}
         >
-          <div style={{ padding: '5px 10px', borderBottom: '1px solid var(--line)', fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', background: 'var(--raised)' }}>
-            Attach repo context (@diff, @pr, @file, @process, @skill)
+          <div
+            style={{
+              padding: '6px 10px',
+              borderBottom: '1px solid var(--line)',
+              fontSize: 10.5,
+              fontFamily: 'var(--mono)',
+              color: 'var(--ink-muted)',
+              background: 'var(--raised)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+            }}
+          >
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              Attach repo context (@codebase, @spec, @diff, @pr, @file, @process, @skill)
+            </span>
+            <span style={{ flexShrink: 0, fontSize: 10, opacity: 0.85 }}>↑↓ · ↵</span>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', maxHeight: 190, overflow: 'auto' }}>
-            {filteredMentions.map((cand) => (
-              <button
-                key={cand.id}
-                type="button"
-                className="tk-ghost"
-                style={{
-                  justifyContent: 'space-between',
-                  borderRadius: 0,
-                  padding: '6px 10px',
-                  fontSize: 11.5,
-                  gap: 8,
-                }}
-                onClick={() => handleSelectMention(cand)}
-              >
-                <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                  <span className="tk-badge">{cand.kind}</span>
-                  <strong style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}>{cand.token}</strong>
-                </span>
-                <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {cand.detail}
-                </span>
-              </button>
-            ))}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: 4, maxHeight: 212, overflow: 'auto' }}>
+            {filteredMentions.map((cand, idx) => {
+              const isSelected = idx === safeMentionIdx;
+              const detailColor = /\b(passed|ok|ready)\b/i.test(cand.detail)
+                ? 'var(--status-good)'
+                : /(:\d{2,5}\b|\bport\b|\brunning\b)/i.test(cand.detail)
+                  ? 'var(--status-warning)'
+                  : 'var(--ink-muted)';
+              return (
+                <button
+                  key={cand.id}
+                  type="button"
+                  className="tk-mention-row"
+                  data-active={isSelected ? 'true' : undefined}
+                  onMouseEnter={() => setActiveMentionIdx(idx)}
+                  onMouseDown={(ev) => {
+                    ev.preventDefault();
+                    handleSelectMention(cand);
+                  }}
+                >
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                    <span
+                      className="tk-badge"
+                      style={{
+                        fontSize: 9.5,
+                        fontFamily: 'var(--mono)',
+                        color:
+                          cand.kind === 'codebase' || cand.kind === 'spec'
+                            ? 'var(--accent)'
+                            : 'var(--ink-muted)',
+                      }}
+                    >
+                      {cand.kind}
+                    </span>
+                    <strong style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}>{cand.token}</strong>
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 10.5,
+                      color: detailColor,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {cand.detail}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -1061,6 +1117,33 @@ export function ComposerDock({
           }
         }}
         onKeyDownCapture={(ev) => {
+          if (filteredMentions.length > 0 && !ev.nativeEvent.isComposing) {
+            if (ev.key === 'ArrowDown') {
+              ev.preventDefault();
+              setActiveMentionIdx((idx) => (idx + 1) % filteredMentions.length);
+              return;
+            }
+            if (ev.key === 'ArrowUp') {
+              ev.preventDefault();
+              setActiveMentionIdx((idx) => (idx - 1 + filteredMentions.length) % filteredMentions.length);
+              return;
+            }
+            if ((ev.key === 'Enter' && !ev.shiftKey && !ev.altKey) || ev.key === 'Tab') {
+              const target = filteredMentions[safeMentionIdx];
+              if (target) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                handleSelectMention(target);
+                return;
+              }
+            }
+            if (ev.key === 'Escape') {
+              ev.preventDefault();
+              ev.stopPropagation();
+              setDismissedMentionText(composerText);
+              return;
+            }
+          }
           const trimmed = composerText.trim();
           const isExactZeroArgSlash = mergedSlashCommands.some(
             (c) => `/${c.name}` === trimmed && c.insertText && !c.insertText.endsWith(' '),

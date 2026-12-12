@@ -101,15 +101,25 @@ try {
     assertions.themeToggle = { beforeTheme, afterTheme, restoredTheme };
   }
 
-  // First-class topbar Settings & Appearance modal (+ Wave 59 Hooks & Wave 64 Remote SSH/Docker Runners)
+  // First-class topbar Settings & Appearance modal (+ Wave 59 Hooks, Wave 64 Remote SSH/Docker Runners, Wave 71 2-column sidebar)
   const settingsBtn = page.getByRole('button', { name: 'Settings and Appearance' }).first();
   if (await settingsBtn.isVisible().catch(() => false)) {
     await settingsBtn.click();
     await page.waitForTimeout(550);
     assertions.settingsModalVisible = await page.getByText('Settings & Appearance').first().isVisible().catch(() => false);
-    assertions.settingsHooksVisible = await page.getByText(/Lifecycle Hooks/i).first().isVisible().catch(() => false);
-    assertions.settingsRunnersVisible = await page.getByText(/Remote SSH & Docker Sandboxes/i).first().isVisible().catch(() => false);
     await maybeShot(page, '18-settings-appearance-modal-dark.png');
+    const hooksNavBtn = page.locator('.tk-settings-nav').getByRole('button', { name: /Lifecycle Hooks/i }).first();
+    if (await hooksNavBtn.isVisible().catch(() => false)) {
+      await hooksNavBtn.click();
+      await page.waitForTimeout(220);
+      assertions.settingsHooksVisible = await page.getByText(/One-Click Hook Presets/i).first().isVisible().catch(() => false);
+    }
+    const sandboxesNavBtn = page.locator('.tk-settings-nav').getByRole('button', { name: /Sandboxes & SSH/i }).first();
+    if (await sandboxesNavBtn.isVisible().catch(() => false)) {
+      await sandboxesNavBtn.click();
+      await page.waitForTimeout(220);
+      assertions.settingsRunnersVisible = await page.getByText(/Remote SSH & Docker Sandboxes/i).first().isVisible().catch(() => false);
+    }
     await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
   }

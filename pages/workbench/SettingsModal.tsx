@@ -133,6 +133,8 @@ const ACCENTS: readonly { readonly id: AccentPalettePref; readonly label: string
   { id: 'graphite', label: 'Graphite', swatch: '#94a3b8' },
 ];
 
+export type SettingsSectionId = 'appearance' | 'permissions' | 'hooks' | 'import' | 'sandboxes';
+
 export function SettingsModal({
   open,
   themePref,
@@ -182,6 +184,7 @@ export function SettingsModal({
   onOpenAsApp,
   onClose,
 }: SettingsModalProps) {
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>('appearance');
   const [allowRules, setAllowRules] = useState('');
   const [askRules, setAskRules] = useState('');
   const [denyRules, setDenyRules] = useState('');
@@ -199,6 +202,45 @@ export function SettingsModal({
   }, [repoPermissions]);
 
   if (!open) return null;
+
+  const navItems: {
+    readonly id: SettingsSectionId;
+    readonly label: string;
+    readonly badge?: string | number;
+    readonly dotTone?: string;
+    readonly visible: boolean;
+  }[] = [
+    { id: 'appearance', label: 'Appearance', visible: true },
+    {
+      id: 'permissions',
+      label: 'Permissions',
+      badge: repoPermissions?.existsOnDisk ? 'repo' : undefined,
+      visible: Boolean(repoPermissions && onSaveRepoPermissions),
+    },
+    {
+      id: 'hooks',
+      label: 'Lifecycle Hooks',
+      badge: repoHooks ? repoHooks.hooks.length : undefined,
+      visible: Boolean(repoHooks && onInstallHookPreset),
+    },
+    {
+      id: 'import',
+      label: 'Import Rules',
+      badge: externalSetup ? externalSetup.rules.length : undefined,
+      visible: Boolean(externalSetup && (onImportExternalRules || onImportCliSession)),
+    },
+    {
+      id: 'sandboxes',
+      label: 'Sandboxes & SSH',
+      dotTone: remoteRunners?.dockerDaemonReachable ? 'var(--status-good)' : 'var(--line-strong)',
+      visible: Boolean(remoteRunners),
+    },
+  ];
+
+  const visibleNavItems = navItems.filter((item) => item.visible);
+  const effectiveSection: SettingsSectionId = visibleNavItems.some((item) => item.id === activeSection)
+    ? activeSection
+    : 'appearance';
 
   return (
     <div
@@ -220,8 +262,8 @@ export function SettingsModal({
       <div
         className="tk-modal-card"
         style={{
-          width: 'min(620px, 94vw)',
-          maxHeight: '86vh',
+          width: 'min(820px, 94vw)',
+          height: 'min(620px, 86vh)',
           background: 'var(--surface)',
           border: '1px solid var(--line)',
           display: 'flex',
@@ -237,6 +279,7 @@ export function SettingsModal({
             justifyContent: 'space-between',
             padding: '11px 16px',
             borderBottom: '1px solid var(--line)',
+            flexShrink: 0,
           }}
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -248,7 +291,7 @@ export function SettingsModal({
               <kbd className="tk-kbd">⌘,</kbd>
             </div>
             <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              Theme, accent, chat ergonomics, diff layout, and agent defaults · Currently {resolvedTheme} mode
+              Theme, accent, chat ergonomics, hooks, permissions, and sandboxes · Currently {resolvedTheme} mode
             </span>
           </div>
           <button
@@ -261,383 +304,421 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div style={{ padding: '16px 18px 18px', overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
-          {/* Appearance */}
-          <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-              Appearance
-            </div>
-
-            <div className="tk-settings-row">
-              <div>
-                <div className="tk-settings-label">Color Theme</div>
-                <div className="tk-settings-hint">Applies across workbench, syntax diffs, and previews</div>
-              </div>
-              <div className="tk-seg-track">
-                {(['system', 'light', 'dark'] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className="tk-seg"
-                    data-active={themePref === m ? 'true' : undefined}
-                    onClick={() => onChangeTheme(m)}
-                  >
-                    {m[0]!.toUpperCase() + m.slice(1)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="tk-settings-row">
-              <div>
-                <div className="tk-settings-label">Accent Color</div>
-                <div className="tk-settings-hint">Primary highlights, active tabs, and focus rings</div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                {ACCENTS.map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    data-active={accentPalette === a.id ? 'true' : undefined}
-                    onClick={() => onChangeAccent(a.id)}
-                    style={{ gap: 6 }}
-                  >
+        <div className="tk-settings-body">
+          <nav className="tk-settings-nav" aria-label="Settings categories">
+            {visibleNavItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="tk-settings-nav-btn"
+                data-active={effectiveSection === item.id ? 'true' : undefined}
+                onClick={() => setActiveSection(item.id)}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                  {item.dotTone && (
                     <span
                       style={{
-                        width: 9,
-                        height: 9,
+                        width: 7,
+                        height: 7,
                         borderRadius: '50%',
-                        background: a.swatch,
-                        display: 'inline-block',
+                        background: item.dotTone,
+                        flexShrink: 0,
                       }}
                     />
-                    <span>{a.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="tk-settings-row">
-              <div>
-                <div className="tk-settings-label">Interface Density</div>
-                <div className="tk-settings-hint">Controls spacing in lists, menus, and panels</div>
-              </div>
-              <div className="tk-seg-track">
-                {(['compact', 'comfortable', 'spacious'] as const).map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    className="tk-seg"
-                    data-active={densityPref === d ? 'true' : undefined}
-                    onClick={() => onChangeDensity(d)}
-                  >
-                    {d[0]!.toUpperCase() + d.slice(1)}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </section>
-
-          <div style={{ height: 1, background: 'var(--line)' }} />
-
-          {/* Chat & Workbench */}
-          <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-              Chat &amp; Workbench
-            </div>
-
-            <div className="tk-settings-row">
-              <div>
-                <div className="tk-settings-label">Diff Presentation</div>
-                <div className="tk-settings-hint">Choose inline unified diff or side-by-side split</div>
-              </div>
-              <div className="tk-seg-track">
-                {(['unified', 'split'] as const).map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    className="tk-seg"
-                    data-active={diffStyle === s ? 'true' : undefined}
-                    onClick={() => onChangeDiffStyle(s)}
-                  >
-                    {s === 'unified' ? 'Unified' : 'Split'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="tk-settings-row">
-              <div>
-                <div className="tk-settings-label">Assistant Pane Side</div>
-                <div className="tk-settings-hint">Place the chat thread on the left or right of the diff</div>
-              </div>
-              <div className="tk-seg-track">
-                <button
-                  type="button"
-                  className="tk-seg"
-                  data-active={chatPosition === 'center' ? 'true' : undefined}
-                  onClick={() => onChangeChatPosition('center')}
-                >
-                  Left
-                </button>
-                <button
-                  type="button"
-                  className="tk-seg"
-                  data-active={chatPosition === 'right' ? 'true' : undefined}
-                  onClick={() => onChangeChatPosition('right')}
-                >
-                  Right
-                </button>
-              </div>
-            </div>
-
-            <div className="tk-settings-row">
-              <div>
-                <div className="tk-settings-label">Reasoning Effort</div>
-                <div className="tk-settings-hint">Default thinking depth for agent turns</div>
-              </div>
-              <div className="tk-seg-track">
-                {(['off', 'low', 'medium', 'high'] as const).map((lvl) => (
-                  <button
-                    key={lvl}
-                    type="button"
-                    className="tk-seg"
-                    data-active={reasoningEffort === lvl ? 'true' : undefined}
-                    onClick={() => onChangeReasoningEffort(lvl)}
-                  >
-                    {lvl[0]!.toUpperCase() + lvl.slice(1)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="tk-settings-row">
-              <div>
-                <div className="tk-settings-label">Quiet Chat Headers</div>
-                <div className="tk-settings-hint">Hide model badges and timestamps on completed turns</div>
-              </div>
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                data-active={compactChatMeta ? 'true' : undefined}
-                onClick={onToggleCompactChatMeta}
-              >
-                {compactChatMeta ? 'On' : 'Off'}
-              </button>
-            </div>
-
-            <div className="tk-settings-row">
-              <div>
-                <div className="tk-settings-label">Expand Thought Process by Default</div>
-                <div className="tk-settings-hint">Keep off for a calm, answer-first chat feed</div>
-              </div>
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                data-active={expandReasoningByDefault ? 'true' : undefined}
-                onClick={onToggleExpandReasoning}
-              >
-                {expandReasoningByDefault ? 'On' : 'Off'}
-              </button>
-            </div>
-
-            <div className="tk-settings-row">
-              <div>
-                <div className="tk-settings-label">Auto-Watch Worktree Diff</div>
-                <div className="tk-settings-hint">Automatically refresh git diff while editing or streaming</div>
-              </div>
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                data-active={autoWatchDiff ? 'true' : undefined}
-                onClick={onToggleAutoWatchDiff}
-              >
-                {autoWatchDiff ? 'On' : 'Off'}
-              </button>
-            </div>
-
-            {onOpenAsApp && !isStandaloneApp && (
-              <div className="tk-settings-row">
-                <div>
-                  <div className="tk-settings-label">Desktop App Window</div>
-                  <div className="tk-settings-hint">Launch in a dedicated frameless PWA window</div>
-                </div>
-                <button
-                  type="button"
-                  className="tk-btn-secondary"
-                  style={{ fontSize: 11.5 }}
-                  onClick={() => {
-                    onClose();
-                    onOpenAsApp();
-                  }}
-                >
-                  {hasDeferredInstallPrompt ? 'Install App' : 'Open as App'}
-                </button>
-              </div>
-            )}
-          </section>
-
-          {spendCapPolicy && onChangeSpendCapPolicy && (
-            <>
-              <div style={{ height: 1, background: 'var(--line)' }} />
-              <section style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-                    Spend Cap Alerts
-                  </div>
-                  <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-                    Today: ${todaySpendUsd.toFixed(2)} · Active repo: ${repoSpendUsd.toFixed(2)}
+                  )}
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {item.label}
                   </span>
-                </div>
+                </span>
+                {item.badge !== undefined && (
+                  <span className="tk-badge tk-num" style={{ fontSize: 10, fontFamily: 'var(--mono)', padding: '0px 5px' }}>
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
-                  <TextField
-                    label="Daily warn ($)"
-                    value={String(spendCapPolicy.dailyWarnUsd)}
-                    onValueChange={(v) => {
-                      const n = Number(v);
-                      if (Number.isFinite(n) && n >= 0) {
-                        onChangeSpendCapPolicy({ ...spendCapPolicy, dailyWarnUsd: n });
-                      }
-                    }}
-                  />
-                  <TextField
-                    label="Daily hard cap ($)"
-                    value={String(spendCapPolicy.dailyHardCapUsd)}
-                    onValueChange={(v) => {
-                      const n = Number(v);
-                      if (Number.isFinite(n) && n >= 0) {
-                        onChangeSpendCapPolicy({ ...spendCapPolicy, dailyHardCapUsd: n });
-                      }
-                    }}
-                  />
-                  <TextField
-                    label="Per-repo warn ($)"
-                    value={String(spendCapPolicy.repoWarnUsd)}
-                    onValueChange={(v) => {
-                      const n = Number(v);
-                      if (Number.isFinite(n) && n >= 0) {
-                        onChangeSpendCapPolicy({ ...spendCapPolicy, repoWarnUsd: n });
-                      }
-                    }}
-                  />
-                </div>
-
-                <div className="tk-settings-row">
-                  <div>
-                    <div className="tk-settings-label">Hard Pause on Multi-Agent Runs</div>
-                    <div className="tk-settings-hint">Block launching new Race/DAG sweeps once daily hard cap is reached</div>
-                  </div>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    data-active={spendCapPolicy.hardPauseEnabled ? 'true' : undefined}
-                    onClick={() =>
-                      onChangeSpendCapPolicy({
-                        ...spendCapPolicy,
-                        hardPauseEnabled: !spendCapPolicy.hardPauseEnabled,
-                      })
-                    }
-                  >
-                    {spendCapPolicy.hardPauseEnabled ? 'Armed' : 'Warn Only'}
-                  </button>
-                </div>
-              </section>
-            </>
-          )}
-
-          {notifyChimePref && onChangeNotifyChimePref && (
-            <>
-              <div style={{ height: 1, background: 'var(--line)' }} />
-              <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-                  Turn Alerts &amp; Audio Chime
-                </div>
-
-                <div className="tk-settings-row">
-                  <div>
-                    <div className="tk-settings-label">Completion &amp; Approval Chime</div>
-                    <div className="tk-settings-hint">Play a soft two-tone chime when an agent finishes or needs approval</div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <button
-                      type="button"
-                      className="tk-ghost tk-ghost-sm"
-                      onClick={() => playTurnCompleteChime('done')}
-                      title="Preview soft completion chime"
-                    >
-                      Test
-                    </button>
-                    <button
-                      type="button"
-                      className="tk-ghost tk-ghost-sm"
-                      data-active={notifyChimePref.audioEnabled ? 'true' : undefined}
-                      onClick={() =>
-                        onChangeNotifyChimePref({
-                          ...notifyChimePref,
-                          audioEnabled: !notifyChimePref.audioEnabled,
-                        })
-                      }
-                    >
-                      {notifyChimePref.audioEnabled ? 'On' : 'Off'}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="tk-settings-row">
-                  <div>
-                    <div className="tk-settings-label">Desktop OS Notifications</div>
-                    <div className="tk-settings-hint">Fire a system alert when a background tab completes a turn</div>
-                  </div>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    data-active={notifyChimePref.desktopEnabled ? 'true' : undefined}
-                    onClick={() => {
-                      const nextEnabled = !notifyChimePref.desktopEnabled;
-                      if (
-                        nextEnabled &&
-                        typeof Notification !== 'undefined' &&
-                        Notification.permission === 'default'
-                      ) {
-                        void Notification.requestPermission();
-                      }
-                      onChangeNotifyChimePref({
-                        ...notifyChimePref,
-                        desktopEnabled: nextEnabled,
-                      });
-                    }}
-                  >
-                    {notifyChimePref.desktopEnabled ? 'On' : 'Off'}
-                  </button>
-                </div>
-              </section>
-            </>
-          )}
-
-          {repoPermissions && onSaveRepoPermissions && (
-            <>
-              <div style={{ height: 1, background: 'var(--line)' }} />
-              <section style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div className="tk-settings-pane">
+            {effectiveSection === 'appearance' && (
+              <>
+                <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-                    Repo Permission Rules (.taksal/permissions.json)
+                    Appearance
+                  </div>
+
+                  <div className="tk-settings-row">
+                    <div>
+                      <div className="tk-settings-label">Color Theme</div>
+                      <div className="tk-settings-hint">Applies across workbench, syntax diffs, and previews</div>
+                    </div>
+                    <div className="tk-seg-track">
+                      {(['system', 'light', 'dark'] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          className="tk-seg"
+                          data-active={themePref === m ? 'true' : undefined}
+                          onClick={() => onChangeTheme(m)}
+                        >
+                          {m[0]!.toUpperCase() + m.slice(1)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="tk-settings-row">
+                    <div>
+                      <div className="tk-settings-label">Accent Color</div>
+                      <div className="tk-settings-hint">Primary highlights, active tabs, and focus rings</div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      {ACCENTS.map((a) => (
+                        <button
+                          key={a.id}
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          data-active={accentPalette === a.id ? 'true' : undefined}
+                          onClick={() => onChangeAccent(a.id)}
+                          style={{ gap: 6 }}
+                        >
+                          <span
+                            style={{
+                              width: 9,
+                              height: 9,
+                              borderRadius: '50%',
+                              background: a.swatch,
+                              display: 'inline-block',
+                            }}
+                          />
+                          <span>{a.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="tk-settings-row">
+                    <div>
+                      <div className="tk-settings-label">Interface Density</div>
+                      <div className="tk-settings-hint">Controls spacing in lists, menus, and panels</div>
+                    </div>
+                    <div className="tk-seg-track">
+                      {(['compact', 'comfortable', 'spacious'] as const).map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          className="tk-seg"
+                          data-active={densityPref === d ? 'true' : undefined}
+                          onClick={() => onChangeDensity(d)}
+                        >
+                          {d[0]!.toUpperCase() + d.slice(1)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+
+                <div style={{ height: 1, background: 'var(--line)' }} />
+
+                <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                    Chat &amp; Workbench
+                  </div>
+
+                  <div className="tk-settings-row">
+                    <div>
+                      <div className="tk-settings-label">Diff Presentation</div>
+                      <div className="tk-settings-hint">Choose inline unified diff or side-by-side split</div>
+                    </div>
+                    <div className="tk-seg-track">
+                      {(['unified', 'split'] as const).map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          className="tk-seg"
+                          data-active={diffStyle === s ? 'true' : undefined}
+                          onClick={() => onChangeDiffStyle(s)}
+                        >
+                          {s === 'unified' ? 'Unified' : 'Split'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="tk-settings-row">
+                    <div>
+                      <div className="tk-settings-label">Assistant Pane Side</div>
+                      <div className="tk-settings-hint">Place the chat thread on the left or right of the diff</div>
+                    </div>
+                    <div className="tk-seg-track">
+                      <button
+                        type="button"
+                        className="tk-seg"
+                        data-active={chatPosition === 'center' ? 'true' : undefined}
+                        onClick={() => onChangeChatPosition('center')}
+                      >
+                        Left
+                      </button>
+                      <button
+                        type="button"
+                        className="tk-seg"
+                        data-active={chatPosition === 'right' ? 'true' : undefined}
+                        onClick={() => onChangeChatPosition('right')}
+                      >
+                        Right
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="tk-settings-row">
+                    <div>
+                      <div className="tk-settings-label">Reasoning Effort</div>
+                      <div className="tk-settings-hint">Default thinking depth for agent turns</div>
+                    </div>
+                    <div className="tk-seg-track">
+                      {(['off', 'low', 'medium', 'high'] as const).map((lvl) => (
+                        <button
+                          key={lvl}
+                          type="button"
+                          className="tk-seg"
+                          data-active={reasoningEffort === lvl ? 'true' : undefined}
+                          onClick={() => onChangeReasoningEffort(lvl)}
+                        >
+                          {lvl[0]!.toUpperCase() + lvl.slice(1)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="tk-settings-row">
+                    <div>
+                      <div className="tk-settings-label">Quiet Chat Headers</div>
+                      <div className="tk-settings-hint">Hide model badges and timestamps on completed turns</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      data-active={compactChatMeta ? 'true' : undefined}
+                      onClick={onToggleCompactChatMeta}
+                    >
+                      {compactChatMeta ? 'On' : 'Off'}
+                    </button>
+                  </div>
+
+                  <div className="tk-settings-row">
+                    <div>
+                      <div className="tk-settings-label">Expand Thought Process by Default</div>
+                      <div className="tk-settings-hint">Keep off for a calm, answer-first chat feed</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      data-active={expandReasoningByDefault ? 'true' : undefined}
+                      onClick={onToggleExpandReasoning}
+                    >
+                      {expandReasoningByDefault ? 'On' : 'Off'}
+                    </button>
+                  </div>
+
+                  <div className="tk-settings-row">
+                    <div>
+                      <div className="tk-settings-label">Auto-Watch Worktree Diff</div>
+                      <div className="tk-settings-hint">Automatically refresh git diff while editing or streaming</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-sm"
+                      data-active={autoWatchDiff ? 'true' : undefined}
+                      onClick={onToggleAutoWatchDiff}
+                    >
+                      {autoWatchDiff ? 'On' : 'Off'}
+                    </button>
+                  </div>
+
+                  {onOpenAsApp && !isStandaloneApp && (
+                    <div className="tk-settings-row">
+                      <div>
+                        <div className="tk-settings-label">Desktop App Window</div>
+                        <div className="tk-settings-hint">Launch in a dedicated frameless PWA window</div>
+                      </div>
+                      <button
+                        type="button"
+                        className="tk-btn-secondary"
+                        style={{ fontSize: 11.5 }}
+                        onClick={() => {
+                          onClose();
+                          onOpenAsApp();
+                        }}
+                      >
+                        {hasDeferredInstallPrompt ? 'Install App' : 'Open as App'}
+                      </button>
+                    </div>
+                  )}
+                </section>
+
+                {spendCapPolicy && onChangeSpendCapPolicy && (
+                  <>
+                    <div style={{ height: 1, background: 'var(--line)' }} />
+                    <section style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                          Spend Cap Alerts
+                        </div>
+                        <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                          Today: ${todaySpendUsd.toFixed(2)} · Active repo: ${repoSpendUsd.toFixed(2)}
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                        <TextField
+                          label="Daily warn ($)"
+                          value={String(spendCapPolicy.dailyWarnUsd)}
+                          onValueChange={(v) => {
+                            const n = Number(v);
+                            if (Number.isFinite(n) && n >= 0) {
+                              onChangeSpendCapPolicy({ ...spendCapPolicy, dailyWarnUsd: n });
+                            }
+                          }}
+                        />
+                        <TextField
+                          label="Daily hard cap ($)"
+                          value={String(spendCapPolicy.dailyHardCapUsd)}
+                          onValueChange={(v) => {
+                            const n = Number(v);
+                            if (Number.isFinite(n) && n >= 0) {
+                              onChangeSpendCapPolicy({ ...spendCapPolicy, dailyHardCapUsd: n });
+                            }
+                          }}
+                        />
+                        <TextField
+                          label="Per-repo warn ($)"
+                          value={String(spendCapPolicy.repoWarnUsd)}
+                          onValueChange={(v) => {
+                            const n = Number(v);
+                            if (Number.isFinite(n) && n >= 0) {
+                              onChangeSpendCapPolicy({ ...spendCapPolicy, repoWarnUsd: n });
+                            }
+                          }}
+                        />
+                      </div>
+
+                      <div className="tk-settings-row">
+                        <div>
+                          <div className="tk-settings-label">Hard Pause on Multi-Agent Runs</div>
+                          <div className="tk-settings-hint">Block launching new Race/DAG sweeps once daily hard cap is reached</div>
+                        </div>
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          data-active={spendCapPolicy.hardPauseEnabled ? 'true' : undefined}
+                          onClick={() =>
+                            onChangeSpendCapPolicy({
+                              ...spendCapPolicy,
+                              hardPauseEnabled: !spendCapPolicy.hardPauseEnabled,
+                            })
+                          }
+                        >
+                          {spendCapPolicy.hardPauseEnabled ? 'Armed' : 'Warn Only'}
+                        </button>
+                      </div>
+                    </section>
+                  </>
+                )}
+
+                {notifyChimePref && onChangeNotifyChimePref && (
+                  <>
+                    <div style={{ height: 1, background: 'var(--line)' }} />
+                    <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                        Turn Alerts &amp; Audio Chime
+                      </div>
+
+                      <div className="tk-settings-row">
+                        <div>
+                          <div className="tk-settings-label">Completion &amp; Approval Chime</div>
+                          <div className="tk-settings-hint">Play a soft two-tone chime when an agent finishes or needs approval</div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-sm"
+                            onClick={() => playTurnCompleteChime('done')}
+                            title="Preview soft completion chime"
+                          >
+                            Test
+                          </button>
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-sm"
+                            data-active={notifyChimePref.audioEnabled ? 'true' : undefined}
+                            onClick={() =>
+                              onChangeNotifyChimePref({
+                                ...notifyChimePref,
+                                audioEnabled: !notifyChimePref.audioEnabled,
+                              })
+                            }
+                          >
+                            {notifyChimePref.audioEnabled ? 'On' : 'Off'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="tk-settings-row">
+                        <div>
+                          <div className="tk-settings-label">Desktop OS Notifications</div>
+                          <div className="tk-settings-hint">Fire a system alert when a background tab completes a turn</div>
+                        </div>
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          data-active={notifyChimePref.desktopEnabled ? 'true' : undefined}
+                          onClick={() => {
+                            const nextEnabled = !notifyChimePref.desktopEnabled;
+                            if (
+                              nextEnabled &&
+                              typeof Notification !== 'undefined' &&
+                              Notification.permission === 'default'
+                            ) {
+                              void Notification.requestPermission();
+                            }
+                            onChangeNotifyChimePref({
+                              ...notifyChimePref,
+                              desktopEnabled: nextEnabled,
+                            });
+                          }}
+                        >
+                          {notifyChimePref.desktopEnabled ? 'On' : 'Off'}
+                        </button>
+                      </div>
+                    </section>
+                  </>
+                )}
+              </>
+            )}
+
+            {effectiveSection === 'permissions' && repoPermissions && onSaveRepoPermissions && (
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div>
+                    <strong style={{ fontSize: 13 }}>Repo Permission Rules</strong>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                      Deterministic allow / ask / deny shell policies stored in <code>.taksal/permissions.json</code>
+                    </div>
                   </div>
                   <span className="tk-badge" style={{ fontSize: 10, fontFamily: 'var(--mono)' }}>
                     {repoPermissions.existsOnDisk ? 'repo file' : 'defaults'}
                   </span>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
                   <TextField label="Auto-allow commands" value={allowRules} onValueChange={setAllowRules} />
                   <TextField label="Always ask commands" value={askRules} onValueChange={setAskRules} />
                   <TextField label="Deny commands" value={denyRules} onValueChange={setDenyRules} />
                   <TextField label="Protected file globs" value={denyPaths} onValueChange={setDenyPaths} />
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 4 }}>
                   <button
                     type="button"
-                    className="tk-btn-secondary"
+                    className="tk-primary-cta"
                     style={{ fontSize: 11.5 }}
                     onClick={() =>
                       onSaveRepoPermissions({
@@ -652,16 +733,16 @@ export function SettingsModal({
                   </button>
                 </div>
               </section>
-            </>
-          )}
+            )}
 
-          {repoHooks && onInstallHookPreset && (
-            <>
-              <div style={{ height: 1, background: 'var(--line)' }} />
-              <section style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-                    Lifecycle Hooks (.taksal/hooks.json)
+            {effectiveSection === 'hooks' && repoHooks && onInstallHookPreset && (
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div>
+                    <strong style={{ fontSize: 13 }}>Lifecycle Hooks</strong>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                      Deterministic shell hooks in <code>.taksal/hooks.json</code> for SessionStart, PreToolUse, PostToolUse, Stop, and SubagentStop
+                    </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <span className="tk-badge tk-num" style={{ fontSize: 10, fontFamily: 'var(--mono)' }}>
@@ -670,8 +751,8 @@ export function SettingsModal({
                     {onTestHooks && (
                       <button
                         type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        style={{ fontSize: 10.5 }}
+                        className="tk-btn-secondary"
+                        style={{ fontSize: 11 }}
                         onClick={() => onTestHooks('PreToolUse')}
                         title="Run a dry-run PreToolUse test against active hooks"
                       >
@@ -680,8 +761,9 @@ export function SettingsModal({
                     )}
                   </div>
                 </div>
+
                 {repoHooks.hooks.length > 0 ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {repoHooks.hooks.map((h) => (
                       <div
                         key={h.id}
@@ -690,15 +772,15 @@ export function SettingsModal({
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           gap: 8,
-                          padding: '6px 9px',
-                          borderRadius: 'var(--radius)',
+                          padding: '7px 10px',
+                          borderRadius: 8,
                           border: '1px solid var(--line)',
                           background: 'var(--raised)',
                         }}
                       >
                         <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <span className="tk-badge" style={{ fontSize: 9.5, fontFamily: 'var(--mono)' }}>
+                            <span className="tk-badge" style={{ fontSize: 9.5, fontFamily: 'var(--mono)', color: 'var(--accent)' }}>
                               {h.event}
                             </span>
                             <strong style={{ fontSize: 11.5 }}>{h.id}</strong>
@@ -726,40 +808,72 @@ export function SettingsModal({
                     ))}
                   </div>
                 ) : (
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                    Run deterministic shell hooks on SessionStart, PreToolUse, PostToolUse, Stop, or SubagentStop.
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: 'var(--ink-muted)',
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: '1px dashed var(--line-strong)',
+                      background: 'color-mix(in srgb, var(--raised) 50%, transparent)',
+                    }}
+                  >
+                    No active hooks installed yet. Pick a one-click preset below to write <code>.taksal/hooks.json</code>.
                   </div>
                 )}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  {repoHooks.presets.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className="tk-ghost tk-ghost-sm"
-                      style={{ fontSize: 10.5 }}
-                      onClick={() => onInstallHookPreset(p.id)}
-                      title={p.description}
-                    >
-                      + {p.title}
-                    </button>
-                  ))}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                    One-Click Hook Presets
+                  </div>
+                  <div className="tk-settings-hook-grid">
+                    {repoHooks.presets.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className="tk-settings-hook-card"
+                        onClick={() => onInstallHookPreset(p.id)}
+                        title={p.description}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, width: '100%' }}>
+                          <span className="tk-badge" style={{ fontSize: 9.5, fontFamily: 'var(--mono)', color: 'var(--accent)' }}>
+                            {p.event}
+                          </span>
+                          <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)' }}>+ Install</span>
+                        </div>
+                        <strong style={{ fontSize: 12, color: 'var(--ink)', lineHeight: 1.3 }}>{p.title}</strong>
+                        <span style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.38 }}>{p.description}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
+
                 {repoHooks.lastTestMessage && (
-                  <div style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontFamily: 'var(--mono)',
+                      color: 'var(--ink-muted)',
+                      padding: '6px 9px',
+                      borderRadius: 6,
+                      border: '1px solid var(--line)',
+                      background: 'var(--raised)',
+                    }}
+                  >
                     {repoHooks.lastTestMessage}
                   </div>
                 )}
               </section>
-            </>
-          )}
+            )}
 
-          {externalSetup && (onImportExternalRules || onImportCliSession) && (
-            <>
-              <div style={{ height: 1, background: 'var(--line)' }} />
-              <section style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-                    Import Rules &amp; Local CLI Sessions
+            {effectiveSection === 'import' && externalSetup && (onImportExternalRules || onImportCliSession) && (
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div>
+                    <strong style={{ fontSize: 13 }}>Import Rules &amp; Local CLI Sessions</strong>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                      Bring in repo instructions (<code>CLAUDE.md</code>, <code>AGENTS.md</code>, <code>.cursor/rules</code>) or recent CLI sessions
+                    </div>
                   </div>
                   {onImportExternalRules && externalSetup.rules.length > 0 && (
                     <button
@@ -772,6 +886,7 @@ export function SettingsModal({
                     </button>
                   )}
                 </div>
+
                 {externalSetup.rules.length > 0 ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     {externalSetup.rules.map((r) => (
@@ -786,16 +901,26 @@ export function SettingsModal({
                     ))}
                   </div>
                 ) : (
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                    No `.cursor/rules`, `CLAUDE.md`, or `AGENTS.md` files found in this repo.
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: 'var(--ink-muted)',
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: '1px dashed var(--line-strong)',
+                      background: 'color-mix(in srgb, var(--raised) 50%, transparent)',
+                    }}
+                  >
+                    No <code>.cursor/rules</code>, <code>CLAUDE.md</code>, or <code>AGENTS.md</code> files found in this repo.
                   </div>
                 )}
+
                 {externalSetup.cliSessions.length > 0 && onImportCliSession && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                      Recent local CLI threads (`~/.claude` / `~/.codex`):
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                      Recent Local CLI Threads (~/.claude &amp; ~/.codex)
                     </div>
-                    {externalSetup.cliSessions.slice(0, 4).map((s) => (
+                    {externalSetup.cliSessions.slice(0, 5).map((s) => (
                       <div
                         key={s.id}
                         style={{
@@ -803,8 +928,8 @@ export function SettingsModal({
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           gap: 8,
-                          padding: '5px 8px',
-                          borderRadius: 'var(--radius)',
+                          padding: '6px 9px',
+                          borderRadius: 8,
                           border: '1px solid var(--line)',
                           background: 'var(--raised)',
                         }}
@@ -827,34 +952,51 @@ export function SettingsModal({
                     ))}
                   </div>
                 )}
+
                 {externalSetup.lastMessage && (
                   <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{externalSetup.lastMessage}</div>
                 )}
               </section>
-            </>
-          )}
+            )}
 
-          {remoteRunners && (
-            <>
-              <div style={{ height: 1, background: 'var(--line)' }} />
-              <section style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+            {effectiveSection === 'sandboxes' && remoteRunners && (
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                  <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-                    Remote SSH &amp; Docker Sandboxes (.taksal/runners.json)
+                  <div>
+                    <strong style={{ fontSize: 13 }}>Remote SSH &amp; Docker Sandboxes</strong>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                      Isolated containers &amp; remote SSH targets stored in <code>.taksal/runners.json</code>
+                    </div>
                   </div>
                   <span
                     className="tk-badge"
                     style={{
-                      fontSize: 10,
+                      fontSize: 10.5,
+                      fontWeight: 600,
                       color: remoteRunners.dockerDaemonReachable ? 'var(--status-good)' : 'var(--ink-muted)',
+                      background: remoteRunners.dockerDaemonReachable
+                        ? 'color-mix(in srgb, var(--status-good) 12%, var(--surface))'
+                        : 'var(--raised)',
+                      borderColor: remoteRunners.dockerDaemonReachable
+                        ? 'color-mix(in srgb, var(--status-good) 38%, var(--line))'
+                        : 'var(--line)',
                     }}
                     title={remoteRunners.dockerNote}
                   >
+                    <span
+                      style={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: '50%',
+                        background: remoteRunners.dockerDaemonReachable ? 'var(--status-good)' : 'var(--line-strong)',
+                      }}
+                    />
                     Docker: {remoteRunners.dockerDaemonReachable ? 'Ready' : remoteRunners.dockerInstalled ? 'Daemon Offline' : 'Not Installed'}
                   </span>
                 </div>
+
                 {remoteRunners.runners.length > 0 ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {remoteRunners.runners.map((r) => (
                       <div
                         key={r.name}
@@ -863,15 +1005,15 @@ export function SettingsModal({
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           gap: 8,
-                          padding: '6px 8px',
-                          borderRadius: 'var(--radius)',
+                          padding: '7px 10px',
+                          borderRadius: 8,
                           border: '1px solid var(--line)',
                           background: 'var(--raised)',
                           fontSize: 11.5,
                         }}
                       >
                         <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          <strong style={{ marginRight: 6 }}>{r.name}</strong>
+                          <strong style={{ marginRight: 8 }}>{r.name}</strong>
                           <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)' }}>
                             {r.user}@{r.host}:{r.port} · {r.remoteWorkdir}
                           </span>
@@ -892,109 +1034,164 @@ export function SettingsModal({
                     ))}
                   </div>
                 ) : (
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: 'var(--ink-muted)',
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: '1px dashed var(--line-strong)',
+                      background: 'color-mix(in srgb, var(--raised) 50%, transparent)',
+                    }}
+                  >
                     No remote SSH/VM runners configured yet. Add one below for unattended cloud/VM worklist runs.
                   </div>
                 )}
+
                 {onSaveRemoteRunner && (
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr 1.4fr auto', gap: 6, alignItems: 'center' }}>
-                    <div className="tk-compact-field">
-                      <TextField label="Runner name" labelHidden value={runnerName} onValueChange={setRunnerName} placeholder="name (e.g. cloud-vm)" />
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: '1px solid var(--line)',
+                      background: 'var(--raised)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                      Add Remote SSH Runner
                     </div>
-                    <div className="tk-compact-field">
-                      <TextField label="SSH target" labelHidden value={runnerTarget} onValueChange={setRunnerTarget} placeholder="user@host:22" />
+                    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1.35fr) auto', gap: 8, alignItems: 'end' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span style={{ fontSize: 10.5, fontWeight: 500, color: 'var(--ink-muted)' }}>Runner</span>
+                        <div className="tk-compact-field">
+                          <TextField label="Runner name" labelHidden value={runnerName} onValueChange={setRunnerName} placeholder="cloud-vm" />
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span style={{ fontSize: 10.5, fontWeight: 500, color: 'var(--ink-muted)' }}>Host</span>
+                        <div className="tk-compact-field">
+                          <TextField label="SSH target" labelHidden value={runnerTarget} onValueChange={setRunnerTarget} placeholder="user@host:22" />
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span style={{ fontSize: 10.5, fontWeight: 500, color: 'var(--ink-muted)' }}>Workdir</span>
+                        <div className="tk-compact-field">
+                          <TextField label="Remote workdir" labelHidden value={runnerDir} onValueChange={setRunnerDir} placeholder="/srv/repo" />
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="tk-btn-secondary"
+                        style={{ fontSize: 11, height: 26 }}
+                        disabled={!runnerName.trim() || !runnerTarget.trim() || !runnerDir.trim()}
+                        onClick={() => {
+                          const raw = runnerTarget.trim();
+                          const [uPart, hostPort] = raw.includes('@') ? raw.split('@', 2) : ['ubuntu', raw];
+                          const [host, portStr] = (hostPort ?? '').split(':', 2);
+                          onSaveRemoteRunner({
+                            name: runnerName.trim(),
+                            user: uPart || 'ubuntu',
+                            host: host || '',
+                            port: Number(portStr) || 22,
+                            remoteWorkdir: runnerDir.trim(),
+                          });
+                          setRunnerName('');
+                          setRunnerTarget('');
+                          setRunnerDir('');
+                        }}
+                      >
+                        Add Runner →
+                      </button>
                     </div>
-                    <div className="tk-compact-field">
-                      <TextField label="Remote workdir" labelHidden value={runnerDir} onValueChange={setRunnerDir} placeholder="/srv/repo" />
-                    </div>
-                    <button
-                      type="button"
-                      className="tk-btn-secondary"
-                      style={{ fontSize: 11 }}
-                      disabled={!runnerName.trim() || !runnerTarget.trim() || !runnerDir.trim()}
-                      onClick={() => {
-                        const raw = runnerTarget.trim();
-                        const [uPart, hostPort] = raw.includes('@') ? raw.split('@', 2) : ['ubuntu', raw];
-                        const [host, portStr] = (hostPort ?? '').split(':', 2);
-                        onSaveRemoteRunner({
-                          name: runnerName.trim(),
-                          user: uPart || 'ubuntu',
-                          host: host || '',
-                          port: Number(portStr) || 22,
-                          remoteWorkdir: runnerDir.trim(),
-                        });
-                        setRunnerName('');
-                        setRunnerTarget('');
-                        setRunnerDir('');
-                      }}
-                    >
-                      Add Runner
-                    </button>
                   </div>
                 )}
+
                 {remoteRunners.lastMessage && (
-                  <div style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontFamily: 'var(--mono)',
+                      color: 'var(--ink-muted)',
+                      padding: '6px 9px',
+                      borderRadius: 6,
+                      border: '1px solid var(--line)',
+                      background: 'var(--raised)',
+                    }}
+                  >
                     {remoteRunners.lastMessage}
                   </div>
                 )}
               </section>
-            </>
-          )}
+            )}
+          </div>
+        </div>
 
-          <div style={{ height: 1, background: 'var(--line)' }} />
-
-          {/* Quick Jumps */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="tk-btn-secondary"
-                style={{ fontSize: 11.5 }}
-                onClick={() => {
-                  onClose();
-                  onOpenDoctor();
-                }}
-              >
-                Env &amp; Keys
-              </button>
-              <button
-                type="button"
-                className="tk-btn-secondary"
-                style={{ fontSize: 11.5 }}
-                onClick={() => {
-                  onClose();
-                  onOpenAnalytics();
-                }}
-              >
-                Cost &amp; Routing
-              </button>
-              <button
-                type="button"
-                className="tk-btn-secondary"
-                style={{ fontSize: 11.5 }}
-                onClick={() => {
-                  onClose();
-                  onOpenContext();
-                }}
-              >
-                Context &amp; Memory
-              </button>
-              <button
-                type="button"
-                className="tk-btn-secondary"
-                style={{ fontSize: 11.5 }}
-                onClick={() => {
-                  onClose();
-                  onOpenShortcuts();
-                }}
-              >
-                Shortcuts (?)
-              </button>
-            </div>
-            <button type="button" className="tk-primary-cta" style={{ marginLeft: 'auto' }} onClick={onClose}>
-              Done
+        {/* Pinned Quick Jumps & Done Footer */}
+        <div
+          className="tk-chrome-rail"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            flexWrap: 'wrap',
+            padding: '10px 16px',
+            borderTop: '1px solid var(--line)',
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="tk-btn-secondary"
+              style={{ fontSize: 11.5 }}
+              onClick={() => {
+                onClose();
+                onOpenDoctor();
+              }}
+            >
+              Env &amp; Keys
+            </button>
+            <button
+              type="button"
+              className="tk-btn-secondary"
+              style={{ fontSize: 11.5 }}
+              onClick={() => {
+                onClose();
+                onOpenAnalytics();
+              }}
+            >
+              Cost &amp; Routing
+            </button>
+            <button
+              type="button"
+              className="tk-btn-secondary"
+              style={{ fontSize: 11.5 }}
+              onClick={() => {
+                onClose();
+                onOpenContext();
+              }}
+            >
+              Context &amp; Memory
+            </button>
+            <button
+              type="button"
+              className="tk-btn-secondary"
+              style={{ fontSize: 11.5 }}
+              onClick={() => {
+                onClose();
+                onOpenShortcuts();
+              }}
+            >
+              Shortcuts (?)
             </button>
           </div>
+          <button type="button" className="tk-primary-cta" style={{ marginLeft: 'auto' }} onClick={onClose}>
+            Done
+          </button>
         </div>
       </div>
     </div>

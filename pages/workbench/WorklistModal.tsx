@@ -110,6 +110,28 @@ export function WorklistModal({
   const [dragOverCol, setDragOverCol] = useState<string | null>(null);
 
   const queuedCount = tasks.filter((t) => t.status === 'queued').length;
+  const runningCount = tasks.filter((t) => t.status === 'running').length;
+  const doneCount = tasks.filter((t) => t.status === 'completed').length;
+
+  const sandboxLabel = sandboxMode === 'host' ? 'Host' : sandboxMode === 'docker' ? 'Docker' : 'SSH';
+  const sandboxChipStyle =
+    sandboxMode === 'docker'
+      ? {
+          color: 'var(--accent)',
+          background: 'color-mix(in srgb, var(--accent) 10%, var(--surface))',
+          borderColor: 'color-mix(in srgb, var(--accent) 32%, var(--line))',
+        }
+      : sandboxMode === 'ssh'
+        ? {
+            color: 'var(--status-warning)',
+            background: 'color-mix(in srgb, var(--status-warning) 10%, var(--surface))',
+            borderColor: 'color-mix(in srgb, var(--status-warning) 35%, var(--line))',
+          }
+        : {
+            color: 'var(--ink-muted)',
+            background: 'var(--raised)',
+            borderColor: 'var(--line)',
+          };
 
   if (!open) return null;
 
@@ -134,7 +156,7 @@ export function WorklistModal({
         aria-label="Autonomous Task Worklist"
         className="tk-modal-card"
         style={{
-          width: viewMode === 'kanban' ? 'min(1040px, 96vw)' : 'min(760px, 95vw)',
+          width: viewMode === 'kanban' ? 'min(1060px, 96vw)' : 'min(780px, 95vw)',
           maxHeight: '88vh',
           borderRadius: 'var(--radius)',
           border: '1px solid var(--line)',
@@ -144,10 +166,11 @@ export function WorklistModal({
           overflow: 'hidden',
         }}
       >
+        {/* Row 1: Title + View Switch + Close */}
         <div
           className="tk-chrome-rail"
           style={{
-            padding: '11px 16px',
+            padding: '11px 16px 9px',
             borderBottom: '1px solid var(--line)',
             display: 'flex',
             alignItems: 'center',
@@ -156,13 +179,15 @@ export function WorklistModal({
             flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <div>
-              <strong style={{ fontSize: 13.5, fontWeight: 600 }}>Agent Command Board · {repoName}</strong>
-              <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 1 }}>
-                <code>.taksal/worklist.json</code> · Drag cards between lanes or launch autonomous batches
-              </div>
+          <div>
+            <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>
+              Agent Command Board · {repoName}
+            </strong>
+            <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 1 }}>
+              <code>.taksal/worklist.json</code> · Drag cards between lanes or launch autonomous batches
             </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <div className="tk-seg-track">
               <button
                 type="button"
@@ -181,11 +206,30 @@ export function WorklistModal({
                 List ({tasks.length})
               </button>
             </div>
+            <button type="button" className="tk-ghost tk-ghost-sm" onClick={onClose} aria-label="Close worklist">
+              <UiIcon name="close" size={12} />
+            </button>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        </div>
+
+        {/* Row 2: Action & Sandbox Toolbar Strip */}
+        <div
+          style={{
+            padding: '8px 16px',
+            borderBottom: '1px solid var(--line)',
+            background: 'var(--surface)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
             <button
               type="button"
-              className="tk-ghost tk-ghost-sm"
+              className="tk-btn-secondary"
+              style={{ fontSize: 11.5 }}
               data-active={composerOpen ? 'true' : undefined}
               onClick={() => setComposerOpen((v) => !v)}
             >
@@ -213,31 +257,36 @@ export function WorklistModal({
                   onClick={() => setAutoRunTests((v) => !v)}
                   title="Automatically run the workspace test suite and retry fixes after each queued task"
                 >
+                  <span
+                    className="tk-dot"
+                    style={{ background: autoRunTests ? 'var(--status-good)' : 'var(--line-strong)' }}
+                  />
                   Auto-Test: {autoRunTests ? 'On' : 'Off'}
-                </button>
-                <button
-                  type="button"
-                  className="tk-primary-cta"
-                  style={{ fontSize: 11.5, height: 26, padding: '0 10px' }}
-                  disabled={busy || spendBlocked || queuedCount === 0}
-                  onClick={() => onRunQueue({ autoRunTests, maxTasks: Math.max(1, queuedCount), sandboxMode })}
-                >
-                  Run Queue ({queuedCount}) ▶
                 </button>
               </>
             )}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             {digestMarkdown && (
               <button type="button" className="tk-btn-secondary" style={{ fontSize: 11.5, height: 26 }} onClick={onCopyDigest}>
                 Copy Digest
               </button>
             )}
-            <button type="button" className="tk-ghost tk-ghost-sm" onClick={onClose} aria-label="Close worklist">
-              <UiIcon name="close" size={12} />
-            </button>
+            {onRunQueue && (
+              <button
+                type="button"
+                className="tk-primary-cta"
+                style={{ fontSize: 11.5, height: 26, padding: '0 11px' }}
+                disabled={busy || spendBlocked || queuedCount === 0}
+                onClick={() => onRunQueue({ autoRunTests, maxTasks: Math.max(1, queuedCount), sandboxMode })}
+              >
+                Run Queue ({queuedCount}) ▶
+              </button>
+            )}
           </div>
         </div>
 
-        <div style={{ padding: '14px 16px', overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ padding: '14px 16px', overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 0%', minHeight: 0 }}>
           {spendBlocked && (
             <div
               style={{
@@ -257,15 +306,15 @@ export function WorklistModal({
             <div
               style={{
                 border: '1px solid var(--line)',
-                borderRadius: 'var(--radius)',
+                borderRadius: 9,
                 background: 'var(--raised)',
-                padding: 12,
+                padding: '11px 13px',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 8,
               }}
             >
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.3fr) minmax(0, 0.7fr)', gap: 8 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.35fr) minmax(0, 0.65fr)', gap: 8 }}>
                 <TextField
                   label="Task title"
                   value={title}
@@ -311,21 +360,15 @@ export function WorklistModal({
           )}
 
           {viewMode === 'kanban' ? (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(4, minmax(210px, 1fr))',
-                gap: 10,
-                alignItems: 'start',
-                overflowX: 'auto',
-              }}
-            >
+            <div className="tk-kanban-board">
               {KANBAN_COLUMNS.map((col) => {
                 const colTasks = tasks.filter((t) => col.matches(t.status));
                 const isDropTarget = dragOverCol === col.id;
                 return (
                   <div
                     key={col.id}
+                    className="tk-kanban-col"
+                    data-drop-target={isDropTarget ? 'true' : undefined}
                     onDragOver={(ev) => {
                       ev.preventDefault();
                       if (dragOverCol !== col.id) setDragOverCol(col.id);
@@ -342,16 +385,6 @@ export function WorklistModal({
                         onMarkStatus(droppedId, col.targetStatus);
                       }
                     }}
-                    style={{
-                      minHeight: 260,
-                      borderRadius: 'var(--radius)',
-                      border: `1px solid ${isDropTarget ? 'var(--accent)' : 'var(--line)'}`,
-                      background: isDropTarget ? 'var(--accent-soft)' : 'var(--raised)',
-                      padding: 9,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 8,
-                    }}
                   >
                     <div
                       style={{
@@ -359,20 +392,31 @@ export function WorklistModal({
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: 6,
-                        paddingBottom: 5,
+                        padding: '2px 3px 6px',
                         borderBottom: '1px solid var(--line)',
                       }}
                     >
-                      <span
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 600,
-                          letterSpacing: '0.03em',
-                          textTransform: 'uppercase',
-                          color: col.tone,
-                        }}
-                      >
-                        {col.title}
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <span
+                          style={{
+                            width: 7,
+                            height: 7,
+                            borderRadius: '50%',
+                            background: col.tone,
+                            flexShrink: 0,
+                          }}
+                        />
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            letterSpacing: '0.05em',
+                            textTransform: 'uppercase',
+                            color: 'var(--ink-muted)',
+                          }}
+                        >
+                          {col.title}
+                        </span>
                       </span>
                       <span className="tk-badge tk-num" style={{ fontSize: 10, fontFamily: 'var(--mono)' }}>
                         {colTasks.length}
@@ -380,13 +424,14 @@ export function WorklistModal({
                     </div>
 
                     {colTasks.length === 0 ? (
-                      <div style={{ fontSize: 11, color: 'var(--ink-muted)', padding: '18px 4px', textAlign: 'center' }}>
-                        Drop cards here
+                      <div className="tk-kanban-dropzone">
+                        <span>Drop cards here</span>
                       </div>
                     ) : (
                       colTasks.map((t) => (
                         <article
                           key={t.id}
+                          className="tk-kanban-card"
                           draggable
                           onDragStart={(ev) => {
                             setDraggingTaskId(t.id);
@@ -398,96 +443,127 @@ export function WorklistModal({
                             setDragOverCol(null);
                           }}
                           style={{
-                            borderRadius: 'var(--radius)',
-                            border: '1px solid var(--line)',
-                            background: 'var(--surface)',
-                            padding: '8px 9px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: 5,
-                            cursor: 'grab',
                             opacity: draggingTaskId === t.id ? 0.55 : 1,
                           }}
                         >
                           <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 6 }}>
-                            <strong style={{ fontSize: 12, lineHeight: 1.3 }}>{t.title}</strong>
+                            <strong style={{ fontSize: 12, lineHeight: 1.35, color: 'var(--ink)' }}>{t.title}</strong>
                             <button
                               type="button"
-                              className="tk-ghost tk-ghost-sm"
-                              style={{ padding: '0 4px', fontSize: 10 }}
+                              className="tk-ghost tk-ghost-xs"
+                              style={{ padding: '0 4px', fontSize: 11, flexShrink: 0 }}
                               onClick={() => onRemoveTask(t.id)}
                               title="Remove task"
                             >
                               ×
                             </button>
                           </div>
-                          {t.branch && (
-                            <code style={{ fontSize: 10, color: 'var(--ink-muted)', wordBreak: 'break-all' }}>
-                              {t.branch}
-                            </code>
-                          )}
-                          <div style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.35 }}>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                            <span
+                              className="tk-badge"
+                              style={{ fontSize: 9.5, fontFamily: 'var(--mono)', ...sandboxChipStyle }}
+                            >
+                              {sandboxLabel}
+                            </span>
+                            {t.branch && (
+                              <code
+                                style={{
+                                  fontSize: 10,
+                                  fontFamily: 'var(--mono)',
+                                  color: 'var(--ink-muted)',
+                                  wordBreak: 'break-all',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    width: 5,
+                                    height: 5,
+                                    borderRadius: '50%',
+                                    background: col.tone,
+                                    flexShrink: 0,
+                                  }}
+                                />
+                                {t.branch}
+                              </code>
+                            )}
+                            {t.attempts && t.attempts > 1 && (
+                              <span className="tk-badge tk-num" style={{ fontSize: 9.5, fontFamily: 'var(--mono)' }}>
+                                {t.attempts}×
+                              </span>
+                            )}
+                          </div>
+
+                          <div style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.4 }}>
                             {t.prompt.slice(0, 110)}
                             {t.prompt.length > 110 ? '…' : ''}
                           </div>
+
                           {t.summary && (
-                            <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', lineHeight: 1.3 }}>
+                            <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', lineHeight: 1.35 }}>
                               {t.summary.slice(0, 120)}
                             </div>
                           )}
-                          {(t.prUrl || (t.attempts && t.attempts > 1)) && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                              {t.prUrl && (
-                                <a
-                                  href={t.prUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="tk-badge"
-                                  style={{ fontSize: 10, color: 'var(--accent)', textDecoration: 'none' }}
+
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 4,
+                              flexWrap: 'wrap',
+                              paddingTop: 5,
+                              borderTop: '1px solid color-mix(in srgb, var(--line) 70%, transparent)',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                              {t.status !== 'running' && (
+                                <button
+                                  type="button"
+                                  className="tk-btn-secondary"
+                                  style={{ fontSize: 10.5, height: 22, padding: '0 7px' }}
+                                  disabled={busy || spendBlocked}
+                                  onClick={() => onRunTaskNow(t)}
                                 >
-                                  Draft PR ↗
-                                </a>
+                                  Run ▶
+                                </button>
                               )}
-                              {t.attempts && t.attempts > 1 && (
-                                <span className="tk-badge tk-num" style={{ fontSize: 9.5, fontFamily: 'var(--mono)' }}>
-                                  {t.attempts} attempts
-                                </span>
+                              {t.status !== 'completed' && (
+                                <button
+                                  type="button"
+                                  className="tk-ghost tk-ghost-xs"
+                                  style={{ fontSize: 10.5, padding: '1px 5px' }}
+                                  disabled={busy}
+                                  onClick={() => onMarkStatus(t.id, 'completed')}
+                                >
+                                  ✓ Done
+                                </button>
+                              )}
+                              {t.status !== 'queued' && (
+                                <button
+                                  type="button"
+                                  className="tk-ghost tk-ghost-xs"
+                                  style={{ fontSize: 10.5, padding: '1px 5px' }}
+                                  disabled={busy}
+                                  onClick={() => onMarkStatus(t.id, 'queued')}
+                                >
+                                  ↺ Queue
+                                </button>
                               )}
                             </div>
-                          )}
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', paddingTop: 2 }}>
-                            {t.status !== 'running' && (
-                              <button
-                                type="button"
-                                className="tk-btn-secondary"
-                                style={{ fontSize: 10.5, height: 22, padding: '0 7px' }}
-                                disabled={busy || spendBlocked}
-                                onClick={() => onRunTaskNow(t)}
+                            {t.prUrl && (
+                              <a
+                                href={t.prUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="tk-badge"
+                                style={{ fontSize: 10, color: 'var(--accent)', textDecoration: 'none' }}
                               >
-                                Run ▶
-                              </button>
-                            )}
-                            {t.status !== 'completed' && (
-                              <button
-                                type="button"
-                                className="tk-ghost tk-ghost-sm"
-                                style={{ fontSize: 10.5, padding: '1px 5px' }}
-                                disabled={busy}
-                                onClick={() => onMarkStatus(t.id, 'completed')}
-                              >
-                                ✓ Done
-                              </button>
-                            )}
-                            {t.status !== 'queued' && (
-                              <button
-                                type="button"
-                                className="tk-ghost tk-ghost-sm"
-                                style={{ fontSize: 10.5, padding: '1px 5px' }}
-                                disabled={busy}
-                                onClick={() => onMarkStatus(t.id, 'queued')}
-                              >
-                                ↺ Queue
-                              </button>
+                                Draft PR ↗
+                              </a>
                             )}
                           </div>
                         </article>
@@ -588,6 +664,38 @@ export function WorklistModal({
               ))}
             </div>
           )}
+        </div>
+
+        {/* Compact Runtime Status Footer */}
+        <div
+          className="tk-chrome-rail"
+          style={{
+            padding: '7px 16px',
+            borderTop: '1px solid var(--line)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+            fontSize: 11,
+            color: 'var(--ink-muted)',
+            flexShrink: 0,
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontFamily: 'var(--mono)' }}>
+            <span
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: '50%',
+                background: spendBlocked ? 'var(--status-warning)' : 'var(--status-good)',
+              }}
+            />
+            Sandbox: {sandboxLabel} · Auto-Test: {autoRunTests ? 'On' : 'Off'} · Sync: .taksal/worklist.json
+          </span>
+          <span className="tk-num" style={{ fontFamily: 'var(--mono)' }}>
+            {queuedCount} queued · {runningCount} running · {doneCount} done
+          </span>
         </div>
       </section>
     </div>

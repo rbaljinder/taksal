@@ -2119,4 +2119,218 @@ export const TAKSAL_CSS = `
       font-weight: 600;
     }
   }
+  /* Wave 71: Juice-1 UI/UX Craft Pass (Settings 2-column sidebar, calm Kanban, hairline Mesh, keyboard @mention popover) */
+  .tk-settings-body {
+    display: grid;
+    grid-template-columns: 198px minmax(0, 1fr);
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .tk-settings-nav {
+    border-right: 1px solid var(--line);
+    background: var(--tk-chrome-bg);
+    padding: 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    overflow-y: auto;
+  }
+  .tk-settings-nav-btn {
+    width: 100%;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink-muted);
+    border-radius: 7px;
+    padding: 7px 9px;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: -0.008em;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    text-align: left;
+    transition: background 130ms var(--tk-ease-out), color 130ms var(--tk-ease-out), border-color 130ms var(--tk-ease-out);
+  }
+  .tk-settings-nav-btn:hover {
+    background: color-mix(in srgb, var(--surface) 72%, transparent);
+    color: var(--ink);
+  }
+  .tk-settings-nav-btn[data-active="true"] {
+    background: var(--surface);
+    color: var(--ink);
+    font-weight: 600;
+    border-color: var(--line);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 6%, transparent);
+  }
+  .tk-settings-pane {
+    padding: 16px 20px 20px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .tk-settings-hook-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .tk-settings-hook-card {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 140ms var(--tk-ease-out), background 140ms var(--tk-ease-out), transform 120ms var(--tk-ease-out);
+  }
+  .tk-settings-hook-card:hover {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong));
+    background: var(--raised);
+  }
+  .tk-settings-hook-card:active {
+    transform: scale(0.99);
+  }
+  @media (max-width: 660px) {
+    .tk-settings-body {
+      grid-template-columns: 1fr;
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    .tk-settings-nav {
+      border-right: none;
+      border-bottom: 1px solid var(--line);
+      flex-direction: row;
+      overflow-x: auto;
+      overflow-y: hidden;
+      padding: 8px 10px;
+      gap: 4px;
+    }
+    .tk-settings-nav-btn {
+      width: auto;
+      flex-shrink: 0;
+      padding: 5px 9px;
+      font-size: 11.5px;
+    }
+    .tk-settings-hook-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .tk-kanban-board {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(216px, 1fr));
+    gap: 14px;
+    align-items: start;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+  .tk-kanban-col {
+    min-height: 268px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    border-radius: 9px;
+    padding: 4px;
+    transition: background 140ms var(--tk-ease-out), box-shadow 140ms var(--tk-ease-out);
+  }
+  .tk-kanban-col[data-drop-target="true"] {
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 48%, var(--line));
+  }
+  .tk-kanban-dropzone {
+    min-height: 152px;
+    border: 1px dashed var(--line-strong);
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--raised) 44%, transparent);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 18px 10px;
+    text-align: center;
+    color: var(--ink-muted);
+    font-size: 11px;
+  }
+  .tk-kanban-card {
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    padding: 10px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    cursor: grab;
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent);
+    transition: border-color 140ms var(--tk-ease-out), box-shadow 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
+  }
+  .tk-kanban-card:hover {
+    border-color: var(--line-strong);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--ink) 8%, transparent);
+    transform: translateY(-1px);
+  }
+  .tk-kanban-card:active {
+    cursor: grabbing;
+  }
+  .tk-mesh-cols {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-top: 1px solid var(--line);
+    padding-top: 14px;
+    align-items: start;
+  }
+  .tk-mesh-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .tk-mesh-col:not(:first-child) {
+    border-left: 1px solid var(--line);
+    padding-left: 16px;
+  }
+  .tk-mesh-col:not(:last-child) {
+    padding-right: 16px;
+  }
+  @media (max-width: 1040px) {
+    .tk-mesh-cols {
+      grid-template-columns: 1fr;
+      gap: 16px;
+    }
+    .tk-mesh-col:not(:first-child) {
+      border-left: none;
+      border-top: 1px solid var(--line);
+      padding-left: 0;
+      padding-top: 14px;
+    }
+    .tk-mesh-col:not(:last-child) {
+      padding-right: 0;
+    }
+  }
+  .tk-mention-row {
+    width: 100%;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 11.5px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    text-align: left;
+    transition: background 110ms var(--tk-ease-out), border-color 110ms var(--tk-ease-out);
+  }
+  .tk-mention-row:hover,
+  .tk-mention-row[data-active="true"] {
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  }
 `;

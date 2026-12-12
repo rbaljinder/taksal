@@ -46,6 +46,7 @@ All notable changes to **Taksal** are documented in this file.
 - **Session Handoff (`.taksal-handoff.md`), Atomic Multi-Repo Git Sync & Live PR Proof Body Sync.**
 
 ### UX, Mobile PWA, Accessibility & Reporting
+- **Wave 71 UI/UX Craft Pass (Light + Dark Parity):** Upgraded **Settings & Appearance** (`SettingsModal.tsx`) into a 2-column category sidebar (`Appearance`, `Permissions`, `Lifecycle Hooks` with 2×2 preset cards, `Import Rules`, and `Sandboxes & SSH` with an aligned 3-column SSH runner form and pinned footer); refined **Agent Command Board / Kanban** (`WorklistModal.tsx`) with a split two-row toolbar, frameless dot-badged lanes with dashed dropzones, semantic sandbox badges, and runtime status footer; replaced nested boxes in **Cluster Studio Mesh & Living Spec** (`ClusterMeshPanel.tsx`) with a hairline-divided 3-column grid and amber-tinted active hotspot leases; and added full `↑↓` / `Enter` / `Tab` / `Escape` keyboard navigation and semantic detail tinting to the `@codebase` / `@spec` mention popover in `ComposerDock.tsx`.
 - **Mobile/Tablet PWA Companion (`<= 900px`):** Single-pane switching with bottom tab bar (`Sessions`, `Chat`, `Diff`, `Needs You`) and `0px` horizontal overflow verified at `390×844`.
 - **WCAG AA Focus Rings & ARIA Live Region** + Turn-Complete Audio Chime & OS Alerts.
 - **Analytics & Exports:** Added Mistri `<BudgetMeter />`, `.xlsx`/`.csv`/`.ndjson` exports, and **Engineering Digest (`.md`)** report generation.
