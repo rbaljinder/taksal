@@ -125,9 +125,20 @@ Everything in the UI is also available from the terminal (`--json` supported eve
 node bin/taksal.mjs daemon start --port 4111 --scheduler --sync-github
 node bin/taksal.mjs daemon status --json
 
-# Repo-native intelligence, workflows, replays & spend stats
+# Semantic index, LSP, Docker/SSH sandboxes, hooks & onboarding import
 node bin/taksal.mjs doctor --json
-node bin/taksal.mjs memory list --json
+node bin/taksal.mjs index query "merge queue" --json
+node bin/taksal.mjs lsp status --json
+node bin/taksal.mjs sandbox probe --json
+node bin/taksal.mjs runner list --json
+node bin/taksal.mjs hooks list --json
+node bin/taksal.mjs import scan --json
+
+# Multi-agent mesh, living spec, Bugbot PR auto-fix, worklists & replays
+node bin/taksal.mjs mesh snapshot --json
+node bin/taksal.mjs spec show --json
+node bin/taksal.mjs autofix plan --pr 12 --json
+node bin/taksal.mjs worklist list --json
 node bin/taksal.mjs workflow run fix-ci-and-pr --dry-run --json
 node bin/taksal.mjs export 1 --format html --out session-1-replay.html
 node bin/taksal.mjs stats --days 7 --json

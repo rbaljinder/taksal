@@ -101,12 +101,14 @@ try {
     assertions.themeToggle = { beforeTheme, afterTheme, restoredTheme };
   }
 
-  // First-class topbar Settings & Appearance modal
+  // First-class topbar Settings & Appearance modal (+ Wave 59 Hooks & Wave 64 Remote SSH/Docker Runners)
   const settingsBtn = page.getByRole('button', { name: 'Settings and Appearance' }).first();
   if (await settingsBtn.isVisible().catch(() => false)) {
     await settingsBtn.click();
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(550);
     assertions.settingsModalVisible = await page.getByText('Settings & Appearance').first().isVisible().catch(() => false);
+    assertions.settingsHooksVisible = await page.getByText(/Lifecycle Hooks/i).first().isVisible().catch(() => false);
+    assertions.settingsRunnersVisible = await page.getByText(/Remote SSH & Docker Sandboxes/i).first().isVisible().catch(() => false);
     await maybeShot(page, '18-settings-appearance-modal-dark.png');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
@@ -236,7 +238,7 @@ try {
     await page.waitForTimeout(200);
   }
 
-  // Cluster Studio, GitHub Cockpit, Connectors, Routines (+ Wave 29 Visual DAG Builder), Search
+  // Cluster Studio (+ Wave 61/65 Mesh & Living Spec), GitHub Cockpit (+ Wave 64 Bugbot), Connectors, Routines (+ Wave 29 Visual DAG Builder), Search (+ Wave 62/63 Semantic & Symbol Rename)
   for (const [label, shot] of [
     [/Cluster/i, '07-cluster-studio-dark.png'],
     [/GitHub/i, '08-github-cockpit-dark.png'],
@@ -248,6 +250,19 @@ try {
       await navBtn.click();
       await page.waitForTimeout(600);
       await maybeShot(page, shot);
+      if (shot === '07-cluster-studio-dark.png') {
+        const meshTab = page.getByRole('button', { name: /Mesh & Locks/i }).first();
+        if (await meshTab.isVisible().catch(() => false)) {
+          await meshTab.click();
+          await page.waitForTimeout(500);
+          assertions.meshLivingSpecVisible = await page.getByText(/Living Shared Spec/i).first().isVisible().catch(() => false);
+          assertions.meshHotspotLeasesVisible = await page.getByText(/Hotspot File Leases/i).first().isVisible().catch(() => false);
+        }
+      }
+      if (shot === '08-github-cockpit-dark.png') {
+        const bugbotBtn = page.getByRole('button', { name: /Bugbot Plan/i }).first();
+        assertions.githubBugbotVisible = await bugbotBtn.isVisible().catch(() => false);
+      }
     }
   }
   const newDagBtn = page.getByRole('button', { name: /\+ New Workflow DAG/i }).first();
@@ -262,6 +277,41 @@ try {
     await searchBtn.click();
     await page.waitForTimeout(400);
     await maybeShot(page, '11-unified-search-dark.png');
+    const semPreset = page.getByRole('button', { name: /Semantic: Merge Queue/i }).first();
+    if (await semPreset.isVisible().catch(() => false)) {
+      await semPreset.click();
+      await page.waitForTimeout(1000);
+      const openSemBtn = page.getByRole('button', { name: 'Open', exact: true }).first();
+      assertions.semanticSearchResultVisible = await openSemBtn.isVisible().catch(() => false);
+      if (assertions.semanticSearchResultVisible) {
+        await openSemBtn.click();
+        await page.waitForTimeout(700);
+        const outlineSym = page.locator('button[title*="Click to inspect definition"]').first();
+        if (await outlineSym.isVisible().catch(() => false)) {
+          await outlineSym.click();
+          await page.waitForTimeout(600);
+          assertions.symbolHoverCardVisible = await page.getByRole('button', { name: 'Rename', exact: true }).first().isVisible().catch(() => false);
+        }
+      }
+    }
+  }
+
+  // Wave 60/67: Worklist Kanban Board & Host | Docker | SSH sandbox selector via ⌘K
+  await page.keyboard.press('Control+k');
+  await page.waitForTimeout(250);
+  const worklistCmd = page.getByText(/Open Autonomous Task Worklist/i).first();
+  if (await worklistCmd.isVisible().catch(() => false)) {
+    await worklistCmd.click();
+    await page.waitForTimeout(450);
+    const dlg = page.getByRole('dialog', { name: 'Autonomous Task Worklist' });
+    assertions.worklistSandboxSelector = {
+      dialogOpen: await dlg.isVisible().catch(() => false),
+      hasHost: await dlg.getByRole('button', { name: 'Host', exact: true }).isVisible().catch(() => false),
+      hasDocker: await dlg.getByRole('button', { name: 'Docker', exact: true }).isVisible().catch(() => false),
+      hasSsh: await dlg.getByRole('button', { name: 'SSH', exact: true }).isVisible().catch(() => false),
+    };
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
   }
   await ctxDark.close();
 
@@ -376,6 +426,22 @@ try {
   }
   if (!assertions.shortcutsModal) failed.push('Shortcuts modal did not open on ?');
   if (!assertions.settingsModalVisible) failed.push('Settings & Appearance modal did not open from topbar');
+  if (!assertions.settingsHooksVisible) failed.push('Settings modal missing Lifecycle Hooks section');
+  if (!assertions.settingsRunnersVisible) failed.push('Settings modal missing Remote SSH & Docker Sandboxes section');
+  if (!assertions.meshLivingSpecVisible || !assertions.meshHotspotLeasesVisible) {
+    failed.push(
+      `Cluster Mesh & Locks check failed: livingSpec=${assertions.meshLivingSpecVisible}, leases=${assertions.meshHotspotLeasesVisible}`,
+    );
+  }
+  if (!assertions.semanticSearchResultVisible) failed.push('Semantic BM25 search returned no visible results');
+  if (
+    !assertions.worklistSandboxSelector?.dialogOpen ||
+    !assertions.worklistSandboxSelector?.hasHost ||
+    !assertions.worklistSandboxSelector?.hasDocker ||
+    !assertions.worklistSandboxSelector?.hasSsh
+  ) {
+    failed.push(`Worklist Kanban sandbox selector check failed: ${JSON.stringify(assertions.worklistSandboxSelector)}`);
+  }
   if (
     !assertions.themeToggle ||
     assertions.themeToggle.beforeTheme === assertions.themeToggle.afterTheme ||

@@ -232,28 +232,31 @@ node bin/taksal.mjs /path/to/your-repo</pre>
 node bin/taksal.mjs daemon start --port 4111 --scheduler --sync-github
 node bin/taksal.mjs daemon status --json
 
-<span class="c"># Environment, deploy contract verify, workflows &amp; spend stats</span>
+<span class="c"># Intelligence, LSP, semantic index, sandbox &amp; remote runners</span>
 node bin/taksal.mjs doctor --json
-node bin/taksal.mjs deploy-verify --json
-node bin/taksal.mjs workflow run fix-ci-and-pr --dry-run --json
-node bin/taksal.mjs export 1 --format html --out replay.html
-node bin/taksal.mjs stats --days 7 --json</pre>
+node bin/taksal.mjs index query "merge queue" --json
+node bin/taksal.mjs lsp status --json
+node bin/taksal.mjs sandbox probe --json
+node bin/taksal.mjs runner list --json
+node bin/taksal.mjs hooks list --json
+node bin/taksal.mjs import scan --json</pre>
                 </div>
               </div>
 
               <div class="doc-block">
-                <h3>Live Session, Handoff &amp; PR Control</h3>
-                <p>Inspect SQLite state offline or control a running Taksal server over HTTP.</p>
+                <h3>Live Session, Mesh, Spec &amp; Worklist Control</h3>
+                <p>Inspect SQLite state offline or orchestrate parallel worktrees, living specs, and Bugbot PR fixes.</p>
                 <div class="code-card">
                   <div class="code-card-head">
-                    <span>sessions &amp; approvals</span>
+                    <span>sessions, mesh &amp; worklist</span>
                     <button type="button" class="copy-btn" data-copy-target="code-cli-2">Copy</button>
                   </div>
-                  <pre id="code-cli-2"><span class="c"># Offline local inspection</span>
+                  <pre id="code-cli-2"><span class="c"># Offline inspection, agent mesh, living spec &amp; PR auto-fix</span>
 node bin/taksal.mjs status --json
-node bin/taksal.mjs sessions --status awaiting_approval --json
-node bin/taksal.mjs approvals --json
-node bin/taksal.mjs prs --json
+node bin/taksal.mjs mesh snapshot --json
+node bin/taksal.mjs spec show --json
+node bin/taksal.mjs autofix plan --pr 12 --json
+node bin/taksal.mjs worklist list --json
 
 <span class="c"># Headless ask, session handoff, approval &amp; PR creation</span>
 node bin/taksal.mjs ask "Add edge-case tests" --session 1 --json
