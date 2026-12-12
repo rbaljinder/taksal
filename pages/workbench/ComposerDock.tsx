@@ -49,7 +49,7 @@ export interface ComposerApprovalBannerItem {
 
 export interface ComposerMentionCandidate {
   readonly id: string;
-  readonly kind: 'diff' | 'pr' | 'verify' | 'process' | 'file' | 'skill';
+  readonly kind: 'diff' | 'pr' | 'verify' | 'process' | 'file' | 'skill' | 'codebase' | 'spec';
   readonly token: string;
   readonly label: string;
   readonly detail: string;

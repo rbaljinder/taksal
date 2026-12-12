@@ -36,7 +36,11 @@ export interface WorklistModalProps {
   readonly onRemoveTask: (taskId: string) => void;
   readonly onMarkStatus: (taskId: string, status: WorklistTaskUiItem['status']) => void;
   readonly onRunTaskNow: (task: WorklistTaskUiItem) => void;
-  readonly onRunQueue?: (opts: { readonly autoRunTests: boolean; readonly maxTasks: number }) => void;
+  readonly onRunQueue?: (opts: {
+    readonly autoRunTests: boolean;
+    readonly maxTasks: number;
+    readonly sandboxMode?: 'host' | 'docker' | 'ssh';
+  }) => void;
   readonly onCopyDigest: () => void;
   readonly onClose: () => void;
 }
@@ -99,6 +103,7 @@ export function WorklistModal({
   const [prompt, setPrompt] = useState('');
   const [branch, setBranch] = useState('');
   const [autoRunTests, setAutoRunTests] = useState(true);
+  const [sandboxMode, setSandboxMode] = useState<'host' | 'docker' | 'ssh'>('host');
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('kanban');
   const [composerOpen, setComposerOpen] = useState(tasks.length === 0);
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
@@ -188,6 +193,19 @@ export function WorklistModal({
             </button>
             {onRunQueue && (
               <>
+                <div className="tk-seg-track" title="Execution sandbox target for unattended queue test runs">
+                  {(['host', 'docker', 'ssh'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className="tk-seg"
+                      data-active={sandboxMode === mode ? 'true' : undefined}
+                      onClick={() => setSandboxMode(mode)}
+                    >
+                      {mode === 'host' ? 'Host' : mode === 'docker' ? 'Docker' : 'SSH'}
+                    </button>
+                  ))}
+                </div>
                 <button
                   type="button"
                   className="tk-ghost tk-ghost-sm"
@@ -202,7 +220,7 @@ export function WorklistModal({
                   className="tk-primary-cta"
                   style={{ fontSize: 11.5, height: 26, padding: '0 10px' }}
                   disabled={busy || spendBlocked || queuedCount === 0}
-                  onClick={() => onRunQueue({ autoRunTests, maxTasks: Math.max(1, queuedCount) })}
+                  onClick={() => onRunQueue({ autoRunTests, maxTasks: Math.max(1, queuedCount), sandboxMode })}
                 >
                   Run Queue ({queuedCount}) ▶
                 </button>

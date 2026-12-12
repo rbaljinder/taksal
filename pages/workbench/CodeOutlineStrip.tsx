@@ -30,6 +30,12 @@ export interface SymbolRenamePreviewUi {
   readonly applied: boolean;
 }
 
+export interface InlineCompletionUi {
+  readonly insertText: string;
+  readonly label: string;
+  readonly source: 'symbol-index' | 'structural-heuristic';
+}
+
 export function CodeOutlineStrip({
   content,
   onFindReferences,
@@ -41,6 +47,11 @@ export function CodeOutlineStrip({
   renamePreview,
   onPreviewRename,
   onApplyRename,
+  editing = false,
+  inlineCompletion,
+  onRequestInlineComplete,
+  onAcceptInlineComplete,
+  onDismissInlineComplete,
 }: {
   readonly content: string;
   readonly onFindReferences: (symbolName: string) => void;
@@ -52,11 +63,16 @@ export function CodeOutlineStrip({
   readonly renamePreview?: SymbolRenamePreviewUi | null;
   readonly onPreviewRename?: (oldName: string, newName: string) => void;
   readonly onApplyRename?: (oldName: string, newName: string) => void;
+  readonly editing?: boolean;
+  readonly inlineCompletion?: InlineCompletionUi | null;
+  readonly onRequestInlineComplete?: () => void;
+  readonly onAcceptInlineComplete?: (insertText: string) => void;
+  readonly onDismissInlineComplete?: () => void;
 }) {
   const symbols = useMemo(() => extractCodeOutlineSymbols(content, 20), [content]);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
-  if (symbols.length === 0) return null;
+  if (symbols.length === 0 && !editing) return null;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
@@ -85,6 +101,17 @@ export function CodeOutlineStrip({
         >
           Outline ({symbols.length})
         </span>
+        {editing && onRequestInlineComplete && (
+          <button
+            type="button"
+            className="tk-ghost tk-ghost-xs"
+            style={{ color: 'var(--accent)', fontWeight: 600, flexShrink: 0 }}
+            onClick={onRequestInlineComplete}
+            title="Suggest symbol-index or structural inline Tab completion at end of draft"
+          >
+            Tab Suggest
+          </button>
+        )}
         {symbols.map((sym) => (
           <button
             key={`${sym.kind}-${sym.name}-${sym.line}`}
@@ -106,6 +133,56 @@ export function CodeOutlineStrip({
           </button>
         ))}
       </div>
+      {editing && inlineCompletion && inlineCompletion.insertText && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            padding: '5px 10px',
+            borderBottom: '1px solid var(--line)',
+            background: 'var(--raised)',
+            fontSize: 11,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
+            <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--status-good)', flexShrink: 0 }}>
+              {inlineCompletion.label}
+            </span>
+            <code
+              style={{
+                fontFamily: 'var(--mono)',
+                fontSize: 10.5,
+                color: 'var(--ink-muted)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {inlineCompletion.insertText.replace(/\n/g, ' ↵ ')}
+            </code>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+            {onAcceptInlineComplete && (
+              <button
+                type="button"
+                className="tk-primary-cta"
+                style={{ padding: '1px 8px', fontSize: 10.5 }}
+                onClick={() => onAcceptInlineComplete(inlineCompletion.insertText)}
+              >
+                Insert (Tab)
+              </button>
+            )}
+            {onDismissInlineComplete && (
+              <button type="button" className="tk-ghost tk-ghost-xs" onClick={onDismissInlineComplete}>
+                ×
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {(inspectLoading || inspectedSymbol) && (
         <div
           style={{

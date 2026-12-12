@@ -75,6 +75,7 @@ import {
 } from './workbench/CheckpointsModal.tsx';
 import {
   CodeOutlineStrip,
+  type InlineCompletionUi,
   type SymbolDefinitionUi,
   type SymbolRenamePreviewUi,
 } from './workbench/CodeOutlineStrip.tsx';
@@ -1179,6 +1180,8 @@ function TaksalIDE() {
     setInspectSymbolLoading,
     renamePreview,
     setRenamePreview,
+    inlineCompletion,
+    setInlineCompletion,
     remoteRunnersState,
     setRemoteRunnersState,
     livingSpecState,
@@ -2924,6 +2927,34 @@ function TaksalIDE() {
         }
       } else if (outcome.status === 'refused') {
         notify('bad', outcome.message);
+      }
+    } catch (err) {
+      notify('bad', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleRequestInlineComplete() {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId || !loadedFile) return;
+    const text = draftFileContent;
+    try {
+      const outcome = await cmdManageLspIntelligence.run(
+        { id: repoId },
+        {
+          action: 'inline_complete',
+          file_path: loadedFile.path,
+          content: text.slice(-30_000),
+          cursor_offset: Math.min(text.length, 30_000),
+        },
+      );
+      if (outcome.status === 'applied' && outcome.output) {
+        const parsed = JSON.parse(outcome.output.completion_json) as InlineCompletionUi & { ok?: boolean };
+        if (parsed?.ok && parsed.insertText) {
+          setInlineCompletion({ insertText: parsed.insertText, label: parsed.label, source: parsed.source });
+        } else {
+          setInlineCompletion(null);
+          notify('info', 'No inline completion available at the end of the current draft.');
+        }
       }
     } catch (err) {
       notify('bad', err instanceof Error ? err.message : String(err));
@@ -5449,6 +5480,20 @@ function TaksalIDE() {
   const composerMentionCandidates = useMemo<ComposerMentionCandidate[]>(() => {
     const out: ComposerMentionCandidate[] = [
       {
+        id: 'm-codebase',
+        kind: 'codebase',
+        token: '@codebase',
+        label: 'Semantic Codebase',
+        detail: 'BM25 + import-graph auto-pack top relevant files for this prompt',
+      },
+      {
+        id: 'm-spec',
+        kind: 'spec',
+        token: '@spec',
+        label: 'Living Shared Spec',
+        detail: '.taksal/spec.md goal, shared contracts & open acceptance checks',
+      },
+      {
         id: 'm-diff',
         kind: 'diff',
         token: '@diff',
@@ -5522,6 +5567,56 @@ function TaksalIDE() {
 
   function handlePickMention(cand: ComposerMentionCandidate) {
     if (!activeSession) return;
+    if (cand.kind === 'codebase') {
+      const repoId = focusedRepo?.id ?? repoList[0]?.id;
+      const seedQuery = composerText.replace(/@\S*/g, '').trim() || activeSession.title || 'worktree commands';
+      if (repoId) {
+        void cmdQueryCodeIntelligence
+          .run({ id: repoId }, { action: 'semantic_search', query: seedQuery, limit: 3 })
+          .then((out) => {
+            if (out.status === 'applied' && out.output) {
+              try {
+                const hits = JSON.parse(out.output.results_json) as readonly SemanticHitUi[];
+                const summary = hits.map((h) => `${h.path}:${h.line} (BM25 ${h.score.toFixed(1)})`).join(', ');
+                for (const h of hits.slice(0, 3)) {
+                  void handleUpsertContext({
+                    kind: h.path.toLowerCase().endsWith('.md') ? 'spec' : 'file',
+                    ref: `${h.path}:${Math.max(1, h.line - 15)}-${h.line + 45}`,
+                    title: `${h.path}:L${h.line}`,
+                    enabled: true,
+                  });
+                }
+                setAttachments((prev) =>
+                  prev.some((a) => a.id === cand.id)
+                    ? prev
+                    : [...prev, { id: cand.id, label: '@codebase', text: summary || 'Semantic index synced' }],
+                );
+                notify('good', hits.length > 0 ? `Pinned ${hits.length} semantic @codebase file(s): ${summary}` : 'Semantic index queried.');
+              } catch {
+                // ignore
+              }
+            }
+          });
+      }
+      return;
+    }
+    if (cand.kind === 'spec') {
+      void handleLivingSpecSteering({ action: 'snapshot' }, { silent: true });
+      setAttachments((prev) =>
+        prev.some((a) => a.id === cand.id)
+          ? prev
+          : [
+              ...prev,
+              {
+                id: cand.id,
+                label: '@spec',
+                path: '.taksal/spec.md',
+                text: livingSpecState?.goal || 'Active .taksal/spec.md contracts & acceptance checklist',
+              },
+            ],
+      );
+      return;
+    }
     if (cand.kind === 'file' && cand.ref) {
       void handleUpsertContext({
         kind: cand.ref.toLowerCase().endsWith('.md') ? 'spec' : 'file',
@@ -7395,6 +7490,14 @@ function TaksalIDE() {
                                       renamePreview={renamePreview}
                                       onPreviewRename={(oldName, newName) => void handleSymbolRename(oldName, newName, false)}
                                       onApplyRename={(oldName, newName) => void handleSymbolRename(oldName, newName, true)}
+                                      editing={editingFile}
+                                      inlineCompletion={inlineCompletion}
+                                      onRequestInlineComplete={() => void handleRequestInlineComplete()}
+                                      onAcceptInlineComplete={(insertText) => {
+                                        setDraftFileContent((prev) => `${prev}${insertText}`);
+                                        setInlineCompletion(null);
+                                      }}
+                                      onDismissInlineComplete={() => setInlineCompletion(null)}
                                       onFindReferences={(sym) => {
                                         setSearchQuery(sym);
                                         setMainTab('search');
@@ -9987,7 +10090,7 @@ function TaksalIDE() {
             void handleUpdateWorklistStatus(task.id, 'running');
             void handleComposerSubmit(task.prompt);
           }}
-          onRunQueue={({ autoRunTests, maxTasks }) => {
+          onRunQueue={({ autoRunTests, maxTasks, sandboxMode }) => {
             const targetRepo = focusedRepo ?? repoList[0];
             if (!targetRepo) return;
             void runAction(async () => {
@@ -9997,6 +10100,7 @@ function TaksalIDE() {
                   action: 'run_queue',
                   auto_run_tests: autoRunTests,
                   max_tasks: maxTasks,
+                  sandbox_mode: sandboxMode ?? 'host',
                   daily_usd_cap: spendCapPolicy.hardPauseEnabled ? spendCapPolicy.dailyHardCapUsd : 0,
                   current_spend_usd: spendBudget.todaySpendUsd,
                 },

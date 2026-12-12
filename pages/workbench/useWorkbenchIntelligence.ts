@@ -10,7 +10,7 @@
  */
 import { useState } from 'react';
 import type { ClusterMeshState, LivingSpecUiState } from './ClusterMeshPanel.tsx';
-import type { SymbolDefinitionUi, SymbolRenamePreviewUi } from './CodeOutlineStrip.tsx';
+import type { InlineCompletionUi, SymbolDefinitionUi, SymbolRenamePreviewUi } from './CodeOutlineStrip.tsx';
 import type { SemanticHitUi, SemanticIndexStatsUi } from './UnifiedSearchView.tsx';
 
 export interface RemoteRunnersUiState {
@@ -41,6 +41,7 @@ export function useWorkbenchIntelligenceState() {
   const [inspectedSymbol, setInspectedSymbol] = useState<SymbolDefinitionUi | null>(null);
   const [inspectSymbolLoading, setInspectSymbolLoading] = useState(false);
   const [renamePreview, setRenamePreview] = useState<SymbolRenamePreviewUi | null>(null);
+  const [inlineCompletion, setInlineCompletion] = useState<InlineCompletionUi | null>(null);
   const [remoteRunnersState, setRemoteRunnersState] = useState<RemoteRunnersUiState | null>(null);
   const [livingSpecState, setLivingSpecState] = useState<LivingSpecUiState | null>(null);
   const [steeringNotesState, setSteeringNotesState] = useState<readonly SteeringNoteUiItem[]>([]);
@@ -62,6 +63,8 @@ export function useWorkbenchIntelligenceState() {
     setInspectSymbolLoading,
     renamePreview,
     setRenamePreview,
+    inlineCompletion,
+    setInlineCompletion,
     remoteRunnersState,
     setRemoteRunnersState,
     livingSpecState,

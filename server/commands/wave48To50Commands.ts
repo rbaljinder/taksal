@@ -130,6 +130,8 @@ export const manageWorklistTasks = defineCommand({
     max_tasks: field.int({ min: 1, max: 20, optional: true }),
     daily_usd_cap: field.number({ min: 0, max: 10_000, optional: true }),
     current_spend_usd: field.number({ min: 0, max: 10_000, optional: true }),
+    sandbox_mode: field.choice(['host', 'docker', 'ssh'] as const, { optional: true }),
+    remote_runner_name: field.text({ max: 64, optional: true }),
   },
   output: shape({
     tasks_json: text({ max: 32_000 }),
@@ -149,6 +151,8 @@ export const manageWorklistTasks = defineCommand({
         autoRunTests: Boolean(input.auto_run_tests),
         dailyUsdCap: input.daily_usd_cap ?? 0,
         currentSpendUsd: input.current_spend_usd ?? 0,
+        sandboxMode: input.sandbox_mode ?? 'host',
+        ...(input.remote_runner_name?.trim() ? { remoteRunnerName: input.remote_runner_name.trim() } : {}),
         nowIso: stamp,
       });
       return { tasks: [...report.tasks], digest: report.digestMarkdown, message: report.message };
