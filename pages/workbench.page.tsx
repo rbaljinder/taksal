@@ -22,7 +22,6 @@ import {
   AgentUiProvider,
   CodeSurface,
   CommandPalette,
-  DiffSurface,
   PlanView,
   RaceCompare,
   TabStrip,
@@ -78,7 +77,6 @@ import {
   type VisualSnapshotRow,
 } from './workbench/AppPreviewPane.tsx';
 import {
-  CheckpointsModal,
   type TurnCheckpointDiffView,
   type WorktreeCheckpointView,
 } from './workbench/CheckpointsModal.tsx';
@@ -96,7 +94,6 @@ import {
 } from './workbench/ComposerDock.tsx';
 import { ConflictResolverPanel, type ConflictedFileView } from './workbench/ConflictResolverPanel.tsx';
 import {
-  ContextSkillsModal,
   type AgentPersonaView,
   type ContextBudgetView,
   type DiscoveredPluginEntry,
@@ -107,52 +104,44 @@ import {
   type SessionContextItemRow,
   type SessionEvalReportView,
 } from './workbench/ContextSkillsModal.tsx';
-import { QuickOpenModal } from './workbench/QuickOpenModal.tsx';
-import { RaceArenaView } from './workbench/RaceArenaView.tsx';
 import { DiffReviewHeaderBar } from './workbench/DiffReviewHeaderBar.tsx';
 import { MobileWorkspaceNav } from './workbench/MobileWorkspaceNav.tsx';
-import { SessionCrudModals } from './workbench/SessionCrudModals.tsx';
 import type { KnowledgeCitationUiItem, KnowledgeDocUiItem } from './workbench/KnowledgeBasePanel.tsx';
 import { useWorkbenchCommandPalette } from './workbench/useWorkbenchCommandPalette.ts';
 import { useWorkbenchIntelligenceState } from './workbench/useWorkbenchIntelligence.ts';
 import { useWorkbenchCodeIntelActions } from './workbench/useWorkbenchCodeIntelActions.ts';
 import { useWorkbenchGovernanceActions } from './workbench/useWorkbenchGovernanceActions.ts';
 import { WorkbenchBottomDrawer } from './workbench/WorkbenchBottomDrawer.tsx';
+import { PierreDiffReviewList } from './workbench/PierreDiffReviewList.tsx';
+import { WorkbenchSecondaryViews } from './workbench/WorkbenchSecondaryViews.tsx';
+import { WorkbenchModalHost } from './workbench/WorkbenchModalHost.tsx';
 import { ChatThreadView } from './workbench/ChatThreadView.tsx';
 import {
-  SettingsModal,
   type AccentPalettePref,
   type DensityPref,
   type ThemeModePref,
 } from './workbench/SettingsModal.tsx';
-import { ShortcutsModal } from './workbench/ShortcutsModal.tsx';
 import { TopNavBar } from './workbench/TopNavBar.tsx';
 import {
-  UnifiedSearchView,
   type SearchScopeMode,
   type SemanticHitUi,
 } from './workbench/UnifiedSearchView.tsx';
 import type { ParsedTerminalLocation } from './workbench/TerminalPanel.tsx';
 import { BlameGutterPanel, CommitHistoryPanel } from './workbench/CommitHistoryPanel.tsx';
 import {
-  ConnectorsView,
   type ConnectorRow,
   type ExternalItemRow,
 } from './workbench/ConnectorsView.tsx';
 import {
-  AnalyticsModal,
   type RoutingPresetView,
   type SmartRoutingPolicyView,
   type WorkspaceAnalyticsView,
 } from './workbench/AnalyticsModal.tsx';
 import {
-  EnvironmentDoctorModal,
   type EnvironmentDoctorViewReport,
   type WorktreeHygieneReportView,
 } from './workbench/EnvironmentDoctorModal.tsx';
-import { ClusterStudioTab } from './workbench/ClusterStudioTab.tsx';
 import {
-  GithubCockpitView,
   type ActionRunDetailViewData,
   type DiscoveredGithubRepoEntry,
   type GithubPrRow,
@@ -172,8 +161,8 @@ import { ObservedSessionCard } from './workbench/ObservedSessionCard.tsx';
 import { PrePrReviewCard } from './workbench/PrePrReviewCard.tsx';
 import { RichPreviewSurface } from './workbench/RichPreviewSurface.tsx';
 import { ReviewFileTree } from './workbench/ReviewFileTree.tsx';
-import { RoutinesView, type RoutineRow, type RoutineRunRow } from './workbench/RoutinesView.tsx';
-import { type DagNodeOutcomeView, type DagRunSnapshotView } from './workbench/WorkflowDagPanel.tsx';
+import { type RoutineRow, type RoutineRunRow } from './workbench/RoutinesView.tsx';
+import { type DagRunSnapshotView } from './workbench/WorkflowDagPanel.tsx';
 import { type VisualDiffStatusView } from './workbench/VerifyDrawerPanel.tsx';
 import {
   DiagnosticsStrip,
@@ -182,15 +171,10 @@ import {
 } from './workbench/DiagnosticsStrip.tsx';
 import { SessionTreeSidebar } from './workbench/SessionTreeSidebar.tsx';
 import {
-  GitBranchStashModal,
   type WorktreeBranchStashSnapshot,
 } from './workbench/GitBranchStashModal.tsx';
 import { type TestRunReportView } from './workbench/TestRunnerPanel.tsx';
-import { WorklistModal, type WorklistTaskUiItem } from './workbench/WorklistModal.tsx';
-import {
-  buildKanbanImportCandidates,
-  computeKanbanTelemetryMap,
-} from './workbench/kanbanPipelineHelpers.ts';
+import { type WorklistTaskUiItem } from './workbench/WorklistModal.tsx';
 import { useLiveSessionPresence } from './workbench/useLiveSessionPresence.ts';
 import { useWorkbenchInboxAlerts } from './workbench/useWorkbenchInboxAlerts.ts';
 import { useWorkbenchShortcuts } from './workbench/useWorkbenchShortcuts.ts';
@@ -203,7 +187,6 @@ import {
 } from './workbench/audioChime.ts';
 import {
   buildAutoVerifyFixPrompt,
-  buildHunkAiPrompt,
   buildTurnDiffLookup,
   computeFileOverlaps,
   computeReviewProgress,
@@ -5262,876 +5245,158 @@ function TaksalIDE() {
     />
   );
 
-  // Reusable Pierre Diff list + inline review comments panel.
+  // Reusable memoized Pierre Diff list + inline review comments panel (extracted Wave 75).
   const renderPierreDiffContent = () => (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {/* Wave 42.2 — Auto-Rebase Drift Banner */}
-      {focusedWorkspace && activeBranchSnapshot && activeBranchSnapshot.behindBase > 0 && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
-            flexWrap: 'wrap',
-            padding: '8px 12px',
-            borderRadius: 'var(--radius)',
-            border: '1px solid color-mix(in srgb, var(--status-warning) 38%, var(--line))',
-            background: 'color-mix(in srgb, var(--status-warning) 8%, var(--surface))',
-            fontSize: 12,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-            <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
-            <span>
-              <strong>{activeBranchSnapshot.behindBase} commit{activeBranchSnapshot.behindBase === 1 ? '' : 's'} behind</strong>{' '}
-              <code>{activeBranchSnapshot.baseBranch}</code>
-              {activeBranchSnapshot.aheadBase > 0 && ` (↑${activeBranchSnapshot.aheadBase} ahead)`}
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-sm"
-              onClick={() => void handleOpenBranchDrawer()}
-            >
-              Branches
-            </button>
-            <button
-              type="button"
-              className="tk-btn-secondary"
-              style={{ fontSize: 11.5, height: 24, padding: '0 10px' }}
-              disabled={branchBusyOp === 'rebase_base'}
-              onClick={() => void handleRunBranchStashOp('rebase_base')}
-            >
-              {branchBusyOp === 'rebase_base' ? 'Rebasing…' : `Rebase onto ${activeBranchSnapshot.baseBranch}`}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Wave 42.4 — Daily & Per-Repo Spend Cap Alert Banner */}
-      {spendBudget.status !== 'ok' && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
-            flexWrap: 'wrap',
-            padding: '7px 12px',
-            borderRadius: 'var(--radius)',
-            border: `1px solid color-mix(in srgb, ${spendBudget.status === 'exceeded' ? 'var(--status-critical)' : 'var(--status-warning)'} 42%, var(--line))`,
-            background: `color-mix(in srgb, ${spendBudget.status === 'exceeded' ? 'var(--status-critical)' : 'var(--status-warning)'} 8%, var(--surface))`,
-            fontSize: 11.5,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-            <span
-              className="tk-dot"
-              style={{ background: spendBudget.status === 'exceeded' ? 'var(--status-critical)' : 'var(--status-warning)' }}
-            />
-            <span className="tk-num">{spendBudget.headline}</span>
-          </div>
-          <button
-            type="button"
-            className="tk-ghost tk-ghost-xs"
-            onClick={() => setSettingsOpen(true)}
-          >
-            Spend Caps
-          </button>
-        </div>
-      )}
-
-      {/* Wave 42.1 — Batched Local Diff -> GitHub PR Review Draft Tray */}
-      {prDraftComments.length > 0 && (
-        <div
-          style={{
-            border: '1px solid color-mix(in srgb, var(--accent) 45%, var(--line))',
-            borderRadius: 'var(--radius)',
-            background: 'var(--surface)',
-            padding: '10px 12px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-              <strong style={{ fontSize: 12 }}>
-                GitHub PR Review Draft ({prDraftComments.length} comment{prDraftComments.length === 1 ? '' : 's'})
-              </strong>
-              {matchingOpenPrForBranch && (
-                <span className="tk-badge tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}>
-                  {matchingOpenPrForBranch.repo_slug}#{matchingOpenPrForBranch.pr_number}
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-xs"
-              onClick={() => setPrDraftComments([])}
-            >
-              Clear Draft
-            </button>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {prDraftComments.map((c) => (
-              <div
-                key={c.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  padding: '5px 8px',
-                  borderRadius: 6,
-                  background: 'var(--raised)',
-                  fontSize: 11.5,
-                }}
-              >
-                <div style={{ minWidth: 0 }}>
-                  <code style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--accent)' }}>
-                    {c.file}:{c.line}
-                  </code>{' '}
-                  <span style={{ color: 'var(--ink)' }}>{c.body}</span>
-                </div>
-                <button
-                  type="button"
-                  className="tk-ghost tk-ghost-xs"
-                  aria-label="Remove drafted PR comment"
-                  onClick={() => setPrDraftComments((prev) => prev.filter((item) => item.id !== c.id))}
-                >
-                  <UiIcon name="close" size={10} />
-                </button>
-              </div>
-            ))}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ width: 165 }}>
-              <Select
-                label="Review event"
-                labelHidden
-                value={prDraftEvent}
-                onValueChange={(v) => setPrDraftEvent(v as 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES')}
-                options={[
-                  { value: 'COMMENT', label: 'Comment' },
-                  { value: 'APPROVE', label: 'Approve' },
-                  { value: 'REQUEST_CHANGES', label: 'Request Changes' },
-                ]}
-              />
-            </div>
-            <div style={{ flex: '1 1 200px', minWidth: 160 }}>
-              <TextField
-                label="Review summary"
-                labelHidden
-                value={prDraftSummary}
-                onValueChange={setPrDraftSummary}
-                placeholder="Optional top-level PR review summary…"
-              />
-            </div>
-            <button
-              type="button"
-              className="tk-primary-cta"
-              disabled={submittingPrDraft || !matchingOpenPrForBranch}
-              onClick={() => void handleSubmitLocalPrReviewDraft()}
-            >
-              {submittingPrDraft
-                ? 'Submitting…'
-                : matchingOpenPrForBranch
-                  ? `Submit PR #${matchingOpenPrForBranch.pr_number} Review`
-                  : 'Sync PR to Submit'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {pendingComment && (
-        <div
-          style={{
-            border: '1px solid var(--accent)',
-            borderRadius: 'var(--radius)',
-            padding: 12,
-            background: 'var(--raised)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12 }}>
-            <strong style={{ color: 'var(--accent)' }}>
-              Review comment on {pendingComment.file}:{pendingComment.line}
-            </strong>
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-sm"
-              aria-label="Dismiss comment editor"
-              onClick={() => {
-                setPendingComment(null);
-                setCommentBody('');
-              }}
-            >
-              <UiIcon name="close" size={12} />
-            </button>
-          </div>
-          {pendingComment.code && (
-            <code
-              style={{
-                fontFamily: 'var(--mono)',
-                fontSize: 11,
-                padding: '4px 8px',
-                borderRadius: 'var(--radius)',
-                background: 'var(--surface)',
-                border: '1px solid var(--line)',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {pendingComment.code}
-            </code>
-          )}
-          <TextArea
-            label="Review comment"
-            labelHidden
-            value={commentBody}
-            onValueChange={setCommentBody}
-            rows={2}
-            placeholder="Describe the change you want the agent to make on this line…"
-          />
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-sm"
-              disabled={commentBody.trim().length < 2}
-              onClick={() => {
-                setPrDraftComments((prev) => [
-                  ...prev,
-                  {
-                    id: `prd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                    file: pendingComment.file,
-                    line: pendingComment.line,
-                    body: commentBody.trim(),
-                  },
-                ]);
-                setPendingComment(null);
-                setCommentBody('');
-                notify('good', `Added ${pendingComment.file}:${pendingComment.line} to GitHub PR Review draft.`);
-              }}
-            >
-              + Draft PR Comment
-            </button>
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-sm"
-              disabled={commentBody.trim().length < 2}
-              onClick={() => {
-                const snippet = `- \`${pendingComment.file}:${pendingComment.line}\`: ${commentBody.trim()}`;
-                setComposerText((prev) => (prev.trim() ? `${prev.trim()}\n${snippet}` : snippet));
-                setPendingComment(null);
-                setCommentBody('');
-                notify('good', `Queued review note for ${pendingComment.file}:${pendingComment.line} in composer.`);
-              }}
-            >
-              Queue in Composer
-            </button>
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-sm"
-              disabled={busy || commentBody.trim().length < 2}
-              onClick={() => void handleSubmitLineComment(false)}
-            >
-              Save Open
-            </button>
-            <button
-              type="button"
-              className="tk-primary-cta"
-              disabled={busy || commentBody.trim().length < 2}
-              onClick={() => void handleSubmitLineComment(true)}
-            >
-              Send to Agent
-            </button>
-          </div>
-        </div>
-      )}
-
-      {multiRepoFilePatches.length === 0 ? (
-        <div
-          style={{
-            padding: '24px 22px',
-            border: '1px dashed var(--line)',
-            borderRadius: 'var(--radius)',
-            background: 'var(--surface)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 16,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-            <div>
-              <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink)' }}>
-                Clean working tree · {scopedWorkspaceId === 'all' ? 'attached repos' : focusedWorkspace?.branch ?? 'workspace'}
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
-                No uncommitted diffs yet. Kick off your first workflow in one click:
-              </div>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="tk-btn-secondary"
-                onClick={() => {
-                  setMainTab('workspace');
-                  setShowDiffPane(true);
-                  setFilesRailOpen(true);
-                  setReviewPane('code');
-                  if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id);
-                }}
-              >
-                Browse &amp; Edit Code
-              </button>
-              {focusedWorkspace && (
-                <button
-                  type="button"
-                  className="tk-ghost tk-ghost-sm"
-                  disabled={busy}
-                  onClick={() => {
-                    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:4111';
-                    void runAction(async () => {
-                      const res = await cmdWriteMcpConfigToRepo.run(
-                        { id: focusedWorkspace.id },
-                        { base_url: origin },
-                      );
-                      await handleSyncSkills();
-                      return res;
-                    });
-                  }}
-                >
-                  Write .mcp.json
-                </button>
-              )}
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                onClick={() => {
-                  setMainTab('workspace');
-                  setShowChatPane(true);
-                }}
-              >
-                Prompt Agent
-              </button>
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-            {[
-              {
-                key: 'spec',
-                tag: 'SPEC & VERIFY',
-                title: 'Scan Repo & Generate SPEC.md',
-                desc: 'Inspect the repository structure and draft a verification-ready SPEC.md with build & test checks.',
-                disabled: busy || !activeSession,
-                onClick: () => {
-                  if (!activeSession) return;
-                  setMainTab('workspace');
-                  setShowChatPane(true);
-                  void runAction(() =>
-                    cmdSendPrompt.run(
-                      { id: activeSession.id },
-                      {
-                        prompt:
-                          'Scan this repository (list_files, package.json / README / key entrypoints) and propose a concise, verification-ready SPEC.md listing core architecture invariants and runnable test/lint checks.',
-                      },
-                    ),
-                  );
-                },
-              },
-              {
-                key: 'github',
-                tag: 'GITHUB COCKPIT',
-                title: 'Sync GitHub PRs & CI',
-                desc: 'Pull open PRs, review queue items, and GitHub Actions check rollups directly into Taksal.',
-                disabled: busy || !focusedRepo,
-                onClick: () => {
-                  if (!focusedRepo) return;
-                  setMainTab('github');
-                  void runAction(() => cmdSyncGithubCockpit.run({ id: focusedRepo.id }, {}));
-                },
-              },
-              {
-                key: 'connectors',
-                tag: 'CONNECTORS HUB',
-                title: 'Start from Jira / Slack',
-                desc: 'Pull Jira tickets, Confluence RFCs, or Slack/Teams threads and spin up an isolated worktree.',
-                disabled: false,
-                onClick: () => {
-                  setMainTab('connectors');
-                },
-              },
-              {
-                key: 'researcher',
-                tag: 'SUB-AGENT',
-                title: 'Spawn Researcher to Map Codebase',
-                desc: 'Launch a read-only researcher sub-agent to map architecture, entrypoints, and hot files.',
-                disabled: busy || !activeSession,
-                onClick: () => {
-                  if (!activeSession) return;
-                  void runAction(() =>
-                    cmdSpawnSubagent.run(
-                      { id: activeSession.id },
-                      {
-                        title: `Codebase Map · ${focusedRepo?.name ?? 'repo'}`,
-                        agent_role: 'researcher',
-                        prompt:
-                          'Explore this repository read-only using list_files and read_file, then summarize the architecture, key modules, test commands, and risky areas.',
-                      },
-                    ),
-                  );
-                },
-              },
-            ].map((card) => (
-              <button
-                key={card.key}
-                type="button"
-                disabled={card.disabled}
-                onClick={card.onClick}
-                style={{
-                  textAlign: 'left',
-                  padding: '12px 13px',
-                  border: '1px solid var(--line)',
-                  borderRadius: 'var(--radius)',
-                  background: 'var(--raised)',
-                  cursor: card.disabled ? 'not-allowed' : 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 4,
-                  opacity: card.disabled ? 0.6 : 1,
-                }}
-              >
-                <span style={{ fontSize: 10, fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--accent)', letterSpacing: '0.04em' }}>
-                  {card.tag}
-                </span>
-                <strong style={{ fontSize: 12.5, color: 'var(--ink)' }}>{card.title}</strong>
-                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.4 }}>{card.desc}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : (
-        (diffShowAllStacked ? multiRepoFilePatches : activeDiffSelection ? [activeDiffSelection] : []).map((fileItem) => {
-          const isViewed = Boolean(viewedFiles[fileItem.key]);
-          const isCollapsed = Boolean(collapsedDiffFiles[fileItem.key]);
-          const isFocusedFile = selectedDiffFile === fileItem.key || selectedDiffFile === fileItem.path;
-          const fileHunks = splitFilePatchIntoHunks(fileItem.patch);
-          const hunksExpanded = Boolean(expandedHunksByFile[fileItem.key]);
-          return (
-            <div
-              key={fileItem.key}
-              id={`tk-diff-file-${fileItem.key.replace(/[^a-zA-Z0-9_-]/g, '_')}`}
-              className="tk-diff-card"
-              style={{
-                border: `1px solid ${isFocusedFile ? 'color-mix(in srgb, var(--accent) 55%, var(--line))' : 'var(--line)'}`,
-                borderRadius: 'var(--radius)',
-                overflow: 'hidden',
-                background: 'var(--surface)',
-              }}
-            >
-              {/* Crisp 32px single-row file header (Pierre inner [data-diffs-header] is hidden) */}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'nowrap',
-                  gap: 8,
-                  padding: '0 10px',
-                  height: 32,
-                  borderBottom: isCollapsed ? 'none' : '1px solid var(--line)',
-                  background: 'var(--raised)',
-                  fontSize: 11.5,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 auto', minWidth: 0, overflow: 'hidden' }}>
-                  <button
-                    type="button"
-                    className="tk-tree-caret"
-                    onClick={() => toggleCollapsedDiffFile(fileItem.key)}
-                    title={isCollapsed ? 'Expand file diff' : 'Collapse file diff'}
-                    aria-label={isCollapsed ? `Expand ${fileItem.path}` : `Collapse ${fileItem.path}`}
-                  >
-                    <UiIcon name="chevron" size={11} open={!isCollapsed} />
-                  </button>
-                  <code
-                    style={{
-                      fontFamily: 'var(--mono)',
-                      fontSize: 11.5,
-                      fontWeight: 500,
-                      letterSpacing: '-0.01em',
-                      color: isViewed ? 'var(--ink-muted)' : 'var(--ink)',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                    title={isMultiRepoSession ? `${fileItem.shortRepo} · ${fileItem.path}` : fileItem.path}
-                  >
-                    {fileItem.path}
-                  </code>
-                  <span className="tk-num" style={{ fontSize: 10.5, fontFamily: 'var(--mono)', flexShrink: 0, opacity: 0.9 }}>
-                    <span style={{ color: 'var(--status-good)' }}>+{fileItem.additions}</span>{' '}
-                    <span style={{ color: 'var(--status-critical)' }}>-{fileItem.deletions}</span>
-                  </span>
-                  {(() => {
-                    const totalDelta = Math.max(1, fileItem.additions + fileItem.deletions);
-                    const addPct = Math.round((fileItem.additions / totalDelta) * 100);
-                    const delPct = 100 - addPct;
-                    const openFileCommentCount = diffCommentList.filter(
-                      (c) => c.workspace_id === fileItem.workspaceId && c.file_path === fileItem.path && c.status === 'open',
-                    ).length;
-                    return (
-                      <span
-                        className="tk-diff-secondary-action"
-                        title={`Change density: +${fileItem.additions} / -${fileItem.deletions} across ${fileHunks.length} hunk(s)${openFileCommentCount > 0 ? ` · ${openFileCommentCount} open comment(s)` : ''}`}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 4,
-                          flexShrink: 0,
-                        }}
-                      >
-                        <span
-                          style={{
-                            width: 34,
-                            height: 5,
-                            borderRadius: 999,
-                            overflow: 'hidden',
-                            display: 'inline-flex',
-                            background: 'var(--line)',
-                          }}
-                        >
-                          {addPct > 0 && (
-                            <span style={{ width: `${addPct}%`, background: 'var(--status-good)', display: 'block' }} />
-                          )}
-                          {delPct > 0 && (
-                            <span style={{ width: `${delPct}%`, background: 'var(--status-critical)', display: 'block' }} />
-                          )}
-                        </span>
-                        {openFileCommentCount > 0 && (
-                          <span
-                            className="tk-dot"
-                            style={{ width: 6, height: 6, background: 'var(--status-warning)' }}
-                          />
-                        )}
-                      </span>
-                    );
-                  })()}
-                  {(() => {
-                    const overlap = fileOverlapsByKey[fileItem.key];
-                    if (!overlap) return null;
-                    const names = overlap.otherSessions.map((s) => s.sessionTitle).join(', ');
-                    return (
-                      <button
-                        type="button"
-                        className="tk-overlap-pill tk-num tk-diff-secondary-action"
-                        style={{ flexShrink: 0, padding: '0 5px' }}
-                        onClick={() => {
-                          setConflictsPanelOpen(true);
-                          void handleInspectConflicts();
-                        }}
-                        title={`Overlap warning: also edited in ${names} — click to inspect conflicts`}
-                      >
-                        <span>⚡{overlap.otherSessions.length}</span>
-                      </button>
-                    );
-                  })()}
-                </div>
-                <div className="tk-diff-card-actions" style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
-                  {fileHunks.length > 0 && (
-                    <button
-                      type="button"
-                      className="tk-ghost tk-ghost-xs tk-num"
-                      data-active={hunksExpanded ? 'true' : undefined}
-                      onClick={() =>
-                        setExpandedHunksByFile((prev) => ({
-                          ...prev,
-                          [fileItem.key]: !prev[fileItem.key],
-                        }))
-                      }
-                      title="Toggle per-hunk Accept / Revert / Comment controls ([ / ] to step hunks)"
-                    >
-                      Hunks ({fileHunks.length})
-                    </button>
-                  )}
-                  {(() => {
-                    const isStaged = (stagedFilesByWs[fileItem.workspaceId] ?? []).includes(fileItem.path);
-                    return (
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-xs tk-diff-secondary-action"
-                        data-active={isStaged ? 'true' : undefined}
-                        disabled={busy}
-                        onClick={() =>
-                          void handleGitWorktreeOp(
-                            fileItem.workspaceId,
-                            isStaged ? 'unstage' : 'stage',
-                            { filePath: fileItem.path },
-                          )
-                        }
-                        title={isStaged ? `Unstage ${fileItem.path}` : `Stage ${fileItem.path} for commit`}
-                      >
-                        <span style={{ color: isStaged ? 'var(--accent)' : undefined }}>
-                          {isStaged ? 'Staged' : 'Stage'}
-                        </span>
-                      </button>
-                    );
-                  })()}
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-xs tk-diff-secondary-action"
-                    data-active={isViewed ? 'true' : undefined}
-                    onClick={() => toggleViewedFile(fileItem.key)}
-                    title={isViewed ? 'Mark file unviewed and expand' : 'Mark file viewed and collapse'}
-                    aria-label={isViewed ? `Mark ${fileItem.path} unviewed` : `Mark ${fileItem.path} viewed`}
-                  >
-                    <span style={{ color: isViewed ? 'var(--status-good)' : 'var(--ink-muted)', display: 'inline-flex' }}>
-                      <UiIcon name={isViewed ? 'check' : 'circle'} size={11} />
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-xs tk-diff-secondary-action"
-                    onClick={() => {
-                      setPendingComment({ workspaceId: fileItem.workspaceId, file: fileItem.path, line: 1, code: '' });
-                      setCommentBody('');
-                    }}
-                    title={`Add review comment on ${fileItem.path}`}
-                    aria-label={`Comment on ${fileItem.path}`}
-                  >
-                    <UiIcon name="plus" size={11} />
-                  </button>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-xs"
-                    onClick={() => {
-                      setScopedWorkspaceId(fileItem.workspaceId);
-                      setMainTab('workspace');
-                      setShowDiffPane(true);
-                      setFilesRailOpen(true);
-                      setReviewPane('code');
-                      void loadWorkspaceFile(fileItem.workspaceId, fileItem.path);
-                    }}
-                    title={`Open ${fileItem.path} in code editor`}
-                  >
-                    Open
-                  </button>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-xs"
-                    disabled={busy}
-                    onClick={() => void handleRevertFile(fileItem.workspaceId, fileItem.path)}
-                    title={`Revert ${fileItem.path}`}
-                    aria-label={`Revert ${fileItem.path}`}
-                  >
-                    <UiIcon name="restore" size={11} />
-                  </button>
-                </div>
-              </div>
-              {!isCollapsed && hunksExpanded && fileHunks.length > 0 && (
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 4,
-                    padding: '6px 8px',
-                    borderBottom: '1px solid var(--line)',
-                    background: 'var(--ground)',
-                  }}
-                >
-                  {fileHunks.map((hk) => {
-                    const isHunkFocused =
-                      activeHunkCursor?.fileKey === fileItem.key && activeHunkCursor?.hunkIndex === hk.index;
-                    return (
-                      <div
-                        key={`${fileItem.key}:hunk:${hk.index}`}
-                        id={`tk-hunk-${fileItem.key.replace(/[^a-zA-Z0-9_-]/g, '_')}-${hk.index}`}
-                        className="tk-hunk-row"
-                        data-active={isHunkFocused ? 'true' : undefined}
-                        onClick={() => {
-                          setSelectedDiffFile(fileItem.key);
-                          setActiveHunkCursor({ fileKey: fileItem.key, hunkIndex: hk.index });
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
-                          <span className="tk-badge tk-num" style={{ fontFamily: 'var(--mono)' }}>
-                            Hunk {hk.index + 1}/{fileHunks.length} · L{hk.newStart}
-                          </span>
-                          <code
-                            style={{
-                              fontFamily: 'var(--mono)',
-                              fontSize: 10.5,
-                              color: 'var(--ink-muted)',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {hk.header}
-                          </code>
-                          <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, flexShrink: 0 }}>
-                            <span style={{ color: 'var(--status-good)' }}>+{hk.additions}</span>{' '}
-                            <span style={{ color: 'var(--status-critical)' }}>-{hk.deletions}</span>
-                          </span>
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                          <button
-                            type="button"
-                            className="tk-hunk-accept-btn"
-                            disabled={busy}
-                            title="Accept (Stage) this hunk (shortcut: a)"
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              void handleGitHunkOp(fileItem.workspaceId, 'stage_hunk', hk.patch);
-                            }}
-                          >
-                            Accept
-                          </button>
-                          <button
-                            type="button"
-                            className="tk-ghost tk-ghost-xs"
-                            disabled={busy}
-                            title="Revert this hunk (shortcut: x)"
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              void handleGitHunkOp(fileItem.workspaceId, 'revert_hunk', hk.patch);
-                            }}
-                          >
-                            Revert
-                          </button>
-                          <button
-                            type="button"
-                            className="tk-ghost tk-ghost-xs"
-                            disabled={busy}
-                            title="Ask agent to explain this hunk in plain language"
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              const prompt = buildHunkAiPrompt('explain', {
-                                file: fileItem.path,
-                                startLine: hk.newStart,
-                                header: hk.header,
-                                patch: hk.patch,
-                              });
-                              setShowChatPane(true);
-                              setComposerText(prompt);
-                              void handleComposerSubmit(prompt);
-                            }}
-                          >
-                            Explain
-                          </button>
-                          <button
-                            type="button"
-                            className="tk-ghost tk-ghost-xs"
-                            disabled={busy}
-                            title="Ask agent to generate focused unit tests for this hunk"
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              const prompt = buildHunkAiPrompt('test', {
-                                file: fileItem.path,
-                                startLine: hk.newStart,
-                                header: hk.header,
-                                patch: hk.patch,
-                              });
-                              setShowChatPane(true);
-                              setComposerText(prompt);
-                              void handleComposerSubmit(prompt);
-                            }}
-                          >
-                            Test
-                          </button>
-                          <button
-                            type="button"
-                            className="tk-ghost tk-ghost-xs"
-                            title="Add inline review comment on this hunk (shortcut: c)"
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              setPendingComment({
-                                workspaceId: fileItem.workspaceId,
-                                file: fileItem.path,
-                                line: hk.newStart,
-                                code: hk.header,
-                              });
-                              setCommentBody('');
-                            }}
-                          >
-                            Comment
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-              {!isCollapsed && (
-                <DiffSurface
-                  patch={fileItem.patch}
-                  selectedFile={fileItem.path}
-                  diffStyle={diffStyle}
-                  maxLinesPerFile={400}
-                  annotations={annotationsForPatchFile(fileItem.workspaceId, fileItem.path)}
-                  onLineComment={(file, line, content) => {
-                    setPendingComment({ workspaceId: fileItem.workspaceId, file: file || fileItem.path, line, code: content });
-                    setCommentBody('');
-                  }}
-                  onAddToChat={handleAddToChat}
-                />
-              )}
-            </div>
-          );
-        })
-      )}
-
-      {/* Inline & Imported GitHub PR Review Comments */}
-      {scopedComments.length > 0 && (
-        <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
-          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 8 }}>
-            Review Comments & PR Threads ({scopedComments.length})
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {scopedComments.slice(0, 12).map((c) => {
-              const isGh = c.body.startsWith('[GH @');
-              return (
-                <div
-                  key={c.id}
-                  style={{
-                    fontSize: 12,
-                    padding: '8px 12px',
-                    border: '1px solid var(--line)',
-                    borderLeft: isGh ? '2px solid var(--status-info)' : '2px solid var(--accent)',
-                    borderRadius: 'var(--radius)',
-                    background: 'var(--surface)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <span style={{ fontWeight: 600, fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-                      {c.file_path}:{c.line_number} · {c.status}
-                    </span>
-                    {c.status === 'open' && (
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        disabled={busy}
-                        onClick={() => void runAction(() => cmdSendComment.run({ id: c.id }, {}))}
-                      >
-                        Send to agent
-                      </button>
-                    )}
-                  </div>
-                  <div style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>{c.body}</div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </div>
+    <PierreDiffReviewList
+      focusedWorkspace={focusedWorkspace}
+      focusedRepo={focusedRepo}
+      activeSessionId={activeSession?.id}
+      scopedWorkspaceId={scopedWorkspaceId}
+      isMultiRepoSession={isMultiRepoSession}
+      activeBranchSnapshot={activeBranchSnapshot}
+      branchBusyOp={branchBusyOp}
+      spendBudget={spendBudget}
+      prDraftComments={prDraftComments}
+      matchingOpenPrForBranch={matchingOpenPrForBranch}
+      prDraftEvent={prDraftEvent}
+      prDraftSummary={prDraftSummary}
+      submittingPrDraft={submittingPrDraft}
+      pendingComment={pendingComment}
+      commentBody={commentBody}
+      busy={busy}
+      multiRepoFilePatches={multiRepoFilePatches}
+      diffShowAllStacked={diffShowAllStacked}
+      activeDiffSelection={activeDiffSelection}
+      viewedFiles={viewedFiles}
+      collapsedDiffFiles={collapsedDiffFiles}
+      selectedDiffFile={selectedDiffFile}
+      expandedHunksByFile={expandedHunksByFile}
+      stagedFilesByWs={stagedFilesByWs}
+      fileOverlapsByKey={fileOverlapsByKey}
+      activeHunkCursor={activeHunkCursor}
+      diffStyle={diffStyle}
+      diffCommentList={diffCommentList}
+      scopedComments={scopedComments}
+      annotationsForPatchFile={annotationsForPatchFile}
+      onOpenBranchDrawer={() => void handleOpenBranchDrawer()}
+      onRebaseBase={() => void handleRunBranchStashOp('rebase_base')}
+      onOpenSettings={() => setSettingsOpen(true)}
+      onClearPrDraft={() => setPrDraftComments([])}
+      onRemovePrDraftComment={(id) => setPrDraftComments((prev) => prev.filter((item) => item.id !== id))}
+      onChangePrDraftEvent={setPrDraftEvent}
+      onChangePrDraftSummary={setPrDraftSummary}
+      onSubmitLocalPrReviewDraft={() => void handleSubmitLocalPrReviewDraft()}
+      onDismissPendingComment={() => {
+        setPendingComment(null);
+        setCommentBody('');
+      }}
+      onChangeCommentBody={setCommentBody}
+      onAddPrDraftFromPending={(item) => {
+        setPrDraftComments((prev) => [...prev, item]);
+        setPendingComment(null);
+        setCommentBody('');
+        notify('good', `Added ${item.file}:${item.line} to GitHub PR Review draft.`);
+      }}
+      onQueuePendingCommentInComposer={(snippet, file, line) => {
+        setComposerText((prev) => (prev.trim() ? `${prev.trim()}\n${snippet}` : snippet));
+        setPendingComment(null);
+        setCommentBody('');
+        notify('good', `Queued review note for ${file}:${line} in composer.`);
+      }}
+      onSubmitLineComment={(sendImmediately) => void handleSubmitLineComment(sendImmediately)}
+      onBrowseCode={() => {
+        setMainTab('workspace');
+        setShowDiffPane(true);
+        setFilesRailOpen(true);
+        setReviewPane('code');
+        if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id);
+      }}
+      onWriteMcpConfig={() => {
+        if (!focusedWorkspace) return;
+        const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:4111';
+        void runAction(async () => {
+          const res = await cmdWriteMcpConfigToRepo.run({ id: focusedWorkspace.id }, { base_url: origin });
+          await handleSyncSkills();
+          return res;
+        });
+      }}
+      onPromptAgent={() => {
+        setMainTab('workspace');
+        setShowChatPane(true);
+      }}
+      onScanRepoGenerateSpec={() => {
+        if (!activeSession) return;
+        setMainTab('workspace');
+        setShowChatPane(true);
+        void runAction(() =>
+          cmdSendPrompt.run(
+            { id: activeSession.id },
+            {
+              prompt:
+                'Scan this repository (list_files, package.json / README / key entrypoints) and propose a concise, verification-ready SPEC.md listing core architecture invariants and runnable test/lint checks.',
+            },
+          ),
+        );
+      }}
+      onSyncGithubCockpit={() => {
+        if (!focusedRepo) return;
+        setMainTab('github');
+        void runAction(() => cmdSyncGithubCockpit.run({ id: focusedRepo.id }, {}));
+      }}
+      onOpenConnectors={() => setMainTab('connectors')}
+      onSpawnResearcher={() => {
+        if (!activeSession) return;
+        void runAction(() =>
+          cmdSpawnSubagent.run(
+            { id: activeSession.id },
+            {
+              title: `Codebase Map · ${focusedRepo?.name ?? 'repo'}`,
+              agent_role: 'researcher',
+              prompt:
+                'Explore this repository read-only using list_files and read_file, then summarize the architecture, key modules, test commands, and risky areas.',
+            },
+          ),
+        );
+      }}
+      onToggleCollapsedDiffFile={toggleCollapsedDiffFile}
+      onOpenConflicts={() => {
+        setConflictsPanelOpen(true);
+        void handleInspectConflicts();
+      }}
+      onToggleExpandedHunks={(fileKey) =>
+        setExpandedHunksByFile((prev) => ({ ...prev, [fileKey]: !prev[fileKey] }))
+      }
+      onStageOrUnstageFile={(workspaceId, filePath, isStaged) =>
+        void handleGitWorktreeOp(workspaceId, isStaged ? 'unstage' : 'stage', { filePath })
+      }
+      onToggleViewedFile={toggleViewedFile}
+      onStartComment={(comment) => {
+        setPendingComment(comment);
+        setCommentBody('');
+      }}
+      onOpenFileInCodeEditor={(workspaceId, filePath) => {
+        setScopedWorkspaceId(workspaceId);
+        setMainTab('workspace');
+        setShowDiffPane(true);
+        setFilesRailOpen(true);
+        setReviewPane('code');
+        void loadWorkspaceFile(workspaceId, filePath);
+      }}
+      onRevertFile={(workspaceId, filePath) => void handleRevertFile(workspaceId, filePath)}
+      onSelectHunk={(fileKey, hunkIndex) => {
+        setSelectedDiffFile(fileKey);
+        setActiveHunkCursor({ fileKey, hunkIndex });
+      }}
+      onStageHunk={(workspaceId, patch) => void handleGitHunkOp(workspaceId, 'stage_hunk', patch)}
+      onRevertHunk={(workspaceId, patch) => void handleGitHunkOp(workspaceId, 'revert_hunk', patch)}
+      onRunHunkAiPrompt={(prompt) => {
+        setShowChatPane(true);
+        setComposerText(prompt);
+        void handleComposerSubmit(prompt);
+      }}
+      onAddToChat={handleAddToChat}
+      onSendSavedComment={(commentId) => void runAction(() => cmdSendComment.run({ id: commentId }, {}))}
+    />
   );
 
   const cycleReasoningEffort = () => {
@@ -7712,14 +6977,65 @@ function TaksalIDE() {
               </div>
             )}
 
-            {/* === TAB 2: LIVE CLUSTER STUDIO (ISOMETRIC FORGE + MULTI-TRACK STREAM + OBSERVER CARDS) === */}
-            {mainTab === 'observe' && (
-              <ClusterStudioTab
-                observeViewMode={observeViewMode}
-                onChangeViewMode={setObserveViewMode}
+            {/* === TABS 2-7 SECONDARY VIEWS (lazily mounted & memoized, extracted Wave 75) === */}
+            {mainTab !== 'workspace' && (
+              <WorkbenchSecondaryViews
+                mainTab={mainTab}
                 themeMode={look.mode === 'dark' ? 'dark' : 'light'}
                 busy={busy}
+                activeSessionId={activeSession?.id}
+                focusedWorkspace={focusedWorkspace}
+                focusedRepo={focusedRepo}
+                repoList={repoList}
+                workspaceList={workspaceList}
+                workspaceById={workspaceById}
                 sessionList={sessionList}
+                activeAttachedCount={activeAttached.length}
+                isMultiRepoAllScope={isMultiRepoSession && scopedWorkspaceId === 'all'}
+                spendBudget={spendBudget}
+                latestVerificationBySession={latestVerificationBySession}
+                latestVerificationStatus={latestVerification?.status ?? null}
+                notify={notify}
+                runAction={runAction}
+                onFocusSession={(sessionId, opts) => {
+                  setSessionParam(sessionId);
+                  setMainTab('workspace');
+                  if (opts?.openChat) setShowChatPane(true);
+                  if (opts?.openDiff) {
+                    setShowDiffPane(true);
+                    setReviewPane('diff');
+                  }
+                }}
+                onBackToWorkspace={() => setMainTab('workspace')}
+                onOpenWorkspaceFile={(workspaceId, filePath) => {
+                  setScopedWorkspaceId(workspaceId);
+                  setMainTab('workspace');
+                  setShowDiffPane(true);
+                  setFilesRailOpen(true);
+                  setReviewPane('code');
+                  void loadWorkspaceFile(workspaceId, filePath);
+                }}
+                onLoadComposerAndFocusChat={(text, toastMessage, tone) => {
+                  setComposerText(text);
+                  setMainTab('workspace');
+                  setShowChatPane(true);
+                  if (toastMessage) notify(tone ?? 'info', toastMessage);
+                }}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onOpenDoctor={() => {
+                  setDoctorOpen(true);
+                  void handleRunDoctor(true);
+                }}
+                onOpenMergeWorkspaceId={(wsId) => {
+                  const targetWs = wsId != null ? workspaceList.find((w) => w.id === wsId) : undefined;
+                  openMergeModal(targetWs ?? focusedWorkspace);
+                }}
+                onLaunchRaceModal={() => setModal('race')}
+                onOpenRenameModal={openRenameModal}
+                onAddToChat={handleAddToChat}
+                onUpsertContext={handleUpsertContext}
+                observeViewMode={observeViewMode}
+                onChangeObserveViewMode={setObserveViewMode}
                 observedSessions={observedSessions}
                 observedStreamsStatus={observedStreams.status}
                 observedStreamsMap={observedStreams.streams}
@@ -7730,88 +7046,10 @@ function TaksalIDE() {
                 pendingApprovalList={pendingApprovalList}
                 processesBySession={processesBySession}
                 onToggleWatchSession={toggleWatchSession}
-                onApprove={(id, note) => void runAction(() => cmdApprove.run({ id }, { decision_note: note }))}
-                onDeny={(id, note) => void runAction(() => cmdDeny.run({ id }, { decision_note: note }))}
-                onSteer={async (sessionId, directive) => {
-                  await runAction(() => cmdSteerSession.run({ id: sessionId }, { directive }));
-                }}
-                onOpenDiff={(sessionId) => {
-                  setSessionParam(sessionId);
-                  setMainTab('workspace');
-                  setShowDiffPane(true);
-                  setReviewPane('diff');
-                }}
-                onOpenChat={(sessionId) => {
-                  setSessionParam(sessionId);
-                  setMainTab('workspace');
-                  setShowChatPane(true);
-                }}
-                onFocusSession={(sessionId) => {
-                  setSessionParam(sessionId);
-                  setMainTab('workspace');
-                }}
-                onRenameSession={(obs) => openRenameModal(obs)}
-                onStopSession={(sessionId) => void runAction(() => cmdStopSession.run({ id: sessionId }, {}))}
-                repoName={focusedRepo?.name ?? repoList[0]?.name ?? 'Repository'}
-                mesh={meshState}
-                onRefreshMesh={() => void handleRunAgentMesh({ action: 'snapshot' })}
-                onClaimLease={(input) =>
-                  void handleRunAgentMesh({
-                    action: 'claim_lease',
-                    file_path: input.filePath,
-                    session_id: input.sessionId,
-                    agent_label: input.agentLabel,
-                    branch: input.branch,
-                    reason: input.reason,
-                  })
-                }
-                onReleaseLease={(filePath) =>
-                  void handleRunAgentMesh({ action: 'release_lease', file_path: filePath })
-                }
-                onSendMeshMessage={(input) =>
-                  void handleRunAgentMesh({
-                    action: 'send_message',
-                    session_id: input.fromSessionId,
-                    to_session_id: input.toSessionId,
-                    kind: input.kind,
-                    subject: input.subject,
-                    body: input.body,
-                    file_path: input.filesCsv,
-                  })
-                }
-                onEnqueueMerge={(input) =>
-                  void handleRunAgentMesh({
-                    action: 'enqueue_merge',
-                    branch: input.branch,
-                    base_branch: input.baseBranch,
-                    run_tests: input.runTests,
-                  })
-                }
-                onRemoveMerge={(mergeId) =>
-                  void handleRunAgentMesh({ action: 'remove_merge', merge_id: mergeId })
-                }
-                onRunMergeQueue={(dryRun) =>
-                  void handleRunAgentMesh({ action: 'run_merge_queue', dry_run: dryRun })
-                }
-                livingSpec={livingSpecState}
-                onSaveLivingSpec={(input) =>
-                  void handleLivingSpecSteering({ action: 'save_spec', title: input.title, goal: input.goal })
-                }
-                onAddSpecContract={(contract) =>
-                  void handleLivingSpecSteering({ action: 'add_contract', item_text: contract })
-                }
-                onAddSpecCheck={(text) =>
-                  void handleLivingSpecSteering({ action: 'add_check', item_text: text })
-                }
-                onToggleSpecCheck={(itemId, done) =>
-                  void handleLivingSpecSteering({ action: 'toggle_check', item_id: itemId, done })
-                }
-              />
-            )}
-
-            {/* === TAB 3: CROSS-REPO RIPGREP SEARCH (⌘⇧F) === */}
-            {mainTab === 'search' && (
-              <UnifiedSearchView
+                meshState={meshState}
+                onRunAgentMesh={handleRunAgentMesh}
+                livingSpecState={livingSpecState}
+                onLivingSpecSteering={handleLivingSpecSteering}
                 searchQuery={searchQuery}
                 searchGlob={searchGlob}
                 searchRegex={searchRegex}
@@ -7823,615 +7061,78 @@ function TaksalIDE() {
                 historyHits={historyHits}
                 semanticHits={semanticHits}
                 semanticStats={semanticStats}
-                repoCount={repoList.length}
-                attachedCount={activeAttached.length}
-                isMultiRepoAllScope={isMultiRepoSession && scopedWorkspaceId === 'all'}
-                focusedBranch={focusedWorkspace?.branch ?? 'worktree'}
-                hasActiveSession={Boolean(activeSession)}
-                busy={busy}
                 onSearchQueryChange={setSearchQuery}
                 onSearchGlobChange={setSearchGlob}
                 onToggleRegex={() => setSearchRegex((v) => !v)}
                 onToggleCaseSensitive={() => setSearchCaseSensitive((v) => !v)}
                 onSelectScope={setSearchScope}
                 onSubmitSearch={(q, scopeOverride) => void handleSearchCode(q, scopeOverride)}
-                onOpenSession={(sessionId) => {
-                  setSessionParam(sessionId);
-                  setMainTab('workspace');
-                  setShowChatPane(true);
-                }}
-                onOpenCodeHit={(hit) => {
-                  if (hit.attached !== false && hit.workspaceId > 0) {
-                    setScopedWorkspaceId(hit.workspaceId);
-                    setMainTab('workspace');
-                    setShowDiffPane(true);
-                    setFilesRailOpen(true);
-                    setReviewPane('code');
-                    void loadWorkspaceFile(hit.workspaceId, hit.path);
-                  } else {
-                    notify('info', `Attach ${hit.repoAlias} first to open ${hit.path} in the editor.`);
-                  }
-                }}
-                onAttachRepo={(repoId) => {
-                  if (!activeSession) return;
-                  void runAction(() =>
-                    cmdAttachWorkspace.run({ id: activeSession.id }, { repository_id: repoId, added_by: 'user' }),
-                  );
-                }}
-                onPinCodeHit={(hit) =>
-                  void handleUpsertContext({
-                    kind: hit.path.toLowerCase().endsWith('.md') ? 'spec' : 'file',
-                    ref: `${hit.path}:${Math.max(1, hit.line - 15)}-${hit.line + 35}`,
-                    title: `${hit.path}:L${hit.line}`,
-                    enabled: true,
-                  })
-                }
-                onAddHitToChat={(hit) =>
-                  handleAddToChat({
-                    path: `${hit.repoAlias}/${hit.path}`,
-                    startLine: hit.line,
-                    endLine: hit.line,
-                    text: hit.preview,
-                  })
-                }
-                onOpenSemanticHit={(hit) => {
-                  if (!focusedWorkspace) return;
-                  setMainTab('workspace');
-                  setShowDiffPane(true);
-                  setFilesRailOpen(true);
-                  setReviewPane('code');
-                  void loadWorkspaceFile(focusedWorkspace.id, hit.path);
-                }}
-                onPinSemanticHit={(hit) =>
-                  void handleUpsertContext({
-                    kind: hit.path.toLowerCase().endsWith('.md') ? 'spec' : 'file',
-                    ref: `${hit.path}:${Math.max(1, hit.line - 15)}-${hit.line + 45}`,
-                    title: `${hit.path}:L${hit.line}`,
-                    enabled: true,
-                  })
-                }
-                onAddSemanticHitToChat={(hit) =>
-                  handleAddToChat({
-                    path: hit.path,
-                    startLine: hit.line,
-                    endLine: hit.line,
-                    text: hit.snippet,
-                  })
-                }
-              />
-            )}
-
-            {/* === TAB 4: PARALLEL RACE COMPARE === */}
-            {mainTab === 'race' && (
-              <RaceArenaView
                 raceGroupName={raceGroupName}
                 raceWinnerId={raceWinnerId}
-                candidates={raceCandidates}
-                filesBySession={(() => {
-                  const map: Record<number, readonly string[]> = {};
-                  if (!raceGroupName) return map;
-                  for (const racer of sessionList) {
-                    if (racer.race_group !== raceGroupName) continue;
-                    const ws = workspaceById.get(racer.workspace_id);
-                    map[racer.id] = extractChangedPathsFromPatch(extractPatchFromDiffSummary(ws?.diff_summary ?? null));
-                  }
-                  return map;
-                })()}
-                scorecards={
-                  raceGroupName
-                    ? sessionList
-                        .filter((s) => s.race_group === raceGroupName)
-                        .map((racer) => {
-                          const vr = latestVerificationBySession.get(racer.id);
-                          const ws = workspaceById.get(racer.workspace_id);
-                          return {
-                            sessionId: racer.id,
-                            workspaceId: racer.workspace_id,
-                            title: racer.title,
-                            insertions: ws?.insertions ?? 0,
-                            deletions: ws?.deletions ?? 0,
-                            filesChanged: ws?.files_changed ?? 0,
-                            estimatedCostUsd: racer.estimated_cost_usd ?? 0,
-                            cacheHitPct:
-                              racer.input_tokens && racer.input_tokens > 0
-                                ? Math.min(100, Math.round(((racer.cached_tokens ?? 0) / racer.input_tokens) * 100))
-                                : 0,
-                            verification: vr
-                              ? {
-                                  status: vr.status,
-                                  passedChecks: vr.passed_checks ?? 0,
-                                  totalChecks: vr.total_checks ?? 0,
-                                  consoleErrors: vr.console_errors ?? 0,
-                                  viewportsCaptured: vr.viewports_captured ?? 0,
-                                  summary: vr.summary ?? null,
-                                }
-                              : undefined,
-                          };
-                        })
-                    : []
-                }
-                busy={busy}
-                onMergeWinner={() => {
-                  const winnerWs = workspaceList.find((w) => String(w.id) === raceWinnerId);
-                  openMergeModal(winnerWs ?? focusedWorkspace);
-                }}
-                onLaunchRace={() => setModal('race')}
-                onInspectSessionDiff={(sessionId) => {
-                  setSessionParam(sessionId);
-                  setMainTab('workspace');
-                  setShowDiffPane(true);
-                  setReviewPane('diff');
-                }}
-                onReverifySession={(sessionId) =>
-                  void runAction(() =>
-                    cmdRunVerification.run(
-                      { id: sessionId },
-                      { spec_path: 'SPEC.md', color_scheme: look.mode === 'light' ? 'light' : 'dark' },
-                    ),
-                  )
-                }
-                onPickWinner={(wsId) => void runAction(() => cmdPickRaceWinner.run({ id: Number(wsId) }, {}))}
-                onInspectCandidateWorkspace={(wsId) => {
-                  const match = sessionList.find((s) => String(s.workspace_id) === wsId);
-                  if (match) {
-                    setSessionParam(match.id);
-                    setMainTab('workspace');
-                  }
-                }}
-              />
-            )}
-
-            {/* === TAB 5: WORKTREE ROUTINES === */}
-            {mainTab === 'routines' && (
-              <RoutinesView
-                routines={routineList}
-                runs={routineRunList}
-                repositories={repoList.map((r) => ({ id: r.id, name: r.name, slug: r.slug }))}
-                busy={busy}
-                onBackToWorkspace={() => setMainTab('workspace')}
-                onRunRoutineNow={(routineId) =>
-                  void runAction(() => cmdRunRoutineNow.run({ id: routineId }, { trigger_source: 'manual' }))
-                }
-                onToggleRoutine={(routineId) =>
-                  void runAction(() => cmdToggleRoutine.run({ id: routineId }, {}))
-                }
-                onCreateRoutine={(payload) =>
-                  void runAction(() =>
-                    cmdCreateRoutine.run(
-                      { id: payload.repositoryId },
-                      {
-                        name: payload.name,
-                        kind: payload.kind,
-                        trigger_kind: payload.triggerKind,
-                        cron_expr: payload.cronExpr,
-                        prompt: payload.prompt,
-                        permission_mode: payload.permissionMode,
-                        token_budget: payload.tokenBudget,
-                      },
-                    ),
-                  )
-                }
-                onInspectSessionDiff={(sessId) => {
-                  setSessionParam(sessId);
-                  setMainTab('workspace');
-                  setShowDiffPane(true);
-                  setReviewPane('diff');
-                }}
+                raceCandidates={raceCandidates}
+                routineList={routineList}
+                routineRunList={routineRunList}
                 workflowTemplates={workflowTemplates}
-                activeSessionId={activeSession?.id}
+                setWorkflowTemplates={setWorkflowTemplates}
                 dagRunning={dagRunning}
+                setDagRunning={setDagRunning}
                 latestDagRun={latestDagRun}
-                onCloseDagRun={() => setLatestDagRun(null)}
-                onSendDagSummaryToThread={(summaryText) => {
-                  setComposerText(summaryText);
-                  setMainTab('workspace');
-                  setShowChatPane(true);
-                  notify('good', 'Loaded DAG Mission Control summary into composer.');
-                }}
-                onRunWorkflowTemplate={(slug) => {
-                  if (!activeSession) {
-                    notify('info', 'Select or start a session first to run a Workflow DAG.');
-                    return;
-                  }
-                  void runAction(async () => {
-                    setDagRunning(true);
-                    try {
-                      if (spendBudget.shouldBlockLaunch) {
-                        notify('bad', spendBudget.headline);
-                        setSettingsOpen(true);
-                        return;
-                      }
-                      const out = await cmdRunWorkflowDag.run(
-                        { id: activeSession.id },
-                        { template_slug: slug },
-                      );
-                      if (out.status === 'applied' && out.output) {
-                        let outcomes: DagNodeOutcomeView[] = [];
-                        try {
-                          const parsed = JSON.parse(out.output.outcomes_json || '[]') as unknown;
-                          if (Array.isArray(parsed)) outcomes = parsed as DagNodeOutcomeView[];
-                        } catch {
-                          // ignore parse error
-                        }
-                        const tpl = workflowTemplates.find((w) => w.slug === slug);
-                        setLatestDagRun({
-                          label: tpl?.name ?? slug,
-                          ok: Boolean(out.output.ok),
-                          summary: out.output.summary,
-                          wavesCount: out.output.waves_count ?? 1,
-                          outcomes,
-                          ranAt: new Date().toISOString(),
-                        });
-                        notify(out.output.ok ? 'good' : 'bad', out.output.summary);
-                      }
-                      return out;
-                    } finally {
-                      setDagRunning(false);
-                    }
-                  });
-                }}
-                onSaveWorkflowTemplate={(payload) => {
-                  const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-                  if (!targetRepoId) {
-                    notify('info', 'Attach a repository first to save workflow templates.');
-                    return;
-                  }
-                  void runAction(async () => {
-                    const out = await cmdSaveWorkflowTemplate.run(
-                      { id: targetRepoId },
-                      {
-                        name: payload.name,
-                        description: payload.description,
-                        nodes_json: JSON.stringify(payload.nodes),
-                      },
-                    );
-                    if (out.status === 'applied' && out.output) {
-                      try {
-                        const parsed = JSON.parse(out.output.templates_json || '[]') as typeof workflowTemplates;
-                        if (Array.isArray(parsed) && parsed.length > 0) setWorkflowTemplates(parsed);
-                      } catch {
-                        // ignore
-                      }
-                      notify('good', out.output.message);
-                    }
-                    return out;
-                  });
-                }}
-              />
-            )}
-
-            {/* === TAB 6: GITHUB PR & REVIEW COCKPIT === */}
-            {mainTab === 'github' && (
-              <GithubCockpitView
-                prs={githubPrList}
-                repositories={repoList.map((r) => ({
-                  id: r.id,
-                  name: r.name,
-                  slug: r.slug,
-                  default_branch: r.default_branch,
-                  remote_url: r.remote_url,
-                  watched: r.watched,
-                  active: r.active,
-                }))}
-                notifications={githubNotifications}
-                discoveredRepos={discoveredGithubRepos}
+                setLatestDagRun={setLatestDagRun}
+                githubPrList={githubPrList}
+                githubNotifications={githubNotifications}
+                discoveredGithubRepos={discoveredGithubRepos}
+                setDiscoveredGithubRepos={setDiscoveredGithubRepos}
                 prDetailById={prDetailById}
                 actionsRuns={actionsRuns}
                 activeActionDetail={activeActionDetail}
                 workflowDispatches={workflowDispatches}
                 activeActionArtifacts={activeActionArtifacts}
-                activeSessionId={activeSession?.id ?? null}
-                onDispatchWorkflow={(repoId, slug, workflowFile, ref, inputs) =>
-                  void runAction(async () => {
-                    const out = await cmdDispatchGithubWorkflow.run(
-                      { id: repoId },
-                      {
-                        repo_slug: slug,
-                        workflow_file: workflowFile,
-                        ref,
-                        inputs_json: JSON.stringify(inputs),
-                      },
-                    );
-                    if (out.status === 'applied') void handleListActionsRuns(repoId, slug);
-                    return out;
-                  })
-                }
-                onMergePrTrain={(repoId, prIds) =>
-                  void runAction(() =>
-                    cmdMergePrTrain.run(
-                      { id: repoId },
-                      { strategy: 'squash', pr_ids_csv: prIds.join(',') },
-                    ),
-                  )
-                }
-                onCascadeRebasePrStack={(repoId, prIds, dryRun) =>
-                  void runAction(async () => {
-                    const out = await cmdCascadeRebasePrStack.run(
-                      { id: repoId },
-                      { pr_ids_json: JSON.stringify(prIds), dry_run: dryRun },
-                    );
-                    if (out.status === 'applied' && out.output) {
-                      notify(out.output.ok ? 'good' : 'bad', out.output.summary);
-                    }
-                    return out;
-                  })
-                }
-                onSyncPrProof={(prId) => void handleSyncPrProof(prId)}
-                busy={busy}
-                syncing={syncingCockpit}
-                onSyncCockpit={() => {
-                  const targetRepoId = repoList[0]?.id;
-                  if (!targetRepoId) return;
-                  setSyncingCockpit(true);
-                  void runAction(() => cmdSyncGithubCockpit.run({ id: targetRepoId }, {})).finally(() =>
-                    setSyncingCockpit(false),
-                  );
-                }}
-                onToggleWatchRepo={(repoId) =>
-                  void runAction(() => cmdToggleWatchRepo.run({ id: repoId }, {}))
-                }
-                onDiscoverRepos={(owner) => {
-                  const targetRepoId = repoList[0]?.id;
-                  if (!targetRepoId) return;
-                  void runAction(async () => {
-                    const out = await cmdDiscoverGithubRepos.run(
-                      { id: targetRepoId },
-                      owner ? { owner } : {},
-                    );
-                    if (out.status === 'applied' && out.output?.repos_json) {
-                      try {
-                        const parsed = JSON.parse(out.output.repos_json) as DiscoveredGithubRepoEntry[];
-                        if (Array.isArray(parsed)) setDiscoveredGithubRepos(parsed);
-                      } catch {
-                        // Ignore malformed JSON
-                      }
-                    }
-                    return out;
-                  });
-                }}
-                onRegisterRepo={(payload) => {
-                  const targetRepoId = repoList[0]?.id;
-                  if (!targetRepoId) return;
-                  const input: {
-                    slug: string;
-                    name?: string;
-                    default_branch?: string;
-                    remote_url?: string;
-                  } = { slug: payload.slug };
-                  if (payload.name) input.name = payload.name;
-                  if (payload.defaultBranch) input.default_branch = payload.defaultBranch;
-                  if (payload.remoteUrl) input.remote_url = payload.remoteUrl;
-                  void runAction(() => cmdRegisterGithubRepo.run({ id: targetRepoId }, input));
-                }}
-                onOpenPrInWorkbench={(prId, intent = 'open') => {
-                  void runAction(async () => {
-                    const out = await cmdOpenPrInWorkbench.run({ id: prId }, { intent });
-                    if (out.status === 'applied' && out.output?.session_id) {
-                      const targetSessionId = out.output.session_id;
-                      setSessionParam(targetSessionId);
-                      setMainTab('workspace');
-                      setShowDiffPane(true);
-                      setShowChatPane(true);
-                      setReviewPane('diff');
-                      if (
-                        (intent === 'review' || intent === 'fix_ci') &&
-                        out.output.suggested_prompt?.trim()
-                      ) {
-                        notify(
-                          'good',
-                          intent === 'fix_ci'
-                            ? 'PR worktree & CI logs ready — launching CI fix turn…'
-                            : 'PR worktree ready — starting grounded agent review…',
-                        );
-                        await cmdSendPrompt.run(
-                          { id: targetSessionId },
-                          {
-                            prompt: out.output.suggested_prompt.trim(),
-                          },
-                        );
-                      }
-                    }
-                    return out;
-                  });
-                }}
-                onInspectPr={(prId) => void handleInspectPr(prId)}
-                onOpenDoctor={() => {
-                  setDoctorOpen(true);
-                  void handleRunDoctor(true);
-                }}
-                onSubmitPrReview={(prId, event, body) =>
-                  void runAction(() =>
-                    cmdSubmitPrReview.run({ id: prId }, body ? { event, body } : { event }),
-                  )
-                }
-                onMergePr={(prId, method) =>
-                  void runAction(() => cmdMergeGithubPr.run({ id: prId }, { method }))
-                }
-                onRerunChecks={(prId) =>
-                  void runAction(() => cmdRerunGithubChecks.run({ id: prId }, {}))
-                }
-                onTogglePrDraft={(prId) =>
-                  void runAction(async () => {
-                    const out = await cmdTogglePrDraft.run({ id: prId }, {});
-                    if (out.status === 'applied') void handleInspectPr(prId);
-                    return out;
-                  })
-                }
-                onReplyPrThread={(prId, body, file, line) => {
-                  const payload: { body: string; file?: string; line?: number } = { body };
-                  if (file) payload.file = file;
-                  if (typeof line === 'number' && line > 0) payload.line = line;
-                  void runAction(async () => {
-                    const out = await cmdReplyGithubPr.run({ id: prId }, payload);
-                    if (out.status === 'applied') void handleInspectPr(prId);
-                    return out;
-                  });
-                }}
-                latestVerifyStatus={latestVerification?.status ?? null}
-                onSubmitBatchedReview={(prId, event, body, comments) =>
-                  void runAction(async () => {
-                    const out = await cmdSubmitBatchedPrReview.run(
-                      { id: prId },
-                      { event, ...(body ? { body } : {}), comments_json: JSON.stringify(comments) },
-                    );
-                    if (out.status === 'applied') void handleInspectPr(prId);
-                    return out;
-                  })
-                }
-                onResolvePrThread={(prId, resolve, threadId) =>
-                  void runAction(async () => {
-                    const payload: { resolve: boolean; thread_id?: string } = { resolve };
-                    if (threadId) payload.thread_id = threadId;
-                    const out = await cmdResolveGithubThread.run({ id: prId }, payload);
-                    if (out.status === 'applied') void handleInspectPr(prId);
-                    return out;
-                  })
-                }
-                onUpdatePrBranch={(prId) =>
-                  void runAction(() => cmdUpdatePrBranchFromBase.run({ id: prId }, {}))
-                }
-                onPlanPrAutoFix={(pr) => void handlePlanPrAutoFix(pr)}
-                onFixAllPrThreads={(prId) => {
-                  void runAction(async () => {
-                    const out = await cmdFixAllPrThreads.run({ id: prId }, {});
-                    if (out.status === 'applied' && out.output?.prompt) {
-                      setComposerText(out.output.prompt);
-                      setMainTab('workspace');
-                      setShowChatPane(true);
-                    }
-                    return out;
-                  });
-                }}
-                onListActionsRuns={(repoId, slug, branch) =>
-                  void handleListActionsRuns(repoId, slug, branch)
-                }
-                onInspectActionJob={(repoId, slug, runId, jobId) =>
-                  void handleInspectActionJob(repoId, slug, runId, jobId)
-                }
-                onCancelActionRun={(repoId, slug, runId) =>
-                  void runAction(async () => {
-                    const out = await cmdCancelGithubActionRun.run(
-                      { id: repoId },
-                      { repo_slug: slug, run_id: runId },
-                    );
-                    if (out.status === 'applied') void handleListActionsRuns(repoId, slug);
-                    return out;
-                  })
-                }
-                onSendCiLogToAgent={(summary) => {
-                  setComposerText(summary);
-                  setMainTab('workspace');
-                  setShowChatPane(true);
-                  notify('info', 'Loaded failing CI log details into chat composer — review and press Send.');
-                }}
-                onJumpToCodeFile={(filePath) => {
-                  if (!focusedWorkspace) return;
-                  setMainTab('workspace');
-                  setShowDiffPane(true);
-                  setFilesRailOpen(true);
-                  setReviewPane('code');
-                  void loadWorkspaceFile(focusedWorkspace.id, filePath);
-                }}
-                onStartSessionFromNotif={(itemId, repositoryId) => {
-                  void runAction(async () => {
-                    const out = await cmdStartSessionFromExternalItem.run(
-                      { id: itemId },
-                      { repository_id: repositoryId },
-                    );
-                    if (out.status === 'applied' && out.output?.session_id) {
-                      setSessionParam(out.output.session_id);
-                      setMainTab('workspace');
-                      setShowChatPane(true);
-                    }
-                    return out;
-                  });
-                }}
-                onPinNotifToSession={(itemId, sessionId) =>
-                  void runAction(() =>
-                    cmdPinExternalItemToSession.run({ id: itemId }, { session_id: sessionId }),
-                  )
-                }
-                onJumpToSession={(sessId) => {
-                  setSessionParam(sessId);
-                  setMainTab('workspace');
-                  setShowChatPane(true);
-                }}
-              />
-            )}
-
-            {/* === TAB 7: UNIFIED CONNECTORS HUB (JIRA / CONFLUENCE / SLACK / TEAMS) === */}
-            {mainTab === 'connectors' && (
-              <ConnectorsView
-                connectors={connectorList}
-                externalItems={externalItemList}
-                repositories={repoList.map((r) => ({ id: r.id, name: r.name, slug: r.slug }))}
-                activeSessionId={activeSession?.id ?? null}
-                themeMode={look.mode === 'dark' ? 'dark' : 'light'}
-                busy={busy}
-                onSyncConnector={(connectorId) =>
-                  void runAction(() => cmdSyncConnector.run({ id: connectorId }, {}))
-                }
-                onSendTestAlert={(connectorId, providerName) =>
-                  void runAction(() =>
-                    cmdSendConnectorTestAlert.run(
-                      { id: connectorId },
-                      {
-                        event_kind: 'approval',
-                        title: `Taksal ${providerName.toUpperCase()} Connector Test Alert`,
-                        body: 'End-to-end alert routing verified from Taksal Connectors Hub (approval + PR + routine alerts enabled).',
-                      },
-                    ),
-                  )
-                }
-                onUpsertConnector={(payload) => {
-                  const targetRepoId = repoList[0]?.id;
-                  if (!targetRepoId) return;
-                  const input: {
-                    provider: 'github' | 'jira' | 'confluence' | 'slack' | 'teams';
-                    name: string;
-                    credential_env: string;
-                    base_url?: string;
-                    channel_or_project?: string;
-                    notify_approvals: boolean;
-                    notify_routines: boolean;
-                    notify_prs: boolean;
-                    enabled: boolean;
-                  } = {
-                    provider: payload.provider,
-                    name: payload.name,
-                    credential_env: payload.credentialEnv,
-                    notify_approvals: payload.notifyApprovals,
-                    notify_routines: payload.notifyRoutines,
-                    notify_prs: payload.notifyPrs,
-                    enabled: true,
-                  };
-                  if (payload.baseUrl) input.base_url = payload.baseUrl;
-                  if (payload.channelOrProject) input.channel_or_project = payload.channelOrProject;
-                  void runAction(() => cmdUpsertConnector.run({ id: targetRepoId }, input));
-                }}
-                onStartSessionFromItem={(itemId, repositoryId) => {
-                  void runAction(async () => {
-                    const out = await cmdStartSessionFromExternalItem.run(
-                      { id: itemId },
-                      { repository_id: repositoryId },
-                    );
-                    if (out.status === 'applied' && out.output?.session_id) {
-                      setSessionParam(out.output.session_id);
-                      setMainTab('workspace');
-                      setShowChatPane(true);
-                    }
-                    return out;
-                  });
-                }}
-                onPinItemToSession={(itemId, sessionId) =>
-                  void runAction(() =>
-                    cmdPinExternalItemToSession.run({ id: itemId }, { session_id: sessionId }),
-                  )
-                }
-                onJumpToSession={(sessId) => {
-                  setSessionParam(sessId);
-                  setMainTab('workspace');
-                  setShowChatPane(true);
+                syncingCockpit={syncingCockpit}
+                setSyncingCockpit={setSyncingCockpit}
+                onInspectPr={handleInspectPr}
+                onSyncPrProof={handleSyncPrProof}
+                onPlanPrAutoFix={handlePlanPrAutoFix}
+                onListActionsRuns={handleListActionsRuns}
+                onInspectActionJob={handleInspectActionJob}
+                connectorList={connectorList}
+                externalItemList={externalItemList}
+                commands={{
+                  cmdApprove,
+                  cmdDeny,
+                  cmdSteerSession,
+                  cmdStopSession,
+                  cmdAttachWorkspace,
+                  cmdRunVerification,
+                  cmdPickRaceWinner,
+                  cmdRunRoutineNow,
+                  cmdToggleRoutine,
+                  cmdCreateRoutine,
+                  cmdRunWorkflowDag,
+                  cmdSaveWorkflowTemplate,
+                  cmdDispatchGithubWorkflow,
+                  cmdMergePrTrain,
+                  cmdCascadeRebasePrStack,
+                  cmdSyncGithubCockpit,
+                  cmdToggleWatchRepo,
+                  cmdDiscoverGithubRepos,
+                  cmdRegisterGithubRepo,
+                  cmdOpenPrInWorkbench,
+                  cmdSendPrompt,
+                  cmdSubmitPrReview,
+                  cmdMergeGithubPr,
+                  cmdRerunGithubChecks,
+                  cmdTogglePrDraft,
+                  cmdReplyGithubPr,
+                  cmdSubmitBatchedPrReview,
+                  cmdResolveGithubThread,
+                  cmdUpdatePrBranchFromBase,
+                  cmdFixAllPrThreads,
+                  cmdCancelGithubActionRun,
+                  cmdStartSessionFromExternalItem,
+                  cmdPinExternalItemToSession,
+                  cmdSyncConnector,
+                  cmdSendConnectorTestAlert,
+                  cmdUpsertConnector,
                 }}
               />
             )}
@@ -8631,20 +7332,38 @@ function TaksalIDE() {
           onSelect={handlePaletteSelect}
         />
 
-        {/* === MODAL: ⌘P QUICK-OPEN FILES & SYMBOLS === */}
-        {quickOpenOpen && activeSession && (
-          <QuickOpenModal
-            query={quickOpenQuery}
-            symbols={quickOpenSymbols}
-            files={quickOpenFiles}
+        {/* === LAZILY-MOUNTED WORKBENCH MODAL HOST (10 modals, extracted Wave 75) === */}
+        {(quickOpenOpen ||
+          doctorOpen ||
+          analyticsOpen ||
+          settingsOpen ||
+          shortcutsOpen ||
+          branchDrawerOpen ||
+          checkpointsOpen ||
+          worklistOpen ||
+          modal !== null) && (
+          <WorkbenchModalHost
             busy={busy}
-            onQueryChange={(val) => {
-              setQuickOpenQuery(val);
-              void handleOpenQuickOpen(val);
-            }}
-            onClose={() => setQuickOpenOpen(false)}
-            onOpenTarget={(workspaceId, path) => {
-              setQuickOpenOpen(false);
+            activeSession={activeSession}
+            focusedWorkspace={focusedWorkspace}
+            focusedRepo={focusedRepo}
+            isMultiRepoSession={isMultiRepoSession}
+            activeAttached={activeAttached}
+            repoList={repoList}
+            workspaceList={workspaceList}
+            sessionList={sessionList}
+            providerList={providerList}
+            externalItemList={externalItemList}
+            githubPrList={githubPrList}
+            spendCapPolicy={spendCapPolicy}
+            spendBudget={spendBudget}
+            notify={notify}
+            runAction={runAction}
+            setSessionParam={setSessionParam}
+            setMainTab={setMainTab}
+            setShowChatPane={setShowChatPane}
+            setComposerText={setComposerText}
+            onOpenWorkspaceFile={(workspaceId, path) => {
               setScopedWorkspaceId(workspaceId);
               setMainTab('workspace');
               setShowDiffPane(true);
@@ -8652,782 +7371,248 @@ function TaksalIDE() {
               setReviewPane('code');
               void loadWorkspaceFile(workspaceId, path);
             }}
-            onPinContext={(payload) => void handleUpsertContext(payload)}
-          />
-        )}
-
-        {/* === MODAL: ENVIRONMENT & PROVIDER DOCTOR === */}
-        {doctorOpen && (
-          <EnvironmentDoctorModal
-            report={doctorReport}
-            loading={doctorLoading}
+            onUpsertContext={handleUpsertContext}
+            onSetScopedWorkspaceAll={() => setScopedWorkspaceId('all')}
+            quickOpenOpen={quickOpenOpen}
+            setQuickOpenOpen={setQuickOpenOpen}
+            quickOpenQuery={quickOpenQuery}
+            setQuickOpenQuery={setQuickOpenQuery}
+            quickOpenSymbols={quickOpenSymbols}
+            quickOpenFiles={quickOpenFiles}
+            onOpenQuickOpen={handleOpenQuickOpen}
+            doctorOpen={doctorOpen}
+            setDoctorOpen={setDoctorOpen}
+            doctorReport={doctorReport}
+            doctorLoading={doctorLoading}
             signingInTarget={signingInTarget}
-            onClose={() => setDoctorOpen(false)}
-            onRefresh={() => void handleRunDoctor()}
-            onSignIn={(target) => void handleLaunchCliSignIn(target)}
-            onCopyNotice={(msg) => notify('good', msg)}
+            onRunDoctor={handleRunDoctor}
+            onLaunchCliSignIn={handleLaunchCliSignIn}
             worktreeHygiene={worktreeHygiene}
             hygieneLoading={hygieneLoading}
             hygieneSweeping={hygieneSweeping}
-            onScanWorktrees={() => void handleScanWorktrees()}
-            onSweepSafeWorktrees={() => void handleSweepSafeWorktrees()}
-          />
-        )}
-
-        {/* === MODAL: COST, EFFICIENCY & SMART ROUTING === */}
-        {analyticsOpen && (
-          <AnalyticsModal
-            report={analyticsReport}
-            policy={routingPolicy}
-            days={analyticsDays}
-            loading={analyticsLoading}
-            savingPolicy={savingRoutingPolicy}
-            onClose={() => setAnalyticsOpen(false)}
-            onChangeDays={(d) => {
-              setAnalyticsDays(d);
-              void loadWorkspaceAnalytics(d);
+            onScanWorktrees={handleScanWorktrees}
+            onSweepSafeWorktrees={handleSweepSafeWorktrees}
+            analyticsOpen={analyticsOpen}
+            setAnalyticsOpen={setAnalyticsOpen}
+            analyticsReport={analyticsReport}
+            routingPolicy={routingPolicy}
+            analyticsDays={analyticsDays}
+            setAnalyticsDays={setAnalyticsDays}
+            analyticsLoading={analyticsLoading}
+            savingRoutingPolicy={savingRoutingPolicy}
+            onLoadWorkspaceAnalytics={loadWorkspaceAnalytics}
+            onSaveRoutingPolicy={handleSaveRoutingPolicy}
+            onDownloadDigest={handleDownloadDigest}
+            settingsOpen={settingsOpen}
+            setSettingsOpen={setSettingsOpen}
+            themePref={themePref}
+            setThemePref={setThemePref}
+            resolvedTheme={resolvedTheme}
+            accentPalette={accentPalette}
+            setAccentPalette={setAccentPalette}
+            densityPref={densityPref}
+            setDensityPref={setDensityPref}
+            diffStyle={diffStyle}
+            setDiffStyle={setDiffStyle}
+            chatPosition={chatPosition}
+            setChatPosition={setChatPosition}
+            autoWatchDiff={autoWatchDiff}
+            setAutoWatchDiff={setAutoWatchDiff}
+            compactChatMeta={compactChatMeta}
+            setCompactChatMeta={setCompactChatMeta}
+            expandReasoningByDefault={expandReasoningByDefault}
+            setExpandReasoningByDefault={setExpandReasoningByDefault}
+            reasoningEffort={reasoningEffort}
+            setReasoningEffort={setReasoningEffort}
+            onChangeSpendCapPolicy={(next) => {
+              setSpendCapPolicy(next);
+              saveSpendCapPolicy(next);
             }}
-            onRefresh={() => void loadWorkspaceAnalytics()}
-            onSavePolicy={(patch) => void handleSaveRoutingPolicy(patch)}
-            onDownloadDigest={(d) => void handleDownloadDigest(d)}
-          />
-        )}
-
-        {/* === MODAL: SETTINGS & APPEARANCE (⌘,) === */}
-        <SettingsModal
-          open={settingsOpen}
-          themePref={themePref}
-          resolvedTheme={resolvedTheme}
-          accentPalette={accentPalette}
-          densityPref={densityPref}
-          diffStyle={diffStyle}
-          chatPosition={chatPosition}
-          autoWatchDiff={autoWatchDiff}
-          compactChatMeta={compactChatMeta}
-          expandReasoningByDefault={expandReasoningByDefault}
-          reasoningEffort={reasoningEffort}
-          spendCapPolicy={spendCapPolicy}
-          todaySpendUsd={spendBudget.todaySpendUsd}
-          repoSpendUsd={spendBudget.repoSpendUsd}
-          onChangeSpendCapPolicy={(next) => {
-            setSpendCapPolicy(next);
-            saveSpendCapPolicy(next);
-          }}
-          notifyChimePref={notifyChimePref}
-          onChangeNotifyChimePref={(next) => {
-            setNotifyChimePref(next);
-            saveNotifyChimePref(next);
-          }}
-          repoPermissions={repoPermissions}
-          onSaveRepoPermissions={(patch) => void handleSaveRepoPermissions(patch)}
-          repoHooks={repoHooks}
-          onInstallHookPreset={(presetId) => void handleInstallHookPreset(presetId)}
-          onRemoveHook={(hookId) => void handleRemoveHook(hookId)}
-          onTestHooks={(ev) => void handleTestHooks(ev)}
-          externalSetup={externalSetup}
-          onImportExternalRules={() => void handleImportExternalRules()}
-          onImportCliSession={(filePath) => void handleImportCliSession(filePath)}
-          remoteRunners={remoteRunnersState}
-          onSaveRemoteRunner={(input) => void handleSaveRemoteRunner(input)}
-          onRemoveRemoteRunner={(name) => void handleRemoveRemoteRunner(name)}
-          onProbeRemoteRunner={(name) => void handleProbeRemoteRunner(name)}
-          isStandaloneApp={isStandaloneApp}
-          hasDeferredInstallPrompt={Boolean(deferredInstallPrompt)}
-          onChangeTheme={setThemePref}
-          onChangeAccent={setAccentPalette}
-          onChangeDensity={setDensityPref}
-          onChangeDiffStyle={setDiffStyle}
-          onChangeChatPosition={setChatPosition}
-          onToggleAutoWatchDiff={() => setAutoWatchDiff((v) => !v)}
-          onToggleCompactChatMeta={() => setCompactChatMeta((v) => !v)}
-          onToggleExpandReasoning={() => setExpandReasoningByDefault((v) => !v)}
-          onChangeReasoningEffort={setReasoningEffort}
-          onOpenDoctor={() => {
-            setDoctorOpen(true);
-            void handleRunDoctor(true);
-          }}
-          onOpenAnalytics={() => {
-            setAnalyticsOpen(true);
-            void loadWorkspaceAnalytics();
-          }}
-          onOpenContext={() => void handleOpenContextSkills('context')}
-          onOpenShortcuts={() => setShortcutsOpen(true)}
-          onOpenAsApp={() => void handleOpenAsApp()}
-          onClose={() => setSettingsOpen(false)}
-        />
-
-        {/* === MODAL: KEYBOARD SHORTCUTS CHEAT SHEET (?) === */}
-        <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-
-        {/* === MODAL: BRANCHES & STASH DRAWER (⌘⇧B) === */}
-        <GitBranchStashModal
-          open={branchDrawerOpen}
-          workspaceName={focusedWorkspace?.name ?? 'Worktree'}
-          snapshot={activeBranchSnapshot}
-          loading={branchDrawerLoading}
-          busyOp={branchBusyOp}
-          previewStashRef={previewStashRef}
-          previewStashDiff={previewStashDiff}
-          attachedReposCount={activeAttached.length}
-          onMultiRepoCommitAll={(commitMessage) => void handleMultiRepoGitSync('commit_all', { commitMessage })}
-          onMultiRepoBranchAll={(branchName) => void handleMultiRepoGitSync('branch_all', { branchName })}
-          onClose={() => setBranchDrawerOpen(false)}
-          onRefresh={() => void handleRunBranchStashOp('list', { silent: true })}
-          onCheckoutBranch={(branchName) => void handleRunBranchStashOp('checkout', { branchName })}
-          onCreateBranch={(branchName) => void handleRunBranchStashOp('create_branch', { branchName })}
-          onStashPush={(message) => void handleRunBranchStashOp('stash_push', { message })}
-          onStashPop={(stashRef) => void handleRunBranchStashOp('stash_pop', { stashRef })}
-          onStashDrop={(stashRef) => void handleRunBranchStashOp('stash_drop', { stashRef })}
-          onPreviewStash={(stashRef) => void handleRunBranchStashOp('stash_show', { stashRef })}
-          onRebaseBase={() => void handleRunBranchStashOp('rebase_base')}
-        />
-
-        {/* === MODAL: WORKTREE TURN CHECKPOINTS & REWIND === */}
-        {checkpointsOpen && activeSession && (
-          <CheckpointsModal
-            sessionTitle={activeSession.title}
-            branchName={focusedWorkspace?.branch ?? 'main'}
-            checkpoints={checkpointsList}
-            loading={checkpointsLoading}
-            rewindingId={rewindingCheckpointId}
+            notifyChimePref={notifyChimePref}
+            onChangeNotifyChimePref={(next) => {
+              setNotifyChimePref(next);
+              saveNotifyChimePref(next);
+            }}
+            repoPermissions={repoPermissions}
+            onSaveRepoPermissions={handleSaveRepoPermissions}
+            repoHooks={repoHooks}
+            onInstallHookPreset={handleInstallHookPreset}
+            onRemoveHook={handleRemoveHook}
+            onTestHooks={handleTestHooks}
+            externalSetup={externalSetup}
+            onImportExternalRules={handleImportExternalRules}
+            onImportCliSession={handleImportCliSession}
+            remoteRunnersState={remoteRunnersState}
+            onSaveRemoteRunner={(input) => void handleSaveRemoteRunner(input)}
+            onRemoveRemoteRunner={(name) => void handleRemoveRemoteRunner(name)}
+            onProbeRemoteRunner={(name) => void handleProbeRemoteRunner(name)}
+            isStandaloneApp={isStandaloneApp}
+            hasDeferredInstallPrompt={Boolean(deferredInstallPrompt)}
+            onOpenContextSkills={handleOpenContextSkills}
+            onOpenAsApp={handleOpenAsApp}
+            shortcutsOpen={shortcutsOpen}
+            setShortcutsOpen={setShortcutsOpen}
+            branchDrawerOpen={branchDrawerOpen}
+            setBranchDrawerOpen={setBranchDrawerOpen}
+            activeBranchSnapshot={activeBranchSnapshot}
+            branchDrawerLoading={branchDrawerLoading}
+            branchBusyOp={branchBusyOp}
+            previewStashRef={previewStashRef}
+            previewStashDiff={previewStashDiff}
+            onMultiRepoGitSync={handleMultiRepoGitSync}
+            onRunBranchStashOp={handleRunBranchStashOp}
+            checkpointsOpen={checkpointsOpen}
+            setCheckpointsOpen={setCheckpointsOpen}
+            checkpointsList={checkpointsList}
+            checkpointsLoading={checkpointsLoading}
+            rewindingCheckpointId={rewindingCheckpointId}
             selectedCheckpointId={selectedCheckpointId}
             checkpointDiff={checkpointDiff}
-            loadingDiff={loadingCheckpointDiff}
-            onInspectDiff={(id) => void handleInspectCheckpointDiff(id)}
-            onClose={() => setCheckpointsOpen(false)}
-            onRefresh={() => void handleOpenCheckpoints()}
-            onRewind={(id) => void handleRewindCheckpoint(id)}
-          />
-        )}
-
-        {/* === MODAL: CONTEXT BUDGET, SKILLS & PLUGINS === */}
-        {modal === 'context' && activeSession && (
-          <ContextSkillsModal
-            sessionTitle={activeSession.title}
-            modelLabel={activeSession.model_override || 'claude-sonnet-4-6'}
+            loadingCheckpointDiff={loadingCheckpointDiff}
+            onInspectCheckpointDiff={handleInspectCheckpointDiff}
+            onOpenCheckpoints={handleOpenCheckpoints}
+            onRewindCheckpoint={handleRewindCheckpoint}
+            modal={modal}
+            onCloseModal={() => setModal(null)}
             activeFilePath={loadedFile?.path ?? selectedDiffFile ?? 'SPEC.md'}
-            budget={contextBudget}
-            efficiency={{
-              inputTokens: activeSession.input_tokens ?? 0,
-              cachedTokens: activeSession.cached_tokens ?? 0,
-              outputTokens: activeSession.output_tokens ?? 0,
-              tokensSaved: activeSession.tokens_saved ?? 0,
-              estimatedCostUsd: activeSession.estimated_cost_usd ?? 0,
-              tokenBudget: activeSession.token_budget ?? 250000,
-              autoCompactPct: activeSession.auto_compact_pct ?? 70,
-            }}
-            contextItems={sessionContextList}
-            skills={discoveredSkills}
-            plugins={discoveredPlugins}
-            contextPacks={discoveredContextPacks}
+            contextBudget={contextBudget}
+            sessionContextList={sessionContextList}
+            discoveredSkills={discoveredSkills}
+            discoveredPlugins={discoveredPlugins}
+            discoveredContextPacks={discoveredContextPacks}
             promptInspector={promptInspector}
             externalMcpProbes={externalMcpProbes}
             probingMcp={probingMcp}
-            onProbeExternalMcp={() => void handleProbeExternalMcp()}
+            onProbeExternalMcp={handleProbeExternalMcp}
             evalReport={evalReport}
             runningEval={runningEval}
-            onRunEvalBenchmark={(trials, saveBaseline) => void handleRunEvalBenchmark(trials, saveBaseline)}
-            repoMemory={repoMemoryEntries}
+            onRunEvalBenchmark={handleRunEvalBenchmark}
+            repoMemoryEntries={repoMemoryEntries}
+            setRepoMemoryEntries={setRepoMemoryEntries}
             repoPersonas={repoPersonas}
+            setRepoPersonas={setRepoPersonas}
             knowledgeDocs={knowledgeDocs}
+            setKnowledgeDocs={setKnowledgeDocs}
             knowledgeCitations={knowledgeCitations}
-            onLoadKnowledgeDocs={() => {
-              const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-              if (!targetRepoId) return;
-              void cmdManageKnowledgeBase.run({ id: targetRepoId }, { action: 'list' }).then((out) => {
-                if (out.status === 'applied') {
-                  try {
-                    setKnowledgeDocs(JSON.parse(out.output.docs_json) as KnowledgeDocUiItem[]);
-                  } catch {
-                    // ignore
-                  }
-                }
-              });
-            }}
-            onSaveKnowledgeDoc={(payload) => {
-              const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-              if (!targetRepoId) return;
-              void runAction(async () => {
-                const out = await cmdManageKnowledgeBase.run(
-                  { id: targetRepoId },
-                  {
-                    action: 'save',
-                    filename: payload.filename,
-                    ...(payload.textContent ? { text_content: payload.textContent } : {}),
-                    ...(payload.base64Content ? { base64_content: payload.base64Content } : {}),
-                  },
-                );
-                if (out.status === 'applied') {
-                  try {
-                    setKnowledgeDocs(JSON.parse(out.output.docs_json) as KnowledgeDocUiItem[]);
-                  } catch {
-                    // ignore
-                  }
-                }
-                return out;
-              });
-            }}
-            onRemoveKnowledgeDoc={(fname) => {
-              const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-              if (!targetRepoId) return;
-              void runAction(async () => {
-                const out = await cmdManageKnowledgeBase.run({ id: targetRepoId }, { action: 'remove', filename: fname });
-                if (out.status === 'applied') {
-                  try {
-                    setKnowledgeDocs(JSON.parse(out.output.docs_json) as KnowledgeDocUiItem[]);
-                  } catch {
-                    // ignore
-                  }
-                }
-                return out;
-              });
-            }}
-            onSearchKnowledgeDocs={(q) => {
-              const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-              if (!targetRepoId) return;
-              void cmdManageKnowledgeBase.run({ id: targetRepoId }, { action: 'search', query: q }).then((out) => {
-                if (out.status === 'applied') {
-                  try {
-                    setKnowledgeDocs(JSON.parse(out.output.docs_json) as KnowledgeDocUiItem[]);
-                    setKnowledgeCitations(JSON.parse(out.output.citations_json) as KnowledgeCitationUiItem[]);
-                  } catch {
-                    // ignore
-                  }
-                }
-              });
-            }}
-            onLoadMemoryAndPersonas={() => {
-              const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-              if (!targetRepoId) return;
-              void (async () => {
-                const [memOut, perOut] = await Promise.all([
-                  cmdManageRepoMemory.run({ id: targetRepoId }, { action: 'list' }),
-                  cmdManageRepoPersonas.run({ id: targetRepoId }, { action: 'list' }),
-                ]);
-                if (memOut.status === 'applied') {
-                  try {
-                    setRepoMemoryEntries(JSON.parse(memOut.output.entries_json) as RepoMemoryEntryView[]);
-                  } catch {
-                    // ignore
-                  }
-                }
-                if (perOut.status === 'applied') {
-                  try {
-                    setRepoPersonas(JSON.parse(perOut.output.personas_json) as AgentPersonaView[]);
-                  } catch {
-                    // ignore
-                  }
-                }
-              })();
-            }}
-            onAddRepoMemory={(payload) => {
-              const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-              if (!targetRepoId) return;
-              void runAction(async () => {
-                const out = await cmdManageRepoMemory.run(
-                  { id: targetRepoId },
-                  { action: 'add', category: payload.category, title: payload.title, content: payload.content },
-                );
-                if (out.status === 'applied') {
-                  try {
-                    setRepoMemoryEntries(JSON.parse(out.output.entries_json) as RepoMemoryEntryView[]);
-                  } catch {
-                    // ignore
-                  }
-                }
-                return out;
-              });
-            }}
-            onRemoveRepoMemory={(entryId) => {
-              const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-              if (!targetRepoId) return;
-              void runAction(async () => {
-                const out = await cmdManageRepoMemory.run(
-                  { id: targetRepoId },
-                  { action: 'remove', entry_id: entryId },
-                );
-                if (out.status === 'applied') {
-                  try {
-                    setRepoMemoryEntries(JSON.parse(out.output.entries_json) as RepoMemoryEntryView[]);
-                  } catch {
-                    // ignore
-                  }
-                }
-                return out;
-              });
-            }}
-            onApplyPersona={(persona) => {
-              void handleUpsertContext({
-                kind: 'note',
-                ref: `persona:${persona.slug}`,
-                title: `Persona · ${persona.name} (${persona.role})`,
-                content: persona.instructions,
-                enabled: true,
-              });
-              notify('good', `Applied "${persona.name}" persona to session context.`);
-            }}
-            busy={busy}
-            initialTab={contextModalTab}
-            onClose={() => setModal(null)}
-            onSyncCatalog={() => void handleSyncSkills()}
-            onInspectPrompt={() => void handleInspectPrompt()}
-            onUpsertContext={(payload) => void handleUpsertContext(payload)}
-            onCompactHistory={() => void handleCompactHistory()}
-            onSaveContextPack={(name) =>
-              void runAction(async () => {
-                const out = await cmdSaveSessionContextPack.run({ id: activeSession.id }, { name });
-                if (out.status === 'applied') await handleSyncSkills();
-                return out;
-              })
-            }
-            onApplyContextPack={(slug) =>
-              void runAction(() => cmdApplySessionContextPack.run({ id: activeSession.id }, { slug }))
-            }
-            onUpdateBudget={(tokenBudget, autoCompactPct) =>
-              void runAction(() =>
-                cmdUpdateBudget.run(
-                  { id: activeSession.id },
-                  { token_budget: tokenBudget, auto_compact_pct: autoCompactPct },
-                ),
-              )
-            }
-            onWriteMcpJson={
-              focusedWorkspace
-                ? () => {
-                    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:4111';
-                    void runAction(async () => {
-                      const res = await cmdWriteMcpConfigToRepo.run(
-                        { id: focusedWorkspace.id },
-                        { base_url: origin },
-                      );
-                      await handleSyncSkills();
-                      return res;
-                    });
-                  }
-                : undefined
-            }
-            onOpenFile={(fp) => {
-              if (!focusedWorkspace) return;
-              setMainTab('workspace');
-              setShowDiffPane(true);
-              setReviewPane('code');
-              void loadWorkspaceFile(focusedWorkspace.id, fp);
+            setKnowledgeCitations={setKnowledgeCitations}
+            contextModalTab={contextModalTab}
+            onSyncSkills={handleSyncSkills}
+            onInspectPrompt={handleInspectPrompt}
+            onCompactHistory={handleCompactHistory}
+            renameTargetId={renameTargetId}
+            renameTitle={renameTitle}
+            renameRole={renameRole}
+            setRenameTitle={setRenameTitle}
+            setRenameRole={setRenameRole}
+            attachRepoId={attachRepoId}
+            attachWorkspaceId={attachWorkspaceId}
+            attachBranch={attachBranch}
+            attachAlias={attachAlias}
+            setAttachRepoId={setAttachRepoId}
+            setAttachWorkspaceId={setAttachWorkspaceId}
+            setAttachBranch={setAttachBranch}
+            setAttachAlias={setAttachAlias}
+            prMultiRepo={prMultiRepo}
+            prTitle={prTitle}
+            prBaseBranch={prBaseBranch}
+            prBody={prBody}
+            prDraft={prDraft}
+            prAutoCommit={prAutoCommit}
+            setPrMultiRepo={setPrMultiRepo}
+            setPrTitle={setPrTitle}
+            setPrBaseBranch={setPrBaseBranch}
+            setPrBody={setPrBody}
+            setPrDraft={setPrDraft}
+            setPrAutoCommit={setPrAutoCommit}
+            sessTitle={sessTitle}
+            sessWsId={sessWsId}
+            sessExtraRepoIds={sessExtraRepoIds}
+            sessRole={sessRole}
+            sessMode={sessMode}
+            sessRuntime={sessRuntime}
+            sessProviderId={sessProviderId}
+            setSessTitle={setSessTitle}
+            setSessWsId={setSessWsId}
+            setSessExtraRepoIds={setSessExtraRepoIds}
+            setSessRole={setSessRole}
+            setSessMode={setSessMode}
+            setSessRuntime={setSessRuntime}
+            setSessProviderId={setSessProviderId}
+            wtRepoId={wtRepoId}
+            wtName={wtName}
+            wtBranch={wtBranch}
+            setWtRepoId={setWtRepoId}
+            setWtName={setWtName}
+            setWtBranch={setWtBranch}
+            subTitle={subTitle}
+            subRole={subRole}
+            subPrompt={subPrompt}
+            setSubTitle={setSubTitle}
+            setSubRole={setSubRole}
+            setSubPrompt={setSubPrompt}
+            forkTitle={forkTitle}
+            forkCreateWorktree={forkCreateWorktree}
+            forkBranch={forkBranch}
+            forkRuntime={forkRuntime}
+            forkMode={forkMode}
+            forkProviderId={forkProviderId}
+            setForkTitle={setForkTitle}
+            setForkCreateWorktree={setForkCreateWorktree}
+            setForkBranch={setForkBranch}
+            setForkRuntime={setForkRuntime}
+            setForkMode={setForkMode}
+            setForkProviderId={setForkProviderId}
+            commitMsg={commitMsg}
+            setCommitMsg={setCommitMsg}
+            stashCountByWs={stashCountByWs}
+            onGitWorktreeOp={handleGitWorktreeOp}
+            mergeWorkspaceId={mergeWorkspaceId}
+            mergeTargetBranch={mergeTargetBranch}
+            mergeCommitMsg={mergeCommitMsg}
+            setMergeTargetBranch={setMergeTargetBranch}
+            setMergeCommitMsg={setMergeCommitMsg}
+            raceTitle={raceTitle}
+            racePrompt={racePrompt}
+            setRaceTitle={setRaceTitle}
+            setRacePrompt={setRacePrompt}
+            patchPasteText={patchPasteText}
+            setPatchPasteText={setPatchPasteText}
+            patchCheckNote={patchCheckNote}
+            setPatchCheckNote={setPatchCheckNote}
+            onGitHunkOp={handleGitHunkOp}
+            worklistOpen={worklistOpen}
+            setWorklistOpen={setWorklistOpen}
+            worklistTasks={worklistTasks}
+            setWorklistTasks={setWorklistTasks}
+            worklistDigest={worklistDigest}
+            setWorklistDigest={setWorklistDigest}
+            onAddWorklistTask={handleAddWorklistTask}
+            onRemoveWorklistTask={handleRemoveWorklistTask}
+            onUpdateWorklistStatus={handleUpdateWorklistStatus}
+            onComposerSubmit={handleComposerSubmit}
+            commands={{
+              cmdManageKnowledgeBase,
+              cmdManageRepoMemory,
+              cmdManageRepoPersonas,
+              cmdSaveSessionContextPack,
+              cmdApplySessionContextPack,
+              cmdUpdateBudget,
+              cmdWriteMcpConfigToRepo,
+              cmdRenameSession,
+              cmdAttachWorkspace,
+              cmdCreateMultiRepoPRs,
+              cmdCreatePr,
+              cmdStartSession,
+              cmdCreateWorkspace,
+              cmdSpawnSubagent,
+              cmdForkSession,
+              cmdCommit,
+              cmdMergeWorkspace,
+              cmdLaunchRace,
+              cmdManageWorklistTasks,
             }}
           />
         )}
-
-        {/* === MEMOIZED SESSION & GIT CRUD MODALS HOST (Wave 52) === */}
-        <SessionCrudModals
-          modal={modal}
-          busy={busy}
-          onClose={() => setModal(null)}
-          activeSession={activeSession}
-          focusedWorkspace={focusedWorkspace}
-          focusedRepo={focusedRepo}
-          isMultiRepoSession={isMultiRepoSession}
-          activeAttachedCount={activeAttached.length}
-          repoOptions={repoList.map((r) => ({ value: String(r.id), label: `${r.name} (${r.slug})` }))}
-          repoItems={repoList.map((r) => ({ id: r.id, name: r.name }))}
-          workspaceOptions={workspaceList
-            .filter((w) => w.status !== 'archived')
-            .map((w) => ({ value: String(w.id), label: `${w.name} [${w.branch}]` }))}
-          unattachedWorkspaceOptions={workspaceList
-            .filter((w) => w.status !== 'archived' && !activeAttached.some((a) => a.workspaceId === w.id))
-            .map((w) => ({ value: String(w.id), label: `${w.name} [${w.branch}]` }))}
-          providerOptions={providerList.map((p) => ({
-            value: String(p.id),
-            label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
-          }))}
-          renameTargetId={renameTargetId}
-          renameTitle={renameTitle}
-          renameRole={renameRole}
-          onRenameTitleChange={setRenameTitle}
-          onRenameRoleChange={setRenameRole}
-          onConfirmRename={() => {
-            if (renameTargetId == null) return;
-            void runAction(async () => {
-              const res = await cmdRenameSession.run(
-                { id: renameTargetId },
-                {
-                  title: renameTitle.trim(),
-                  agent_role: renameRole as 'lead' | 'coder' | 'researcher' | 'reviewer' | 'cli_worker',
-                },
-              );
-              if (res.status === 'applied') setModal(null);
-              return res;
-            });
-          }}
-          attachRepoId={attachRepoId}
-          attachWorkspaceId={attachWorkspaceId}
-          attachBranch={attachBranch}
-          attachAlias={attachAlias}
-          onAttachRepoIdChange={setAttachRepoId}
-          onAttachWorkspaceIdChange={setAttachWorkspaceId}
-          onAttachBranchChange={setAttachBranch}
-          onAttachAliasChange={setAttachAlias}
-          onConfirmAttachRepo={() => {
-            if (!activeSession) return;
-            void runAction(async () => {
-              const res = await cmdAttachWorkspace.run(
-                { id: activeSession.id },
-                {
-                  ...(attachWorkspaceId
-                    ? { workspace_id: Number(attachWorkspaceId) }
-                    : { repository_id: Number(attachRepoId) }),
-                  ...(attachBranch.trim() ? { branch: attachBranch.trim() } : {}),
-                  ...(attachAlias.trim() ? { alias: attachAlias.trim() } : {}),
-                  added_by: 'user',
-                },
-              );
-              if (res.status === 'applied') {
-                setScopedWorkspaceId('all');
-                setModal(null);
-              }
-              return res;
-            });
-          }}
-          prMultiRepo={prMultiRepo}
-          prTitle={prTitle}
-          prBaseBranch={prBaseBranch}
-          prBody={prBody}
-          prDraft={prDraft}
-          prAutoCommit={prAutoCommit}
-          onPrMultiRepoChange={setPrMultiRepo}
-          onPrTitleChange={setPrTitle}
-          onPrBaseBranchChange={setPrBaseBranch}
-          onPrBodyChange={setPrBody}
-          onPrDraftChange={setPrDraft}
-          onPrAutoCommitChange={setPrAutoCommit}
-          onConfirmPr={() => {
-            if (!focusedWorkspace) return;
-            void runAction(async () => {
-              if (prMultiRepo && activeSession) {
-                const res = await cmdCreateMultiRepoPRs.run(
-                  { id: activeSession.id },
-                  {
-                    title: prTitle.trim(),
-                    ...(prBody.trim() ? { body: prBody.trim() } : {}),
-                    draft: prDraft,
-                    auto_commit: prAutoCommit,
-                  },
-                );
-                if (res.status === 'applied') setModal(null);
-                return res;
-              }
-              const res = await cmdCreatePr.run(
-                { id: focusedWorkspace.id },
-                {
-                  title: prTitle.trim(),
-                  ...(prBody.trim() ? { body: prBody.trim() } : {}),
-                  ...(prBaseBranch.trim() ? { base_branch: prBaseBranch.trim() } : {}),
-                  draft: prDraft,
-                  auto_commit: prAutoCommit,
-                },
-              );
-              if (res.status === 'applied') setModal(null);
-              return res;
-            });
-          }}
-          sessTitle={sessTitle}
-          sessWsId={sessWsId}
-          sessExtraRepoIds={sessExtraRepoIds}
-          sessRole={sessRole}
-          sessMode={sessMode}
-          sessRuntime={sessRuntime}
-          sessProviderId={sessProviderId}
-          onSessTitleChange={setSessTitle}
-          onSessWsIdChange={setSessWsId}
-          onToggleSessExtraRepo={(repoId, checked) =>
-            setSessExtraRepoIds((prev) => (checked ? [...prev, repoId] : prev.filter((id) => id !== repoId)))
-          }
-          onSessRoleChange={setSessRole}
-          onSessModeChange={setSessMode}
-          onSessRuntimeChange={setSessRuntime}
-          onSessProviderIdChange={setSessProviderId}
-          onConfirmNewSession={() => {
-            void runAction(async () => {
-              const res = await cmdStartSession.run(
-                { id: Number(sessWsId) },
-                {
-                  title: sessTitle.trim(),
-                  agent_role: sessRole as 'lead' | 'coder' | 'researcher' | 'reviewer',
-                  runtime_kind: sessRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
-                  permission_mode: sessMode as 'plan' | 'ask' | 'auto',
-                  ...(sessProviderId ? { provider_account_id: Number(sessProviderId) } : {}),
-                  ...(sessExtraRepoIds.length > 0 ? { extra_repository_ids: sessExtraRepoIds.join(',') } : {}),
-                },
-              );
-              if (res.status === 'applied' && res.output?.session_id) {
-                setSessionParam(res.output.session_id);
-                setSessTitle('');
-                setSessExtraRepoIds([]);
-                setModal(null);
-              }
-              return res;
-            });
-          }}
-          wtRepoId={wtRepoId}
-          wtName={wtName}
-          wtBranch={wtBranch}
-          onWtRepoIdChange={setWtRepoId}
-          onWtNameChange={setWtName}
-          onWtBranchChange={setWtBranch}
-          onConfirmNewWorktree={() => {
-            void runAction(async () => {
-              const res = await cmdCreateWorkspace.run(
-                { id: Number(wtRepoId) },
-                { name: wtName.trim(), branch: wtBranch.trim() },
-              );
-              if (res.status === 'applied') {
-                setWtName('');
-                setWtBranch('');
-                setModal(null);
-              }
-              return res;
-            });
-          }}
-          subTitle={subTitle}
-          subRole={subRole}
-          subPrompt={subPrompt}
-          onSubTitleChange={setSubTitle}
-          onSubRoleChange={setSubRole}
-          onSubPromptChange={setSubPrompt}
-          onConfirmSpawnSubagent={() => {
-            if (!activeSession) return;
-            void runAction(async () => {
-              const res = await cmdSpawnSubagent.run(
-                { id: activeSession.id },
-                {
-                  title: subTitle.trim(),
-                  agent_role: subRole as 'researcher' | 'reviewer' | 'coder' | 'cli_worker',
-                  prompt: subPrompt.trim(),
-                },
-              );
-              if (res.status === 'applied') {
-                setSubTitle('');
-                setSubPrompt('');
-                setModal(null);
-              }
-              return res;
-            });
-          }}
-          forkTitle={forkTitle}
-          forkCreateWorktree={forkCreateWorktree}
-          forkBranch={forkBranch}
-          forkRuntime={forkRuntime}
-          forkMode={forkMode}
-          forkProviderId={forkProviderId}
-          onForkTitleChange={setForkTitle}
-          onForkCreateWorktreeChange={setForkCreateWorktree}
-          onForkBranchChange={setForkBranch}
-          onForkRuntimeChange={setForkRuntime}
-          onForkModeChange={setForkMode}
-          onForkProviderIdChange={setForkProviderId}
-          onConfirmFork={() => {
-            if (!activeSession) return;
-            void runAction(async () => {
-              const res = await cmdForkSession.run(
-                { id: activeSession.id },
-                {
-                  ...(forkTitle.trim() ? { title: forkTitle.trim() } : {}),
-                  create_worktree: forkCreateWorktree,
-                  ...(forkBranch.trim() ? { branch_name: forkBranch.trim() } : {}),
-                  ...(forkProviderId ? { provider_account_id: Number(forkProviderId) } : {}),
-                  runtime_kind: forkRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
-                  permission_mode: forkMode as 'plan' | 'ask' | 'auto',
-                },
-              );
-              if (res.status === 'applied' && res.output?.session_id) {
-                setSessionParam(res.output.session_id);
-                setModal(null);
-              }
-              return res;
-            });
-          }}
-          commitMsg={commitMsg}
-          stashCount={focusedWorkspace ? (stashCountByWs[focusedWorkspace.id] ?? 0) : 0}
-          onCommitMsgChange={setCommitMsg}
-          onCommitGitOp={(op) => {
-            if (!focusedWorkspace) return;
-            void handleGitWorktreeOp(
-              focusedWorkspace.id,
-              op,
-              op === 'stash' || op === 'amend'
-                ? { message: commitMsg.trim() || undefined }
-                : op === 'rebase'
-                  ? { baseBranch: focusedWorkspace.base_branch || 'main' }
-                  : undefined,
-            );
-          }}
-          onConfirmCommit={() => {
-            if (!focusedWorkspace) return;
-            void runAction(async () => {
-              const res = await cmdCommit.run({ id: focusedWorkspace.id }, { commit_message: commitMsg.trim() });
-              if (res.status === 'applied') {
-                setCommitMsg('');
-                setModal(null);
-              }
-              return res;
-            });
-          }}
-          mergeWorkspaceId={mergeWorkspaceId}
-          mergeTargetBranch={mergeTargetBranch}
-          mergeCommitMsg={mergeCommitMsg}
-          onMergeTargetBranchChange={setMergeTargetBranch}
-          onMergeCommitMsgChange={setMergeCommitMsg}
-          onConfirmMerge={() => {
-            if (mergeWorkspaceId == null) return;
-            void runAction(async () => {
-              const res = await cmdMergeWorkspace.run(
-                { id: mergeWorkspaceId },
-                {
-                  ...(mergeTargetBranch.trim() ? { target_branch: mergeTargetBranch.trim() } : {}),
-                  ...(mergeCommitMsg.trim() ? { commit_message: mergeCommitMsg.trim() } : {}),
-                },
-              );
-              if (res.status === 'applied') setModal(null);
-              return res;
-            });
-          }}
-          raceTitle={raceTitle}
-          racePrompt={racePrompt}
-          onRaceTitleChange={setRaceTitle}
-          onRacePromptChange={setRacePrompt}
-          onConfirmLaunchRace={() => {
-            if (!focusedRepo) return;
-            if (spendBudget.shouldBlockLaunch) {
-              notify('bad', spendBudget.headline);
-              setSettingsOpen(true);
-              return;
-            }
-            void runAction(async () => {
-              const res = await cmdLaunchRace.run(
-                { id: focusedRepo.id },
-                { title: raceTitle.trim(), prompt: racePrompt.trim(), permission_mode: 'auto' },
-              );
-              if (res.status === 'applied') {
-                setRaceTitle('');
-                setRacePrompt('');
-                setMainTab('race');
-                setModal(null);
-              }
-              return res;
-            });
-          }}
-          patchPasteText={patchPasteText}
-          patchCheckNote={patchCheckNote}
-          onPatchPasteTextChange={(val) => {
-            setPatchPasteText(val);
-            setPatchCheckNote(null);
-          }}
-          onDryRunPatch={() => {
-            if (!focusedWorkspace) return;
-            void handleGitHunkOp(focusedWorkspace.id, 'check_patch', patchPasteText).then((out) => {
-              if (out) setPatchCheckNote({ ok: out.ok, text: out.message });
-            });
-          }}
-          onConfirmApplyPatch={() => {
-            if (!focusedWorkspace) return;
-            void handleGitHunkOp(focusedWorkspace.id, 'apply_patch', patchPasteText).then((out) => {
-              if (out) {
-                setPatchCheckNote({ ok: out.ok, text: out.message });
-                if (out.ok) {
-                  setPatchPasteText('');
-                  setModal(null);
-                }
-              }
-            });
-          }}
-        />
-
-        {/* === MODAL: AUTONOMOUS TASK WORKLIST (Wave 48.3 + Wave 73 Full-Canvas & Issue Pipeline) === */}
-        <WorklistModal
-          open={worklistOpen}
-          repoName={focusedRepo?.name ?? repoList[0]?.name ?? 'Repository'}
-          tasks={worklistTasks}
-          digestMarkdown={worklistDigest}
-          busy={busy}
-          spendBlocked={spendBudget.shouldBlockLaunch}
-          importCandidates={buildKanbanImportCandidates(
-            externalItemList.map((item) => ({
-              id: item.id,
-              provider: item.provider,
-              external_key: item.external_key,
-              title: item.title,
-              summary: item.subtitle || item.body_markdown || '',
-              url: item.url,
-            })),
-            worklistTasks,
-          )}
-          telemetryByTaskId={computeKanbanTelemetryMap(worklistTasks, {
-            workspaces: workspaceList.map((w) => ({
-              id: w.id,
-              branch: w.branch,
-              pr_url: w.pr_url,
-              files_changed: w.files_changed,
-            })),
-            sessions: sessionList.map((s) => {
-              const primaryWs = workspaceList.find((w) => w.id === s.workspace_id);
-              return {
-                id: s.id,
-                title: s.title,
-                status: s.status,
-                branch: primaryWs?.branch ?? null,
-              };
-            }),
-            prs: githubPrList.map((p) => ({
-              pr_number: p.pr_number,
-              head_branch: p.head_branch,
-              pr_url: p.pr_url,
-              checks_status: p.ci_status,
-              state: p.state,
-            })),
-          })}
-          onAddTask={(input) => void handleAddWorklistTask(input)}
-          onRemoveTask={(taskId) => void handleRemoveWorklistTask(taskId)}
-          onMarkStatus={(taskId, status) => void handleUpdateWorklistStatus(taskId, status)}
-          onRunTaskNow={(task) => {
-            setWorklistOpen(false);
-            setMainTab('workspace');
-            setShowChatPane(true);
-            setComposerText(task.prompt);
-            void handleUpdateWorklistStatus(task.id, 'running');
-            void handleComposerSubmit(task.prompt);
-          }}
-          onRunQueue={({ autoRunTests, maxTasks, sandboxMode }) => {
-            const targetRepo = focusedRepo ?? repoList[0];
-            if (!targetRepo) return;
-            void runAction(async () => {
-              const res = await cmdManageWorklistTasks.run(
-                { id: targetRepo.id },
-                {
-                  action: 'run_queue',
-                  auto_run_tests: autoRunTests,
-                  max_tasks: maxTasks,
-                  sandbox_mode: sandboxMode ?? 'host',
-                  daily_usd_cap: spendCapPolicy.hardPauseEnabled ? spendCapPolicy.dailyHardCapUsd : 0,
-                  current_spend_usd: spendBudget.todaySpendUsd,
-                },
-              );
-              if (res.status === 'applied' && res.output) {
-                try {
-                  setWorklistTasks(JSON.parse(res.output.tasks_json) as WorklistTaskUiItem[]);
-                } catch {
-                  // ignore malformed tasks
-                }
-                setWorklistDigest(res.output.digest_markdown);
-              }
-              return res;
-            });
-          }}
-          onCopyDigest={() => {
-            if (!worklistDigest) return;
-            void navigator.clipboard?.writeText(worklistDigest);
-            notify('good', 'Copied Worklist Digest Markdown to clipboard.');
-          }}
-          onClose={() => setWorklistOpen(false)}
-        />
-
         {/* === MOBILE / TABLET PWA BOTTOM NAV BAR (<= 900px, extracted Wave 57) === */}
         <MobileWorkspaceNav
           sidebarOpen={sidebarMode !== 'hidden'}

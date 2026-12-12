@@ -183,15 +183,25 @@ try {
     const box = document.querySelector('.tk-compact-field [data-slot="field-box"]');
     return box ? Math.round(box.getBoundingClientRect().height) : null;
   });
+  assertions.drawerExpandButtonVisible = await page
+    .getByRole('button', { name: /Expand/i })
+    .first()
+    .isVisible()
+    .catch(() => false);
   await maybeShot(page, '03-hunks-review-terminal-dark.png');
   await page.keyboard.press('Control+j');
   await page.waitForTimeout(200);
 
-  // Wave 28: Code view + CodeOutlineStrip check
+  // Wave 28 + Wave 72: Code view + CodeOutlineStrip + Auto-Tab check
   const codeTabBtn = page.getByRole('button', { name: 'Code', exact: true }).first();
   if (await codeTabBtn.isVisible().catch(() => false)) {
     await codeTabBtn.click();
     await page.waitForTimeout(600);
+    assertions.editorAutoTabVisible = await page
+      .getByRole('button', { name: /Auto-Tab/i })
+      .first()
+      .isVisible()
+      .catch(() => false);
     await maybeShot(page, '13-code-outline-dark.png');
     const diffTabBtn = page.getByRole('button', { name: 'Diff', exact: true }).first();
     if (await diffTabBtn.isVisible().catch(() => false)) {
@@ -318,13 +328,30 @@ try {
       await worklistCmd.click();
       await page.waitForTimeout(450);
       const dlg = page.locator('section[aria-label="Autonomous Task Worklist"]');
+      const fullBoardBtn = dlg.getByRole('button', { name: /Full Board/i }).first();
+      const importBtn = dlg.getByRole('button', { name: /Import Issues/i }).first();
+      const hasFullBoard = await fullBoardBtn.isVisible().catch(() => false);
+      const hasImportIssues = await importBtn.isVisible().catch(() => false);
+      if (hasFullBoard) {
+        await fullBoardBtn.click();
+        await page.waitForTimeout(200);
+      }
+      const hasModalRestore = await dlg.getByRole('button', { name: /Modal/i }).first().isVisible().catch(() => false);
       assertions.worklistSandboxSelector = {
         dialogOpen: await dlg.isVisible().catch(() => false),
         hasHost: await dlg.getByRole('button', { name: 'Host', exact: true }).isVisible().catch(() => false),
         hasDocker: await dlg.getByRole('button', { name: 'Docker', exact: true }).isVisible().catch(() => false),
         hasSsh: await dlg.getByRole('button', { name: 'SSH', exact: true }).isVisible().catch(() => false),
+        hasFullBoard,
+        hasModalRestore,
+        hasImportIssues,
       };
-      await page.keyboard.press('Escape');
+      const closeWorklistBtn = dlg.getByRole('button', { name: 'Close worklist' }).first();
+      if (await closeWorklistBtn.isVisible().catch(() => false)) {
+        await closeWorklistBtn.click();
+      } else {
+        await page.keyboard.press('Escape');
+      }
       await page.waitForTimeout(200);
     }
   }
