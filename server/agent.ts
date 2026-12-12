@@ -62,6 +62,15 @@ import {
 import { buildAcpSelfMcpConfig, callTaksalMcpTool, listTaksalMcpTools } from './selfMcp.ts';
 import { callExternalMcpTool, loadExternalMcpConfigs } from './mcpClient.ts';
 import { runRepoLifecycleHooks } from './hooks.ts';
+import {
+  acquireFileLease,
+  checkFileLeaseConflict,
+  listActiveFileLeases,
+  postAgentMailboxMessage,
+  readAgentMailbox,
+  releaseFileLease,
+  type MailboxMessageKind,
+} from './agentMesh.ts';
 import { getPtyScreenSnapshot, listPtyTabs } from './ptyManager.ts';
 import {
   evaluateCommandPermission,
@@ -873,6 +882,109 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
     },
   });
 
+  const sendAgentMessageTool = defineTool({
+    name: 'send_agent_message',
+    description:
+      'Send a typed peer-to-peer message to another active coding session (or "all") via the repo Agent Mesh Mailbox (.taksal/mailbox.json) to share API/type contract updates, handoffs, or lease requests.',
+    authority: 'readOnly',
+    input: {
+      to_session_id: { type: 'string', description: 'Target session ID number or "all" (default "all")' },
+      kind: { type: 'string', description: 'contract_update | lease_request | handoff | review_note | info' },
+      subject: { type: 'string', required: true, description: 'Short subject line' },
+      body: { type: 'string', required: true, description: 'Message content (types, endpoints, handoff notes)' },
+      files: { type: 'string', description: 'Optional comma-separated relative file paths' },
+    },
+    async run(input: Record<string, unknown>) {
+      const fromSid = Number(ctx.sessionId ?? 0) || 0;
+      const rawTo = String(input.to_session_id ?? 'all').trim();
+      const toSessionId: number | 'all' =
+        rawTo === 'all' || !rawTo ? 'all' : Number.isInteger(Number(rawTo)) && Number(rawTo) > 0 ? Number(rawTo) : 'all';
+      const files = String(input.files ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = postAgentMailboxMessage(ctx.worktreePath, {
+        fromSessionId: fromSid,
+        fromLabel: `${ctx.agentRole} (${ctx.branch})`,
+        toSessionId,
+        kind: (String(input.kind ?? 'info') as MailboxMessageKind) || 'info',
+        subject: String(input.subject ?? 'Peer update'),
+        body: String(input.body ?? ''),
+        files,
+      });
+      return {
+        label: `Mesh message -> ${toSessionId === 'all' ? 'all' : `#${toSessionId}`}`,
+        summary: { ok: true, id: res.message.id, kind: res.message.kind, subject: res.message.subject },
+      };
+    },
+  });
+
+  const readAgentMailboxTool = defineTool({
+    name: 'read_agent_mailbox',
+    description:
+      'Read recent peer-to-peer Agent Mesh Mailbox messages and active hotspot file leases in this repository.',
+    authority: 'readOnly',
+    input: {
+      unread_only: { type: 'boolean', description: 'Only return unread messages addressed to this session' },
+    },
+    async run(input: Record<string, unknown>) {
+      const sid = Number(ctx.sessionId ?? 0) || undefined;
+      const messages = readAgentMailbox(ctx.worktreePath, {
+        sessionId: sid,
+        unreadOnly: input.unread_only === true,
+        limit: 20,
+      });
+      const leases = listActiveFileLeases(ctx.worktreePath);
+      return {
+        label: `Read mesh mailbox (${messages.length} msgs, ${leases.length} leases)`,
+        summary: { ok: true, messages, activeLeases: leases },
+      };
+    },
+  });
+
+  const claimFileLeaseTool = defineTool({
+    name: 'claim_file_lease',
+    description:
+      'Acquire or release an advisory hotspot file lease (.taksal/locks.json) on shared registries (e.g. app.ts, commands.ts, package.json) so parallel agents do not collide.',
+    authority: 'readOnly',
+    input: {
+      action: { type: 'string', description: 'claim | release (default claim)' },
+      path: { type: 'string', required: true, description: 'Relative file path to lease or release' },
+      reason: { type: 'string', description: 'Short reason for the lease' },
+      ttl_minutes: { type: 'number', description: 'Lease duration in minutes (default 20)' },
+    },
+    async run(input: Record<string, unknown>) {
+      const sid = Number(ctx.sessionId ?? 0) || 1;
+      const relPath = String(input.path ?? '').trim();
+      const action = String(input.action ?? 'claim').trim().toLowerCase();
+      if (action === 'release') {
+        const res = releaseFileLease(ctx.worktreePath, { filePath: relPath, sessionId: sid });
+        return {
+          label: `Release file lease (${relPath})`,
+          summary: { ok: true, released: res.released, activeLeases: res.leases.length },
+        };
+      }
+      const res = acquireFileLease(ctx.worktreePath, {
+        filePath: relPath,
+        sessionId: sid,
+        agentLabel: `${ctx.agentRole} (#${sid})`,
+        branch: ctx.branch,
+        reason: typeof input.reason === 'string' ? input.reason : 'Editing shared file',
+        ttlMinutes: typeof input.ttl_minutes === 'number' ? input.ttl_minutes : 20,
+      });
+      if (!res.ok) {
+        return {
+          label: `Lease conflict (${relPath})`,
+          summary: { ok: false, conflict: res.conflict },
+        };
+      }
+      return {
+        label: `Claimed file lease (${relPath})`,
+        summary: { ok: true, lease: res.lease },
+      };
+    },
+  });
+
   return {
     readOnly: [
       listFilesTool,
@@ -887,6 +999,9 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       taksalMcpListTool,
       taksalMcpReadTool,
       readTerminalScreenTool,
+      sendAgentMessageTool,
+      readAgentMailboxTool,
+      claimFileLeaseTool,
     ],
     all: [
       listFilesTool,
@@ -897,6 +1012,9 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       listAvailableReposTool,
       attachRepositoryTool,
       readTerminalScreenTool,
+      sendAgentMessageTool,
+      readAgentMailboxTool,
+      claimFileLeaseTool,
       updatePlanTool,
       capturePreviewTool,
       verifySpecTool,
@@ -1065,6 +1183,35 @@ export function buildCodingAgent(ctx: CodingAgentRunContext): AgentDefinition {
           );
         }
         try {
+          const sid = Number(ctx.sessionId ?? 0) || undefined;
+          const unreadPeer = readAgentMailbox(ctx.worktreePath, {
+            sessionId: sid,
+            unreadOnly: true,
+            limit: 6,
+          });
+          if (unreadPeer.length > 0) {
+            extra.push(
+              'Peer Agent Mesh Mailbox messages (coordinate with peers via `send_agent_message`):',
+              ...unreadPeer.map(
+                (m) => `- [${m.kind}] from ${m.fromLabel}: "${m.subject}" — ${m.body.slice(0, 260)}`,
+              ),
+            );
+          }
+          const activeLeases = listActiveFileLeases(ctx.worktreePath).filter(
+            (l) => sid == null || l.sessionId !== sid,
+          );
+          if (activeLeases.length > 0) {
+            extra.push(
+              'Active hotspot file leases held by other sessions (do NOT edit these until released; coordinate via `send_agent_message`):',
+              ...activeLeases.map(
+                (l) => `- ${l.filePath} (held by ${l.agentLabel} on ${l.branch} until ${l.expiresAt})`,
+              ),
+            );
+          }
+        } catch {
+          // non-fatal mesh read
+        }
+        try {
           const startHooks = await runRepoLifecycleHooks(ctx.worktreePath, {
             event: 'SessionStart',
             sessionId: ctx.sessionId,
@@ -1112,6 +1259,21 @@ export function buildCodingAgent(ctx: CodingAgentRunContext): AgentDefinition {
             allow: false,
             reason: `Plan mode is active (read-only). Tool "${call.name}" cannot modify files or execute commands until Plan mode is toggled off.`,
           };
+        }
+
+        // Wave 61: Enforce advisory hotspot file leases (.taksal/locks.json) before writes.
+        if ((call.name === 'write_file' || call.name === 'edit_file') && ctx.sessionId != null) {
+          const sid = Number(ctx.sessionId);
+          const relPath = String(call.input.path ?? '');
+          if (Number.isFinite(sid) && sid > 0 && relPath) {
+            const leaseCheck = checkFileLeaseConflict(ctx.worktreePath, relPath, sid);
+            if (leaseCheck.blocked && leaseCheck.holder) {
+              return {
+                allow: false,
+                reason: `Hotspot file "${relPath}" is currently leased by ${leaseCheck.holder.agentLabel} (session #${leaseCheck.holder.sessionId} · ${leaseCheck.holder.branch}) until ${leaseCheck.holder.expiresAt}. Coordinate via send_agent_message or wait for release.`,
+              };
+            }
+          }
         }
 
         // Enforce `.taksal/permissions.json` deny/ask/allow policy deterministically.

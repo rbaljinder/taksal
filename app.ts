@@ -142,6 +142,7 @@ const operatorCommands = [
   'manageKnowledgeBase',
   'manageRepoHooks',
   'importExternalSetup',
+  'manageAgentMesh',
   'inspectScopedWorktreeDiff',
   'runWorktreeTestSuite',
   'findSymbolReferencesCmd',

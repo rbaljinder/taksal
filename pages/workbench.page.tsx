@@ -132,6 +132,7 @@ import {
   type WorktreeHygieneReportView,
 } from './workbench/EnvironmentDoctorModal.tsx';
 import { ClusterStudioTab } from './workbench/ClusterStudioTab.tsx';
+import type { ClusterMeshState } from './workbench/ClusterMeshPanel.tsx';
 import {
   GithubCockpitView,
   type ActionRunDetailViewData,
@@ -384,6 +385,7 @@ const page = definePage({
     'manageKnowledgeBase',
     'manageRepoHooks',
     'importExternalSetup',
+    'manageAgentMesh',
     'inspectScopedWorktreeDiff',
     'runWorktreeTestSuite',
     'findSymbolReferencesCmd',
@@ -857,7 +859,7 @@ function TaksalIDE() {
   const fleetMessages = page.useRows('message', { sort: 'created_at desc', limit: 200 });
   const fleetTools = page.useRows('tool_call', { sort: 'created_at desc', limit: 120 });
   const fleetProcesses = page.useRows('session_process', { limit: 60 });
-  const [observeViewMode, setObserveViewMode] = useState<'split' | 'forge' | 'stream' | 'cards'>('split');
+  const [observeViewMode, setObserveViewMode] = useState<'split' | 'forge' | 'stream' | 'cards' | 'mesh'>('split');
 
   const messageList = messages.data ?? [];
   const planStepList = planSteps.data ?? [];
@@ -1147,6 +1149,13 @@ function TaksalIDE() {
   const cmdManageKnowledgeBase = page.useCommand('manageKnowledgeBase');
   const cmdManageRepoHooks = page.useCommand('manageRepoHooks');
   const cmdImportExternalSetup = page.useCommand('importExternalSetup');
+  const cmdManageAgentMesh = page.useCommand('manageAgentMesh');
+  const [meshState, setMeshState] = useState<ClusterMeshState>({
+    leases: [],
+    mailbox: [],
+    mergeQueue: [],
+    lastMessage: null,
+  });
   const cmdInspectScopedDiff = page.useCommand('inspectScopedWorktreeDiff');
   const cmdRunWorktreeTests = page.useCommand('runWorktreeTestSuite');
   const cmdGenerateDigest = page.useCommand('generateEngineeringDigest');
@@ -4469,6 +4478,46 @@ function TaksalIDE() {
     });
   }
 
+  async function handleRunAgentMesh(
+    input: Parameters<typeof cmdManageAgentMesh.run>[1],
+    options?: { readonly silent?: boolean },
+  ) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    const exec = async () => {
+      const out = await cmdManageAgentMesh.run({ id: repoId }, input);
+      if (out.status === 'applied' && out.output) {
+        try {
+          const leases = JSON.parse(out.output.leases_json) as ClusterMeshState['leases'];
+          const mailbox = JSON.parse(out.output.mailbox_json) as ClusterMeshState['mailbox'];
+          const mergeQueue = JSON.parse(out.output.merge_queue_json) as ClusterMeshState['mergeQueue'];
+          setMeshState({
+            leases: Array.isArray(leases) ? leases : [],
+            mailbox: Array.isArray(mailbox) ? mailbox : [],
+            mergeQueue: Array.isArray(mergeQueue) ? mergeQueue : [],
+            lastMessage: out.output.message,
+          });
+          if (!options?.silent) {
+            notify(out.output.conflict ? 'bad' : 'good', out.output.message);
+          }
+        } catch {
+          // ignore malformed json
+        }
+      }
+      return out;
+    };
+    if (options?.silent) {
+      await exec();
+    } else {
+      await runAction(exec);
+    }
+  }
+
+  useEffect(() => {
+    if (mainTab !== 'observe') return;
+    void handleRunAgentMesh({ action: 'snapshot' }, { silent: true });
+  }, [mainTab, observeViewMode, focusedRepo?.id]);
+
   useEffect(() => {
     if (!settingsOpen) return;
     void handleLoadRepoPermissions();
@@ -7775,6 +7824,47 @@ function TaksalIDE() {
                 }}
                 onRenameSession={(obs) => openRenameModal(obs)}
                 onStopSession={(sessionId) => void runAction(() => cmdStopSession.run({ id: sessionId }, {}))}
+                repoName={focusedRepo?.name ?? repoList[0]?.name ?? 'Repository'}
+                mesh={meshState}
+                onRefreshMesh={() => void handleRunAgentMesh({ action: 'snapshot' })}
+                onClaimLease={(input) =>
+                  void handleRunAgentMesh({
+                    action: 'claim_lease',
+                    file_path: input.filePath,
+                    session_id: input.sessionId,
+                    agent_label: input.agentLabel,
+                    branch: input.branch,
+                    reason: input.reason,
+                  })
+                }
+                onReleaseLease={(filePath) =>
+                  void handleRunAgentMesh({ action: 'release_lease', file_path: filePath })
+                }
+                onSendMeshMessage={(input) =>
+                  void handleRunAgentMesh({
+                    action: 'send_message',
+                    session_id: input.fromSessionId,
+                    to_session_id: input.toSessionId,
+                    kind: input.kind,
+                    subject: input.subject,
+                    body: input.body,
+                    file_path: input.filesCsv,
+                  })
+                }
+                onEnqueueMerge={(input) =>
+                  void handleRunAgentMesh({
+                    action: 'enqueue_merge',
+                    branch: input.branch,
+                    base_branch: input.baseBranch,
+                    run_tests: input.runTests,
+                  })
+                }
+                onRemoveMerge={(mergeId) =>
+                  void handleRunAgentMesh({ action: 'remove_merge', merge_id: mergeId })
+                }
+                onRunMergeQueue={(dryRun) =>
+                  void handleRunAgentMesh({ action: 'run_merge_queue', dry_run: dryRun })
+                }
               />
             )}
 

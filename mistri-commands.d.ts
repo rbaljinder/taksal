@@ -63,6 +63,7 @@ export type Commands = {
   listPromptTemplates: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["listPromptTemplates"]> };
   listSessionCheckpoints: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["listSessionCheckpoints"]> };
   listWorkflowTemplates: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["listWorkflowTemplates"]> };
+  manageAgentMesh: { target: "repository"; targets: "one"; input: "action" | "file_path" | "session_id" | "to_session_id" | "agent_label" | "branch" | "base_branch" | "reason" | "ttl_minutes" | "kind" | "subject" | "body" | "message_id" | "merge_id" | "dry_run" | "run_tests"; output: CommandOutput<CommandModule["manageAgentMesh"]> };
   manageKnowledgeBase: { target: "repository"; targets: "one"; input: "action" | "filename" | "text_content" | "base64_content" | "query"; output: CommandOutput<CommandModule["manageKnowledgeBase"]> };
   manageRepoHooks: { target: "repository"; targets: "one"; input: "action" | "hooks_json" | "preset_id" | "hook_id" | "event" | "tool_name" | "tool_input_json"; output: CommandOutput<CommandModule["manageRepoHooks"]> };
   manageRepoMemory: { target: "repository"; targets: "one"; input: "action" | "category" | "title" | "content" | "tags" | "entry_id"; output: CommandOutput<CommandModule["manageRepoMemory"]> };

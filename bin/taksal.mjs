@@ -698,6 +698,32 @@ if (cmd === 'import') {
   process.exit(0);
 }
 
+if (cmd === 'mesh') {
+  const sub = (positionals[1] || 'status').trim().toLowerCase();
+  const repoDir = resolve(process.cwd());
+  const { listActiveFileLeases, listMergeQueue, readAgentMailbox, runSequentialMergeQueue } = await import(
+    new URL('../server/agentMesh.ts', import.meta.url).href
+  );
+  if (sub === 'probe' || sub === 'merge-run') {
+    const dryRun = sub === 'probe' || rawArgs.includes('--dry-run');
+    const out = await runSequentialMergeQueue(repoDir, { dryRun });
+    if (asJson) console.log(JSON.stringify(out, null, 2));
+    else console.log(out.message);
+    process.exit(out.conflictCount > 0 ? 1 : 0);
+  }
+  const leases = listActiveFileLeases(repoDir);
+  const mailbox = readAgentMailbox(repoDir, { limit: 20 });
+  const mergeQueue = listMergeQueue(repoDir);
+  if (asJson) console.log(JSON.stringify({ leases, mailbox, mergeQueue }, null, 2));
+  else {
+    console.log(`Taksal Agent Mesh (${basename(repoDir)}): ${leases.length} active lease(s), ${mailbox.length} mailbox msg(s), ${mergeQueue.length} queued merge(s)`);
+    for (const l of leases) console.log(`  [lease] ${l.filePath} -> #${l.sessionId} (${l.branch})`);
+    for (const m of mailbox.slice(0, 6)) console.log(`  [mail:${m.kind}] ${m.fromLabel} -> ${m.toSessionId}: ${m.subject}`);
+    for (const q of mergeQueue) console.log(`  [merge:${q.status}] ${q.branch} -> ${q.baseBranch}`);
+  }
+  process.exit(0);
+}
+
 if (cmd === 'review') {
   const targetDir = resolve(positionals[1] || process.cwd());
   const failOnHigh = rawArgs.includes('--fail-on-high');

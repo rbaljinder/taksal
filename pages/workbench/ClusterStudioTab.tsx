@@ -7,6 +7,11 @@
  */
 import { extractPatchFromDiffSummary, splitUnifiedPatchByFile } from '../workbenchHelpers.ts';
 import {
+  ClusterMeshPanel,
+  type ClusterMeshState,
+  type MeshMailboxUiItem,
+} from './ClusterMeshPanel.tsx';
+import {
   FleetClusterView,
   type FleetClusterMode,
   type FleetSessionNode,
@@ -18,7 +23,7 @@ import {
   type LiveStreamSnapshot,
 } from './uiPrimitives.tsx';
 
-export type ObserveViewMode = 'split' | 'forge' | 'stream' | 'cards';
+export type ObserveViewMode = 'split' | 'forge' | 'stream' | 'cards' | 'mesh';
 
 export interface ClusterStudioSessionItem {
   readonly id: number;
@@ -104,6 +109,15 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
   onFocusSession,
   onRenameSession,
   onStopSession,
+  repoName = 'Repository',
+  mesh,
+  onRefreshMesh,
+  onClaimLease,
+  onReleaseLease,
+  onSendMeshMessage,
+  onEnqueueMerge,
+  onRemoveMerge,
+  onRunMergeQueue,
 }: {
   readonly observeViewMode: ObserveViewMode;
   readonly onChangeViewMode: (mode: ObserveViewMode) => void;
@@ -128,6 +142,28 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
   readonly onFocusSession: (sessionId: number) => void;
   readonly onRenameSession: (session: TSession) => void;
   readonly onStopSession: (sessionId: number) => void;
+  readonly repoName?: string;
+  readonly mesh?: ClusterMeshState;
+  readonly onRefreshMesh?: () => void;
+  readonly onClaimLease?: (input: {
+    readonly filePath: string;
+    readonly sessionId: number;
+    readonly agentLabel: string;
+    readonly branch: string;
+    readonly reason: string;
+  }) => void;
+  readonly onReleaseLease?: (filePath: string) => void;
+  readonly onSendMeshMessage?: (input: {
+    readonly fromSessionId: number;
+    readonly toSessionId: string;
+    readonly kind: MeshMailboxUiItem['kind'];
+    readonly subject: string;
+    readonly body: string;
+    readonly filesCsv: string;
+  }) => void;
+  readonly onEnqueueMerge?: (input: { readonly branch: string; readonly baseBranch: string; readonly runTests: boolean }) => void;
+  readonly onRemoveMerge?: (mergeId: string) => void;
+  readonly onRunMergeQueue?: (dryRun: boolean) => void;
 }) {
   const activeSessions = sessionList.filter((s) => !s.archived);
   const failedCount = activeSessions.filter((s) => s.status === 'failed').length;
@@ -163,6 +199,10 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
                 ['forge', 'Isometric Forge'],
                 ['stream', 'Execution Stream'],
                 ['cards', `Cards (${observedSessions.length})`],
+                [
+                  'mesh',
+                  `Mesh & Locks${mesh && (mesh.leases.length + mesh.mailbox.length + mesh.mergeQueue.length) > 0 ? ` (${mesh.leases.length + mesh.mailbox.length})` : ''}`,
+                ],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -211,7 +251,24 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
         </div>
       </div>
 
-      {observeViewMode !== 'cards' ? (
+      {observeViewMode === 'mesh' ? (
+        <ClusterMeshPanel
+          repoName={repoName}
+          activeSessions={activeSessions.map((s) => {
+            const primary = (attachedBySession.get(s.id) ?? [])[0];
+            return { id: s.id, title: s.title, branch: primary?.branch ?? 'main' };
+          })}
+          mesh={mesh ?? { leases: [], mailbox: [], mergeQueue: [] }}
+          busy={busy}
+          onRefresh={() => onRefreshMesh?.()}
+          onClaimLease={(input) => onClaimLease?.(input)}
+          onReleaseLease={(fp) => onReleaseLease?.(fp)}
+          onSendMessage={(input) => onSendMeshMessage?.(input)}
+          onEnqueueMerge={(input) => onEnqueueMerge?.(input)}
+          onRemoveMerge={(id) => onRemoveMerge?.(id)}
+          onRunMergeQueue={(dryRun) => onRunMergeQueue?.(dryRun)}
+        />
+      ) : observeViewMode !== 'cards' ? (
         <FleetClusterView
           mode={observeViewMode as FleetClusterMode}
           themeMode={themeMode}

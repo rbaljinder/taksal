@@ -207,12 +207,14 @@ import {
   importExternalSetup,
   manageRepoHooks,
 } from './server/commands/wave58To59Commands.ts';
+import { manageAgentMesh } from './server/commands/wave61Commands.ts';
 
 export {
   findSymbolReferencesCmd,
   generateEngineeringDigest,
   importExternalSetup,
   inspectScopedWorktreeDiff,
+  manageAgentMesh,
   manageKnowledgeBase,
   manageRepoHooks,
   manageRepoPermissions,
@@ -3061,6 +3063,7 @@ export default defineCommands({
   manageKnowledgeBase,
   manageRepoHooks,
   importExternalSetup,
+  manageAgentMesh,
   inspectScopedWorktreeDiff,
   runWorktreeTestSuite,
   findSymbolReferencesCmd,

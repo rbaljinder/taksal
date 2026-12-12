@@ -14,6 +14,10 @@ All notable changes to **Taksal** are documented in this file.
 - Upgraded `taksal doctor` and added `taksal deploy-verify` wrapping `mistri deploy verify --local` with Fly.io and Kubernetes readiness probes.
 
 ### Autonomous Workflows, Guardrails, Lifecycle Hooks & Onboarding
+- **Agent-to-Agent Mesh Mailbox, Advisory Hotspot File Leases & Sequential Merge Queue (`server/agentMesh.ts` + Cluster Studio `Mesh & Locks`):**
+  - Peer-to-peer typed mailbox (`.taksal/mailbox.json`, `send_agent_message` / `read_agent_mailbox` tools + automatic `beforeTurn` unread injection).
+  - Advisory single-writer hotspot leases (`.taksal/locks.json`, `claim_file_lease` tool + deterministic `beforeTool` conflict enforcement on `write_file`/`edit_file`).
+  - Sequential FIFO verified merge queue (`.taksal/merge-queue.json`) with `git merge-tree --write-tree` conflict probing, optional test gating with automatic rollback, and `taksal mesh` CLI parity.
 - **Visual Kanban Command Board (`WorklistModal.tsx`):** Upgraded `.taksal/worklist.json` into a 4-lane drag-and-drop board (`Queued`, `Running`, `Done / PR Ready`, `Blocked / Failed`) with Draft PR badges, retry counts, 1-click lane moves, `Run Queue ▶`, and `Kanban | List` toggle.
 - **Preview Click-to-Edit DOM Element Picker (`AppPreviewPane.tsx` + `previewDomPicker.ts`):** Toggle **Pick Element** in HTML preview to highlight and click any rendered node, capturing its CSS selector, size, text, `data-*` attributes, computed styles, and console errors straight into the active chat composer.
 - **Programmable Agent Lifecycle Hooks (`.taksal/hooks.json`):** Deterministic repo-native hook engine (`server/hooks.ts`) wired into `SessionStart`, `PreToolUse`, `PostToolUse`, `Stop`, and `SubagentStop` with structured JSON stdin/stdout (`allow`/`block`/`additionalContext`), exit-code-2 blocking, 1-click presets + Dry-Run Test in Settings, and `taksal hooks [list|install|test]` CLI.
