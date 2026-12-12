@@ -141,7 +141,7 @@ import {
   type WorktreeHygieneReportView,
 } from './workbench/EnvironmentDoctorModal.tsx';
 import { ClusterStudioTab } from './workbench/ClusterStudioTab.tsx';
-import type { ClusterMeshState } from './workbench/ClusterMeshPanel.tsx';
+import type { ClusterMeshState, LivingSpecUiState } from './workbench/ClusterMeshPanel.tsx';
 import {
   GithubCockpitView,
   type ActionRunDetailViewData,
@@ -398,6 +398,7 @@ const page = definePage({
     'queryCodeIntelligence',
     'manageLspIntelligence',
     'manageAutoFixAndRunners',
+    'manageLivingSpecAndSteering',
     'inspectScopedWorktreeDiff',
     'runWorktreeTestSuite',
     'findSymbolReferencesCmd',
@@ -1169,6 +1170,17 @@ function TaksalIDE() {
   const cmdQueryCodeIntelligence = page.useCommand('queryCodeIntelligence');
   const cmdManageLspIntelligence = page.useCommand('manageLspIntelligence');
   const cmdManageAutoFixAndRunners = page.useCommand('manageAutoFixAndRunners');
+  const cmdManageLivingSpec = page.useCommand('manageLivingSpecAndSteering');
+  const [livingSpecState, setLivingSpecState] = useState<LivingSpecUiState | null>(null);
+  const [steeringNotesState, setSteeringNotesState] = useState<
+    readonly {
+      readonly id: string;
+      readonly author: string;
+      readonly kind: 'steer' | 'constraint' | 'approval_note';
+      readonly body: string;
+      readonly consumedAt?: string;
+    }[]
+  >([]);
   const [renamePreview, setRenamePreview] = useState<SymbolRenamePreviewUi | null>(null);
   const [remoteRunnersState, setRemoteRunnersState] = useState<{
     readonly runners: readonly {
@@ -4753,6 +4765,43 @@ function TaksalIDE() {
     };
     if (options?.silent) {
       await exec();
+      if (input?.action === 'snapshot') {
+        void handleLivingSpecSteering({ action: 'snapshot' }, { silent: true });
+      }
+    } else {
+      await runAction(exec);
+    }
+  }
+
+  async function handleLivingSpecSteering(
+    input: NonNullable<Parameters<typeof cmdManageLivingSpec.run>[1]>,
+    options?: { readonly silent?: boolean },
+  ) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    const payload = {
+      ...input,
+      ...(activeSession && !input.session_id ? { session_id: activeSession.id } : {}),
+    };
+    const exec = async () => {
+      const out = await cmdManageLivingSpec.run({ id: repoId }, payload);
+      if (out.status === 'applied' && out.output) {
+        try {
+          setLivingSpecState(JSON.parse(out.output.spec_json) as LivingSpecUiState);
+        } catch {
+          // ignore
+        }
+        try {
+          setSteeringNotesState(JSON.parse(out.output.steering_json) as typeof steeringNotesState);
+        } catch {
+          // ignore
+        }
+        if (!options?.silent) notify('good', out.output.message);
+      }
+      return out;
+    };
+    if (options?.silent) {
+      await exec();
     } else {
       await runAction(exec);
     }
@@ -7996,6 +8045,13 @@ function TaksalIDE() {
                         onPinRelatedFile={handlePinRelatedImport}
                         presencePeerEditing={livePresence.peerEditing}
                         presenceViewerCount={livePresence.peerCount}
+                        steeringNotes={steeringNotesState}
+                        onPostSteeringNote={(body) =>
+                          void handleLivingSpecSteering({ action: 'post_steering', steering_body: body, steering_kind: 'steer' })
+                        }
+                        onAckSteeringNote={(noteId) =>
+                          void handleLivingSpecSteering({ action: 'ack_steering', note_id: noteId }, { silent: true })
+                        }
                         onForkSession={() => openForkModal(activeSession)}
                         contextSummary={{
                           utilizationPct: contextBudget.utilizationPct,
@@ -8127,6 +8183,19 @@ function TaksalIDE() {
                 }
                 onRunMergeQueue={(dryRun) =>
                   void handleRunAgentMesh({ action: 'run_merge_queue', dry_run: dryRun })
+                }
+                livingSpec={livingSpecState}
+                onSaveLivingSpec={(input) =>
+                  void handleLivingSpecSteering({ action: 'save_spec', title: input.title, goal: input.goal })
+                }
+                onAddSpecContract={(contract) =>
+                  void handleLivingSpecSteering({ action: 'add_contract', item_text: contract })
+                }
+                onAddSpecCheck={(text) =>
+                  void handleLivingSpecSteering({ action: 'add_check', item_text: text })
+                }
+                onToggleSpecCheck={(itemId, done) =>
+                  void handleLivingSpecSteering({ action: 'toggle_check', item_id: itemId, done })
                 }
               />
             )}

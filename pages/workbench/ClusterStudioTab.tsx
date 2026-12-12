@@ -9,6 +9,7 @@ import { extractPatchFromDiffSummary, splitUnifiedPatchByFile } from '../workben
 import {
   ClusterMeshPanel,
   type ClusterMeshState,
+  type LivingSpecUiState,
   type MeshMailboxUiItem,
 } from './ClusterMeshPanel.tsx';
 import {
@@ -118,6 +119,11 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
   onEnqueueMerge,
   onRemoveMerge,
   onRunMergeQueue,
+  livingSpec,
+  onSaveLivingSpec,
+  onAddSpecContract,
+  onAddSpecCheck,
+  onToggleSpecCheck,
 }: {
   readonly observeViewMode: ObserveViewMode;
   readonly onChangeViewMode: (mode: ObserveViewMode) => void;
@@ -164,6 +170,11 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
   readonly onEnqueueMerge?: (input: { readonly branch: string; readonly baseBranch: string; readonly runTests: boolean }) => void;
   readonly onRemoveMerge?: (mergeId: string) => void;
   readonly onRunMergeQueue?: (dryRun: boolean) => void;
+  readonly livingSpec?: LivingSpecUiState | null;
+  readonly onSaveLivingSpec?: (input: { readonly title: string; readonly goal: string }) => void;
+  readonly onAddSpecContract?: (contract: string) => void;
+  readonly onAddSpecCheck?: (text: string) => void;
+  readonly onToggleSpecCheck?: (itemId: string, done: boolean) => void;
 }) {
   const activeSessions = sessionList.filter((s) => !s.archived);
   const failedCount = activeSessions.filter((s) => s.status === 'failed').length;
@@ -267,6 +278,11 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
           onEnqueueMerge={(input) => onEnqueueMerge?.(input)}
           onRemoveMerge={(id) => onRemoveMerge?.(id)}
           onRunMergeQueue={(dryRun) => onRunMergeQueue?.(dryRun)}
+          livingSpec={livingSpec}
+          onSaveLivingSpec={onSaveLivingSpec}
+          onAddSpecContract={onAddSpecContract}
+          onAddSpecCheck={onAddSpecCheck}
+          onToggleSpecCheck={onToggleSpecCheck}
         />
       ) : observeViewMode !== 'cards' ? (
         <FleetClusterView

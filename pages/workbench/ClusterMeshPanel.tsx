@@ -44,6 +44,14 @@ export interface MeshMergeQueueUiItem {
   readonly summary?: string;
 }
 
+export interface LivingSpecUiState {
+  readonly title: string;
+  readonly goal: string;
+  readonly contracts: readonly string[];
+  readonly checklist: readonly { readonly id: string; readonly text: string; readonly done: boolean; readonly owner?: string }[];
+  readonly updatedAt?: string;
+}
+
 export interface ClusterMeshState {
   readonly leases: readonly MeshLeaseUiItem[];
   readonly mailbox: readonly MeshMailboxUiItem[];
@@ -76,6 +84,11 @@ export interface ClusterMeshPanelProps {
   readonly onEnqueueMerge: (input: { readonly branch: string; readonly baseBranch: string; readonly runTests: boolean }) => void;
   readonly onRemoveMerge: (mergeId: string) => void;
   readonly onRunMergeQueue: (dryRun: boolean) => void;
+  readonly livingSpec?: LivingSpecUiState | null;
+  readonly onSaveLivingSpec?: (input: { readonly title: string; readonly goal: string }) => void;
+  readonly onAddSpecContract?: (contract: string) => void;
+  readonly onAddSpecCheck?: (text: string) => void;
+  readonly onToggleSpecCheck?: (itemId: string, done: boolean) => void;
 }
 
 export function ClusterMeshPanel({
@@ -90,6 +103,11 @@ export function ClusterMeshPanel({
   onEnqueueMerge,
   onRemoveMerge,
   onRunMergeQueue,
+  livingSpec,
+  onSaveLivingSpec,
+  onAddSpecContract,
+  onAddSpecCheck,
+  onToggleSpecCheck,
 }: ClusterMeshPanelProps) {
   const [leasePath, setLeasePath] = useState('');
   const [leaseReason, setLeaseReason] = useState('');
@@ -105,8 +123,13 @@ export function ClusterMeshPanel({
   const [mergeBase, setMergeBase] = useState('main');
   const [mergeRunTests, setMergeRunTests] = useState(true);
 
+  const [specGoalDraft, setSpecGoalDraft] = useState('');
+  const [specContractDraft, setSpecContractDraft] = useState('');
+  const [specCheckDraft, setSpecCheckDraft] = useState('');
+
   const selectedLeaseSession =
     activeSessions.find((s) => s.id === leaseSessionId) ?? activeSessions[0];
+  const specDoneCount = (livingSpec?.checklist ?? []).filter((c) => c.done).length;
 
   return (
     <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -114,7 +137,7 @@ export function ClusterMeshPanel({
         <div>
           <strong style={{ fontSize: 13 }}>Agent Mesh Coordination · {repoName}</strong>
           <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-            Advisory hotspot leases (<code>.taksal/locks.json</code>), peer mailbox (<code>.taksal/mailbox.json</code>), and sequential verified merge queue
+            Living Shared Spec (<code>.taksal/spec.md</code>), advisory hotspot leases (<code>.taksal/locks.json</code>), peer mailbox &amp; sequential verified merge queue
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -128,6 +151,168 @@ export function ClusterMeshPanel({
           </button>
         </div>
       </div>
+
+      {/* Wave 65: Living Shared Spec (.taksal/spec.md) */}
+      {(livingSpec || onSaveLivingSpec) && (
+        <section
+          style={{
+            border: '1px solid var(--line)',
+            borderRadius: 'var(--radius)',
+            background: 'var(--surface)',
+            padding: '10px 12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <strong style={{ fontSize: 12 }}>{livingSpec?.title || 'Living Shared Spec'}</strong>
+              <span className="tk-badge" style={{ fontSize: 10, fontFamily: 'var(--mono)' }}>
+                .taksal/spec.md
+              </span>
+              <span style={{ fontSize: 11, color: 'var(--status-good)', fontFamily: 'var(--mono)' }}>
+                {specDoneCount}/{livingSpec?.checklist.length ?? 0} done
+              </span>
+            </div>
+            {livingSpec?.goal && (
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{livingSpec.goal}</span>
+            )}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--ink-muted)' }}>
+                Shared Contracts ({livingSpec?.contracts.length ?? 0})
+              </div>
+              {(livingSpec?.contracts ?? []).map((c, idx) => (
+                <div
+                  key={`${idx}-${c.slice(0, 20)}`}
+                  style={{
+                    fontFamily: 'var(--mono)',
+                    fontSize: 11,
+                    padding: '4px 7px',
+                    borderRadius: 'var(--radius)',
+                    border: '1px solid var(--line)',
+                    background: 'var(--raised)',
+                  }}
+                >
+                  {c}
+                </div>
+              ))}
+              {onAddSpecContract && (
+                <div style={{ display: 'flex', gap: 5 }}>
+                  <div className="tk-compact-field" style={{ flex: 1 }}>
+                    <TextField
+                      label="Add shared contract"
+                      labelHidden
+                      value={specContractDraft}
+                      onValueChange={setSpecContractDraft}
+                      placeholder="Add API/type contract (e.g. POST /api/orders -> OrderDto)"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    disabled={busy || !specContractDraft.trim()}
+                    onClick={() => {
+                      onAddSpecContract(specContractDraft.trim());
+                      setSpecContractDraft('');
+                    }}
+                  >
+                    + Contract
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--ink-muted)' }}>
+                Acceptance Checklist ({specDoneCount}/{livingSpec?.checklist.length ?? 0})
+              </div>
+              {(livingSpec?.checklist ?? []).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '4px 7px',
+                    borderRadius: 'var(--radius)',
+                    border: '1px solid var(--line)',
+                    background: 'var(--raised)',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    fontSize: 11.5,
+                    color: item.done ? 'var(--ink-muted)' : 'var(--ink)',
+                    textDecoration: item.done ? 'line-through' : 'none',
+                  }}
+                  onClick={() => onToggleSpecCheck?.(item.id, !item.done)}
+                >
+                  <span>
+                    {item.done ? '✓' : '○'} {item.text}
+                  </span>
+                  {item.owner && (
+                    <span style={{ fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>{item.owner}</span>
+                  )}
+                </button>
+              ))}
+              {onAddSpecCheck && (
+                <div style={{ display: 'flex', gap: 5 }}>
+                  <div className="tk-compact-field" style={{ flex: 1 }}>
+                    <TextField
+                      label="Add checklist item"
+                      labelHidden
+                      value={specCheckDraft}
+                      onValueChange={setSpecCheckDraft}
+                      placeholder="Add acceptance check (synced to parallel agents)…"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    disabled={busy || !specCheckDraft.trim()}
+                    onClick={() => {
+                      onAddSpecCheck(specCheckDraft.trim());
+                      setSpecCheckDraft('');
+                    }}
+                  >
+                    + Check
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {onSaveLivingSpec && !livingSpec?.goal && (
+            <div style={{ display: 'flex', gap: 6 }}>
+              <div className="tk-compact-field" style={{ flex: 1 }}>
+                <TextField
+                  label="Shared spec goal"
+                  labelHidden
+                  value={specGoalDraft}
+                  onValueChange={setSpecGoalDraft}
+                  placeholder="Set shared sprint/feature goal for all parallel agents…"
+                />
+              </div>
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                style={{ fontSize: 11 }}
+                disabled={busy || !specGoalDraft.trim()}
+                onClick={() => {
+                  onSaveLivingSpec({ title: `${repoName} Living Spec`, goal: specGoalDraft.trim() });
+                  setSpecGoalDraft('');
+                }}
+              >
+                Save Goal
+              </button>
+            </div>
+          )}
+        </section>
+      )}
 
       <div
         style={{

@@ -931,6 +931,73 @@ if (cmd === 'autofix') {
   process.exit(0);
 }
 
+if (cmd === 'spec') {
+  const sub = (positionals[1] || 'show').trim().toLowerCase();
+  const repoDir = resolve(process.cwd());
+  const {
+    addLivingSpecChecklistItem,
+    appendLivingSpecContract,
+    loadLivingSpec,
+    saveLivingSpec,
+    toggleLivingSpecChecklistItem,
+  } = await import(new URL('../server/livingSpec.ts', import.meta.url).href);
+  if (sub === 'init') {
+    const goal = positionals.slice(2).join(' ').trim() || 'Coordinate parallel worktree agents against one shared spec.';
+    const res = saveLivingSpec(repoDir, {
+      title: getFlagValue('--title') || `${basename(repoDir)} Living Spec`,
+      goal,
+      updatedBy: 'cli',
+    });
+    if (asJson) console.log(JSON.stringify(res.spec, null, 2));
+    else console.log(`Initialized .taksal/spec.md ("${res.spec.title}").`);
+    process.exit(0);
+  }
+  if (sub === 'add-check') {
+    const txt = positionals.slice(2).join(' ').trim();
+    if (!txt) {
+      console.error('Usage: taksal spec add-check "<acceptance item>" [--json]');
+      process.exit(2);
+    }
+    const res = addLivingSpecChecklistItem(repoDir, txt, 'cli');
+    if (asJson) console.log(JSON.stringify(res, null, 2));
+    else console.log(`Added checklist item ${res.added.id}: ${res.added.text}`);
+    process.exit(0);
+  }
+  if (sub === 'check') {
+    const id = (positionals[2] || '').trim();
+    if (!id) {
+      console.error('Usage: taksal spec check <itemId> [--json]');
+      process.exit(2);
+    }
+    const res = toggleLivingSpecChecklistItem(repoDir, id, true, 'cli');
+    if (asJson) console.log(JSON.stringify(res, null, 2));
+    else console.log(res.found ? `Checked off ${id} in .taksal/spec.md.` : `Checklist item "${id}" not found.`);
+    process.exit(res.found ? 0 : 1);
+  }
+  if (sub === 'contract') {
+    const txt = positionals.slice(2).join(' ').trim();
+    if (!txt) {
+      console.error('Usage: taksal spec contract "<shared interface/API contract>" [--json]');
+      process.exit(2);
+    }
+    const res = appendLivingSpecContract(repoDir, txt, 'cli');
+    if (asJson) console.log(JSON.stringify(res.spec, null, 2));
+    else console.log(`Added contract to .taksal/spec.md (${res.spec.contracts.length} total).`);
+    process.exit(0);
+  }
+  const loaded = loadLivingSpec(repoDir);
+  if (asJson) console.log(JSON.stringify(loaded, null, 2));
+  else if (!loaded.exists) console.log('No .taksal/spec.md yet. Create one with: taksal spec init "<goal>"');
+  else {
+    const done = loaded.spec.checklist.filter((c) => c.done).length;
+    console.log(`${loaded.spec.title} (${done}/${loaded.spec.checklist.length} done)`);
+    if (loaded.spec.goal) console.log(`Goal: ${loaded.spec.goal}`);
+    for (const c of loaded.spec.contracts) console.log(`  [contract] ${c}`);
+    for (const it of loaded.spec.checklist) console.log(`  [${it.done ? 'x' : ' '}] ${it.id} ${it.text}`);
+  }
+  process.exit(0);
+}
+
 if (cmd === 'review') {
   const targetDir = resolve(positionals[1] || process.cwd());
   const failOnHigh = rawArgs.includes('--fail-on-high');

@@ -65,6 +65,12 @@ import { runRepoLifecycleHooks } from './hooks.ts';
 import { resolveSymbolDefinition, searchCodebaseSemantic } from './codeIndex.ts';
 import { computeSafeSymbolRenamePreview, detectInstalledLspServers } from './lspClient.ts';
 import {
+  appendLivingSpecContract,
+  buildLivingSpecPromptBlock,
+  toggleLivingSpecChecklistItem,
+} from './livingSpec.ts';
+import { consumePendingSteeringBlock } from './multiplayerSteering.ts';
+import {
   acquireFileLease,
   checkFileLeaseConflict,
   listActiveFileLeases,
@@ -1065,6 +1071,37 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
     },
   });
 
+  const updateLivingSpecTool = defineTool({
+    name: 'update_living_spec',
+    description:
+      'Update the repository Living Shared Spec (.taksal/spec.md) by appending an API/type contract or checking off a completed acceptance checklist item so peer agents stay synchronized.',
+    authority: 'readOnly',
+    input: {
+      action: { type: 'string', required: true, description: 'add_contract | check_item' },
+      text: { type: 'string', description: 'Contract summary (for add_contract)' },
+      item_id: { type: 'string', description: 'Checklist item id (for check_item)' },
+      done: { type: 'boolean', description: 'Checklist completion boolean (default true)' },
+    },
+    async run(input: Record<string, unknown>) {
+      const act = String(input.action ?? '').trim();
+      const actor = `${ctx.agentRole} (${ctx.branch})`;
+      if (act === 'check_item') {
+        const itemId = String(input.item_id ?? '').trim();
+        const res = toggleLivingSpecChecklistItem(ctx.worktreePath, itemId, input.done !== false, actor);
+        return {
+          label: `Living Spec check ${itemId}`,
+          summary: { ok: res.found, itemId, done: input.done !== false, total: res.spec.checklist.length },
+        };
+      }
+      const txt = String(input.text ?? '').trim();
+      const res = appendLivingSpecContract(ctx.worktreePath, txt, actor);
+      return {
+        label: `Living Spec contract (${res.spec.contracts.length})`,
+        summary: { ok: true, contractsCount: res.spec.contracts.length },
+      };
+    },
+  });
+
   return {
     readOnly: [
       listFilesTool,
@@ -1074,6 +1111,7 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       searchCodebaseSemanticTool,
       resolveSymbolDefinitionTool,
       previewSymbolRenameTool,
+      updateLivingSpecTool,
       gitDiffTool,
       listAvailableReposTool,
       updatePlanTool,
@@ -1094,6 +1132,7 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       searchCodebaseSemanticTool,
       resolveSymbolDefinitionTool,
       previewSymbolRenameTool,
+      updateLivingSpecTool,
       gitDiffTool,
       listAvailableReposTool,
       attachRepositoryTool,
@@ -1240,6 +1279,14 @@ export function buildCodingAgent(ctx: CodingAgentRunContext): AgentDefinition {
         const projectMemory = buildMemoryPromptBlock(ctx.worktreePath, { maxChars: 2400, maxEntries: 16 });
         if (projectMemory.text) {
           extra.push(projectMemory.text);
+        }
+        const livingSpecBlock = buildLivingSpecPromptBlock(ctx.worktreePath);
+        if (livingSpecBlock) {
+          extra.push(livingSpecBlock);
+        }
+        const steeringBlock = consumePendingSteeringBlock(ctx.worktreePath, Number(ctx.sessionId ?? 0));
+        if (steeringBlock) {
+          extra.push(steeringBlock);
         }
         if (ctx.pinnedContext && ctx.pinnedContext.length > 0) {
           extra.push(

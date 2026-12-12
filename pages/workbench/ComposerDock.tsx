@@ -125,6 +125,16 @@ export interface ComposerDockProps {
   readonly presencePeerEditing?: boolean;
   readonly presenceViewerCount?: number;
   readonly onForkSession?: () => void;
+  /** Wave 65: Multiplayer collaborative steering notes queued for the next agent turn. */
+  readonly steeringNotes?: readonly {
+    readonly id: string;
+    readonly author: string;
+    readonly kind: 'steer' | 'constraint' | 'approval_note';
+    readonly body: string;
+    readonly consumedAt?: string;
+  }[];
+  readonly onPostSteeringNote?: (body: string) => void;
+  readonly onAckSteeringNote?: (noteId: string) => void;
 }
 
 export function ComposerDock({
@@ -177,6 +187,9 @@ export function ComposerDock({
   presencePeerEditing = false,
   presenceViewerCount = 0,
   onForkSession,
+  steeringNotes = [],
+  onPostSteeringNote,
+  onAckSteeringNote,
 }: ComposerDockProps) {
   const [dragOverImage, setDragOverImage] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -618,7 +631,7 @@ export function ComposerDock({
         </div>
       )}
 
-      {/* Wave 51: Collaborative Soft-Lock Banner (Mistri 1.11.0 presence guard) */}
+      {/* Wave 51 + Wave 65: Collaborative Presence & Multiplayer Steering Queue */}
       {presencePeerEditing && activeSession && (
         <div
           role="status"
@@ -637,19 +650,68 @@ export function ComposerDock({
           <span style={{ color: 'var(--ink)', display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
             <span className="tk-dot" style={{ background: 'var(--status-warning)', flexShrink: 0 }} />
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              Another window ({Math.max(1, presenceViewerCount)} peer) is actively editing this session — fork to avoid conflicting turns.
+              Another window ({Math.max(1, presenceViewerCount)} peer) is editing — queue a co-reviewer steering note or fork.
             </span>
           </span>
-          {onForkSession && (
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-sm"
-              style={{ flexShrink: 0, color: 'var(--accent)', fontWeight: 600 }}
-              onClick={onForkSession}
-            >
-              Fork Session
-            </button>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+            {onPostSteeringNote && composerText.trim() && (
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                style={{ color: 'var(--status-good)', fontWeight: 600 }}
+                onClick={() => {
+                  onPostSteeringNote(composerText.trim());
+                  onComposerTextChange('');
+                }}
+              >
+                Queue Steer Note
+              </button>
+            )}
+            {onForkSession && (
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                style={{ color: 'var(--accent)', fontWeight: 600 }}
+                onClick={onForkSession}
+              >
+                Fork Session
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {steeringNotes.filter((n) => !n.consumedAt).length > 0 && activeSession && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+            padding: '6px 10px',
+            borderRadius: 8,
+            border: '1px solid var(--line)',
+            background: 'var(--raised)',
+            fontSize: 11,
+          }}
+        >
+          <div style={{ fontWeight: 600, color: 'var(--accent)' }}>
+            Co-Reviewer Steering Queue ({steeringNotes.filter((n) => !n.consumedAt).length} pending for next turn)
+          </div>
+          {steeringNotes
+            .filter((n) => !n.consumedAt)
+            .slice(0, 3)
+            .map((note) => (
+              <div key={note.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <strong>@{note.author}</strong> [{note.kind}]: {note.body}
+                </span>
+                {onAckSteeringNote && (
+                  <button type="button" className="tk-ghost tk-ghost-xs" onClick={() => onAckSteeringNote(note.id)}>
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            ))}
         </div>
       )}
 
