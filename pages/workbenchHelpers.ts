@@ -645,7 +645,34 @@ export function extractCodeOutlineSymbols(content: string, maxSymbols = 24): rea
   return out;
 }
 
-const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const ALLOWED_MULTIMODAL_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+]);
+
+export function verifyAttachmentMagicBytes(dataUrl: string, mimeType: string): boolean {
+  const mime = mimeType.trim().toLowerCase();
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx < 0) return false;
+  const prefix = dataUrl.slice(0, commaIdx).toLowerCase();
+  if (!prefix.startsWith(`data:${mime};base64`)) return false;
+  const b64Head = dataUrl.slice(commaIdx + 1, commaIdx + 33);
+  if (!b64Head) return false;
+  try {
+    const raw = typeof atob === 'function' ? atob(b64Head.slice(0, Math.floor(b64Head.length / 4) * 4)) : Buffer.from(b64Head, 'base64').toString('binary');
+    if (mime === 'image/png') return raw.charCodeAt(0) === 0x89 && raw.slice(1, 4) === 'PNG';
+    if (mime === 'image/jpeg') return raw.charCodeAt(0) === 0xff && raw.charCodeAt(1) === 0xd8 && raw.charCodeAt(2) === 0xff;
+    if (mime === 'image/gif') return raw.startsWith('GIF87a') || raw.startsWith('GIF89a');
+    if (mime === 'image/webp') return raw.startsWith('RIFF') && raw.slice(8, 12) === 'WEBP';
+    if (mime === 'application/pdf') return raw.startsWith('%PDF-');
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 export function validateImageAttachment(input: {
   readonly name: string;
@@ -653,26 +680,31 @@ export function validateImageAttachment(input: {
   readonly sizeBytes: number;
   readonly maxBytes?: number;
 }): { readonly ok: boolean; readonly safeName: string; readonly reason?: string } {
-  const maxBytes = input.maxBytes ?? 2 * 1024 * 1024;
   const mime = input.mimeType.trim().toLowerCase();
+  const isPdf = mime === 'application/pdf';
+  const maxBytes = input.maxBytes ?? (isPdf ? 5 * 1024 * 1024 : 2 * 1024 * 1024);
   const safeName =
     input.name
       .trim()
       .replace(/[^A-Za-z0-9._-]+/g, '-')
       .replace(/^-+|-+$/g, '')
-      .slice(0, 64) || 'screenshot.png';
+      .slice(0, 64) || (isPdf ? 'document.pdf' : 'screenshot.png');
 
-  if (!ALLOWED_IMAGE_MIMES.has(mime)) {
-    return { ok: false, safeName, reason: `Unsupported image type "${mime || 'unknown'}" (use PNG, JPEG, WebP, or GIF).` };
+  if (!ALLOWED_MULTIMODAL_MIMES.has(mime)) {
+    return {
+      ok: false,
+      safeName,
+      reason: `Unsupported attachment type "${mime || 'unknown'}" (use PNG, JPEG, WebP, GIF, or PDF).`,
+    };
   }
   if (!Number.isFinite(input.sizeBytes) || input.sizeBytes <= 0) {
-    return { ok: false, safeName, reason: 'Empty image attachment.' };
+    return { ok: false, safeName, reason: 'Empty attachment.' };
   }
   if (input.sizeBytes > maxBytes) {
     return {
       ok: false,
       safeName,
-      reason: `Image "${safeName}" exceeds ${(maxBytes / (1024 * 1024)).toFixed(1)} MB cap.`,
+      reason: `Attachment "${safeName}" exceeds ${(maxBytes / (1024 * 1024)).toFixed(1)} MB cap.`,
     };
   }
   return { ok: true, safeName };

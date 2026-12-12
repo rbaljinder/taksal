@@ -13,7 +13,7 @@ import {
   type ComposerSlashCommand,
   type ModelOption,
 } from '@mistriwork/agent-ui';
-import { formatTokens, validateImageAttachment } from '../workbenchHelpers.ts';
+import { formatTokens, validateImageAttachment, verifyAttachmentMagicBytes } from '../workbenchHelpers.ts';
 import {
   expandPromptTemplateClient,
   extractTracebackFrames,
@@ -121,6 +121,10 @@ export interface ComposerDockProps {
   readonly onSavePromptTemplate?: (input: { readonly name: string; readonly description: string; readonly body: string }) => Promise<void>;
   readonly relatedImportFiles?: readonly string[];
   readonly onPinRelatedFile?: (filePath: string) => void;
+  /** Wave 51: Mistri 1.11.0 collaborative soft-lock warning when a peer tab/teammate edits this session. */
+  readonly presencePeerEditing?: boolean;
+  readonly presenceViewerCount?: number;
+  readonly onForkSession?: () => void;
 }
 
 export function ComposerDock({
@@ -170,6 +174,9 @@ export function ComposerDock({
   onSavePromptTemplate,
   relatedImportFiles = [],
   onPinRelatedFile,
+  presencePeerEditing = false,
+  presenceViewerCount = 0,
+  onForkSession,
 }: ComposerDockProps) {
   const [dragOverImage, setDragOverImage] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -202,9 +209,13 @@ export function ComposerDock({
     if (!onAddImageAttachments || files.length === 0) return;
     const accepted: File[] = [];
     for (const f of files.slice(0, 4)) {
-      const check = validateImageAttachment({ name: f.name || 'pasted-screenshot.png', mimeType: f.type, sizeBytes: f.size });
+      const check = validateImageAttachment({
+        name: f.name || (f.type === 'application/pdf' ? 'document.pdf' : 'pasted-screenshot.png'),
+        mimeType: f.type,
+        sizeBytes: f.size,
+      });
       if (!check.ok) {
-        onImageError?.(check.reason ?? 'Invalid image attachment.');
+        onImageError?.(check.reason ?? 'Invalid attachment.');
         continue;
       }
       accepted.push(f);
@@ -217,17 +228,18 @@ export function ComposerDock({
             const reader = new FileReader();
             reader.onload = () => {
               const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-              if (!dataUrl.startsWith('data:image/')) {
+              if (!verifyAttachmentMagicBytes(dataUrl, file.type)) {
+                onImageError?.(`Attachment "${file.name || 'file'}" failed magic-byte signature verification.`);
                 resolve(null);
                 return;
               }
               const check = validateImageAttachment({
-                name: file.name || 'screenshot.png',
+                name: file.name || (file.type === 'application/pdf' ? 'document.pdf' : 'screenshot.png'),
                 mimeType: file.type,
                 sizeBytes: file.size,
               });
               resolve({
-                id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
                 label: check.safeName,
                 mimeType: file.type,
                 sizeBytes: file.size,
@@ -523,46 +535,104 @@ export function ComposerDock({
         </div>
       )}
 
+      {/* Wave 51: Collaborative Soft-Lock Banner (Mistri 1.11.0 presence guard) */}
+      {presencePeerEditing && activeSession && (
+        <div
+          role="status"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            padding: '5px 10px',
+            borderRadius: 8,
+            border: '1px solid color-mix(in srgb, var(--status-warning) 35%, var(--line))',
+            background: 'color-mix(in srgb, var(--status-warning) 8%, var(--surface))',
+            fontSize: 11.5,
+          }}
+        >
+          <span style={{ color: 'var(--ink)', display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <span className="tk-dot" style={{ background: 'var(--status-warning)', flexShrink: 0 }} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              Another window ({Math.max(1, presenceViewerCount)} peer) is actively editing this session — fork to avoid conflicting turns.
+            </span>
+          </span>
+          {onForkSession && (
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              style={{ flexShrink: 0, color: 'var(--accent)', fontWeight: 600 }}
+              onClick={onForkSession}
+            >
+              Fork Session
+            </button>
+          )}
+        </div>
+      )}
+
       {imageAttachments.length > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: '0 2px' }}>
-          {imageAttachments.map((img) => (
-            <div
-              key={img.id}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '3px 7px 3px 4px',
-                borderRadius: 7,
-                border: '1px solid var(--line)',
-                background: 'var(--raised)',
-                fontSize: 11,
-              }}
-            >
-              <img
-                src={img.dataUrl}
-                alt={img.label}
-                style={{ width: 22, height: 22, objectFit: 'cover', borderRadius: 4, display: 'block' }}
-              />
-              <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {img.label}
-              </span>
-              <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
-                {Math.max(1, Math.round(img.sizeBytes / 1024))}KB
-              </span>
-              {onRemoveImageAttachment && (
-                <button
-                  type="button"
-                  className="tk-ghost tk-ghost-sm"
-                  style={{ padding: '0 3px', height: 18 }}
-                  aria-label={`Remove ${img.label}`}
-                  onClick={() => onRemoveImageAttachment(img.id)}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          ))}
+          {imageAttachments.map((img) => {
+            const isPdf = img.mimeType === 'application/pdf';
+            return (
+              <div
+                key={img.id}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '3px 7px 3px 4px',
+                  borderRadius: 7,
+                  border: '1px solid var(--line)',
+                  background: 'var(--raised)',
+                  fontSize: 11,
+                }}
+              >
+                {isPdf ? (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: 26,
+                      height: 20,
+                      borderRadius: 4,
+                      background: 'color-mix(in srgb, var(--accent) 15%, var(--surface))',
+                      color: 'var(--accent)',
+                      fontFamily: 'var(--mono)',
+                      fontSize: 9.5,
+                      fontWeight: 700,
+                    }}
+                  >
+                    PDF
+                  </span>
+                ) : (
+                  <img
+                    src={img.dataUrl}
+                    alt={img.label}
+                    style={{ width: 22, height: 22, objectFit: 'cover', borderRadius: 4, display: 'block' }}
+                  />
+                )}
+                <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {img.label}
+                </span>
+                <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
+                  {Math.max(1, Math.round(img.sizeBytes / 1024))}KB
+                </span>
+                {onRemoveImageAttachment && (
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    style={{ padding: '0 3px', height: 18 }}
+                    aria-label={`Remove ${img.label}`}
+                    onClick={() => onRemoveImageAttachment(img.id)}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -819,13 +889,13 @@ export function ComposerDock({
         }
         onPaste={(ev) => {
           const items = Array.from(ev.clipboardData?.items ?? []);
-          const imgFiles = items
-            .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+          const mediaFiles = items
+            .filter((item) => item.kind === 'file' && (item.type.startsWith('image/') || item.type === 'application/pdf'))
             .map((item) => item.getAsFile())
             .filter((f): f is File => f !== null);
-          if (imgFiles.length > 0) {
+          if (mediaFiles.length > 0) {
             ev.preventDefault();
-            ingestImageFiles(imgFiles);
+            ingestImageFiles(mediaFiles);
           }
         }}
         onDragOver={(ev) => {
@@ -837,7 +907,9 @@ export function ComposerDock({
         onDragLeave={() => setDragOverImage(false)}
         onDrop={(ev) => {
           setDragOverImage(false);
-          const files = Array.from(ev.dataTransfer?.files ?? []).filter((f) => f.type.startsWith('image/'));
+          const files = Array.from(ev.dataTransfer?.files ?? []).filter(
+            (f) => f.type.startsWith('image/') || f.type === 'application/pdf',
+          );
           if (files.length > 0) {
             ev.preventDefault();
             ingestImageFiles(files);

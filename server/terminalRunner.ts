@@ -35,7 +35,7 @@ type TerminalStreamListener = (event: TerminalStreamEvent) => void;
 const activeRuns = new Map<number, ActiveTerminalRun>();
 const streamSubscribers = new Map<number, Set<TerminalStreamListener>>();
 
-function emitTerminalEvent(workspaceId: number, event: TerminalStreamEvent): void {
+export function emitWorkspaceTerminalEvent(workspaceId: number, event: TerminalStreamEvent): void {
   const subs = streamSubscribers.get(workspaceId);
   if (!subs || subs.size === 0) return;
   for (const listener of subs) {
@@ -45,6 +45,10 @@ function emitTerminalEvent(workspaceId: number, event: TerminalStreamEvent): voi
       // ignore subscriber callback error
     }
   }
+}
+
+function emitTerminalEvent(workspaceId: number, event: TerminalStreamEvent): void {
+  emitWorkspaceTerminalEvent(workspaceId, event);
 }
 
 export function subscribeWorkspaceTerminal(

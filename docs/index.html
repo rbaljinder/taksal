@@ -110,33 +110,33 @@
         <div class="cap-grid">
           <article class="cap-item">
             <span class="cap-num">01</span>
-            <h3>Isolated Git Worktrees</h3>
-            <p>Every session runs on its own branch and worktree. Attach multiple repositories to one thread, spawn sub-agents, or race two models side by side without disturbing your working checkout.</p>
+            <h3>Isolated Git Worktrees &amp; Mobile PWA</h3>
+            <p>Every session runs on its own branch and worktree. Attach multiple repositories to one thread, drop images or PDF specs into chat, spawn sub-agents, or monitor and approve from the responsive Mobile PWA companion.</p>
           </article>
           <article class="cap-item">
             <span class="cap-num">02</span>
-            <h3>Inline Code &amp; Diff Review</h3>
-            <p>Inspect unified or split diffs, click any line to send feedback directly into the agent thread, stage or revert individual hunks, resolve merge conflicts, run diagnostics, and rewind to any turn checkpoint.</p>
+            <h3>Multi-Scope Diff Review &amp; Streaming Tests</h3>
+            <p>Switch instantly between <code>Working</code>, <code>Staged</code>, and <code>vs Base</code> diffs, run per-hunk <code>Explain</code>/<code>Test</code> actions, apply fenced chat patches in 1 click, stream auto-detected test suites live via SSE, and rewind any turn checkpoint.</p>
           </article>
           <article class="cap-item">
             <span class="cap-num">03</span>
-            <h3>Bring Your Own Agents</h3>
-            <p>Works out of the box with existing Claude Code, OpenAI Codex, and Gemini CLI logins — or direct Anthropic, OpenAI, and Gemini API keys with automatic role-tier routing and budget step-down.</p>
+            <h3>Autonomous Guardrails &amp; Worklist Queue</h3>
+            <p>Works with Claude Code, Codex, Gemini CLI, and direct API keys. Enforce repo-native <code>.taksal/permissions.json</code> allow/ask/deny rules, edit commands before approving, and run queued <code>.taksal/worklist.json</code> tasks with USD spend caps and auto-tests.</p>
           </article>
           <article class="cap-item">
             <span class="cap-num">04</span>
-            <h3>Multi-Agent DAGs &amp; Cluster</h3>
-            <p>Build reusable <code>.taksal/workflows/*.json</code> DAGs visually, stream per-wave execution live, watch parallel sessions in Cluster Studio with file-overlap alerts, or run routines in a background daemon.</p>
+            <h3>Multi-Agent DAGs, Presence &amp; Cluster</h3>
+            <p>Build <code>.taksal/workflows/*.json</code> DAGs visually, stream per-wave execution live, coordinate with real-time server presence &amp; soft-lock banners, watch file-overlap alerts in Cluster Studio, or hand off long sessions via <code>.taksal-handoff.md</code>.</p>
           </article>
           <article class="cap-item">
             <span class="cap-num">05</span>
             <h3>GitHub PR Cockpit &amp; Connectors</h3>
-            <p>Review PR queues, stacked PR trains, and CI logs with clickable <code>file:line</code> jumps. Connect Jira, Confluence, Slack, and Microsoft Teams using environment variables only.</p>
+            <p>Review PR queues, stacked PR trains, live PR Proof Body sync, and CI logs with clickable <code>file:line</code> jumps. Connect Jira, Confluence, Slack, and Microsoft Teams using environment variables only.</p>
           </article>
           <article class="cap-item">
             <span class="cap-num">06</span>
-            <h3>Previews, Visual Diffs &amp; Replays</h3>
-            <p>Launch per-worktree dev servers, inspect live previews, save PNG visual regression baselines with crimson pixel-diff overlays, and export self-contained HTML session replay reports.</p>
+            <h3>Previews, Visual Diffs &amp; Digests</h3>
+            <p>Launch per-worktree dev servers, compare visual regression baselines with an interactive curtain slider, and export native <code>.xlsx</code>/<code>.csv</code>/<code>.ndjson</code> telemetry, Engineering Digest <code>.md</code> reports, and HTML session replays.</p>
           </article>
         </div>
       </div>
@@ -232,9 +232,9 @@ node bin/taksal.mjs /path/to/your-repo</pre>
 node bin/taksal.mjs daemon start --port 4111 --scheduler --sync-github
 node bin/taksal.mjs daemon status --json
 
-<span class="c"># Environment check, memory, workflows &amp; spend stats</span>
+<span class="c"># Environment, deploy contract verify, workflows &amp; spend stats</span>
 node bin/taksal.mjs doctor --json
-node bin/taksal.mjs memory list --json
+node bin/taksal.mjs deploy-verify --json
 node bin/taksal.mjs workflow run fix-ci-and-pr --dry-run --json
 node bin/taksal.mjs export 1 --format html --out replay.html
 node bin/taksal.mjs stats --days 7 --json</pre>
@@ -242,7 +242,7 @@ node bin/taksal.mjs stats --days 7 --json</pre>
               </div>
 
               <div class="doc-block">
-                <h3>Live Session &amp; PR Control</h3>
+                <h3>Live Session, Handoff &amp; PR Control</h3>
                 <p>Inspect SQLite state offline or control a running Taksal server over HTTP.</p>
                 <div class="code-card">
                   <div class="code-card-head">
@@ -255,8 +255,9 @@ node bin/taksal.mjs sessions --status awaiting_approval --json
 node bin/taksal.mjs approvals --json
 node bin/taksal.mjs prs --json
 
-<span class="c"># Live control against running workbench</span>
-node bin/taksal.mjs prompt 1 "Add edge-case tests" --json
+<span class="c"># Headless ask, session handoff, approval &amp; PR creation</span>
+node bin/taksal.mjs ask "Add edge-case tests" --session 1 --json
+node bin/taksal.mjs handoff 1 --title "Phase 2" --json
 node bin/taksal.mjs approve 1 --json
 node bin/taksal.mjs pr 1 --title "feat: auth refresh" --auto-commit</pre>
                 </div>
@@ -303,13 +304,15 @@ node bin/taksal.mjs mcp</pre>
             <div class="docs-grid">
               <div class="doc-block">
                 <h3>Version-Controlled Intelligence</h3>
-                <p>Commit your team's memory, personas, DAGs, routing caps, and visual baselines right alongside your code.</p>
+                <p>Commit your team's memory, guardrails, worklists, DAGs, routing caps, and visual baselines right alongside your code.</p>
                 <div class="code-card">
                   <div class="code-card-head">
                     <span>.taksal/ layout</span>
                   </div>
                   <pre>.taksal/
 ├── memory.md           <span class="c"># Auto-injected project memory (secret-redacted)</span>
+├── permissions.json    <span class="c"># Repo allow / ask / deny command &amp; path guardrails</span>
+├── worklist.json       <span class="c"># Autonomous task queue &amp; morning digest state</span>
 ├── routing.json        <span class="c"># Role-to-tier Smart Routing &amp; daily USD cap</span>
 ├── checks.json         <span class="c"># Custom worktree diagnostic command (tsc/lint)</span>
 ├── workflows/*.json    <span class="c"># Reusable multi-agent DAG templates</span>
@@ -331,7 +334,7 @@ node bin/taksal.mjs mcp</pre>
                   <pre id="code-dev">npm run migrate       <span class="c"># Initialize local SQLite schema</span>
 npm run check:all     <span class="c"># Static, schema, design &amp; security checks</span>
 npm test              <span class="c"># Unit &amp; integration test suite</span>
-npm run qa:e2e        <span class="c"># 3-viewport headless Playwright E2E QA</span>
+npm run qa:e2e        <span class="c"># 4-viewport Playwright E2E QA (incl. 390px PWA)</span>
 npm run verify:pack   <span class="c"># Clean-machine tarball &amp; CLI smoke check</span></pre>
                 </div>
               </div>

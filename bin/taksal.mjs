@@ -551,8 +551,25 @@ if (cmd === 'doctor') {
       const icon = item.status === 'ready' ? '✓' : item.status === 'warning' ? '!' : '✕';
       console.log(`  ${icon} [${item.category}] ${item.label}: ${item.detail}`);
     }
+    if (report.deployReadiness) {
+      console.log(`Deploy Readiness (Mistri 1.11.0): ${report.deployReadiness.readyCount}/${report.deployReadiness.totalCount} ready`);
+      for (const chk of report.deployReadiness.checks) {
+        console.log(`  ${chk.ok ? '✓' : '!'} ${chk.label}: ${chk.detail}`);
+      }
+    }
   }
   process.exit(0);
+}
+
+if (cmd === 'deploy-verify') {
+  const verifyUrl = getFlagValue('--url');
+  const cliArgs = ['mistri', 'deploy', 'verify', ...(verifyUrl ? ['--url', verifyUrl] : ['--local']), ...(asJson ? ['--json'] : [])];
+  const child = spawnSync('npx', cliArgs, {
+    cwd: appDir,
+    stdio: 'inherit',
+    env: process.env,
+  });
+  process.exit(child.status ?? 0);
 }
 
 if (cmd === 'review') {

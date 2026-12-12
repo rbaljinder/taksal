@@ -65,7 +65,7 @@ export type Commands = {
   manageRepoMemory: { target: "repository"; targets: "one"; input: "action" | "category" | "title" | "content" | "tags" | "entry_id"; output: CommandOutput<CommandModule["manageRepoMemory"]> };
   manageRepoPermissions: { target: "repository"; targets: "one"; input: "action" | "allow_csv" | "ask_csv" | "deny_csv" | "deny_paths_csv"; output: CommandOutput<CommandModule["manageRepoPermissions"]> };
   manageRepoPersonas: { target: "repository"; targets: "one"; input: "action" | "slug" | "name" | "role" | "summary" | "instructions" | "recommended_tier"; output: CommandOutput<CommandModule["manageRepoPersonas"]> };
-  manageWorklistTasks: { target: "repository"; targets: "one"; input: "action" | "task_id" | "title" | "prompt" | "branch" | "source_kind" | "status" | "summary"; output: CommandOutput<CommandModule["manageWorklistTasks"]> };
+  manageWorklistTasks: { target: "repository"; targets: "one"; input: "action" | "task_id" | "title" | "prompt" | "branch" | "source_kind" | "status" | "summary" | "auto_run_tests" | "max_tasks" | "daily_usd_cap" | "current_spend_usd"; output: CommandOutput<CommandModule["manageWorklistTasks"]> };
   mergeGithubPullRequest: { target: "github_pr"; targets: "one"; input: "method"; output: CommandOutput<CommandModule["mergeGithubPullRequest"]> };
   mergePrTrain: { target: "repository"; targets: "one"; input: "strategy" | "pr_ids_csv"; output: CommandOutput<CommandModule["mergePrTrain"]> };
   mergeWorkspace: { target: "workspace"; targets: "one"; input: "target_branch" | "commit_message"; output: CommandOutput<CommandModule["mergeWorkspace"]> };

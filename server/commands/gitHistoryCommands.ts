@@ -124,11 +124,16 @@ export const cancelTerminalCommand = defineCommand({
   }),
   async prepare({ record }) {
     const res = cancelWorkspaceTerminalCommand(record.id);
+    const { cancelWorktreeTestRun } = await import('../testRunner.ts');
+    const testCancelled = cancelWorktreeTestRun(record.id);
+    const anyCancelled = res.cancelled || testCancelled;
     return {
-      cancelled: res.cancelled,
+      cancelled: anyCancelled,
       message: res.cancelled
         ? `Stopped "${(res.command ?? 'command').slice(0, 80)}" after ${(res.elapsedMs / 1000).toFixed(1)}s.`
-        : 'No active terminal command is currently running in this worktree.',
+        : testCancelled
+          ? 'Stopped active worktree test suite run.'
+          : 'No active terminal or test command is currently running in this worktree.',
     };
   },
   async handle({ prepared }) {

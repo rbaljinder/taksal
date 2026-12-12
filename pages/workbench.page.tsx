@@ -93,23 +93,10 @@ import {
   type SessionContextItemRow,
   type SessionEvalReportView,
 } from './workbench/ContextSkillsModal.tsx';
-import {
-  ApplyPatchModal,
-  CommitWorktreeModal,
-  LaunchRaceModal,
-  MergeWorktreeModal,
-} from './workbench/PatchAndMergeModals.tsx';
 import { QuickOpenModal } from './workbench/QuickOpenModal.tsx';
 import { RaceArenaView } from './workbench/RaceArenaView.tsx';
-import {
-  AttachRepoModal,
-  ForkSessionModal,
-  NewSessionModal,
-  NewWorktreeModal,
-  OpenPrModal,
-  RenameSessionModal,
-  SpawnSubagentModal,
-} from './workbench/SessionModals.tsx';
+import { SessionCrudModals } from './workbench/SessionCrudModals.tsx';
+import { useWorkbenchCommandPalette } from './workbench/useWorkbenchCommandPalette.ts';
 import { ChatThreadView } from './workbench/ChatThreadView.tsx';
 import {
   SettingsModal,
@@ -181,6 +168,7 @@ import { BottomDrawerShell } from './workbench/BottomDrawerShell.tsx';
 import { TestRunnerPanel, type TestRunReportView } from './workbench/TestRunnerPanel.tsx';
 import { WorklistModal, type WorklistTaskUiItem } from './workbench/WorklistModal.tsx';
 import { useLiveSessionPresence } from './workbench/useLiveSessionPresence.ts';
+import { useWorkbenchInboxAlerts } from './workbench/useWorkbenchInboxAlerts.ts';
 import { useWorkbenchShortcuts } from './workbench/useWorkbenchShortcuts.ts';
 import {
   fireDesktopTurnAlert,
@@ -204,8 +192,6 @@ import {
   loadPaletteFrecency,
   loadSpendCapPolicy,
   parseDraftMap,
-  rankPaletteItems,
-  recordPaletteFrecency,
   saveSpendCapPolicy,
   stepHunkCursor,
   updateDraftMap,
@@ -4843,303 +4829,111 @@ function TaksalIDE() {
     );
   };
 
-  // Command palette (⌘K) with frecency ranking (Wave 46.1).
-  const paletteItems = useMemo<CommandPaletteItem[]>(() => {
-    const raw: CommandPaletteItem[] = [
-      { id: 'open-settings', label: 'Settings & Appearance (Theme, Accent, Density, Chat)', shortcut: '⌘,', group: 'Appearance' },
-      {
-        id: 'toggle-theme',
-        label: resolvedTheme === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme',
-        group: 'Appearance',
-      },
-      { id: 'preset-build', label: 'Preset: Build Mode (Tree + Diff + Chat)', shortcut: '⌘1', group: 'Layout' },
-      { id: 'preset-review', label: 'Preset: Review Mode (Thin Rail + Tree + Split Diff)', shortcut: '⌘2', group: 'Layout' },
-      { id: 'preset-chat', label: 'Preset: Focus Chat (Wide Tree + Centered Chat)', shortcut: '⌘3', group: 'Layout' },
-      { id: 'cycle-sidebar', label: `Sidebar: ${sidebarMode} → next (Wide / Thin / Hidden)`, shortcut: '⌘B', group: 'Layout' },
-      { id: 'toggle-file-tree', label: filesRailOpen ? 'Hide File Tree Browser' : 'Show File Tree Browser', shortcut: '⌘⇧E', group: 'Layout' },
-      { id: 'toggle-diff-pane', label: showDiffPane ? 'Hide Code & Diff Pane' : 'Show Code & Diff Pane', shortcut: '⌘E', group: 'Layout' },
-      { id: 'toggle-chat-pane', label: showChatPane ? 'Hide Chat Pane (Full Diff)' : 'Show Chat Pane', shortcut: '⌘L', group: 'Layout' },
-      {
-        id: 'swap-panes',
-        label: chatPosition === 'center' ? 'Swap Sides: Put Diff Left & Chat Right' : 'Swap Sides: Put Chat Center & Diff Right',
-        group: 'Layout',
-      },
-      {
-        id: 'toggle-bottom',
-        label: bottomCollapsed ? 'Show Needs You / Terminal Drawer' : 'Hide Bottom Drawer',
-        shortcut: '⌘J',
-        group: 'Layout',
-      },
-      { id: 'open-shortcuts', label: 'Keyboard Shortcuts Cheat Sheet', shortcut: '?', group: 'Help' },
-      { id: 'new-session', label: 'New Coding Session (Single or Multi-Repo)', group: 'Sessions' },
-      ...(activeSession
-        ? [
-            {
-              id: 'toggle-plan',
-              label: activeSession.permission_mode === 'plan' ? 'Exit Plan Mode → Sandbox' : 'Switch to Plan Mode (Read-Only)',
-              shortcut: '⇧Tab',
-              group: 'Permissions',
-            },
-            {
-              id: 'toggle-full-access',
-              label: activeSession.full_access ? 'Switch to Sandbox-First Permissions' : 'Arm Full Access (No Approval Pauses)',
-              group: 'Permissions',
-            },
-            { id: 'rename-session', label: `Rename "${activeSession.title}"`, group: 'Sessions' },
-            { id: 'attach-repo', label: 'Attach Another Repository to Active Session', group: 'Multi-Repo' },
-            { id: 'watch-fleet', label: 'Open Live Multi-Session Observer', shortcut: '⌘⇧O', group: 'Observe' },
-            { id: 'fork-session', label: 'Fork Active Session', group: 'Sessions' },
-            { id: 'handoff-session', label: 'Hand Off Session to Fresh Clean Context (.taksal-handoff.md)', group: 'Sessions' },
-            { id: 'spawn-subagent', label: 'Spawn Sub-Agent (Researcher / Reviewer / Coder)', group: 'Sessions' },
-          ]
-        : []),
-      ...(raceCandidates.length > 0
-        ? [{ id: 'open-race', label: `Compare Race Candidates (${raceCandidates.length})`, group: 'Sessions' }]
-        : []),
-      ...(focusedWorkspace
-        ? [
-            { id: 'open-branch-drawer', label: 'Branches & Stash Drawer (Switch, Stash, Multi-Repo Sync)', shortcut: '⌘⇧B', group: 'Git' },
-            {
-              id: 'open-pr',
-              label: isMultiRepoSession ? `Open Linked Multi-Repo PRs (${activeAttached.length})` : 'Open GitHub Pull Request',
-              group: 'GitHub',
-            },
-            { id: 'sync-pr', label: 'Sync GitHub PR, CI Checks & Review Comments', group: 'GitHub' },
-            { id: 'commit-ws', label: `Commit Worktree (${focusedWorkspace.branch})`, group: 'Git' },
-            { id: 'merge-ws', label: `Merge "${focusedWorkspace.branch}" into ${focusedWorkspace.base_branch}`, group: 'Git' },
-            {
-              id: 'toggle-diff-style',
-              label: diffStyle === 'unified' ? 'Switch Diff to Side-by-Side Split' : 'Switch Diff to Unified',
-              group: 'Layout',
-            },
-          ]
-        : []),
-      ...promptTemplates.slice(0, 8).map((tpl) => ({
-        id: `tpl:${tpl.slug}`,
-        label: `Prompt Template: /${tpl.slug} — ${tpl.name}`,
-        group: 'Prompts',
-      })),
-      { id: 'open-worklist', label: 'Open Autonomous Task Worklist (.taksal/worklist.json)', group: 'Sessions' },
-      { id: 'run-tests', label: 'Run Interactive Test Suite (Bottom Drawer → Tests)', group: 'Verify' },
-      { id: 'download-digest', label: 'Download Engineering Digest Report (.md)', group: 'Analytics' },
-      { id: 'open-context', label: 'Open Context Budget, Efficiency, Skills & Plugins', group: 'Context' },
-      { id: 'rewind-checkpoint', label: 'Rewind Worktree to Per-Turn Checkpoint (/rewind)', group: 'Git' },
-      { id: 'ai-diff-review', label: 'Run AI Pre-PR Diff Review (Pin Findings to Gutter)', group: 'Verify' },
-      { id: 'probe-external-mcp', label: 'Probe External .mcp.json Servers & Tools', group: 'Context' },
-      { id: 'run-eval-benchmark', label: 'Run Agent Eval Benchmark (pass@k & USD Cost)', group: 'Verify' },
-      { id: 'capture-viewports', label: 'Capture 3 Viewports (Desktop / Tablet / Mobile)', group: 'Verify' },
-      { id: 'verify-spec', label: 'Run Spec & Code Verification (SPEC.md)', group: 'Verify' },
-      { id: 'open-routines', label: `Open Worktree Routines (${routineList.length})`, group: 'Routines' },
-      { id: 'open-github', label: `Open GitHub PR & Review Cockpit (${githubPrList.length} PRs)`, group: 'GitHub' },
-      { id: 'open-connectors', label: `Open Jira / Confluence / Slack / Teams Connectors (${connectorList.length})`, group: 'Connectors' },
-      { id: 'new-worktree', label: 'New Isolated Git Worktree', group: 'Git' },
-      { id: 'launch-race', label: 'Launch Parallel Race (Compare 2 Models)', group: 'Sessions' },
-      {
-        id: 'quick-open',
-        label: 'Quick-Open File or Symbol',
-        shortcut: '⌘P',
-        group: 'Navigation',
-      },
-      {
-        id: 'search-code',
-        label: isMultiRepoSession ? 'Search Across All Attached Repos' : 'Search Worktree Code',
-        shortcut: '⌘⇧F',
-        group: 'Navigation',
-      },
-      {
-        id: 'open-doctor',
-        label: doctorReport
-          ? `Environment & Provider Doctor (${doctorReport.readyCount}/${doctorReport.totalCount} ready)`
-          : 'Open Environment & Provider Doctor (API Keys, ACP CLIs, Toolchain)',
-        group: 'System',
-      },
-      {
-        id: 'open-as-app',
-        label: 'Open Taksal as Standalone Desktop App Window (Chrome/Edge/Brave --app)',
-        group: 'Layout',
-      },
-      { id: 'open-overview', label: 'Open Mistri Overview Dashboard', group: 'Navigation' },
-    ];
-    return rankPaletteItems(raw, paletteFrecency);
-  }, [activeSession, focusedWorkspace, isMultiRepoSession, activeAttached.length, diffStyle, bottomCollapsed, sidebarMode, filesRailOpen, showDiffPane, showChatPane, chatPosition, raceCandidates.length, routineList.length, githubPrList.length, connectorList.length, doctorReport, resolvedTheme, promptTemplates, paletteFrecency]);
-
-  function handlePaletteSelect(item: CommandPaletteItem) {
-    setPaletteOpen(false);
-    setPaletteFrecency((prev) => recordPaletteFrecency(prev, item.id));
-    if (item.id.startsWith('tpl:')) {
-      const slug = item.id.slice(4);
-      const tpl = promptTemplates.find((t) => t.slug === slug);
-      if (tpl) {
-        const expanded = expandPromptTemplateClient(tpl.body, {
-          file: selectedDiffFile ? selectedDiffFile.split(':').slice(1).join(':') : loadedFile?.path ?? null,
-          branch: focusedWorkspace?.branch ?? null,
-          repo: focusedRepo?.name ?? null,
-        });
-        setShowChatPane(true);
-        setComposerText(expanded);
-        notify('info', `Inserted /${tpl.slug} prompt template.`);
-      }
-      return;
-    }
-    switch (item.id) {
-      case 'open-worklist':
-        void handleOpenWorklist();
-        break;
-      case 'run-tests':
+  // Command palette (⌘K) with frecency ranking (Wave 46.1 / extracted Wave 52).
+  const { paletteItems, handlePaletteSelect } = useWorkbenchCommandPalette({
+    resolvedTheme,
+    sidebarMode,
+    filesRailOpen,
+    showDiffPane,
+    showChatPane,
+    chatPosition,
+    bottomCollapsed,
+    diffStyle,
+    isMultiRepoSession,
+    activeAttachedCount: activeAttached.length,
+    raceCandidateCount: raceCandidates.length,
+    routineCount: routineList.length,
+    githubPrCount: githubPrList.length,
+    connectorCount: connectorList.length,
+    activeSession,
+    focusedWorkspace,
+    focusedRepoName: focusedRepo?.name ?? null,
+    activeDiffFile: selectedDiffFile ? selectedDiffFile.split(':').slice(1).join(':') : loadedFile?.path ?? null,
+    doctorSummary: doctorReport ? { readyCount: doctorReport.readyCount, totalCount: doctorReport.totalCount } : null,
+    promptTemplates,
+    paletteFrecency,
+    setPaletteFrecency,
+    setPaletteOpen,
+    onInsertPromptTemplate: (expanded, slug) => {
+      setShowChatPane(true);
+      setComposerText(expanded);
+      notify('info', `Inserted /${slug} prompt template.`);
+    },
+    actions: {
+      openWorklist: () => void handleOpenWorklist(),
+      runTests: () => {
         setBottomCollapsed(false);
         setBottomTab('tests');
         void handleRunTestSuite();
-        break;
-      case 'download-digest':
-        void handleDownloadDigest(7);
-        break;
-      case 'handoff-session':
-        void handleHandoffSession();
-        break;
-      case 'open-branch-drawer':
-        void handleOpenBranchDrawer();
-        break;
-      case 'open-settings':
-        setSettingsOpen(true);
-        break;
-      case 'toggle-theme':
-        handleToggleTheme();
-        break;
-      case 'open-doctor':
+      },
+      downloadDigest: () => void handleDownloadDigest(7),
+      handoffSession: () => void handleHandoffSession(),
+      openBranchDrawer: () => void handleOpenBranchDrawer(),
+      openSettings: () => setSettingsOpen(true),
+      toggleTheme: () => handleToggleTheme(),
+      openDoctor: () => {
         setDoctorOpen(true);
         void handleRunDoctor();
-        break;
-      case 'open-as-app':
-        void handleOpenAsApp();
-        break;
-      case 'open-context':
-        void handleOpenContextSkills('context');
-        break;
-      case 'rewind-checkpoint':
-        void handleOpenCheckpoints();
-        break;
-      case 'ai-diff-review':
-        void handleRunAiDiffReview();
-        break;
-      case 'probe-external-mcp':
+      },
+      openAsApp: () => void handleOpenAsApp(),
+      openContext: () => void handleOpenContextSkills('context'),
+      rewindCheckpoint: () => void handleOpenCheckpoints(),
+      aiDiffReview: () => void handleRunAiDiffReview(),
+      probeExternalMcp: () => {
         void handleOpenContextSkills('plugins');
         void handleProbeExternalMcp();
-        break;
-      case 'run-eval-benchmark':
+      },
+      runEvalBenchmark: () => {
         void handleOpenContextSkills('context');
         void handleRunEvalBenchmark(1);
-        break;
-      case 'capture-viewports':
+      },
+      captureViewports: () => {
         setMainTab('workspace');
         setShowDiffPane(true);
         setReviewPane('preview');
         void handleCaptureViewports();
-        break;
-      case 'verify-spec':
-        void handleRunVerification();
-        break;
-      case 'open-routines':
-        setMainTab('routines');
-        break;
-      case 'open-github':
-        setMainTab('github');
-        break;
-      case 'open-connectors':
-        setMainTab('connectors');
-        break;
-      case 'preset-build':
-        applyLayoutPreset('build');
-        break;
-      case 'preset-review':
-        applyLayoutPreset('review');
-        break;
-      case 'preset-chat':
-        applyLayoutPreset('chat');
-        break;
-      case 'cycle-sidebar':
-        cycleSidebarMode();
-        break;
-      case 'toggle-file-tree':
-        toggleFileTreeBrowser();
-        break;
-      case 'toggle-diff-pane':
-        toggleDiffPane();
-        break;
-      case 'toggle-chat-pane':
-        toggleChatPane();
-        break;
-      case 'swap-panes':
-        setChatPosition((p) => (p === 'center' ? 'right' : 'center'));
-        break;
-      case 'toggle-plan':
-        togglePlanMode();
-        break;
-      case 'toggle-full-access':
-        toggleFullAccess();
-        break;
-      case 'new-session':
-        setModal('session');
-        break;
-      case 'open-shortcuts':
-        setShortcutsOpen(true);
-        break;
-      case 'rename-session':
+      },
+      verifySpec: () => void handleRunVerification(),
+      openRoutines: () => setMainTab('routines'),
+      openGithub: () => setMainTab('github'),
+      openConnectors: () => setMainTab('connectors'),
+      applyLayoutPreset,
+      cycleSidebarMode,
+      toggleFileTreeBrowser,
+      toggleDiffPane,
+      toggleChatPane,
+      swapPanes: () => setChatPosition((p) => (p === 'center' ? 'right' : 'center')),
+      togglePlanMode,
+      toggleFullAccess,
+      openNewSession: () => setModal('session'),
+      openShortcuts: () => setShortcutsOpen(true),
+      openRenameSession: () => {
         if (activeSession) openRenameModal(activeSession);
-        break;
-      case 'attach-repo':
-        openAttachRepoModal();
-        break;
-      case 'watch-fleet':
-        setMainTab('observe');
-        break;
-      case 'open-race':
-        setMainTab('race');
-        break;
-      case 'fork-session':
-        openForkModal(activeSession);
-        break;
-      case 'spawn-subagent':
-        setModal('subagent');
-        break;
-      case 'open-pr':
-        openPrModal(isMultiRepoSession);
-        break;
-      case 'sync-pr':
+      },
+      openAttachRepo: () => openAttachRepoModal(),
+      watchFleet: () => setMainTab('observe'),
+      openRace: () => setMainTab('race'),
+      forkSession: () => openForkModal(activeSession),
+      openSpawnSubagent: () => setModal('subagent'),
+      openPr: () => openPrModal(isMultiRepoSession),
+      syncPr: () => {
         if (focusedWorkspace) void handleSyncGithubPr(focusedWorkspace.id);
-        break;
-      case 'commit-ws':
-        setModal('commit');
-        break;
-      case 'merge-ws':
-        openMergeModal(focusedWorkspace);
-        break;
-      case 'toggle-diff-style':
-        setDiffStyle((m) => (m === 'unified' ? 'split' : 'unified'));
-        break;
-      case 'new-worktree':
-        setModal('worktree');
-        break;
-      case 'launch-race':
-        setModal('race');
-        break;
-      case 'quick-open':
+      },
+      openCommit: () => setModal('commit'),
+      openMerge: () => openMergeModal(focusedWorkspace),
+      toggleDiffStyle: () => setDiffStyle((m) => (m === 'unified' ? 'split' : 'unified')),
+      openNewWorktree: () => setModal('worktree'),
+      openLaunchRace: () => setModal('race'),
+      openQuickOpen: () => {
         setQuickOpenOpen(true);
         setQuickOpenQuery('');
         void handleOpenQuickOpen('');
-        break;
-      case 'search-code':
-        setMainTab('search');
-        break;
-      case 'toggle-bottom':
-        setBottomCollapsed((v) => !v);
-        break;
-      case 'open-overview':
-        navigate.openView('overview');
-        break;
-      default:
-        break;
-    }
-  }
+      },
+      openSearchCode: () => setMainTab('search'),
+      toggleBottomDrawer: () => setBottomCollapsed((v) => !v),
+      openOverview: () => navigate.openView('overview'),
+    },
+  });
 
   const focusedPrState = focusedWorkspace ? prByWorkspace[focusedWorkspace.id] : undefined;
   const focusedPrUrl = focusedPrState?.prUrl || focusedWorkspace?.pr_url || '';
@@ -5255,98 +5049,23 @@ function TaksalIDE() {
       (Boolean(stream.text) || Boolean(stream.reasoning) || stream.toolCalls.length > 0));
   const runningCount = sessionList.filter((s) => !s.archived && s.status === 'running').length;
 
-  // Unified Notification Inbox feed (replaces cluttered footer chip bar).
-  const inboxApprovals = useMemo<InboxApprovalEntry[]>(() => {
-    const titleById = new Map(sessionList.map((s) => [s.id, s.title]));
-    return pendingApprovalList.map((ap) => ({
-      id: ap.id,
-      sessionId: ap.session_id,
-      sessionTitle: titleById.get(ap.session_id) ?? `Session #${ap.session_id}`,
-      toolName: ap.tool_name,
-      commandPreview: ap.command_preview,
-      riskLevel: ap.risk_level,
-    }));
-  }, [pendingApprovalList, sessionList]);
-
-  const inboxSessionAlerts = useMemo<InboxSessionAlert[]>(() => {
-    const sessionsWithApproval = new Set(pendingApprovalList.map((a) => a.session_id));
-    return sessionList
-      .filter(
-        (s) =>
-          !s.archived &&
-          (s.status === 'failed' || (s.status === 'awaiting_approval' && !sessionsWithApproval.has(s.id))),
-      )
-      .map((s) => ({
-        sessionId: s.id,
-        sessionTitle: s.title,
-        status: s.status,
-        role: s.agent_role,
-      }));
-  }, [sessionList, pendingApprovalList]);
-
-  const inboxCiAlerts = useMemo<InboxCiAlert[]>(() => {
-    const out: InboxCiAlert[] = [];
-    for (const att of activeAttached) {
-      const pr = prByWorkspace[att.workspaceId];
-      if (pr && pr.ciFailed > 0) {
-        out.push({
-          workspaceId: att.workspaceId,
-          repoLabel: att.shortLabel,
-          prNumber: pr.prNumber ?? extractPrNumber(att.prUrl),
-          ciFailed: pr.ciFailed,
-          ciPassed: pr.ciPassed,
-        });
-      }
-    }
-    return out;
-  }, [activeAttached, prByWorkspace]);
-
-  const inboxOpenComments = useMemo<InboxCommentAlert[]>(
-    () =>
-      diffCommentList
-        .filter((c) => c.status === 'open')
-        .map((c) => ({
-          id: c.id,
-          workspaceId: c.workspace_id,
-          sessionId: c.session_id,
-          filePath: c.file_path,
-          lineNumber: c.line_number,
-          body: c.body,
-        })),
-    [diffCommentList],
-  );
-
-  const inboxCoolingProviders = useMemo<InboxProviderAlert[]>(
-    () =>
-      providerList
-        .filter((p) => p.status === 'rate_limited')
-        .map((p) => ({
-          id: p.id,
-          name: p.name,
-          modelId: p.model_id,
-        })),
-    [providerList],
-  );
-
-  const inboxExternalAlerts = useMemo<InboxExternalAlert[]>(
-    () =>
-      externalItemList
-        .filter(
-          (item) =>
-            item.status === 'unread' ||
-            (item.status === 'open' && (item.priority === 'urgent' || item.priority === 'high')),
-        )
-        .slice(0, 8)
-        .map((item) => ({
-          id: item.id,
-          provider: item.provider,
-          externalKey: item.external_key,
-          title: item.title,
-          subtitle: item.subtitle ?? '',
-          priority: item.priority,
-        })),
-    [externalItemList],
-  );
+  // Unified Notification Inbox feed (extracted Wave 52).
+  const {
+    inboxApprovals,
+    inboxSessionAlerts,
+    inboxCiAlerts,
+    inboxOpenComments,
+    inboxCoolingProviders,
+    inboxExternalAlerts,
+  } = useWorkbenchInboxAlerts({
+    sessionList,
+    pendingApprovalList,
+    activeAttached,
+    prByWorkspace,
+    diffCommentList,
+    providerList,
+    externalItemList,
+  });
 
   const viewedFileCount = multiRepoFilePatches.filter((f) => viewedFiles[f.key]).length;
 
@@ -8224,6 +7943,9 @@ function TaksalIDE() {
                         onSavePromptTemplate={handleSavePromptTemplate}
                         relatedImportFiles={relatedImportFiles}
                         onPinRelatedFile={handlePinRelatedImport}
+                        presencePeerEditing={livePresence.peerEditing}
+                        presenceViewerCount={livePresence.peerCount}
+                        onForkSession={() => openForkModal(activeSession)}
                         contextSummary={{
                           utilizationPct: contextBudget.utilizationPct,
                           pinnedCount: activePinnedCount,
@@ -9295,12 +9017,14 @@ function TaksalIDE() {
                   />
                 ) : bottomTab === 'tests' ? (
                   <TestRunnerPanel
+                    workspaceId={focusedWorkspace?.id}
                     report={testRunReport}
                     targetFile={testTargetFile}
                     running={testRunning}
                     disabled={!focusedWorkspace}
                     onTargetFileChange={setTestTargetFile}
                     onRunTests={(tf) => void handleRunTestSuite(tf)}
+                    onStopTests={() => void handleStopTerminal()}
                     onSendFailureToAgent={(prompt) => {
                       setComposerText(prompt);
                       setMainTab('workspace');
@@ -9666,407 +9390,329 @@ function TaksalIDE() {
           />
         )}
 
-        {/* === MODAL: RENAME SESSION / SUBAGENT === */}
-        {modal === 'rename' && renameTargetId != null && (
-          <RenameSessionModal
-            title={renameTitle}
-            role={renameRole}
-            busy={busy}
-            onTitleChange={setRenameTitle}
-            onRoleChange={setRenameRole}
-            onClose={() => setModal(null)}
-            onConfirm={() => {
-              void runAction(async () => {
-                const res = await cmdRenameSession.run(
-                  { id: renameTargetId },
-                  {
-                    title: renameTitle.trim(),
-                    agent_role: renameRole as 'lead' | 'coder' | 'researcher' | 'reviewer' | 'cli_worker',
-                  },
-                );
-                if (res.status === 'applied') setModal(null);
-                return res;
-              });
-            }}
-          />
-        )}
-
-        {/* === MODAL: ATTACH REPOSITORY MID-SESSION (MULTI-REPO) === */}
-        {modal === 'attach_repo' && activeSession && (
-          <AttachRepoModal
-            sessionTitle={activeSession.title}
-            repoId={attachRepoId}
-            workspaceId={attachWorkspaceId}
-            branch={attachBranch}
-            alias={attachAlias}
-            repoOptions={repoList.map((r) => ({ value: String(r.id), label: `${r.name} (${r.slug})` }))}
-            workspaceOptions={workspaceList
-              .filter((w) => w.status !== 'archived' && !activeAttached.some((a) => a.workspaceId === w.id))
-              .map((w) => ({ value: String(w.id), label: `${w.name} [${w.branch}]` }))}
-            busy={busy}
-            onRepoIdChange={setAttachRepoId}
-            onWorkspaceIdChange={setAttachWorkspaceId}
-            onBranchChange={setAttachBranch}
-            onAliasChange={setAttachAlias}
-            onClose={() => setModal(null)}
-            onConfirm={() => {
-              void runAction(async () => {
-                const res = await cmdAttachWorkspace.run(
+        {/* === MEMOIZED SESSION & GIT CRUD MODALS HOST (Wave 52) === */}
+        <SessionCrudModals
+          modal={modal}
+          busy={busy}
+          onClose={() => setModal(null)}
+          activeSession={activeSession}
+          focusedWorkspace={focusedWorkspace}
+          focusedRepo={focusedRepo}
+          isMultiRepoSession={isMultiRepoSession}
+          activeAttachedCount={activeAttached.length}
+          repoOptions={repoList.map((r) => ({ value: String(r.id), label: `${r.name} (${r.slug})` }))}
+          repoItems={repoList.map((r) => ({ id: r.id, name: r.name }))}
+          workspaceOptions={workspaceList
+            .filter((w) => w.status !== 'archived')
+            .map((w) => ({ value: String(w.id), label: `${w.name} [${w.branch}]` }))}
+          unattachedWorkspaceOptions={workspaceList
+            .filter((w) => w.status !== 'archived' && !activeAttached.some((a) => a.workspaceId === w.id))
+            .map((w) => ({ value: String(w.id), label: `${w.name} [${w.branch}]` }))}
+          providerOptions={providerList.map((p) => ({
+            value: String(p.id),
+            label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
+          }))}
+          renameTargetId={renameTargetId}
+          renameTitle={renameTitle}
+          renameRole={renameRole}
+          onRenameTitleChange={setRenameTitle}
+          onRenameRoleChange={setRenameRole}
+          onConfirmRename={() => {
+            if (renameTargetId == null) return;
+            void runAction(async () => {
+              const res = await cmdRenameSession.run(
+                { id: renameTargetId },
+                {
+                  title: renameTitle.trim(),
+                  agent_role: renameRole as 'lead' | 'coder' | 'researcher' | 'reviewer' | 'cli_worker',
+                },
+              );
+              if (res.status === 'applied') setModal(null);
+              return res;
+            });
+          }}
+          attachRepoId={attachRepoId}
+          attachWorkspaceId={attachWorkspaceId}
+          attachBranch={attachBranch}
+          attachAlias={attachAlias}
+          onAttachRepoIdChange={setAttachRepoId}
+          onAttachWorkspaceIdChange={setAttachWorkspaceId}
+          onAttachBranchChange={setAttachBranch}
+          onAttachAliasChange={setAttachAlias}
+          onConfirmAttachRepo={() => {
+            if (!activeSession) return;
+            void runAction(async () => {
+              const res = await cmdAttachWorkspace.run(
+                { id: activeSession.id },
+                {
+                  ...(attachWorkspaceId
+                    ? { workspace_id: Number(attachWorkspaceId) }
+                    : { repository_id: Number(attachRepoId) }),
+                  ...(attachBranch.trim() ? { branch: attachBranch.trim() } : {}),
+                  ...(attachAlias.trim() ? { alias: attachAlias.trim() } : {}),
+                  added_by: 'user',
+                },
+              );
+              if (res.status === 'applied') {
+                setScopedWorkspaceId('all');
+                setModal(null);
+              }
+              return res;
+            });
+          }}
+          prMultiRepo={prMultiRepo}
+          prTitle={prTitle}
+          prBaseBranch={prBaseBranch}
+          prBody={prBody}
+          prDraft={prDraft}
+          prAutoCommit={prAutoCommit}
+          onPrMultiRepoChange={setPrMultiRepo}
+          onPrTitleChange={setPrTitle}
+          onPrBaseBranchChange={setPrBaseBranch}
+          onPrBodyChange={setPrBody}
+          onPrDraftChange={setPrDraft}
+          onPrAutoCommitChange={setPrAutoCommit}
+          onConfirmPr={() => {
+            if (!focusedWorkspace) return;
+            void runAction(async () => {
+              if (prMultiRepo && activeSession) {
+                const res = await cmdCreateMultiRepoPRs.run(
                   { id: activeSession.id },
-                  {
-                    ...(attachWorkspaceId
-                      ? { workspace_id: Number(attachWorkspaceId) }
-                      : { repository_id: Number(attachRepoId) }),
-                    ...(attachBranch.trim() ? { branch: attachBranch.trim() } : {}),
-                    ...(attachAlias.trim() ? { alias: attachAlias.trim() } : {}),
-                    added_by: 'user',
-                  },
-                );
-                if (res.status === 'applied') {
-                  setScopedWorkspaceId('all');
-                  setModal(null);
-                }
-                return res;
-              });
-            }}
-          />
-        )}
-
-        {/* === MODAL: OPEN GITHUB PR (SINGLE OR LINKED MULTI-REPO) === */}
-        {modal === 'pr' && focusedWorkspace && (
-          <OpenPrModal
-            branch={focusedWorkspace.branch}
-            isMultiRepoSession={isMultiRepoSession}
-            attachedCount={activeAttached.length}
-            prMultiRepo={prMultiRepo}
-            prTitle={prTitle}
-            prBaseBranch={prBaseBranch}
-            prBody={prBody}
-            prDraft={prDraft}
-            prAutoCommit={prAutoCommit}
-            busy={busy}
-            onPrMultiRepoChange={setPrMultiRepo}
-            onPrTitleChange={setPrTitle}
-            onPrBaseBranchChange={setPrBaseBranch}
-            onPrBodyChange={setPrBody}
-            onPrDraftChange={setPrDraft}
-            onPrAutoCommitChange={setPrAutoCommit}
-            onClose={() => setModal(null)}
-            onConfirm={() => {
-              void runAction(async () => {
-                if (prMultiRepo && activeSession) {
-                  const res = await cmdCreateMultiRepoPRs.run(
-                    { id: activeSession.id },
-                    {
-                      title: prTitle.trim(),
-                      ...(prBody.trim() ? { body: prBody.trim() } : {}),
-                      draft: prDraft,
-                      auto_commit: prAutoCommit,
-                    },
-                  );
-                  if (res.status === 'applied') setModal(null);
-                  return res;
-                }
-                const res = await cmdCreatePr.run(
-                  { id: focusedWorkspace.id },
                   {
                     title: prTitle.trim(),
                     ...(prBody.trim() ? { body: prBody.trim() } : {}),
-                    ...(prBaseBranch.trim() ? { base_branch: prBaseBranch.trim() } : {}),
                     draft: prDraft,
                     auto_commit: prAutoCommit,
                   },
                 );
                 if (res.status === 'applied') setModal(null);
                 return res;
-              });
-            }}
-          />
-        )}
-
-        {/* === MODAL: NEW SESSION (SINGLE OR MULTI-REPO UPFRONT) === */}
-        {modal === 'session' && (
-          <NewSessionModal
-            title={sessTitle}
-            wsId={sessWsId}
-            extraRepoIds={sessExtraRepoIds}
-            role={sessRole}
-            mode={sessMode}
-            runtime={sessRuntime}
-            providerId={sessProviderId}
-            workspaceOptions={workspaceList
-              .filter((w) => w.status !== 'archived')
-              .map((w) => ({ value: String(w.id), label: `${w.name} [${w.branch}]` }))}
-            repoItems={repoList.map((r) => ({ id: r.id, name: r.name }))}
-            providerOptions={providerList.map((p) => ({
-              value: String(p.id),
-              label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
-            }))}
-            busy={busy}
-            onTitleChange={setSessTitle}
-            onWsIdChange={setSessWsId}
-            onToggleExtraRepo={(repoId, checked) =>
-              setSessExtraRepoIds((prev) => (checked ? [...prev, repoId] : prev.filter((id) => id !== repoId)))
-            }
-            onRoleChange={setSessRole}
-            onModeChange={setSessMode}
-            onRuntimeChange={setSessRuntime}
-            onProviderIdChange={setSessProviderId}
-            onClose={() => setModal(null)}
-            onConfirm={() => {
-              void runAction(async () => {
-                const res = await cmdStartSession.run(
-                  { id: Number(sessWsId) },
-                  {
-                    title: sessTitle.trim(),
-                    agent_role: sessRole as 'lead' | 'coder' | 'researcher' | 'reviewer',
-                    runtime_kind: sessRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
-                    permission_mode: sessMode as 'plan' | 'ask' | 'auto',
-                    ...(sessProviderId ? { provider_account_id: Number(sessProviderId) } : {}),
-                    ...(sessExtraRepoIds.length > 0 ? { extra_repository_ids: sessExtraRepoIds.join(',') } : {}),
-                  },
-                );
-                if (res.status === 'applied' && res.output?.session_id) {
-                  setSessionParam(res.output.session_id);
-                  setSessTitle('');
-                  setSessExtraRepoIds([]);
-                  setModal(null);
-                }
-                return res;
-              });
-            }}
-          />
-        )}
-
-        {/* === MODAL: NEW WORKTREE === */}
-        {modal === 'worktree' && (
-          <NewWorktreeModal
-            repoId={wtRepoId}
-            name={wtName}
-            branch={wtBranch}
-            repoOptions={repoList.map((r) => ({ value: String(r.id), label: `${r.name} (${r.slug})` }))}
-            busy={busy}
-            onRepoIdChange={setWtRepoId}
-            onNameChange={setWtName}
-            onBranchChange={setWtBranch}
-            onClose={() => setModal(null)}
-            onConfirm={() => {
-              void runAction(async () => {
-                const res = await cmdCreateWorkspace.run(
-                  { id: Number(wtRepoId) },
-                  { name: wtName.trim(), branch: wtBranch.trim() },
-                );
-                if (res.status === 'applied') {
-                  setWtName('');
-                  setWtBranch('');
-                  setModal(null);
-                }
-                return res;
-              });
-            }}
-          />
-        )}
-
-        {/* === MODAL: SPAWN SUBAGENT === */}
-        {modal === 'subagent' && activeSession && (
-          <SpawnSubagentModal
-            sessionTitle={activeSession.title}
-            title={subTitle}
-            role={subRole}
-            prompt={subPrompt}
-            busy={busy}
-            onTitleChange={setSubTitle}
-            onRoleChange={setSubRole}
-            onPromptChange={setSubPrompt}
-            onClose={() => setModal(null)}
-            onConfirm={() => {
-              void runAction(async () => {
-                const res = await cmdSpawnSubagent.run(
-                  { id: activeSession.id },
-                  {
-                    title: subTitle.trim(),
-                    agent_role: subRole as 'researcher' | 'reviewer' | 'coder' | 'cli_worker',
-                    prompt: subPrompt.trim(),
-                  },
-                );
-                if (res.status === 'applied') {
-                  setSubTitle('');
-                  setSubPrompt('');
-                  setModal(null);
-                }
-                return res;
-              });
-            }}
-          />
-        )}
-
-        {/* === MODAL: FORK SESSION === */}
-        {modal === 'fork' && activeSession && (
-          <ForkSessionModal
-            sessionTitle={activeSession.title}
-            title={forkTitle}
-            createWorktree={forkCreateWorktree}
-            branch={forkBranch}
-            runtime={forkRuntime}
-            mode={forkMode}
-            providerId={forkProviderId}
-            providerOptions={providerList.map((p) => ({
-              value: String(p.id),
-              label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
-            }))}
-            busy={busy}
-            onTitleChange={setForkTitle}
-            onCreateWorktreeChange={setForkCreateWorktree}
-            onBranchChange={setForkBranch}
-            onRuntimeChange={setForkRuntime}
-            onModeChange={setForkMode}
-            onProviderIdChange={setForkProviderId}
-            onClose={() => setModal(null)}
-            onConfirm={() => {
-              void runAction(async () => {
-                const res = await cmdForkSession.run(
-                  { id: activeSession.id },
-                  {
-                    ...(forkTitle.trim() ? { title: forkTitle.trim() } : {}),
-                    create_worktree: forkCreateWorktree,
-                    ...(forkBranch.trim() ? { branch_name: forkBranch.trim() } : {}),
-                    ...(forkProviderId ? { provider_account_id: Number(forkProviderId) } : {}),
-                    runtime_kind: forkRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
-                    permission_mode: forkMode as 'plan' | 'ask' | 'auto',
-                  },
-                );
-                if (res.status === 'applied' && res.output?.session_id) {
-                  setSessionParam(res.output.session_id);
-                  setModal(null);
-                }
-                return res;
-              });
-            }}
-          />
-        )}
-
-        {/* === MODAL: COMMIT === */}
-        {modal === 'commit' && focusedWorkspace && (
-          <CommitWorktreeModal
-            branch={focusedWorkspace.branch}
-            baseBranch={focusedWorkspace.base_branch || 'main'}
-            commitMsg={commitMsg}
-            stashCount={stashCountByWs[focusedWorkspace.id] ?? 0}
-            busy={busy}
-            onCommitMsgChange={setCommitMsg}
-            onClose={() => setModal(null)}
-            onGitOp={(op) =>
-              void handleGitWorktreeOp(
-                focusedWorkspace.id,
-                op,
-                op === 'stash' || op === 'amend'
-                  ? { message: commitMsg.trim() || undefined }
-                  : op === 'rebase'
-                    ? { baseBranch: focusedWorkspace.base_branch || 'main' }
-                    : undefined,
-              )
-            }
-            onConfirmCommit={() => {
-              void runAction(async () => {
-                const res = await cmdCommit.run({ id: focusedWorkspace.id }, { commit_message: commitMsg.trim() });
-                if (res.status === 'applied') {
-                  setCommitMsg('');
-                  setModal(null);
-                }
-                return res;
-              });
-            }}
-          />
-        )}
-
-        {/* === MODAL: MERGE === */}
-        {modal === 'merge' && mergeWorkspaceId != null && (
-          <MergeWorktreeModal
-            targetBranch={mergeTargetBranch}
-            commitMsg={mergeCommitMsg}
-            busy={busy}
-            onTargetBranchChange={setMergeTargetBranch}
-            onCommitMsgChange={setMergeCommitMsg}
-            onClose={() => setModal(null)}
-            onConfirmMerge={() => {
-              void runAction(async () => {
-                const res = await cmdMergeWorkspace.run(
-                  { id: mergeWorkspaceId },
-                  {
-                    ...(mergeTargetBranch.trim() ? { target_branch: mergeTargetBranch.trim() } : {}),
-                    ...(mergeCommitMsg.trim() ? { commit_message: mergeCommitMsg.trim() } : {}),
-                  },
-                );
-                if (res.status === 'applied') setModal(null);
-                return res;
-              });
-            }}
-          />
-        )}
-
-        {/* === MODAL: LAUNCH RACE === */}
-        {modal === 'race' && focusedRepo && (
-          <LaunchRaceModal
-            repoName={focusedRepo.name}
-            title={raceTitle}
-            prompt={racePrompt}
-            busy={busy}
-            onTitleChange={setRaceTitle}
-            onPromptChange={setRacePrompt}
-            onClose={() => setModal(null)}
-            onConfirmLaunch={() => {
-              if (spendBudget.shouldBlockLaunch) {
-                notify('bad', spendBudget.headline);
-                setSettingsOpen(true);
-                return;
               }
-              void runAction(async () => {
-                const res = await cmdLaunchRace.run(
-                  { id: focusedRepo.id },
-                  { title: raceTitle.trim(), prompt: racePrompt.trim(), permission_mode: 'auto' },
-                );
-                if (res.status === 'applied') {
-                  setRaceTitle('');
-                  setRacePrompt('');
-                  setMainTab('race');
+              const res = await cmdCreatePr.run(
+                { id: focusedWorkspace.id },
+                {
+                  title: prTitle.trim(),
+                  ...(prBody.trim() ? { body: prBody.trim() } : {}),
+                  ...(prBaseBranch.trim() ? { base_branch: prBaseBranch.trim() } : {}),
+                  draft: prDraft,
+                  auto_commit: prAutoCommit,
+                },
+              );
+              if (res.status === 'applied') setModal(null);
+              return res;
+            });
+          }}
+          sessTitle={sessTitle}
+          sessWsId={sessWsId}
+          sessExtraRepoIds={sessExtraRepoIds}
+          sessRole={sessRole}
+          sessMode={sessMode}
+          sessRuntime={sessRuntime}
+          sessProviderId={sessProviderId}
+          onSessTitleChange={setSessTitle}
+          onSessWsIdChange={setSessWsId}
+          onToggleSessExtraRepo={(repoId, checked) =>
+            setSessExtraRepoIds((prev) => (checked ? [...prev, repoId] : prev.filter((id) => id !== repoId)))
+          }
+          onSessRoleChange={setSessRole}
+          onSessModeChange={setSessMode}
+          onSessRuntimeChange={setSessRuntime}
+          onSessProviderIdChange={setSessProviderId}
+          onConfirmNewSession={() => {
+            void runAction(async () => {
+              const res = await cmdStartSession.run(
+                { id: Number(sessWsId) },
+                {
+                  title: sessTitle.trim(),
+                  agent_role: sessRole as 'lead' | 'coder' | 'researcher' | 'reviewer',
+                  runtime_kind: sessRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
+                  permission_mode: sessMode as 'plan' | 'ask' | 'auto',
+                  ...(sessProviderId ? { provider_account_id: Number(sessProviderId) } : {}),
+                  ...(sessExtraRepoIds.length > 0 ? { extra_repository_ids: sessExtraRepoIds.join(',') } : {}),
+                },
+              );
+              if (res.status === 'applied' && res.output?.session_id) {
+                setSessionParam(res.output.session_id);
+                setSessTitle('');
+                setSessExtraRepoIds([]);
+                setModal(null);
+              }
+              return res;
+            });
+          }}
+          wtRepoId={wtRepoId}
+          wtName={wtName}
+          wtBranch={wtBranch}
+          onWtRepoIdChange={setWtRepoId}
+          onWtNameChange={setWtName}
+          onWtBranchChange={setWtBranch}
+          onConfirmNewWorktree={() => {
+            void runAction(async () => {
+              const res = await cmdCreateWorkspace.run(
+                { id: Number(wtRepoId) },
+                { name: wtName.trim(), branch: wtBranch.trim() },
+              );
+              if (res.status === 'applied') {
+                setWtName('');
+                setWtBranch('');
+                setModal(null);
+              }
+              return res;
+            });
+          }}
+          subTitle={subTitle}
+          subRole={subRole}
+          subPrompt={subPrompt}
+          onSubTitleChange={setSubTitle}
+          onSubRoleChange={setSubRole}
+          onSubPromptChange={setSubPrompt}
+          onConfirmSpawnSubagent={() => {
+            if (!activeSession) return;
+            void runAction(async () => {
+              const res = await cmdSpawnSubagent.run(
+                { id: activeSession.id },
+                {
+                  title: subTitle.trim(),
+                  agent_role: subRole as 'researcher' | 'reviewer' | 'coder' | 'cli_worker',
+                  prompt: subPrompt.trim(),
+                },
+              );
+              if (res.status === 'applied') {
+                setSubTitle('');
+                setSubPrompt('');
+                setModal(null);
+              }
+              return res;
+            });
+          }}
+          forkTitle={forkTitle}
+          forkCreateWorktree={forkCreateWorktree}
+          forkBranch={forkBranch}
+          forkRuntime={forkRuntime}
+          forkMode={forkMode}
+          forkProviderId={forkProviderId}
+          onForkTitleChange={setForkTitle}
+          onForkCreateWorktreeChange={setForkCreateWorktree}
+          onForkBranchChange={setForkBranch}
+          onForkRuntimeChange={setForkRuntime}
+          onForkModeChange={setForkMode}
+          onForkProviderIdChange={setForkProviderId}
+          onConfirmFork={() => {
+            if (!activeSession) return;
+            void runAction(async () => {
+              const res = await cmdForkSession.run(
+                { id: activeSession.id },
+                {
+                  ...(forkTitle.trim() ? { title: forkTitle.trim() } : {}),
+                  create_worktree: forkCreateWorktree,
+                  ...(forkBranch.trim() ? { branch_name: forkBranch.trim() } : {}),
+                  ...(forkProviderId ? { provider_account_id: Number(forkProviderId) } : {}),
+                  runtime_kind: forkRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
+                  permission_mode: forkMode as 'plan' | 'ask' | 'auto',
+                },
+              );
+              if (res.status === 'applied' && res.output?.session_id) {
+                setSessionParam(res.output.session_id);
+                setModal(null);
+              }
+              return res;
+            });
+          }}
+          commitMsg={commitMsg}
+          stashCount={focusedWorkspace ? (stashCountByWs[focusedWorkspace.id] ?? 0) : 0}
+          onCommitMsgChange={setCommitMsg}
+          onCommitGitOp={(op) => {
+            if (!focusedWorkspace) return;
+            void handleGitWorktreeOp(
+              focusedWorkspace.id,
+              op,
+              op === 'stash' || op === 'amend'
+                ? { message: commitMsg.trim() || undefined }
+                : op === 'rebase'
+                  ? { baseBranch: focusedWorkspace.base_branch || 'main' }
+                  : undefined,
+            );
+          }}
+          onConfirmCommit={() => {
+            if (!focusedWorkspace) return;
+            void runAction(async () => {
+              const res = await cmdCommit.run({ id: focusedWorkspace.id }, { commit_message: commitMsg.trim() });
+              if (res.status === 'applied') {
+                setCommitMsg('');
+                setModal(null);
+              }
+              return res;
+            });
+          }}
+          mergeWorkspaceId={mergeWorkspaceId}
+          mergeTargetBranch={mergeTargetBranch}
+          mergeCommitMsg={mergeCommitMsg}
+          onMergeTargetBranchChange={setMergeTargetBranch}
+          onMergeCommitMsgChange={setMergeCommitMsg}
+          onConfirmMerge={() => {
+            if (mergeWorkspaceId == null) return;
+            void runAction(async () => {
+              const res = await cmdMergeWorkspace.run(
+                { id: mergeWorkspaceId },
+                {
+                  ...(mergeTargetBranch.trim() ? { target_branch: mergeTargetBranch.trim() } : {}),
+                  ...(mergeCommitMsg.trim() ? { commit_message: mergeCommitMsg.trim() } : {}),
+                },
+              );
+              if (res.status === 'applied') setModal(null);
+              return res;
+            });
+          }}
+          raceTitle={raceTitle}
+          racePrompt={racePrompt}
+          onRaceTitleChange={setRaceTitle}
+          onRacePromptChange={setRacePrompt}
+          onConfirmLaunchRace={() => {
+            if (!focusedRepo) return;
+            if (spendBudget.shouldBlockLaunch) {
+              notify('bad', spendBudget.headline);
+              setSettingsOpen(true);
+              return;
+            }
+            void runAction(async () => {
+              const res = await cmdLaunchRace.run(
+                { id: focusedRepo.id },
+                { title: raceTitle.trim(), prompt: racePrompt.trim(), permission_mode: 'auto' },
+              );
+              if (res.status === 'applied') {
+                setRaceTitle('');
+                setRacePrompt('');
+                setMainTab('race');
+                setModal(null);
+              }
+              return res;
+            });
+          }}
+          patchPasteText={patchPasteText}
+          patchCheckNote={patchCheckNote}
+          onPatchPasteTextChange={(val) => {
+            setPatchPasteText(val);
+            setPatchCheckNote(null);
+          }}
+          onDryRunPatch={() => {
+            if (!focusedWorkspace) return;
+            void handleGitHunkOp(focusedWorkspace.id, 'check_patch', patchPasteText).then((out) => {
+              if (out) setPatchCheckNote({ ok: out.ok, text: out.message });
+            });
+          }}
+          onConfirmApplyPatch={() => {
+            if (!focusedWorkspace) return;
+            void handleGitHunkOp(focusedWorkspace.id, 'apply_patch', patchPasteText).then((out) => {
+              if (out) {
+                setPatchCheckNote({ ok: out.ok, text: out.message });
+                if (out.ok) {
+                  setPatchPasteText('');
                   setModal(null);
                 }
-                return res;
-              });
-            }}
-          />
-        )}
-
-        {/* === MODAL: APPLY PASTED UNIFIED PATCH === */}
-        {modal === 'apply_patch' && focusedWorkspace && (
-          <ApplyPatchModal
-            branch={focusedWorkspace.branch}
-            patchText={patchPasteText}
-            checkNote={patchCheckNote}
-            busy={busy}
-            onPatchTextChange={(val) => {
-              setPatchPasteText(val);
-              setPatchCheckNote(null);
-            }}
-            onDryRunCheck={() => {
-              void handleGitHunkOp(focusedWorkspace.id, 'check_patch', patchPasteText).then((out) => {
-                if (out) setPatchCheckNote({ ok: out.ok, text: out.message });
-              });
-            }}
-            onApplyPatch={() => {
-              void handleGitHunkOp(focusedWorkspace.id, 'apply_patch', patchPasteText).then((out) => {
-                if (out) {
-                  setPatchCheckNote({ ok: out.ok, text: out.message });
-                  if (out.ok) {
-                    setPatchPasteText('');
-                    setModal(null);
-                  }
-                }
-              });
-            }}
-            onClose={() => setModal(null)}
-          />
-        )}
+              }
+            });
+          }}
+        />
 
         {/* === MODAL: AUTONOMOUS TASK WORKLIST (Wave 48.3) === */}
         <WorklistModal
@@ -10086,6 +9732,31 @@ function TaksalIDE() {
             setComposerText(task.prompt);
             void handleUpdateWorklistStatus(task.id, 'running');
             void handleComposerSubmit(task.prompt);
+          }}
+          onRunQueue={({ autoRunTests, maxTasks }) => {
+            const targetRepo = focusedRepo ?? repoList[0];
+            if (!targetRepo) return;
+            void runAction(async () => {
+              const res = await cmdManageWorklistTasks.run(
+                { id: targetRepo.id },
+                {
+                  action: 'run_queue',
+                  auto_run_tests: autoRunTests,
+                  max_tasks: maxTasks,
+                  daily_usd_cap: spendCapPolicy.hardPauseEnabled ? spendCapPolicy.dailyHardCapUsd : 0,
+                  current_spend_usd: spendBudget.todaySpendUsd,
+                },
+              );
+              if (res.status === 'applied' && res.output) {
+                try {
+                  setWorklistTasks(JSON.parse(res.output.tasks_json) as WorklistTaskUiItem[]);
+                } catch {
+                  // ignore malformed tasks
+                }
+                setWorklistDigest(res.output.digest_markdown);
+              }
+              return res;
+            });
           }}
           onCopyDigest={() => {
             if (!worklistDigest) return;

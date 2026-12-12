@@ -5,6 +5,7 @@
  * lets operators run the full suite or a single target test file, and offers a 1-click
  * "Fix failing test" handoff directly into the chat composer.
  */
+import { useEffect, useState } from 'react';
 import { TextField } from '@mistriwork/mistri/ui';
 
 export interface TestCaseResultView {
@@ -29,24 +30,60 @@ export interface TestRunReportView {
 }
 
 export interface TestRunnerPanelProps {
+  readonly workspaceId?: number;
   readonly report: TestRunReportView | null;
   readonly targetFile: string;
   readonly running: boolean;
   readonly disabled: boolean;
   readonly onTargetFileChange: (val: string) => void;
   readonly onRunTests: (targetFile?: string) => void;
+  readonly onStopTests?: () => void;
   readonly onSendFailureToAgent: (prompt: string) => void;
 }
 
 export function TestRunnerPanel({
+  workspaceId,
   report,
   targetFile,
   running,
   disabled,
   onTargetFileChange,
   onRunTests,
+  onStopTests,
   onSendFailureToAgent,
 }: TestRunnerPanelProps) {
+  const [liveOutput, setLiveOutput] = useState('');
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!running) {
+      setElapsedSec(0);
+      return;
+    }
+    setLiveOutput('');
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.round((Date.now() - started) / 100) / 10);
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [running]);
+
+  useEffect(() => {
+    if (!running || !workspaceId || typeof window === 'undefined' || typeof EventSource === 'undefined') return;
+    const es = new EventSource(`/taksal/terminal-stream?workspaceId=${workspaceId}`);
+    es.addEventListener('chunk', (ev) => {
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data) as { data?: string };
+        if (parsed.data) {
+          setLiveOutput((prev) => (prev.length < 32_000 ? prev + parsed.data : prev.slice(-24_000) + parsed.data));
+        }
+      } catch {
+        // ignore malformed chunk
+      }
+    });
+    return () => es.close();
+  }, [running, workspaceId]);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -66,9 +103,19 @@ export function TestRunnerPanel({
           disabled={disabled || running}
           onClick={() => onRunTests(targetFile.trim() || undefined)}
         >
-          {running ? 'Running tests…' : targetFile.trim() ? 'Run Target File' : 'Run Test Suite'}
+          {running ? `Running… ${elapsedSec.toFixed(1)}s` : targetFile.trim() ? 'Run Target File' : 'Run Test Suite'}
         </button>
-        {report && !report.ok && report.fixPrompt && (
+        {running && onStopTests && (
+          <button
+            type="button"
+            className="tk-btn-secondary"
+            style={{ height: 28, fontSize: 11.5, padding: '0 10px', color: 'var(--status-critical)' }}
+            onClick={onStopTests}
+          >
+            Stop
+          </button>
+        )}
+        {report && !report.ok && report.fixPrompt && !running && (
           <button
             type="button"
             className="tk-btn-secondary"
@@ -80,12 +127,33 @@ export function TestRunnerPanel({
         )}
       </div>
 
-      {!report ? (
+      {running && (
+        <pre
+          style={{
+            margin: 0,
+            padding: '8px 10px',
+            borderRadius: 'var(--radius)',
+            border: '1px solid color-mix(in srgb, var(--accent) 35%, var(--line))',
+            background: 'var(--ground)',
+            fontFamily: 'var(--mono)',
+            fontSize: 11,
+            lineHeight: 1.45,
+            maxHeight: 170,
+            overflow: 'auto',
+            whiteSpace: 'pre-wrap',
+            color: 'var(--ink)',
+          }}
+        >
+          {liveOutput || 'Streaming live test output via SSE…'}
+        </pre>
+      )}
+
+      {!report && !running ? (
         <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '6px 2px' }}>
           Auto-detects <code>node --test</code>, <code>vitest</code>, <code>jest</code>, <code>pytest</code>,{' '}
           <code>go test</code>, and <code>cargo test</code>. Click <strong>Run Test Suite</strong> or enter a single test file above.
         </div>
-      ) : (
+      ) : report ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div
             style={{
@@ -179,7 +247,7 @@ export function TestRunnerPanel({
             </pre>
           )}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

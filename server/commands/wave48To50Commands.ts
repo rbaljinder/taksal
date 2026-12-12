@@ -105,14 +105,14 @@ export const manageRepoPermissions = defineCommand({
   },
 });
 
-/** Wave 48.3: Manage repo-native Autonomous Task Worklist queue (`.taksal/worklist.json`). */
+/** Wave 48.3 / Wave 53: Manage and autonomously execute repo-native Task Worklist queue (`.taksal/worklist.json`). */
 export const manageWorklistTasks = defineCommand({
   source: home,
   target: 'repository',
   read: ['repository'],
   write: [],
   input: {
-    action: field.choice(['list', 'add', 'remove', 'update_status', 'digest'] as const),
+    action: field.choice(['list', 'add', 'remove', 'update_status', 'digest', 'run_queue'] as const),
     task_id: field.text({ max: 80, optional: true }),
     title: field.text({ max: 140, optional: true }),
     prompt: field.text({ max: 4000, optional: true }),
@@ -120,6 +120,10 @@ export const manageWorklistTasks = defineCommand({
     source_kind: field.choice(['manual', 'github_issue', 'connector'] as const, { optional: true }),
     status: field.choice(['queued', 'running', 'completed', 'failed', 'paused_budget'] as const, { optional: true }),
     summary: field.text({ max: 320, optional: true }),
+    auto_run_tests: field.bool({ optional: true }),
+    max_tasks: field.int({ min: 1, max: 20, optional: true }),
+    daily_usd_cap: field.number({ min: 0, max: 10_000, optional: true }),
+    current_spend_usd: field.number({ min: 0, max: 10_000, optional: true }),
   },
   output: shape({
     tasks_json: text({ max: 32_000 }),
@@ -131,6 +135,18 @@ export const manageWorklistTasks = defineCommand({
     const stamp = now().toISOString();
     let tasks = loadWorklistTasks(record.local_path);
     let message = `Loaded ${tasks.length} worklist task(s) for ${record.name}.`;
+
+    if (input.action === 'run_queue') {
+      const { runAutonomousWorklistBatch } = await import('../worklistRunner.ts');
+      const report = await runAutonomousWorklistBatch(record.local_path, record.name, {
+        maxTasks: input.max_tasks ?? 3,
+        autoRunTests: Boolean(input.auto_run_tests),
+        dailyUsdCap: input.daily_usd_cap ?? 0,
+        currentSpendUsd: input.current_spend_usd ?? 0,
+        nowIso: stamp,
+      });
+      return { tasks: [...report.tasks], digest: report.digestMarkdown, message: report.message };
+    }
 
     if (input.action === 'add') {
       const prompt = input.prompt?.trim() ?? '';
@@ -297,6 +313,7 @@ export const runWorktreeTestSuite = defineCommand({
     const report = await runWorktreeTests(record.worktree_path, {
       targetFile: input.target_file?.trim() || undefined,
       timeoutMs: 60_000,
+      workspaceId: record.id,
     });
     const fixPrompt = report.ok
       ? ''

@@ -31,6 +31,7 @@ export interface WorklistModalProps {
   readonly onRemoveTask: (taskId: string) => void;
   readonly onMarkStatus: (taskId: string, status: WorklistTaskUiItem['status']) => void;
   readonly onRunTaskNow: (task: WorklistTaskUiItem) => void;
+  readonly onRunQueue?: (opts: { readonly autoRunTests: boolean; readonly maxTasks: number }) => void;
   readonly onCopyDigest: () => void;
   readonly onClose: () => void;
 }
@@ -46,12 +47,15 @@ export function WorklistModal({
   onRemoveTask,
   onMarkStatus,
   onRunTaskNow,
+  onRunQueue,
   onCopyDigest,
   onClose,
 }: WorklistModalProps) {
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
   const [branch, setBranch] = useState('');
+  const [autoRunTests, setAutoRunTests] = useState(true);
+  const queuedCount = tasks.filter((t) => t.status === 'queued').length;
 
   if (!open) return null;
 
@@ -95,15 +99,38 @@ export function WorklistModal({
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 10,
+            flexWrap: 'wrap',
           }}
         >
           <div>
             <strong style={{ fontSize: 13.5, fontWeight: 600 }}>Autonomous Task Worklist · {repoName}</strong>
             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
-              Persisted in <code>.taksal/worklist.json</code> · Queue coding tasks and dispatch them with spend-cap guards
+              Persisted in <code>.taksal/worklist.json</code> · Guardrails, spend-cap &amp; auto-test queue runner
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {onRunQueue && (
+              <>
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  data-active={autoRunTests ? 'true' : undefined}
+                  onClick={() => setAutoRunTests((v) => !v)}
+                  title="Automatically run the workspace test suite after each queued task"
+                >
+                  Auto-Test: {autoRunTests ? 'On' : 'Off'}
+                </button>
+                <button
+                  type="button"
+                  className="tk-primary-cta"
+                  style={{ fontSize: 11.5, height: 26, padding: '0 10px' }}
+                  disabled={busy || spendBlocked || queuedCount === 0}
+                  onClick={() => onRunQueue({ autoRunTests, maxTasks: Math.max(1, queuedCount) })}
+                >
+                  Run Queue ({queuedCount}) ▶
+                </button>
+              </>
+            )}
             {digestMarkdown && (
               <button type="button" className="tk-btn-secondary" style={{ fontSize: 11.5, height: 26 }} onClick={onCopyDigest}>
                 Copy Digest

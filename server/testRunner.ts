@@ -6,13 +6,21 @@
  * test file with zero-secret sanitized child env, and parses structured pass/fail cases
  * with a 1-click "Fix failing test" agent handoff prompt.
  */
-import { execFile } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { promisify } from 'node:util';
-import { buildSafeChildEnv } from '@mistriwork/acp';
+import { buildSafeChildEnv, killProcessTree } from '@mistriwork/acp';
+import { emitWorkspaceTerminalEvent } from './terminalRunner.ts';
 
-const execFileAsync = promisify(execFile);
+const activeTestChildren = new Map<number, ChildProcess>();
+
+export function cancelWorktreeTestRun(workspaceId: number): boolean {
+  const child = activeTestChildren.get(workspaceId);
+  if (!child) return false;
+  activeTestChildren.delete(workspaceId);
+  void killProcessTree(child, 800);
+  return true;
+}
 
 export type DetectedTestFramework = 'node-test' | 'vitest' | 'jest' | 'pytest' | 'go-test' | 'cargo-test' | 'npm-test';
 
@@ -133,7 +141,7 @@ export function parseTestOutputCases(rawOutput: string): TestCaseResult[] {
 /** Run detected test suite or single path-contained test file inside worktree. */
 export async function runWorktreeTests(
   worktreePath: string,
-  options?: { readonly targetFile?: string; readonly timeoutMs?: number },
+  options?: { readonly targetFile?: string; readonly timeoutMs?: number; readonly workspaceId?: number },
 ): Promise<WorktreeTestRunReport> {
   const root = resolve(worktreePath);
   const detected = detectWorkspaceTestRunner(root);
@@ -156,25 +164,70 @@ export async function runWorktreeTests(
 
   const command = `${detected.cmd} ${args.join(' ')}`.trim();
   const started = Date.now();
-  let stdout = '';
-  let stderr = '';
-  let exitCode = 0;
+  const wsId = options?.workspaceId;
+  const timeoutMs = options?.timeoutMs ?? 60_000;
 
-  try {
-    const res = await execFileAsync(detected.cmd, args, {
-      cwd: root,
-      timeout: options?.timeoutMs ?? 60_000,
-      maxBuffer: 2 * 1024 * 1024,
-      env: buildSafeChildEnv(process.env),
-    });
-    stdout = res.stdout ?? '';
-    stderr = res.stderr ?? '';
-  } catch (err: unknown) {
-    const e = err as { code?: number | string; stdout?: string; stderr?: string; message?: string };
-    exitCode = typeof e.code === 'number' ? e.code : 1;
-    stdout = e.stdout ?? '';
-    stderr = e.stderr ?? e.message ?? '';
+  if (wsId) {
+    cancelWorktreeTestRun(wsId);
+    emitWorkspaceTerminalEvent(wsId, { type: 'start', workspaceId: wsId, command });
   }
+
+  const { stdout, stderr, exitCode } = await new Promise<{
+    readonly stdout: string;
+    readonly stderr: string;
+    readonly exitCode: number;
+  }>((resolvePromise) => {
+    const child = spawn(detected.cmd, args, {
+      cwd: root,
+      env: buildSafeChildEnv(process.env),
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (wsId) activeTestChildren.set(wsId, child);
+
+    let outBuf = '';
+    let errBuf = '';
+    let settled = false;
+    const finish = (code: number) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (wsId && activeTestChildren.get(wsId) === child) activeTestChildren.delete(wsId);
+      if (wsId) {
+        emitWorkspaceTerminalEvent(wsId, {
+          type: 'done',
+          workspaceId: wsId,
+          command,
+          exitCode: code,
+          durationMs: Date.now() - started,
+        });
+      }
+      resolvePromise({ stdout: outBuf, stderr: errBuf, exitCode: code });
+    };
+
+    const timer = setTimeout(() => {
+      errBuf += `\nTest run timed out after ${Math.round(timeoutMs / 1000)}s.`;
+      void killProcessTree(child, 800);
+      finish(124);
+    }, timeoutMs);
+    timer.unref?.();
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      const s = chunk.toString('utf8');
+      if (outBuf.length < 2 * 1024 * 1024) outBuf += s;
+      if (wsId) emitWorkspaceTerminalEvent(wsId, { type: 'chunk', workspaceId: wsId, stream: 'stdout', data: s });
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      const s = chunk.toString('utf8');
+      if (errBuf.length < 2 * 1024 * 1024) errBuf += s;
+      if (wsId) emitWorkspaceTerminalEvent(wsId, { type: 'chunk', workspaceId: wsId, stream: 'stderr', data: s });
+    });
+    child.on('error', (err) => {
+      errBuf += `\n${err.message}`;
+      finish(1);
+    });
+    child.on('close', (code) => finish(typeof code === 'number' ? code : 1));
+  });
 
   const durationMs = Date.now() - started;
   const combined = `${stdout}\n${stderr}`.trim();

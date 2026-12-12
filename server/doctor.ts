@@ -390,7 +390,7 @@ export interface DeployReadinessCheck {
   readonly hint: string;
 }
 
-/** Wave 45.4 — Probe Mistri 1.10.0 team self-host deploy readiness (dist/, docker, wrangler, cloud CLIs). */
+/** Wave 51 — Probe Mistri 1.11.0 team self-host deploy readiness (dist/, docker, wrangler, Fly.io, Kubernetes, deploy verify). */
 export async function probeDeployReadiness(cwd = process.cwd()): Promise<{
   readonly readyCount: number;
   readonly totalCount: number;
@@ -400,10 +400,14 @@ export async function probeDeployReadiness(cwd = process.cwd()): Promise<{
   const hasMistriJson = existsSync(join(cwd, 'mistri.json'));
   const hasDockerfile = existsSync(join(cwd, 'Dockerfile'));
   const hasWrangler = existsSync(join(cwd, 'wrangler.toml')) || existsSync(join(cwd, 'wrangler.jsonc'));
+  const hasFlyToml = existsSync(join(cwd, 'fly.toml'));
+  const hasK8sManifest = existsSync(join(cwd, 'k8s')) || existsSync(join(cwd, 'deploy', 'k8s'));
 
-  const [dockerVer, wranglerVer] = await Promise.all([
+  const [dockerVer, wranglerVer, flyVer, kubectlVer] = await Promise.all([
     probeBinaryVersion('docker', ['--version']),
     probeBinaryVersion('wrangler', ['--version']),
+    probeBinaryVersion('flyctl', ['version']),
+    probeBinaryVersion('kubectl', ['version', '--client']),
   ]);
 
   const checks: DeployReadinessCheck[] = [
@@ -412,14 +416,14 @@ export async function probeDeployReadiness(cwd = process.cwd()): Promise<{
       label: 'Prebuilt dist/ Bundle',
       ok: hasDist,
       detail: hasDist ? 'dist/ built and ready' : 'dist/ missing',
-      hint: 'Run `npm run build` to build the precompiled Mistri 1.10.0 bundle.',
+      hint: 'Run `npm run build` to build the precompiled Mistri 1.11.0 bundle.',
     },
     {
       id: 'mistri-manifest',
-      label: 'Mistri Manifest & Overlays',
+      label: 'Mistri Manifest & Contract Verify',
       ok: hasMistriJson,
       detail: hasMistriJson ? 'mistri.json present' : 'mistri.json missing',
-      hint: 'Run `npx mistri deploy doctor --env production` to validate target overlays.',
+      hint: 'Run `npx mistri deploy verify --local` to validate /readyz, headers, auth, and /api/live.',
     },
     {
       id: 'container-runtime',
@@ -440,6 +444,18 @@ export async function probeDeployReadiness(cwd = process.cwd()): Promise<{
           ? 'wrangler config present'
           : 'wrangler not installed',
       hint: 'Run `npx mistri deploy init --target cloudflare` or `npx wrangler pages deploy`.',
+    },
+    {
+      id: 'fly-k8s-targets',
+      label: 'Fly.io / Kubernetes (Mistri 1.11)',
+      ok: flyVer.available || hasFlyToml || kubectlVer.available || hasK8sManifest,
+      detail:
+        flyVer.available || hasFlyToml
+          ? `${flyVer.available ? 'flyctl' : ''}${hasFlyToml ? ' · fly.toml' : ''}`.replace(/^ · /, '')
+          : kubectlVer.available || hasK8sManifest
+            ? `${kubectlVer.available ? 'kubectl' : ''}${hasK8sManifest ? ' · k8s/' : ''}`.replace(/^ · /, '')
+            : 'flyctl/kubectl not detected',
+      hint: 'Run `npx mistri deploy init --target fly` or `--target k8s` to scaffold manifests.',
     },
   ];
 
