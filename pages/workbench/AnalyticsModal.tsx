@@ -7,6 +7,7 @@
  */
 import { useEffect, useState } from 'react';
 import { TextField } from '@mistriwork/mistri/page';
+import { KpiStrip, StatCard } from '@mistriwork/mistri/primitives';
 import { BudgetMeter } from '@mistriwork/agent-ui';
 import { formatTokens } from '../workbenchHelpers.ts';
 import { UiIcon } from './uiPrimitives.tsx';
@@ -262,33 +263,25 @@ export function AnalyticsModal({
             </div>
           )}
 
-          {/* KPI Row */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 8 }}>
-            <div className="tk-kpi-card">
-              <span className="tk-kpi-label">Estimated Spend</span>
-              <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
-                ${(report?.totals.estimatedUsd ?? 0).toFixed(4)}
-              </strong>
-            </div>
-            <div className="tk-kpi-card">
-              <span className="tk-kpi-label">Prompt Cache Hit</span>
-              <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
-                {report?.totals.cacheHitPct ?? 0}%
-              </strong>
-            </div>
-            <div className="tk-kpi-card">
-              <span className="tk-kpi-label">Total Tokens ({report?.totals.sessions ?? 0} sess)</span>
-              <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
-                {formatTokens(report?.totals.tokensUsed ?? 0)}
-              </strong>
-            </div>
-            <div className="tk-kpi-card">
-              <span className="tk-kpi-label">Tokens Saved / Pruned</span>
-              <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
-                {formatTokens((report?.totals.tokensSaved ?? 0) + (report?.totals.cachedTokens ?? 0))}
-              </strong>
-            </div>
-          </div>
+          {/* KPI Row (Mistri 1.14 native KpiStrip + StatCard) */}
+          <KpiStrip columns={4} ariaLabel="Workspace cost and token efficiency">
+            <StatCard
+              label="Estimated Spend"
+              value={`$${(report?.totals.estimatedUsd ?? 0).toFixed(4)}`}
+            />
+            <StatCard
+              label="Prompt Cache Hit"
+              value={`${report?.totals.cacheHitPct ?? 0}%`}
+            />
+            <StatCard
+              label={`Total Tokens (${report?.totals.sessions ?? 0} sess)`}
+              value={formatTokens(report?.totals.tokensUsed ?? 0)}
+            />
+            <StatCard
+              label="Tokens Saved / Pruned"
+              value={formatTokens((report?.totals.tokensSaved ?? 0) + (report?.totals.cachedTokens ?? 0))}
+            />
+          </KpiStrip>
 
           {/* Daily Burn Sparkline */}
           <div

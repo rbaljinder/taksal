@@ -7,7 +7,8 @@
  * - Local IDE toolchain (`git`, `gh` auth, `rg`, `docker`, optional `playwright`)
  * with 1-click Copy buttons for setup commands and instant live Re-check.
  */
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
+import { CopyField } from '@mistriwork/mistri/primitives';
 import { formatBytesCompact } from './dailyWorkflowHelpers.ts';
 import { UiIcon } from './uiPrimitives.tsx';
 
@@ -121,8 +122,6 @@ export function EnvironmentDoctorModal({
   onScanWorktrees,
   onSweepSafeWorktrees,
 }: EnvironmentDoctorModalProps) {
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
@@ -312,29 +311,11 @@ export function EnvironmentDoctorModal({
 
                         {item.setupCommand && (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, maxWidth: '100%' }}>
-                            <code
-                              style={{
-                                fontSize: 10.5,
-                                fontFamily: 'var(--mono)',
-                                padding: '3px 7px',
-                                borderRadius: 6,
-                                background: 'var(--surface)',
-                                border: '1px solid var(--line)',
-                                color: 'var(--ink)',
-                                maxWidth: 220,
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                              }}
-                              title={item.setupCommand}
-                            >
-                              {item.setupCommand}
-                            </code>
                             {onSignIn && item.status !== 'ready' && SIGN_IN_ELIGIBLE.has(item.id) && (
                               <button
                                 type="button"
                                 className="tk-primary-cta"
-                                style={{ padding: '3px 9px', fontSize: 11 }}
+                                style={{ padding: '4px 10px', fontSize: 11 }}
                                 disabled={signingInTarget === item.id}
                                 onClick={() => onSignIn(item.id as DoctorSignInTarget)}
                                 title={`Launch ${item.setupCommand} in Terminal`}
@@ -342,18 +323,13 @@ export function EnvironmentDoctorModal({
                                 {signingInTarget === item.id ? 'Opening…' : 'Sign In'}
                               </button>
                             )}
-                            <button
-                              type="button"
-                              className="tk-ghost tk-ghost-sm"
-                              onClick={() => {
-                                void navigator.clipboard?.writeText(item.setupCommand!);
-                                setCopiedId(item.id);
-                                onCopyNotice?.(`Copied: ${item.setupCommand}`);
-                                window.setTimeout(() => setCopiedId((cur) => (cur === item.id ? null : cur)), 1800);
-                              }}
-                            >
-                              {copiedId === item.id ? 'Copied' : 'Copy'}
-                            </button>
+                            <div style={{ width: 'min(290px, 100%)' }}>
+                              <CopyField
+                                value={item.setupCommand}
+                                ariaLabel={`Setup command for ${item.name.replace(/`/g, '')}`}
+                                onCopy={(val) => onCopyNotice?.(`Copied: ${val}`)}
+                              />
+                            </div>
                           </div>
                         )}
                       </div>
