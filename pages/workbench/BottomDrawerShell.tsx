@@ -6,7 +6,7 @@
  * `Verify`, `Terminal`, plus extensible slots), contextual header toolbar actions,
  * and scrollable drawer body.
  */
-import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { TabStrip, type TabStripItem } from '@mistriwork/agent-ui';
 
 export interface BottomDrawerShellProps {
@@ -36,6 +36,8 @@ export function BottomDrawerShell({
   onHide,
   children,
 }: BottomDrawerShellProps) {
+  const [expanded, setExpanded] = useState(false);
+
   if (!open) return null;
 
   return (
@@ -43,30 +45,55 @@ export function BottomDrawerShell({
       <div
         className="tk-resizer-h"
         data-dragging={dragging ? 'true' : undefined}
-        onPointerDown={onStartResize}
-        onDoubleClick={onResetHeight}
+        onPointerDown={(ev) => {
+          if (expanded) setExpanded(false);
+          onStartResize(ev);
+        }}
+        onDoubleClick={() => {
+          setExpanded(false);
+          onResetHeight();
+        }}
         title="Drag to resize drawer · Double-click to reset"
       />
-      <div style={{ height, flexShrink: 0, display: 'flex', flexDirection: 'column', background: 'var(--surface)' }}>
+      <div
+        style={{
+          height: expanded ? 'min(58vh, 520px)' : height,
+          flexShrink: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          background: 'var(--surface)',
+          transition: dragging ? 'none' : 'height 150ms var(--tk-ease-out)',
+        }}
+      >
         <div
+          className="tk-chrome-rail"
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '2px 10px',
+            padding: '3px 12px',
             borderBottom: '1px solid var(--line)',
-            background: 'var(--surface)',
+            minHeight: 34,
           }}
         >
           <TabStrip activeId={activeTab} onSelect={onSelectTab} tabs={[...tabs]} />
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             {headerActions}
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              data-active={expanded ? 'true' : undefined}
+              onClick={() => setExpanded((v) => !v)}
+              title={expanded ? 'Restore compact drawer height' : 'Expand drawer for terminal & test output'}
+            >
+              {expanded ? '⤡ Compact' : '⤢ Expand'}
+            </button>
             <button type="button" className="tk-ghost tk-ghost-sm" onClick={onHide}>
               Hide
             </button>
           </div>
         </div>
-        <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
           {children}
         </div>
       </div>

@@ -435,27 +435,14 @@ export function GithubCockpitView({
             subTone: unreadNotifs.length > 0 ? 'var(--status-critical)' : 'var(--ink-muted)',
           },
         ].map((stat) => (
-          <div
-            key={stat.label}
-            style={{
-              border: '1px solid var(--line)',
-              borderRadius: 8,
-              background: 'var(--raised)',
-              padding: '11px 14px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 4,
-            }}
-          >
-            <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-              {stat.label}
-            </span>
+          <div key={stat.label} className="tk-kpi-card" style={{ padding: '11px 14px', gap: 4 }}>
+            <span className="tk-kpi-label">{stat.label}</span>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-              <strong className="tk-num" style={{ fontSize: 18, fontWeight: 600, fontFamily: 'var(--mono)', letterSpacing: '-0.025em', color: 'var(--ink)' }}>
+              <strong className="tk-kpi-value" style={{ fontSize: 18, color: 'var(--ink)' }}>
                 {stat.value}
               </strong>
               {stat.sub && (
-                <span className="tk-num" style={{ fontSize: 12, fontWeight: 500, color: stat.subTone }}>
+                <span className="tk-num" style={{ fontSize: 11.5, fontFamily: 'var(--mono)', fontWeight: 500, color: stat.subTone }}>
                   {stat.sub}
                 </span>
               )}
@@ -947,7 +934,8 @@ export function GithubCockpitView({
                           {onPlanPrAutoFix && (pr.unresolved_comments ?? 0) > 0 && (
                             <button
                               type="button"
-                              className="tk-ghost tk-ghost-sm"
+                              className="tk-subtle-accent-btn"
+                              style={{ height: 22, padding: '0 8px', fontSize: 10.5 }}
                               disabled={busy}
                               onClick={() => onPlanPrAutoFix(pr)}
                               title="Classify unresolved PR review threads (security/bugs vs questions) and build a test-gated Bugbot fix plan"

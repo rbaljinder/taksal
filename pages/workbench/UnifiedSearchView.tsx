@@ -108,9 +108,18 @@ export function UnifiedSearchView({
   onAddSemanticHitToChat,
 }: UnifiedSearchViewProps) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, padding: '16px 20px', gap: 10 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, padding: '16px 20px', gap: 12 }}>
       <form
-        style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          flexWrap: 'wrap',
+          padding: '9px 11px',
+          borderRadius: 10,
+          border: '1px solid var(--line)',
+          background: 'var(--surface)',
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           onSubmitSearch(searchQuery);
@@ -208,7 +217,7 @@ export function UnifiedSearchView({
       </form>
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: 12, color: 'var(--ink-muted)' }}>
-        <span>
+        <span className="tk-num">
           {searchScope === 'semantic' && semanticStats
             ? `${semanticHits.length} ranked file(s) · ${semanticStats.filesIndexed} indexed · ${semanticStats.totalSymbols} symbols · ${semanticStats.totalEdges} import edges (${semanticStats.durationMs}ms)`
             : searchMeta
@@ -295,128 +304,133 @@ export function UnifiedSearchView({
                   No semantic matches yet. Enter a natural-language concept (e.g. &ldquo;worktree merge conflict probe&rdquo;) and press Enter.
                 </div>
               )
-            : semanticHits.map((sh) => (
+            : (
                 <div
-                  key={sh.path}
                   style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    padding: '10px 12px',
                     border: '1px solid var(--line)',
-                    borderRadius: 'var(--radius)',
+                    borderRadius: 10,
                     background: 'var(--surface)',
+                    overflow: 'hidden',
                   }}
                 >
-                  <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        style={{
-                          border: 'none',
-                          background: 'transparent',
-                          padding: 0,
-                          cursor: 'pointer',
-                          fontFamily: 'var(--mono)',
-                          fontSize: 12,
-                          fontWeight: 600,
-                          color: 'var(--accent)',
-                        }}
-                        onClick={() => onOpenSemanticHit?.(sh)}
-                      >
-                        {sh.path}:{sh.line}
-                      </button>
-                      <span
-                        style={{
-                          fontSize: 10,
-                          fontFamily: 'var(--mono)',
-                          padding: '1px 6px',
-                          borderRadius: 'var(--radius)',
-                          border: '1px solid var(--line)',
-                          color: 'var(--status-good)',
-                        }}
-                      >
-                        BM25 {sh.score.toFixed(2)}
-                      </span>
-                      {sh.importedBy.length > 0 && (
-                        <span
-                          style={{
-                            fontSize: 10,
-                            fontFamily: 'var(--mono)',
-                            padding: '1px 6px',
-                            borderRadius: 'var(--radius)',
-                            border: '1px solid var(--line)',
-                            color: 'var(--ink-muted)',
-                          }}
-                          title={`Imported by: ${sh.importedBy.join(', ')}`}
-                        >
-                          imported by {sh.importedBy.length}
-                        </span>
-                      )}
-                      {sh.imports.length > 0 && (
-                        <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
-                          → {sh.imports.length} local dep(s)
-                        </span>
-                      )}
-                    </div>
-                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
-                      {sh.snippet}
-                    </span>
-                    {sh.matchedSymbols.length > 0 && (
-                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                        {sh.matchedSymbols.slice(0, 4).map((sym) => (
-                          <span
-                            key={`${sym.kind}:${sym.name}:${sym.line}`}
+                  {semanticHits.map((sh, idx) => (
+                    <div
+                      key={sh.path}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                        padding: '11px 14px',
+                        borderTop: idx > 0 ? '1px solid var(--line)' : 'none',
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
                             style={{
+                              border: 'none',
+                              background: 'transparent',
+                              padding: 0,
+                              cursor: 'pointer',
                               fontFamily: 'var(--mono)',
-                              fontSize: 10.5,
-                              padding: '1px 6px',
-                              borderRadius: 'var(--radius)',
-                              border: '1px solid var(--line)',
-                              background: 'var(--raised)',
-                              color: 'var(--ink)',
+                              fontSize: 12,
+                              fontWeight: 600,
+                              color: 'var(--accent)',
                             }}
-                            title={sym.signature}
+                            onClick={() => onOpenSemanticHit?.(sh)}
                           >
-                            <span style={{ color: 'var(--accent)' }}>{sym.kind}</span> {sym.name}:{sym.line}
+                            {sh.path}:{sh.line}
+                          </button>
+                          <span
+                            className="tk-badge tk-num"
+                            style={{
+                              fontSize: 10,
+                              fontFamily: 'var(--mono)',
+                              color: 'var(--status-good)',
+                              background: 'color-mix(in srgb, var(--status-good) 10%, var(--surface))',
+                              borderColor: 'color-mix(in srgb, var(--status-good) 32%, var(--line))',
+                            }}
+                          >
+                            BM25 {sh.score.toFixed(2)}
                           </span>
-                        ))}
+                          {sh.importedBy.length > 0 && (
+                            <span
+                              className="tk-badge tk-num"
+                              style={{
+                                fontSize: 10,
+                                fontFamily: 'var(--mono)',
+                                color: 'var(--ink-muted)',
+                              }}
+                              title={`Imported by: ${sh.importedBy.join(', ')}`}
+                            >
+                              imported by {sh.importedBy.length}
+                            </span>
+                          )}
+                          {sh.imports.length > 0 && (
+                            <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                              → {sh.imports.length} dep(s)
+                            </span>
+                          )}
+                        </div>
+                        <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+                          {sh.snippet}
+                        </span>
+                        {sh.matchedSymbols.length > 0 && (
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            {sh.matchedSymbols.slice(0, 4).map((sym) => (
+                              <span
+                                key={`${sym.kind}:${sym.name}:${sym.line}`}
+                                className="tk-badge"
+                                style={{
+                                  fontFamily: 'var(--mono)',
+                                  fontSize: 10.5,
+                                  color: 'var(--ink)',
+                                }}
+                                title={sym.signature}
+                              >
+                                <span style={{ color: 'var(--accent)' }}>{sym.kind}</span> {sym.name}:{sym.line}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                    {onOpenSemanticHit && (
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        onClick={() => onOpenSemanticHit(sh)}
-                      >
-                        Open
-                      </button>
-                    )}
-                    {hasActiveSession && onPinSemanticHit && (
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        disabled={busy}
-                        onClick={() => onPinSemanticHit(sh)}
-                      >
-                        Pin
-                      </button>
-                    )}
-                    {onAddSemanticHitToChat && (
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        onClick={() => onAddSemanticHitToChat(sh)}
-                      >
-                        + Chat
-                      </button>
-                    )}
-                  </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                        {onOpenSemanticHit && (
+                          <button
+                            type="button"
+                            className="tk-btn-secondary"
+                            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                            onClick={() => onOpenSemanticHit(sh)}
+                          >
+                            Open
+                          </button>
+                        )}
+                        {hasActiveSession && onPinSemanticHit && (
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-sm"
+                            disabled={busy}
+                            onClick={() => onPinSemanticHit(sh)}
+                          >
+                            Pin
+                          </button>
+                        )}
+                        {onAddSemanticHitToChat && (
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-sm"
+                            onClick={() => onAddSemanticHitToChat(sh)}
+                          >
+                            + Chat
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))
+              )
           : searchScope === 'history'
           ? historyHits.map((hh, idx) => (
               <div

@@ -434,7 +434,7 @@ export function RoutinesView({
                     {rt.description || rt.prompt}
                   </div>
 
-                  <div className="tk-num" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                  <div className="tk-num" style={{ display: 'flex', flexWrap: 'wrap', gap: 5, fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
                     <span>{repo?.slug ?? `repo #${rt.repository_id}`}</span>
                     <span>·</span>
                     <span>{rt.cron_expr || rt.trigger_kind}</span>
@@ -451,8 +451,9 @@ export function RoutinesView({
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     gap: 6,
+                    marginTop: 'auto',
                     paddingTop: 8,
-                    borderTop: '1px solid color-mix(in srgb, var(--line) 65%, transparent)',
+                    borderTop: '1px solid color-mix(in srgb, var(--line) 75%, transparent)',
                   }}
                 >
                   <span style={{ fontSize: 11, fontFamily: 'var(--mono)', color: statusTone(rt.last_status), fontWeight: 600 }}>
@@ -484,54 +485,64 @@ export function RoutinesView({
         </div>
       </div>
 
-      {/* Recent Routine Runs */}
+      {/* Recent Routine Runs (Wave 74: unified hairline-divided editorial list) */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <span className="tk-section-kicker">Recent Routine Runs ({runs.length})</span>
-        {runs.slice(0, 12).map((run) => {
-          const parent = routineById.get(run.routine_id);
-          return (
-            <div
-              key={run.id}
-              style={{
-                border: '1px solid var(--line)',
-                borderRadius: 'var(--radius)',
-                background: 'var(--surface)',
-                padding: '9px 13px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-                fontSize: 12,
-              }}
-            >
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                  <span className="tk-dot" style={{ background: statusTone(run.status) }} />
-                  <strong style={{ fontWeight: 600 }}>{parent?.name ?? `Routine #${run.routine_id}`}</strong>
-                  <span className="tk-badge">{run.trigger_source}</span>
-                  <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', color: statusTone(run.status), fontWeight: 600 }}>
-                    {run.status}
-                  </span>
+        <div
+          style={{
+            border: '1px solid var(--line)',
+            borderRadius: 9,
+            background: 'var(--surface)',
+            overflow: 'hidden',
+          }}
+        >
+          {runs.slice(0, 12).map((run, idx) => {
+            const parent = routineById.get(run.routine_id);
+            return (
+              <div
+                key={run.id}
+                style={{
+                  borderTop: idx > 0 ? '1px solid var(--line)' : 'none',
+                  padding: '9px 14px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  fontSize: 12,
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                    <span className="tk-dot" style={{ background: statusTone(run.status) }} />
+                    <strong style={{ fontWeight: 600 }}>{parent?.name ?? `Routine #${run.routine_id}`}</strong>
+                    <span className="tk-badge" style={{ fontSize: 10, fontFamily: 'var(--mono)' }}>{run.trigger_source}</span>
+                    <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', color: statusTone(run.status), fontWeight: 600 }}>
+                      {run.status}
+                    </span>
+                  </div>
+                  {run.summary && (
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>{run.summary}</div>
+                  )}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
                   <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
                     {formatTokens(run.tokens_used)} · ${(run.estimated_cost_usd ?? 0).toFixed(4)} · {run.duration_ms ?? 0}ms
                   </span>
+                  {run.session_id != null && (
+                    <button
+                      type="button"
+                      className="tk-btn-secondary"
+                      style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                      onClick={() => onInspectSessionDiff(run.session_id!)}
+                    >
+                      Inspect Diff
+                    </button>
+                  )}
                 </div>
-                {run.summary && (
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>{run.summary}</div>
-                )}
               </div>
-              {run.session_id != null && (
-                <button
-                  type="button"
-                  className="tk-ghost tk-ghost-sm"
-                  onClick={() => onInspectSessionDiff(run.session_id!)}
-                >
-                  Inspect Diff
-                </button>
-              )}
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
 
       {/* Sleek Opt-in Background Daemon & Scheduler CLI Strip */}
