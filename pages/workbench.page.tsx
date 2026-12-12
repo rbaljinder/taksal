@@ -104,6 +104,7 @@ import { MobileWorkspaceNav } from './workbench/MobileWorkspaceNav.tsx';
 import { SessionCrudModals } from './workbench/SessionCrudModals.tsx';
 import type { KnowledgeCitationUiItem, KnowledgeDocUiItem } from './workbench/KnowledgeBasePanel.tsx';
 import { useWorkbenchCommandPalette } from './workbench/useWorkbenchCommandPalette.ts';
+import { useWorkbenchIntelligenceState } from './workbench/useWorkbenchIntelligence.ts';
 import { ChatThreadView } from './workbench/ChatThreadView.tsx';
 import {
   SettingsModal,
@@ -639,10 +640,6 @@ function TaksalIDE() {
   const [searchScope, setSearchScope] = useState<SearchScopeMode>('attached');
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchHits, setSearchHits] = useState<readonly SearchHit[]>([]);
-  const [semanticHits, setSemanticHits] = useState<readonly SemanticHitUi[]>([]);
-  const [semanticStats, setSemanticStats] = useState<SemanticIndexStatsUi | null>(null);
-  const [inspectedSymbol, setInspectedSymbol] = useState<SymbolDefinitionUi | null>(null);
-  const [inspectSymbolLoading, setInspectSymbolLoading] = useState(false);
   const [historyHits, setHistoryHits] = useState<
     readonly { kind: string; id: number; sessionId: number | null; title: string; snippet: string; createdAt: string }[]
   >([]);
@@ -1171,36 +1168,26 @@ function TaksalIDE() {
   const cmdManageLspIntelligence = page.useCommand('manageLspIntelligence');
   const cmdManageAutoFixAndRunners = page.useCommand('manageAutoFixAndRunners');
   const cmdManageLivingSpec = page.useCommand('manageLivingSpecAndSteering');
-  const [livingSpecState, setLivingSpecState] = useState<LivingSpecUiState | null>(null);
-  const [steeringNotesState, setSteeringNotesState] = useState<
-    readonly {
-      readonly id: string;
-      readonly author: string;
-      readonly kind: 'steer' | 'constraint' | 'approval_note';
-      readonly body: string;
-      readonly consumedAt?: string;
-    }[]
-  >([]);
-  const [renamePreview, setRenamePreview] = useState<SymbolRenamePreviewUi | null>(null);
-  const [remoteRunnersState, setRemoteRunnersState] = useState<{
-    readonly runners: readonly {
-      readonly name: string;
-      readonly host: string;
-      readonly user: string;
-      readonly port: number;
-      readonly remoteWorkdir: string;
-    }[];
-    readonly dockerInstalled: boolean;
-    readonly dockerDaemonReachable: boolean;
-    readonly dockerNote: string;
-    readonly lastMessage?: string | null;
-  } | null>(null);
-  const [meshState, setMeshState] = useState<ClusterMeshState>({
-    leases: [],
-    mailbox: [],
-    mergeQueue: [],
-    lastMessage: null,
-  });
+  const {
+    semanticHits,
+    setSemanticHits,
+    semanticStats,
+    setSemanticStats,
+    inspectedSymbol,
+    setInspectedSymbol,
+    inspectSymbolLoading,
+    setInspectSymbolLoading,
+    renamePreview,
+    setRenamePreview,
+    remoteRunnersState,
+    setRemoteRunnersState,
+    livingSpecState,
+    setLivingSpecState,
+    steeringNotesState,
+    setSteeringNotesState,
+    meshState,
+    setMeshState,
+  } = useWorkbenchIntelligenceState();
   const cmdInspectScopedDiff = page.useCommand('inspectScopedWorktreeDiff');
   const cmdRunWorktreeTests = page.useCommand('runWorktreeTestSuite');
   const cmdGenerateDigest = page.useCommand('generateEngineeringDigest');

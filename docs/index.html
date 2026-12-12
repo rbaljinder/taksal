@@ -110,33 +110,33 @@
         <div class="cap-grid">
           <article class="cap-item">
             <span class="cap-num">01</span>
-            <h3>Isolated Git Worktrees &amp; Mobile PWA</h3>
-            <p>Every session runs on its own branch and worktree. Attach multiple repositories to one thread, drop images or PDF specs into chat, spawn sub-agents, or monitor and approve from the responsive Mobile PWA companion.</p>
+            <h3>Interactive PTY (<code>libghostty-vt</code>) &amp; Worktrees</h3>
+            <p>Every session runs on its own isolated Git branch and worktree with real multi-tab <code>node-pty</code> shells backed by server-side <code>libghostty-vt</code>, 1-click <strong>Send Screen → Agent</strong>, voice dictation, and a responsive Mobile PWA companion.</p>
           </article>
           <article class="cap-item">
             <span class="cap-num">02</span>
-            <h3>Multi-Scope Diff Review &amp; Streaming Tests</h3>
-            <p>Switch instantly between <code>Working</code>, <code>Staged</code>, and <code>vs Base</code> diffs, run per-hunk <code>Explain</code>/<code>Test</code> actions, apply fenced chat patches in 1 click, stream auto-detected test suites live via SSE, and rewind any turn checkpoint.</p>
+            <h3>Semantic Search, LSP &amp; Multi-Scope Diffs</h3>
+            <p>Query <code>@codebase</code> with hybrid BM25 + import-graph ranking, inspect inline Go-to-Definition / hover signatures / safe cross-file renames, review <code>Working</code> / <code>Staged</code> / <code>vs Base</code> diffs, and stream live test suites over SSE.</p>
           </article>
           <article class="cap-item">
             <span class="cap-num">03</span>
-            <h3>Autonomous Guardrails &amp; Worklist Queue</h3>
-            <p>Works with Claude Code, Codex, Gemini CLI, and direct API keys. Enforce repo-native <code>.taksal/permissions.json</code> allow/ask/deny rules, edit commands before approving, and run queued <code>.taksal/worklist.json</code> tasks with USD spend caps and auto-tests.</p>
+            <h3>Programmable Hooks, Kanban &amp; Sandboxes</h3>
+            <p>Enforce deterministic <code>.taksal/hooks.json</code> lifecycle hooks and <code>.taksal/permissions.json</code> guardrails, drag tasks across a 4-lane Visual Kanban board, and isolate runs in hardened Docker containers or Remote SSH/VM runners.</p>
           </article>
           <article class="cap-item">
             <span class="cap-num">04</span>
-            <h3>Multi-Agent DAGs, Presence &amp; Cluster</h3>
-            <p>Build <code>.taksal/workflows/*.json</code> DAGs visually, stream per-wave execution live, coordinate with real-time server presence &amp; soft-lock banners, watch file-overlap alerts in Cluster Studio, or hand off long sessions via <code>.taksal-handoff.md</code>.</p>
+            <h3>Agent Mesh, Living Spec &amp; Steering</h3>
+            <p>Coordinate parallel agents with a Living Shared Spec (<code>.taksal/spec.md</code>), advisory hotspot file leases (<code>.taksal/locks.json</code>), peer-to-peer mailbox, sequential verified merge queue, and collaborative co-reviewer steering.</p>
           </article>
           <article class="cap-item">
             <span class="cap-num">05</span>
-            <h3>GitHub PR Cockpit &amp; Connectors</h3>
-            <p>Review PR queues, stacked PR trains, live PR Proof Body sync, and CI logs with clickable <code>file:line</code> jumps. Connect Jira, Confluence, Slack, and Microsoft Teams using environment variables only.</p>
+            <h3>GitHub PR Cockpit &amp; Bugbot Auto-Fixer</h3>
+            <p>Triage PR queues, stacked PR trains, CI logs, and unresolved reviewer threads with <strong>Bugbot Plan</strong> auto-fix classification. Connect Jira, Confluence, Slack, and Teams via environment variables only.</p>
           </article>
           <article class="cap-item">
             <span class="cap-num">06</span>
-            <h3>Previews, Visual Diffs &amp; Digests</h3>
-            <p>Launch per-worktree dev servers, compare visual regression baselines with an interactive curtain slider, and export native <code>.xlsx</code>/<code>.csv</code>/<code>.ndjson</code> telemetry, Engineering Digest <code>.md</code> reports, and HTML session replays.</p>
+            <h3>DOM Element Picker, Visual Diffs &amp; Digests</h3>
+            <p>Click any rendered node in the live Preview to send its CSS selector and styles straight to chat, compare visual baselines with a curtain slider, import <code>.cursor/rules</code> / <code>CLAUDE.md</code>, and export <code>.xlsx</code>/<code>.csv</code>/<code>.md</code> digests.</p>
           </article>
         </div>
       </div>
@@ -310,14 +310,17 @@ node bin/taksal.mjs mcp</pre>
                     <span>.taksal/ layout</span>
                   </div>
                   <pre>.taksal/
-├── memory.md           <span class="c"># Auto-injected project memory (secret-redacted)</span>
+├── spec.md             <span class="c"># Living Shared Spec synced across parallel agents</span>
+├── hooks.json          <span class="c"># Programmable lifecycle hooks (PreToolUse/PostToolUse/Stop)</span>
 ├── permissions.json    <span class="c"># Repo allow / ask / deny command &amp; path guardrails</span>
-├── worklist.json       <span class="c"># Autonomous task queue &amp; morning digest state</span>
+├── locks.json          <span class="c"># Advisory hotspot file leases for Agent Mesh</span>
+├── mailbox.json        <span class="c"># Peer-to-peer agent contract &amp; handoff messages</span>
+├── worklist.json       <span class="c"># Kanban command board &amp; autonomous task queue</span>
+├── runners.json        <span class="c"># Remote SSH/VM execution targets</span>
+├── memory.md           <span class="c"># Auto-injected project memory (secret-redacted)</span>
 ├── routing.json        <span class="c"># Role-to-tier Smart Routing &amp; daily USD cap</span>
-├── checks.json         <span class="c"># Custom worktree diagnostic command (tsc/lint)</span>
+├── knowledge/*.md|.pdf <span class="c"># Indexed Workspace Knowledge Base with citations</span>
 ├── workflows/*.json    <span class="c"># Reusable multi-agent DAG templates</span>
-├── personas/*.json     <span class="c"># Custom agent personas &amp; instructions</span>
-├── packs/*.json        <span class="c"># Reusable file/symbol context packs</span>
 ├── skills/*/SKILL.md   <span class="c"># Repo-native agent skills</span>
 └── baselines/*.png     <span class="c"># Visual regression baselines per viewport</span></pre>
                 </div>

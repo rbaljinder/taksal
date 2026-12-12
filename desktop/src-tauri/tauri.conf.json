@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Taksal",
+  "version": "0.1.0",
+  "identifier": "dev.taksal.workbench",
+  "build": {
+    "devUrl": "http://127.0.0.1:4111",
+    "frontendDist": "http://127.0.0.1:4111"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Taksal — Multi-Agent Coding Workbench",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true,
+        "decorations": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all"
+  }
+}
