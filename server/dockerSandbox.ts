@@ -100,6 +100,9 @@ export function buildDockerSandboxArgs(options: DockerSandboxRunOptions): {
   readonly args: readonly string[];
 } {
   const worktree = resolve(options.worktreePath);
+  if (/[:\0\r\n]/.test(worktree)) {
+    throw new Error(`Invalid worktree path for Docker bind mount: "${options.worktreePath}"`);
+  }
   if (!existsSync(worktree)) {
     throw new Error(`Worktree directory does not exist: ${worktree}`);
   }

@@ -604,7 +604,7 @@ test('workbenchHelpers splits multi-file unified diffs cleanly for Pierre PatchD
   assert.equal(mistriRepo.children[0]?.kind === 'dir' && mistriRepo.children[0].children[0]?.name, 'pierreAdapter.tsx');
 });
 
-test('Sandbox-first permissions auto-approve local worktree edits/tests, pause git push & attach_repository, and Full Access overrides', () => {
+test('Sandbox-first permissions auto-approve local worktree edits/tests, pause git push & attach_repository, and Full Access overrides', async () => {
   assert.equal(assessRisk('run_shell', { command: 'npm test' }), 'medium');
   assert.equal(assessRisk('run_shell', { command: 'git push origin feat/auth' }), 'high');
   assert.equal(assessRisk('run_shell', { command: 'gh pr create --title "x"' }), 'high');
@@ -619,16 +619,16 @@ test('Sandbox-first permissions auto-approve local worktree edits/tests, pause g
     modelId: 'taksal-local',
     steeringNotes: [],
   });
-  const beforeTool = sandboxAgent.hooks?.beforeTool as (call: { name: string; input: Record<string, unknown> }) => unknown;
+  const beforeTool = sandboxAgent.hooks?.beforeTool as (call: { name: string; input: Record<string, unknown> }) => Promise<unknown> | unknown;
 
   // Local worktree edits & local test commands run freely in Sandbox mode.
-  assert.equal(beforeTool({ name: 'write_file', input: { path: 'src/a.ts', content: 'x' } }), undefined);
-  assert.equal(beforeTool({ name: 'run_shell', input: { command: 'npm test' } }), undefined);
+  assert.equal(await beforeTool({ name: 'write_file', input: { path: 'src/a.ts', content: 'x' } }), undefined);
+  assert.equal(await beforeTool({ name: 'run_shell', input: { command: 'npm test' } }), undefined);
 
   // External / scope-expanding commands pause for operator approval in Sandbox mode.
-  const pushGate = beforeTool({ name: 'run_shell', input: { command: 'git push origin feat/sandbox' } }) as { pause?: unknown };
+  const pushGate = (await beforeTool({ name: 'run_shell', input: { command: 'git push origin feat/sandbox' } })) as { pause?: unknown };
   assert.ok(pushGate?.pause, 'Expected git push to pause in Sandbox mode');
-  const attachGate = beforeTool({ name: 'attach_repository', input: { repo_slug: 'org/web' } }) as { pause?: unknown };
+  const attachGate = (await beforeTool({ name: 'attach_repository', input: { repo_slug: 'org/web' } })) as { pause?: unknown };
   assert.ok(attachGate?.pause, 'Expected attach_repository to pause in Sandbox mode');
 
   // Full Access bypasses Sandbox pauses.
@@ -642,9 +642,9 @@ test('Sandbox-first permissions auto-approve local worktree edits/tests, pause g
     modelId: 'taksal-local',
     steeringNotes: [],
   });
-  const fullBeforeTool = fullAgent.hooks?.beforeTool as (call: { name: string; input: Record<string, unknown> }) => unknown;
-  assert.equal(fullBeforeTool({ name: 'run_shell', input: { command: 'git push origin feat/sandbox' } }), undefined);
-  assert.equal(fullBeforeTool({ name: 'attach_repository', input: { repo_slug: 'org/web' } }), undefined);
+  const fullBeforeTool = fullAgent.hooks?.beforeTool as (call: { name: string; input: Record<string, unknown> }) => Promise<unknown> | unknown;
+  assert.equal(await fullBeforeTool({ name: 'run_shell', input: { command: 'git push origin feat/sandbox' } }), undefined);
+  assert.equal(await fullBeforeTool({ name: 'attach_repository', input: { repo_slug: 'org/web' } }), undefined);
 });
 
 test('detectRichPreviewKind and sanitizePreviewHref classify Markdown/Mermaid/HTML/SVG safely', () => {
@@ -1021,10 +1021,10 @@ test('Taksal Self-MCP aliases wire tools, enforces loopback SSRF & anti-self-app
     modelId: 'taksal-local',
     steeringNotes: [],
   });
-  const beforeTool = sandboxAgent.hooks?.beforeTool as (call: { name: string; input: Record<string, unknown> }) => unknown;
-  assert.equal(beforeTool({ name: 'taksal_mcp_list', input: {} }), undefined);
-  assert.equal(beforeTool({ name: 'taksal_mcp_read', input: { tool: 'list_session' } }), undefined);
-  const paused = beforeTool({ name: 'taksal_mcp_run', input: { tool: 'run_spawnSubagent' } }) as { pause?: unknown };
+  const beforeTool = sandboxAgent.hooks?.beforeTool as (call: { name: string; input: Record<string, unknown> }) => Promise<unknown> | unknown;
+  assert.equal(await beforeTool({ name: 'taksal_mcp_list', input: {} }), undefined);
+  assert.equal(await beforeTool({ name: 'taksal_mcp_read', input: { tool: 'list_session' } }), undefined);
+  const paused = (await beforeTool({ name: 'taksal_mcp_run', input: { tool: 'run_spawnSubagent' } })) as { pause?: unknown };
   assert.ok(paused?.pause, 'Expected taksal_mcp_run to pause for operator approval in Sandbox mode');
 
   // Verify live stdio `taksal mcp` bridge against an in-process mock Streamable HTTP MCP server.

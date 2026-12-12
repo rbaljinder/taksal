@@ -139,6 +139,7 @@ interface ActivePtySession {
 }
 
 const MAX_TABS_PER_WORKSPACE = 6;
+const MAX_TOTAL_PTY_SESSIONS = 32;
 const MAX_SCROLLBACK_CHARS = 128_000;
 const MAX_INPUT_BYTES = 16_384;
 const IDLE_TTL_MS = 30 * 60 * 1000;
@@ -335,12 +336,23 @@ export function createOrAttachPtySession(input: {
     disposeVt(existing);
   }
 
-  // Enforce per-workspace tab cap before spawning a new tab.
+  // Enforce per-workspace and global live tab caps before spawning a new tab.
+  reapIdleSessions();
   const activeForWorkspace = listPtyTabs(input.workspaceId).filter((t) => t.alive && t.tabId !== tabId);
   if (activeForWorkspace.length >= MAX_TABS_PER_WORKSPACE) {
     return {
       ok: false,
       error: `Workspace already has ${MAX_TABS_PER_WORKSPACE} open interactive PTY tabs. Close a tab first.`,
+    };
+  }
+  let totalAlive = 0;
+  for (const s of sessions.values()) {
+    if (s.alive) totalAlive += 1;
+  }
+  if (totalAlive >= MAX_TOTAL_PTY_SESSIONS) {
+    return {
+      ok: false,
+      error: `Global interactive PTY cap (${MAX_TOTAL_PTY_SESSIONS}) reached. Close unused terminal tabs first.`,
     };
   }
 
@@ -629,3 +641,23 @@ export function closeAllWorkspacePtySessions(workspaceId: number): number {
   }
   return closed;
 }
+
+export function closeAllPtySessions(): number {
+  let closed = 0;
+  for (const [key, entry] of sessions.entries()) {
+    entry.alive = false;
+    try {
+      entry.proc.kill();
+    } catch {
+      // ignore
+    }
+    disposeVt(entry);
+    sessions.delete(key);
+    closed += 1;
+  }
+  return closed;
+}
+
+process.once('exit', () => {
+  closeAllPtySessions();
+});

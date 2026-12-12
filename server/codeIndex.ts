@@ -9,7 +9,7 @@
  *   identifier splitting) + symbol-name boost + filename boost + import-graph centrality.
  * - Resolves exact symbol Go-to-Definition, hover signatures, and reverse importer callers.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, normalize, relative, resolve } from 'node:path';
 
 export interface IndexedSymbol {
@@ -246,7 +246,20 @@ function extractLocalImports(content: string, fileRelPath: string, allFilesSet: 
   return [...imports].slice(0, 40);
 }
 
+function isRealPathInside(canonicalRoot: string, candidateAbs: string): boolean {
+  try {
+    const lst = lstatSync(candidateAbs);
+    if (lst.isSymbolicLink()) return false;
+    const real = realpathSync(candidateAbs);
+    const prefix = canonicalRoot.endsWith('/') ? canonicalRoot : `${canonicalRoot}/`;
+    return real === canonicalRoot || real.startsWith(prefix);
+  } catch {
+    return false;
+  }
+}
+
 function walkSourceFiles(root: string): string[] {
+  const canonicalRoot = existsSync(root) ? realpathSync(root) : resolve(root);
   const files: string[] = [];
   const walk = (dir: string, depth: number) => {
     if (depth > 8 || files.length >= MAX_INDEXED_FILES) return;
@@ -259,13 +272,16 @@ function walkSourceFiles(root: string): string[] {
     for (const entry of entries) {
       if (files.length >= MAX_INDEXED_FILES) break;
       if (entry.name.startsWith('.') && entry.name !== '.github') continue;
+      if (entry.isSymbolicLink()) continue;
+      const abs = join(dir, entry.name);
       if (entry.isDirectory()) {
         if (SKIP_DIRS.has(entry.name)) continue;
-        walk(join(dir, entry.name), depth + 1);
+        if (!isRealPathInside(canonicalRoot, abs)) continue;
+        walk(abs, depth + 1);
       } else if (entry.isFile()) {
         const ext = extname(entry.name).toLowerCase();
         if (!INDEXABLE_EXTS.has(ext)) continue;
-        const abs = join(dir, entry.name);
+        if (!isRealPathInside(canonicalRoot, abs)) continue;
         const rel = relative(root, abs).replace(/\\/g, '/');
         files.push(rel);
       }
@@ -299,6 +315,7 @@ export function buildOrRefreshCodeIndex(repoRoot: string): {
 } {
   const startedAt = Date.now();
   const root = resolve(repoRoot);
+  const canonicalRoot = existsSync(root) ? realpathSync(root) : root;
   const { dir, abs } = indexFilePath(root);
 
   let prevFiles: Record<string, IndexedFileEntry> = {};
@@ -322,6 +339,7 @@ export function buildOrRefreshCodeIndex(repoRoot: string): {
   for (const rel of relFiles) {
     const full = resolve(root, rel);
     if (!full.startsWith(`${root}/`)) continue;
+    if (!isRealPathInside(canonicalRoot, full)) continue;
     let st;
     try {
       st = statSync(full);

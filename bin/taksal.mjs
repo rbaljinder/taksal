@@ -504,19 +504,33 @@ const WRITE_COMMANDS = new Set([
 ]);
 
 if (cmd === 'help' || rawArgs.includes('--help') || rawArgs.includes('-h')) {
-  console.log(`Taksal 0.0.1 CLI — Zero-config Multi-Agent Coding IDE, GitHub PR Cockpit, Connectors & Self-MCP
+  console.log(`Taksal ${pkgVersion} CLI — Zero-config Multi-Agent Coding IDE, GitHub PR Cockpit, Connectors & Self-MCP
 
 Launch & MCP commands (auto-migrates & registers your current repo automatically):
   taksal [dir] [--port 4111] [--demo] [--scheduler] [--sync-github]  Auto-bootstrap & launch Taksal IDE
   taksal dev [dir] [--port 4111] [--demo] [--scheduler]              Auto-bootstrap & launch in Mistri dev watch mode
+  taksal daemon start|status|logs|stop [--port 4111] [--json]        Manage detached background Taksal daemon
   taksal bootstrap [dir] [--demo] [--json]                           Auto-migrate & register repo without starting server
   taksal scheduler [--once] [--dry-run] [--sync-github] [--interval 60] [--json]  Run routine & GitHub sync scheduler
   taksal mcp [--url http://127.0.0.1:4111]                           Run stdio MCP server bridging Claude/Cursor/Codex/Gemini
   taksal mcp-config [--url ...]                                      Print ready-to-paste .mcp.json and \`claude mcp add\` snippet
-  taksal doctor [--json]                                             Probe zero-secret API keys, ACP CLIs, and local toolchain
+
+Intelligence, Sandboxes, Mesh, Spec & Autonomous Factory commands:
+  taksal doctor | deploy-verify [--json]                             Probe API keys, ACP CLIs, toolchain & deploy contract
+  taksal index [build|query "<q>"|symbol "<name>"] [--json]          Hybrid BM25 + import-graph semantic codebase index
+  taksal lsp [status|rename <old> <new> [--apply]] [--json]          Stdio LSP server probe & word-boundary-safe cross-file rename
+  taksal sandbox [probe|run "<cmd>" [--dry-run]] [--json]            Hardened ephemeral Docker worktree sandbox
+  taksal runner [list|add|remove|probe] [--json]                     Remote SSH / VM execution runners (.taksal/runners.json)
+  taksal hooks [list|install <preset>|test <event>] [--json]         Programmable lifecycle hooks (.taksal/hooks.json)
+  taksal import [scan|rules] [--json]                                Import .cursor/rules, CLAUDE.md & local CLI sessions
+  taksal mesh [snapshot|leases|mailbox|queue|merge] [--json]         Multi-agent hotspot leases, mailbox & merge queue
+  taksal spec [show|init|contract|check] [--json]                    Living shared spec (.taksal/spec.md)
+  taksal autofix [plan|list] [--pr <n>] [--json]                     Bugbot PR review-comment auto-fix planner
+  taksal worklist [list|add|run] [--json]                            Autonomous task worklist (.taksal/worklist.json)
   taksal review [dir] [--fail-on-high] [--json]                      Run grounded Pre-PR diff review on local Git changes
-  taksal eval [dir] [--trials 1] [--save-baseline] [--gate] [--json] Run Mistri 1.7.0 pass@k eval suite & baseline regression gate
-  taksal workflows [dir] [--json]                                    List built-in and .taksal/workflows/*.json Task DAG templates
+  taksal eval [dir] [--trials 1] [--save-baseline] [--gate] [--json] Run Mistri pass@k eval suite & baseline regression gate
+  taksal workflows | workflow run <id> [--dry-run] [--json]          List or execute multi-agent Task DAG workflows
+  taksal memory | export <id> [--format html|md] | stats [--json]    Repo memory, HTML replay export & spend telemetry
 
 Read commands (SQLite):
   taksal status | approvals | workspaces | providers | plan | logs | comments | prs | connectors | routines [--json]

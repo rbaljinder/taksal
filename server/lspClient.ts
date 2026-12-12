@@ -12,7 +12,7 @@
  *   a language server binary is not installed on the local machine.
  */
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildOrRefreshCodeIndex, resolveSymbolDefinition } from './codeIndex.ts';
@@ -416,6 +416,8 @@ export function computeSafeSymbolRenamePreview(
   }
 
   const root = resolve(repoRoot);
+  const canonicalRoot = existsSync(root) ? realpathSync(root) : root;
+  const canonicalPrefix = canonicalRoot.endsWith('/') ? canonicalRoot : `${canonicalRoot}/`;
   const { index } = buildOrRefreshCodeIndex(root);
   const maxHunks = Math.max(1, Math.min(200, options?.maxHunks ?? 80));
   const rx = new RegExp(`(?<![A-Za-z0-9_$])${oldId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_$])`, 'g');
@@ -427,6 +429,13 @@ export function computeSafeSymbolRenamePreview(
   for (const relPath of Object.keys(index.files).sort()) {
     const abs = resolve(root, relPath);
     if (!abs.startsWith(`${root}/`) || !existsSync(abs)) continue;
+    try {
+      if (lstatSync(abs).isSymbolicLink()) continue;
+      const realAbs = realpathSync(abs);
+      if (!realAbs.startsWith(canonicalPrefix)) continue;
+    } catch {
+      continue;
+    }
     let content = '';
     try {
       content = readFileSync(abs, 'utf8');

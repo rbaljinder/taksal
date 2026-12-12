@@ -296,22 +296,27 @@ try {
     }
   }
 
-  // Wave 60/67: Worklist Kanban Board & Host | Docker | SSH sandbox selector via ⌘K
-  await page.keyboard.press('Control+k');
-  await page.waitForTimeout(250);
-  const worklistCmd = page.getByText(/Open Autonomous Task Worklist/i).first();
-  if (await worklistCmd.isVisible().catch(() => false)) {
-    await worklistCmd.click();
-    await page.waitForTimeout(450);
-    const dlg = page.getByRole('dialog', { name: 'Autonomous Task Worklist' });
-    assertions.worklistSandboxSelector = {
-      dialogOpen: await dlg.isVisible().catch(() => false),
-      hasHost: await dlg.getByRole('button', { name: 'Host', exact: true }).isVisible().catch(() => false),
-      hasDocker: await dlg.getByRole('button', { name: 'Docker', exact: true }).isVisible().catch(() => false),
-      hasSsh: await dlg.getByRole('button', { name: 'SSH', exact: true }).isVisible().catch(() => false),
-    };
-    await page.keyboard.press('Escape');
+  // Wave 60/67: Worklist Kanban Board & Host | Docker | SSH sandbox selector via topbar ⌘K button
+  const paletteBtn = page.locator('button[title*="Command Palette"]').first();
+  if (await paletteBtn.isVisible().catch(() => false)) {
+    await paletteBtn.click();
+    await page.waitForTimeout(250);
+    await page.keyboard.type('Worklist');
     await page.waitForTimeout(200);
+    const worklistCmd = page.getByText(/Open Autonomous Task Worklist/i).first();
+    if (await worklistCmd.isVisible().catch(() => false)) {
+      await worklistCmd.click();
+      await page.waitForTimeout(450);
+      const dlg = page.locator('section[aria-label="Autonomous Task Worklist"]');
+      assertions.worklistSandboxSelector = {
+        dialogOpen: await dlg.isVisible().catch(() => false),
+        hasHost: await dlg.getByRole('button', { name: 'Host', exact: true }).isVisible().catch(() => false),
+        hasDocker: await dlg.getByRole('button', { name: 'Docker', exact: true }).isVisible().catch(() => false),
+        hasSsh: await dlg.getByRole('button', { name: 'SSH', exact: true }).isVisible().catch(() => false),
+      };
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(200);
+    }
   }
   await ctxDark.close();
 

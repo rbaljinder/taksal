@@ -67,12 +67,17 @@ export function sanitizeRemoteRunner(input: {
   if (!VALID_NAME_RX.test(name)) throw new Error(`Invalid runner name "${name}".`);
   if (!VALID_HOST_RX.test(host) || host.startsWith('-')) throw new Error(`Invalid SSH host "${host}".`);
   if (!VALID_USER_RX.test(user) || user.startsWith('-')) throw new Error(`Invalid SSH user "${user}".`);
-  if (!VALID_REMOTE_DIR_RX.test(remoteWorkdir) || remoteWorkdir.includes('..')) {
+  if (!VALID_REMOTE_DIR_RX.test(remoteWorkdir) || remoteWorkdir.includes('..') || remoteWorkdir.startsWith('-')) {
     throw new Error(`Invalid remote workdir "${remoteWorkdir}".`);
   }
 
   const identityFile = input.identityFile?.trim();
-  if (identityFile && (identityFile.startsWith('-') || /[\n\r\0]/.test(identityFile))) {
+  if (
+    identityFile &&
+    (identityFile.startsWith('-') ||
+      identityFile.includes('..') ||
+      /[;&|`$(){}\[\]<>'"\n\r\0]/.test(identityFile))
+  ) {
     throw new Error(`Invalid SSH identity file "${identityFile}".`);
   }
 
