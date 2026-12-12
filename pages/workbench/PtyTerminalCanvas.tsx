@@ -19,6 +19,7 @@ export interface PtyTerminalCanvasProps {
   readonly onStatusChange?: (status: {
     readonly connected: boolean;
     readonly pid: number | null;
+    readonly vtEngine?: 'libghostty-vt' | 'raw';
     readonly exitCode: number | null;
     readonly error: string | null;
   }) => void;
@@ -83,7 +84,7 @@ function resolveAppRoute(path: string): string {
 }
 
 export async function postPtyInput(payload: {
-  readonly action: 'input' | 'resize' | 'close' | 'list';
+  readonly action: 'input' | 'resize' | 'close' | 'list' | 'snapshot';
   readonly workspaceId: number;
   readonly tabId: string;
   readonly data?: string;
@@ -189,13 +190,22 @@ export function PtyTerminalCanvas({
       es.addEventListener('ready', (ev) => {
         if (disposed) return;
         try {
-          const parsed = JSON.parse((ev as MessageEvent).data) as { pid?: number };
+          const parsed = JSON.parse((ev as MessageEvent).data) as {
+            pid?: number;
+            vtEngine?: 'libghostty-vt' | 'raw';
+          };
           activePid = typeof parsed.pid === 'number' ? parsed.pid : activePid;
           activeExitCode = null;
           setStatusError(null);
-          onStatusChange?.({ connected: true, pid: activePid, exitCode: null, error: null });
+          onStatusChange?.({
+            connected: true,
+            pid: activePid,
+            vtEngine: parsed.vtEngine,
+            exitCode: null,
+            error: null,
+          });
           if (!firstConnect) {
-            // Reconnect replays scrollback from server; reset canvas first to avoid duplication.
+            // Reconnect replays canonical libghostty-vt screen state; reset canvas first to avoid duplication.
             term.reset();
           }
           firstConnect = false;

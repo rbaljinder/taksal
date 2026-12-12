@@ -62,6 +62,7 @@ import {
 import { buildAcpSelfMcpConfig, callTaksalMcpTool, listTaksalMcpTools } from './selfMcp.ts';
 import { callExternalMcpTool, loadExternalMcpConfigs } from './mcpClient.ts';
 import { runRepoLifecycleHooks } from './hooks.ts';
+import { getPtyScreenSnapshot, listPtyTabs } from './ptyManager.ts';
 import {
   evaluateCommandPermission,
   evaluatePathPermission,
@@ -821,6 +822,57 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
     },
   });
 
+  const readTerminalScreenTool = defineTool({
+    name: 'read_terminal_screen',
+    description:
+      'Inspect the live interactive worktree PTY terminal screen rendered via server-side libghostty-vt (returns clean ANSI-free text, active screen, cursor, and open tabs).',
+    authority: 'readOnly',
+    input: {
+      tab_id: { type: 'string', description: 'Optional PTY tab id (defaults to active shell-1)' },
+    },
+    async run(input: Record<string, unknown>) {
+      const primaryWsId =
+        ctx.attachedWorkspaces?.find((w) => w.role === 'primary')?.workspaceId ??
+        ctx.attachedWorkspaces?.[0]?.workspaceId;
+      if (!primaryWsId) {
+        return {
+          label: 'Read live terminal screen',
+          summary: { ok: false, error: 'No workspace ID attached to this session.' },
+        };
+      }
+      const tabs = listPtyTabs(primaryWsId);
+      if (tabs.length === 0) {
+        return {
+          label: 'Read live terminal screen',
+          summary: { ok: true, openTabs: 0, note: 'No interactive PTY tabs are currently open in this workspace.' },
+        };
+      }
+      const tabId = typeof input.tab_id === 'string' && input.tab_id.trim() ? input.tab_id.trim() : tabs[0]!.tabId;
+      const snap = getPtyScreenSnapshot(primaryWsId, tabId, { maxChars: 6000 });
+      if (!snap.ok) {
+        return {
+          label: `Read terminal screen (${tabId})`,
+          summary: { ok: false, error: snap.error, openTabs: tabs.map((t) => t.tabId) },
+        };
+      }
+      return {
+        label: `Read terminal screen (${snap.tabId} · ${snap.vtEngine})`,
+        summary: {
+          ok: true,
+          tabId: snap.tabId,
+          vtEngine: snap.vtEngine,
+          alive: snap.alive,
+          cols: snap.cols,
+          rows: snap.rows,
+          activeScreen: snap.activeScreen,
+          cursor: snap.cursor,
+          openTabs: tabs.map((t) => ({ tabId: t.tabId, label: t.label, alive: t.alive })),
+          screenText: redactSecrets(snap.text),
+        },
+      };
+    },
+  });
+
   return {
     readOnly: [
       listFilesTool,
@@ -834,6 +886,7 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       verifySpecTool,
       taksalMcpListTool,
       taksalMcpReadTool,
+      readTerminalScreenTool,
     ],
     all: [
       listFilesTool,
@@ -843,6 +896,7 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       gitDiffTool,
       listAvailableReposTool,
       attachRepositoryTool,
+      readTerminalScreenTool,
       updatePlanTool,
       capturePreviewTool,
       verifySpecTool,

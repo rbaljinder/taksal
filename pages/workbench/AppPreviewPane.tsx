@@ -11,6 +11,12 @@
  */
 import { useEffect, useState } from 'react';
 import { layoutPoint, TextField } from '@mistriwork/mistri/page';
+import {
+  buildPickedElementPrompt,
+  injectDomPickerIntoHtml,
+  parseDomPickMessage,
+  type PickedDomElement,
+} from './previewDomPicker.ts';
 import { statusDotColor, UiIcon } from './uiPrimitives.tsx';
 
 export interface SessionProcessRow {
@@ -128,6 +134,8 @@ export function AppPreviewPane({
   const [lightboxSnap, setLightboxSnap] = useState<VisualSnapshotRow | null>(null);
   const [inspectorTab, setInspectorTab] = useState<'none' | 'console' | 'network'>('none');
   const [curtainPct, setCurtainPct] = useState(50);
+  const [pickElementMode, setPickElementMode] = useState(false);
+  const [pickedElement, setPickedElement] = useState<PickedDomElement | null>(null);
 
   const webCandidates = processes.filter((p) => Boolean(p.preview_url || p.port));
   const activeProc =
@@ -140,12 +148,25 @@ export function AppPreviewPane({
       setBlobUrl(null);
       return;
     }
-    const url = URL.createObjectURL(new Blob([snapshot.html], { type: 'text/html;charset=utf-8' }));
+    const htmlSource = pickElementMode ? injectDomPickerIntoHtml(snapshot.html) : snapshot.html;
+    const url = URL.createObjectURL(new Blob([htmlSource], { type: 'text/html;charset=utf-8' }));
     setBlobUrl(url);
     return () => {
       URL.revokeObjectURL(url);
     };
-  }, [snapshot?.html]);
+  }, [snapshot?.html, pickElementMode]);
+
+  useEffect(() => {
+    if (!pickElementMode || typeof window === 'undefined') return;
+    const onMsg = (ev: MessageEvent) => {
+      const picked = parseDomPickMessage(ev.data);
+      if (picked) {
+        setPickedElement(picked);
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [pickElementMode]);
 
   const errorCount = (snapshot?.consoleErrors.length ?? 0) + (snapshot?.failedRequests.length ?? 0);
   const isRunning = activeProc && (activeProc.status === 'healthy' || activeProc.status === 'running' || activeProc.status === 'starting');
@@ -294,6 +315,25 @@ export function AppPreviewPane({
             </div>
           )}
 
+          {renderMode === 'html' && (
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              data-active={pickElementMode ? 'true' : undefined}
+              disabled={!snapshot?.html}
+              onClick={() => {
+                setPickElementMode((v) => {
+                  const next = !v;
+                  if (!next) setPickedElement(null);
+                  return next;
+                });
+              }}
+              title="Click any DOM element inside the preview to capture its selector, styles, and text for the agent"
+            >
+              {pickElementMode ? 'Picking Element…' : 'Pick Element'}
+            </button>
+          )}
+
           <button
             type="button"
             className="tk-btn-secondary"
@@ -341,6 +381,77 @@ export function AppPreviewPane({
           )}
         </div>
       </div>
+
+      {pickElementMode && renderMode === 'html' && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            padding: '6px 14px',
+            borderBottom: '1px solid var(--line)',
+            background: 'var(--accent-soft)',
+            fontSize: 11.5,
+            flexShrink: 0,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
+            <span className="tk-badge" style={{ fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--accent)' }}>
+              DOM PICKER
+            </span>
+            {pickedElement ? (
+              <>
+                <code style={{ fontSize: 11, fontFamily: 'var(--mono)' }}>{pickedElement.selector}</code>
+                <span className="tk-num" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                  {pickedElement.rect.width}×{pickedElement.rect.height}px
+                </span>
+                {pickedElement.text && (
+                  <span style={{ fontSize: 11, color: 'var(--ink-muted)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    &ldquo;{pickedElement.text}&rdquo;
+                  </span>
+                )}
+              </>
+            ) : (
+              <span style={{ color: 'var(--ink-muted)' }}>
+                Hover and click any element inside the preview below to capture its selector &amp; styles.
+              </span>
+            )}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {pickedElement && (
+              <button
+                type="button"
+                className="tk-primary-cta"
+                style={{ padding: '3px 9px', fontSize: 11 }}
+                disabled={busy}
+                onClick={() => {
+                  const prompt = buildPickedElementPrompt(pickedElement, {
+                    url: snapshot?.url,
+                    consoleErrors: snapshot?.consoleErrors,
+                    failedRequests: snapshot?.failedRequests,
+                  });
+                  onSendErrorsToAgent(prompt);
+                  setPickElementMode(false);
+                }}
+              >
+                Send Element to Agent →
+              </button>
+            )}
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              onClick={() => {
+                setPickElementMode(false);
+                setPickedElement(null);
+              }}
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Diagnostic Telemetry Strip (HTTP status + Console / Network errors -> Send to Agent) */}
       {snapshot && renderMode !== 'gallery' && (

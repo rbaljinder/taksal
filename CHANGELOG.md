@@ -6,7 +6,7 @@ All notable changes to **Taksal** are documented in this file.
 
 ### Platform & Architecture
 - Upgraded core runtime to **Mistri `1.12.0`** (`@mistriwork/mistri`, `@mistriwork/agent-ui`, `@mistriwork/acp`) and **`@pierre/diffs@^1.7.3`**.
-- **Real Interactive PTY Terminal (`node-pty` + `@xterm/xterm`):** Multi-tab persistent pseudo-TTY worktree shells (`GET /taksal/pty-stream`, `POST /taksal/pty-input`, `PtyTerminalCanvas.tsx`) with ANSI/256-color TUI support (`vim`, `vitest --watch`, `git rebase -i`), `Ctrl+C`, `SIGWINCH` auto-resize, scrollback replay on reconnect, Light/Dark theme sync, and instant toggle to saved Command Log mode.
+- **Real Interactive PTY Terminal with Server-Side `libghostty-vt` (`node-pty` + `libghostty-vt-node` + `@xterm/xterm`):** Multi-tab persistent pseudo-TTY worktree shells (`/pty-stream`, `/pty-input`, `PtyTerminalCanvas.tsx`) powered by Ghostty's VT100 engine (`libghostty-vt` WASM) on the server for canonical zero-flicker reconnect snapshots, line reflow on resize, 1-click **Send Screen → Agent**, and a live **`read_terminal_screen`** coding-agent tool.
 - Modularized `commands.ts` (7,716 → 3,069 lines) into focused domain modules under `server/commands/`.
 - Extracted `BottomDrawerShell.tsx`, `SessionCrudModals.tsx`, `DiffReviewHeaderBar.tsx`, `MobileWorkspaceNav.tsx`, `useWorkbenchShortcuts.ts`, `useWorkbenchCommandPalette.ts`, `useWorkbenchInboxAlerts.ts`, and `workbenchCss.ts` out of `pages/workbench.page.tsx`.
 - Wired Mistri `1.12.0` live cross-resource search (`GET /api/search`) into `⌘K` (`Jump · Sessions`, `Jump · Worktrees`, `Jump · Pull Requests`).
@@ -14,6 +14,8 @@ All notable changes to **Taksal** are documented in this file.
 - Upgraded `taksal doctor` and added `taksal deploy-verify` wrapping `mistri deploy verify --local` with Fly.io and Kubernetes readiness probes.
 
 ### Autonomous Workflows, Guardrails, Lifecycle Hooks & Onboarding
+- **Visual Kanban Command Board (`WorklistModal.tsx`):** Upgraded `.taksal/worklist.json` into a 4-lane drag-and-drop board (`Queued`, `Running`, `Done / PR Ready`, `Blocked / Failed`) with Draft PR badges, retry counts, 1-click lane moves, `Run Queue ▶`, and `Kanban | List` toggle.
+- **Preview Click-to-Edit DOM Element Picker (`AppPreviewPane.tsx` + `previewDomPicker.ts`):** Toggle **Pick Element** in HTML preview to highlight and click any rendered node, capturing its CSS selector, size, text, `data-*` attributes, computed styles, and console errors straight into the active chat composer.
 - **Programmable Agent Lifecycle Hooks (`.taksal/hooks.json`):** Deterministic repo-native hook engine (`server/hooks.ts`) wired into `SessionStart`, `PreToolUse`, `PostToolUse`, `Stop`, and `SubagentStop` with structured JSON stdin/stdout (`allow`/`block`/`additionalContext`), exit-code-2 blocking, 1-click presets + Dry-Run Test in Settings, and `taksal hooks [list|install|test]` CLI.
 - **Zero-Friction Rules & CLI Session Importer (`server/onboardingImport.ts`):** 1-click discovery and import of `.cursor/rules/*.mdc`, `.cursorrules`, `CLAUDE.md`, `AGENTS.md`, Copilot instructions, and secret-redacted local `~/.claude` / `~/.codex` CLI sessions (`Settings` + `taksal import [scan|rules]`).
 - **Composer Voice Dictation:** Native browser `SpeechRecognition` voice-to-prompt mic toggle inside `ComposerDock.tsx`.

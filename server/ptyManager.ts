@@ -1,10 +1,16 @@
 /**
- * Persistent Interactive PTY Terminal Manager (`server/ptyManager.ts`).
+ * Persistent Interactive PTY Terminal Manager with Server-Side `libghostty-vt` (`server/ptyManager.ts`).
  *
- * Wave 58: Provides real pseudo-TTY (`node-pty`) interactive shell sessions per
- * `(workspaceId, tabId)` locked inside the Git worktree with zero-secret
- * `buildSafeChildEnv`, multi-tab support, scrollback replay on reconnect,
- * `SIGWINCH` resize, and graceful fallback when native `node-pty` is absent.
+ * Wave 58 + Wave 60 (`libghostty-vt` multiplexer upgrade):
+ * - Spawns real pseudo-TTY (`node-pty`) interactive shell sessions per `(workspaceId, tabId)`
+ *   locked inside the Git worktree with zero-secret `buildSafeChildEnv`.
+ * - Runs **server-side `libghostty-vt` (WASM via `libghostty-vt-node`)** so the Node server owns
+ *   the canonical VT100 terminal screen grid, cursor position, alternate screen state, and reflowed
+ *   scrollback:
+ *   1. Reconnecting or switching tabs replays `vt.vt()` (exact minimal VT snapshot, zero TUI flicker).
+ *   2. Coding agents & UI can inspect `vt.text({ trim: true, unwrap: true })` programmatically
+ *      (ANSI-free canonical screen state — zero browser CSP / WASM friction).
+ * - Gracefully degrades to bounded raw scrollback if `libghostty-vt-node` is unavailable.
  */
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -34,6 +40,33 @@ interface NativePtyModule {
   ): NativePtyProcess;
 }
 
+interface GhosttyVtTerminal {
+  feed(data: string | Uint8Array): void;
+  resize(cols: number, rows: number): void;
+  reset(): void;
+  readonly cols: number;
+  readonly rows: number;
+  readonly cursor: { readonly x: number; readonly y: number; readonly visible: boolean };
+  readonly title: string;
+  readonly pwd: string;
+  readonly activeScreen: 'primary' | 'alternate';
+  readonly scrollbackRows: number;
+  readonly totalRows: number;
+  text(options?: { readonly trim?: boolean; readonly unwrap?: boolean }): string;
+  vt(options?: { readonly trim?: boolean; readonly unwrap?: boolean }): string;
+  dispose(): void;
+  readonly isDisposed: boolean;
+}
+
+interface GhosttyVtModule {
+  readonly Terminal: new (options?: {
+    readonly cols?: number;
+    readonly rows?: number;
+    readonly scrollbackMaxLines?: number;
+  }) => GhosttyVtTerminal;
+  readonly libghosttyVersion: () => string;
+}
+
 export interface PtyStreamEvent {
   readonly type: 'ready' | 'data' | 'exit';
   readonly workspaceId: number;
@@ -42,6 +75,8 @@ export interface PtyStreamEvent {
   readonly pid?: number;
   readonly cols?: number;
   readonly rows?: number;
+  readonly vtEngine?: 'libghostty-vt' | 'raw';
+  readonly vtVersion?: string | null;
   readonly data?: string;
   readonly exitCode?: number;
 }
@@ -55,8 +90,30 @@ export interface PtyTabSummary {
   readonly rows: number;
   readonly alive: boolean;
   readonly exitCode: number | null;
+  readonly vtEngine: 'libghostty-vt' | 'raw';
+  readonly title: string;
+  readonly activeScreen: 'primary' | 'alternate';
   readonly createdAt: string;
   readonly lastActivityAt: string;
+}
+
+export interface PtyScreenSnapshot {
+  readonly ok: true;
+  readonly workspaceId: number;
+  readonly tabId: string;
+  readonly label: string;
+  readonly alive: boolean;
+  readonly exitCode: number | null;
+  readonly vtEngine: 'libghostty-vt' | 'raw';
+  readonly vtVersion: string | null;
+  readonly cols: number;
+  readonly rows: number;
+  readonly cursor: { readonly x: number; readonly y: number; readonly visible: boolean };
+  readonly activeScreen: 'primary' | 'alternate';
+  readonly title: string;
+  readonly pwd: string;
+  readonly scrollbackRows: number;
+  readonly text: string;
 }
 
 type PtyListener = (ev: PtyStreamEvent) => void;
@@ -70,6 +127,9 @@ interface ActivePtySession {
   cols: number;
   rows: number;
   readonly proc: NativePtyProcess;
+  readonly vt: GhosttyVtTerminal | null;
+  readonly vtEngine: 'libghostty-vt' | 'raw';
+  readonly vtVersion: string | null;
   readonly createdAt: string;
   lastActivityAt: number;
   alive: boolean;
@@ -84,6 +144,7 @@ const MAX_INPUT_BYTES = 16_384;
 const IDLE_TTL_MS = 30 * 60 * 1000;
 
 let cachedPtyMod: NativePtyModule | null | undefined;
+let cachedGhosttyMod: GhosttyVtModule | null | undefined;
 const sessions = new Map<string, ActivePtySession>();
 
 function loadNodePty(): NativePtyModule | null {
@@ -98,8 +159,44 @@ function loadNodePty(): NativePtyModule | null {
   return cachedPtyMod;
 }
 
+function loadGhosttyVt(): GhosttyVtModule | null {
+  if (cachedGhosttyMod !== undefined) return cachedGhosttyMod;
+  try {
+    const req = createRequire(import.meta.url);
+    // Indirect package name so bundlers keep `libghostty-vt-node` as an external runtime import
+    // (preserves its relative `../wasm/ghostty-vt.wasm` resolution inside node_modules).
+    const pkg = 'libghostty-vt-node';
+    const mod = req(pkg) as GhosttyVtModule;
+    cachedGhosttyMod = typeof mod?.Terminal === 'function' ? mod : null;
+  } catch {
+    cachedGhosttyMod = null;
+  }
+  return cachedGhosttyMod;
+}
+
 export function isPtyAvailable(): boolean {
   return loadNodePty() !== null;
+}
+
+export function getPtyEngineInfo(): {
+  readonly ptyAvailable: boolean;
+  readonly vtEngine: 'libghostty-vt' | 'raw';
+  readonly vtVersion: string | null;
+} {
+  const ghostty = loadGhosttyVt();
+  let vtVersion: string | null = null;
+  if (ghostty) {
+    try {
+      vtVersion = ghostty.libghosttyVersion();
+    } catch {
+      vtVersion = null;
+    }
+  }
+  return {
+    ptyAvailable: isPtyAvailable(),
+    vtEngine: ghostty ? 'libghostty-vt' : 'raw',
+    vtVersion,
+  };
 }
 
 export function sanitizePtyTabId(raw?: string | null): string {
@@ -140,6 +237,16 @@ function emitEvent(session: ActivePtySession, ev: PtyStreamEvent): void {
   }
 }
 
+function disposeVt(session: ActivePtySession): void {
+  if (session.vt && !session.vt.isDisposed) {
+    try {
+      session.vt.dispose();
+    } catch {
+      // ignore dispose error
+    }
+  }
+}
+
 function toSummary(s: ActivePtySession): PtyTabSummary {
   return {
     workspaceId: s.workspaceId,
@@ -150,9 +257,16 @@ function toSummary(s: ActivePtySession): PtyTabSummary {
     rows: s.rows,
     alive: s.alive,
     exitCode: s.exitCode,
+    vtEngine: s.vtEngine,
+    title: s.vt && !s.vt.isDisposed ? s.vt.title : '',
+    activeScreen: s.vt && !s.vt.isDisposed ? s.vt.activeScreen : 'primary',
     createdAt: s.createdAt,
     lastActivityAt: new Date(s.lastActivityAt).toISOString(),
   };
+}
+
+function stripAnsiBasic(text: string): string {
+  return text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)/g, '');
 }
 
 function reapIdleSessions(): void {
@@ -165,6 +279,7 @@ function reapIdleSessions(): void {
       } catch {
         // ignore kill errors
       }
+      disposeVt(s);
       sessions.delete(key);
     }
   }
@@ -206,6 +321,7 @@ export function createOrAttachPtySession(input: {
     if (existing.cols !== cols || existing.rows !== rows) {
       try {
         existing.proc.resize(cols, rows);
+        existing.vt?.resize(cols, rows);
         existing.cols = cols;
         existing.rows = rows;
       } catch {
@@ -213,6 +329,10 @@ export function createOrAttachPtySession(input: {
       }
     }
     return { ok: true, session: toSummary(existing), reused: true };
+  }
+
+  if (existing) {
+    disposeVt(existing);
   }
 
   // Enforce per-workspace tab cap before spawning a new tab.
@@ -249,6 +369,20 @@ export function createOrAttachPtySession(input: {
     env: safeEnv,
   });
 
+  // Initialize server-side libghostty-vt terminal state machine (WASM).
+  let vt: GhosttyVtTerminal | null = null;
+  let vtVersion: string | null = null;
+  const ghosttyMod = loadGhosttyVt();
+  if (ghosttyMod) {
+    try {
+      vt = new ghosttyMod.Terminal({ cols, rows, scrollbackMaxLines: 2000 });
+      vtVersion = ghosttyMod.libghosttyVersion();
+    } catch {
+      vt = null;
+      vtVersion = null;
+    }
+  }
+
   const nowIso = new Date().toISOString();
   const entry: ActivePtySession = {
     key,
@@ -259,6 +393,9 @@ export function createOrAttachPtySession(input: {
     cols,
     rows,
     proc,
+    vt,
+    vtEngine: vt ? 'libghostty-vt' : 'raw',
+    vtVersion,
     createdAt: nowIso,
     lastActivityAt: Date.now(),
     alive: true,
@@ -270,6 +407,13 @@ export function createOrAttachPtySession(input: {
 
   proc.onData((chunk) => {
     entry.lastActivityAt = Date.now();
+    if (entry.vt && !entry.vt.isDisposed) {
+      try {
+        entry.vt.feed(chunk);
+      } catch {
+        // libghostty treats malformed bytes defensively, but guard anyway
+      }
+    }
     entry.scrollback += chunk;
     if (entry.scrollback.length > MAX_SCROLLBACK_CHARS) {
       entry.scrollback = entry.scrollback.slice(entry.scrollback.length - MAX_SCROLLBACK_CHARS);
@@ -308,7 +452,6 @@ export function subscribePtySession(
   entry.subscribers.add(listener);
   entry.lastActivityAt = Date.now();
 
-  // Immediately emit ready + scrollback replay so late-joining or reconnecting clients see full state.
   listener({
     type: 'ready',
     workspaceId: entry.workspaceId,
@@ -317,13 +460,26 @@ export function subscribePtySession(
     pid: entry.proc.pid,
     cols: entry.cols,
     rows: entry.rows,
+    vtEngine: entry.vtEngine,
+    vtVersion: entry.vtVersion,
   });
-  if (entry.scrollback) {
+
+  // Replay canonical libghostty-vt screen state when available (eliminates TUI flicker on reconnect).
+  let replay = entry.scrollback;
+  if (entry.vt && !entry.vt.isDisposed) {
+    try {
+      const vtSnapshot = entry.vt.vt({ trim: true });
+      if (vtSnapshot) replay = vtSnapshot;
+    } catch {
+      // fall back to raw scrollback
+    }
+  }
+  if (replay) {
     listener({
       type: 'data',
       workspaceId: entry.workspaceId,
       tabId: entry.tabId,
-      data: entry.scrollback,
+      data: replay,
     });
   }
   if (!entry.alive) {
@@ -337,6 +493,65 @@ export function subscribePtySession(
 
   return () => {
     entry.subscribers.delete(listener);
+  };
+}
+
+/** Read a canonical, ANSI-free terminal screen snapshot powered by server-side `libghostty-vt`. */
+export function getPtyScreenSnapshot(
+  workspaceId: number,
+  tabId?: string,
+  options?: { readonly maxChars?: number },
+): PtyScreenSnapshot | { readonly ok: false; readonly error: string } {
+  const resolvedTabId = tabId ? sanitizePtyTabId(tabId) : (listPtyTabs(workspaceId)[0]?.tabId ?? 'shell-1');
+  const key = makeKey(workspaceId, resolvedTabId);
+  const entry = sessions.get(key);
+  if (!entry) {
+    return { ok: false, error: `No active PTY tab "${resolvedTabId}" for workspace #${workspaceId}.` };
+  }
+  const maxChars = Math.max(500, Math.min(32_000, options?.maxChars ?? 12_000));
+
+  if (entry.vt && !entry.vt.isDisposed) {
+    const rawText = entry.vt.text({ trim: true, unwrap: true });
+    const bounded = rawText.length > maxChars ? rawText.slice(rawText.length - maxChars) : rawText;
+    return {
+      ok: true,
+      workspaceId: entry.workspaceId,
+      tabId: entry.tabId,
+      label: entry.label,
+      alive: entry.alive,
+      exitCode: entry.exitCode,
+      vtEngine: 'libghostty-vt',
+      vtVersion: entry.vtVersion,
+      cols: entry.vt.cols,
+      rows: entry.vt.rows,
+      cursor: entry.vt.cursor,
+      activeScreen: entry.vt.activeScreen,
+      title: entry.vt.title,
+      pwd: entry.vt.pwd,
+      scrollbackRows: entry.vt.scrollbackRows,
+      text: bounded,
+    };
+  }
+
+  const plain = stripAnsiBasic(entry.scrollback);
+  const bounded = plain.length > maxChars ? plain.slice(plain.length - maxChars) : plain;
+  return {
+    ok: true,
+    workspaceId: entry.workspaceId,
+    tabId: entry.tabId,
+    label: entry.label,
+    alive: entry.alive,
+    exitCode: entry.exitCode,
+    vtEngine: 'raw',
+    vtVersion: null,
+    cols: entry.cols,
+    rows: entry.rows,
+    cursor: { x: 0, y: 0, visible: true },
+    activeScreen: 'primary',
+    title: '',
+    pwd: entry.cwd,
+    scrollbackRows: 0,
+    text: bounded,
   };
 }
 
@@ -374,6 +589,7 @@ export function resizePtySession(
   entry.lastActivityAt = Date.now();
   try {
     entry.proc.resize(nextCols, nextRows);
+    entry.vt?.resize(nextCols, nextRows);
     entry.cols = nextCols;
     entry.rows = nextRows;
     return { ok: true, cols: nextCols, rows: nextRows };
@@ -392,6 +608,7 @@ export function closePtySession(workspaceId: number, tabId: string): { readonly 
   } catch {
     // ignore kill errors
   }
+  disposeVt(entry);
   sessions.delete(key);
   return { closed: true };
 }
@@ -406,6 +623,7 @@ export function closeAllWorkspacePtySessions(workspaceId: number): number {
     } catch {
       // ignore
     }
+    disposeVt(entry);
     sessions.delete(key);
     closed += 1;
   }

@@ -89,6 +89,7 @@ export function TerminalPanel({
   const [ptyStatus, setPtyStatus] = useState<{
     readonly connected: boolean;
     readonly pid: number | null;
+    readonly vtEngine?: 'libghostty-vt' | 'raw';
     readonly exitCode: number | null;
     readonly error: string | null;
   }>({ connected: false, pid: null, exitCode: null, error: null });
@@ -320,11 +321,37 @@ export function TerminalPanel({
                 }}
               >
                 {ptyStatus.connected
-                  ? `PTY live${ptyStatus.pid ? ` · pid ${ptyStatus.pid}` : ''}`
+                  ? `${ptyStatus.vtEngine === 'libghostty-vt' ? 'libghostty-vt' : 'PTY live'}${ptyStatus.pid ? ` · pid ${ptyStatus.pid}` : ''}`
                   : ptyStatus.exitCode !== null
                     ? `exited ${ptyStatus.exitCode}`
                     : 'connecting…'}
               </span>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                style={{ fontSize: 10.5 }}
+                onClick={() => {
+                  void postPtyInput({
+                    action: 'snapshot',
+                    workspaceId,
+                    tabId: activePtyTab.id,
+                  }).then((snap) => {
+                    const text = typeof snap.text === 'string' ? snap.text.trim() : '';
+                    if (!text) return;
+                    const snippet = [
+                      `Inspect this live terminal screen from \`${activePtyTab.label}\` on branch \`${branchLabel}\` (parsed via ${String(snap.vtEngine ?? 'PTY')}):`,
+                      '',
+                      '```',
+                      text.slice(-3200),
+                      '```',
+                    ].join('\n');
+                    onSendFailureToAgent(snippet);
+                  });
+                }}
+                title="Capture clean ANSI-free libghostty-vt screen snapshot and load into chat composer"
+              >
+                Send Screen → Agent
+              </button>
               <button
                 type="button"
                 className="tk-ghost tk-ghost-sm"

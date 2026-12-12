@@ -8,7 +8,8 @@
 import { defineRoute } from '@mistriwork/mistri/commands';
 import {
   closePtySession,
-  isPtyAvailable,
+  getPtyEngineInfo,
+  getPtyScreenSnapshot,
   listPtyTabs,
   resizePtySession,
   sanitizePtyTabId,
@@ -16,7 +17,7 @@ import {
 } from '../server/ptyManager.ts';
 
 interface PtyInputPayload {
-  readonly action?: 'input' | 'resize' | 'close' | 'list';
+  readonly action?: 'input' | 'resize' | 'close' | 'list' | 'snapshot';
   readonly workspaceId?: number;
   readonly tabId?: string;
   readonly data?: string;
@@ -51,11 +52,17 @@ export default defineRoute({
     const tabId = sanitizePtyTabId(body.tabId);
 
     if (action === 'list') {
+      const info = getPtyEngineInfo();
       return ctx.json({
         ok: true,
-        ptyAvailable: isPtyAvailable(),
+        ...info,
         tabs: listPtyTabs(workspaceId),
       });
+    }
+
+    if (action === 'snapshot') {
+      const snap = getPtyScreenSnapshot(workspaceId, tabId);
+      return ctx.json(snap, snap.ok ? 200 : 404);
     }
 
     if (action === 'resize') {
