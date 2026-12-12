@@ -9,6 +9,7 @@
  */
 import { useState } from 'react';
 import { TextArea, TextField } from '@mistriwork/mistri/ui';
+import type { KanbanImportCandidate, KanbanTaskLiveTelemetry } from './kanbanPipelineHelpers.ts';
 import { UiIcon } from './uiPrimitives.tsx';
 
 export interface WorklistTaskUiItem {
@@ -32,6 +33,8 @@ export interface WorklistModalProps {
   readonly digestMarkdown: string;
   readonly busy: boolean;
   readonly spendBlocked?: boolean;
+  readonly importCandidates?: readonly KanbanImportCandidate[];
+  readonly telemetryByTaskId?: Record<string, KanbanTaskLiveTelemetry>;
   readonly onAddTask: (input: { readonly title: string; readonly prompt: string; readonly branch?: string }) => void;
   readonly onRemoveTask: (taskId: string) => void;
   readonly onMarkStatus: (taskId: string, status: WorklistTaskUiItem['status']) => void;
@@ -91,6 +94,8 @@ export function WorklistModal({
   digestMarkdown,
   busy,
   spendBlocked = false,
+  importCandidates = [],
+  telemetryByTaskId = {},
   onAddTask,
   onRemoveTask,
   onMarkStatus,
@@ -105,13 +110,18 @@ export function WorklistModal({
   const [autoRunTests, setAutoRunTests] = useState(true);
   const [sandboxMode, setSandboxMode] = useState<'host' | 'docker' | 'ssh'>('host');
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('kanban');
+  const [fullCanvas, setFullCanvas] = useState(false);
   const [composerOpen, setComposerOpen] = useState(tasks.length === 0);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFilter, setImportFilter] = useState<'all' | 'github_issue' | 'connector'>('all');
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<string | null>(null);
 
   const queuedCount = tasks.filter((t) => t.status === 'queued').length;
   const runningCount = tasks.filter((t) => t.status === 'running').length;
   const doneCount = tasks.filter((t) => t.status === 'completed').length;
+  const unqueuedCandidates = importCandidates.filter((c) => !c.alreadyQueued);
+  const filteredCandidates = importCandidates.filter((c) => importFilter === 'all' || c.source === importFilter);
 
   const sandboxLabel = sandboxMode === 'host' ? 'Host' : sandboxMode === 'docker' ? 'Docker' : 'SSH';
   const sandboxChipStyle =
@@ -142,24 +152,25 @@ export function WorklistModal({
         position: 'fixed',
         inset: 0,
         zIndex: 83,
-        background: 'color-mix(in srgb, var(--ink) 44%, transparent)',
+        background: fullCanvas ? 'var(--surface)' : 'color-mix(in srgb, var(--ink) 44%, transparent)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 16,
+        padding: fullCanvas ? 0 : 16,
       }}
       onClick={(ev) => {
-        if (ev.target === ev.currentTarget) onClose();
+        if (!fullCanvas && ev.target === ev.currentTarget) onClose();
       }}
     >
       <section
         aria-label="Autonomous Task Worklist"
-        className="tk-modal-card"
+        className={fullCanvas ? undefined : 'tk-modal-card'}
         style={{
-          width: viewMode === 'kanban' ? 'min(1060px, 96vw)' : 'min(780px, 95vw)',
-          maxHeight: '88vh',
-          borderRadius: 'var(--radius)',
-          border: '1px solid var(--line)',
+          width: fullCanvas ? '100vw' : viewMode === 'kanban' ? 'min(1060px, 96vw)' : 'min(780px, 95vw)',
+          height: fullCanvas ? '100vh' : undefined,
+          maxHeight: fullCanvas ? '100vh' : '88vh',
+          borderRadius: fullCanvas ? 0 : 'var(--radius)',
+          border: fullCanvas ? 'none' : '1px solid var(--line)',
           background: 'var(--surface)',
           display: 'flex',
           flexDirection: 'column',
@@ -206,6 +217,16 @@ export function WorklistModal({
                 List ({tasks.length})
               </button>
             </div>
+            <button
+              type="button"
+              className="tk-btn-secondary"
+              style={{ fontSize: 11, height: 26 }}
+              data-active={fullCanvas ? 'true' : undefined}
+              onClick={() => setFullCanvas((v) => !v)}
+              title={fullCanvas ? 'Restore modal view' : 'Expand Agent Command Board to full canvas'}
+            >
+              {fullCanvas ? '⤡ Modal' : '⤢ Full Board'}
+            </button>
             <button type="button" className="tk-ghost tk-ghost-sm" onClick={onClose} aria-label="Close worklist">
               <UiIcon name="close" size={12} />
             </button>
@@ -234,6 +255,16 @@ export function WorklistModal({
               onClick={() => setComposerOpen((v) => !v)}
             >
               {composerOpen ? 'Hide Form' : '+ New Task'}
+            </button>
+            <button
+              type="button"
+              className="tk-btn-secondary"
+              style={{ fontSize: 11.5 }}
+              data-active={importOpen ? 'true' : undefined}
+              onClick={() => setImportOpen((v) => !v)}
+              title="Queue synced GitHub Issues and Connector tickets straight into the Kanban board"
+            >
+              Import Issues ({unqueuedCandidates.length})
             </button>
             {onRunQueue && (
               <>
@@ -287,6 +318,113 @@ export function WorklistModal({
         </div>
 
         <div style={{ padding: '14px 16px', overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 0%', minHeight: 0 }}>
+          {importOpen && (
+            <div
+              style={{
+                border: '1px solid var(--line)',
+                borderRadius: 9,
+                background: 'var(--raised)',
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: 12 }}>Import from GitHub Issues &amp; Connectors</strong>
+                  <div className="tk-seg-track">
+                    {(
+                      [
+                        ['all', 'All'],
+                        ['github_issue', 'GitHub'],
+                        ['connector', 'Connectors'],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className="tk-seg"
+                        data-active={importFilter === id ? 'true' : undefined}
+                        onClick={() => setImportFilter(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {unqueuedCandidates.length > 0 && (
+                    <button
+                      type="button"
+                      className="tk-primary-cta"
+                      style={{ fontSize: 11, height: 24, padding: '0 9px' }}
+                      disabled={busy}
+                      onClick={() => {
+                        for (const c of unqueuedCandidates.slice(0, 3)) {
+                          onAddTask({
+                            title: `[${c.key}] ${c.title}`,
+                            prompt: c.prompt,
+                            branch: c.suggestedBranch,
+                          });
+                        }
+                      }}
+                    >
+                      + Queue Top {Math.min(3, unqueuedCandidates.length)}
+                    </button>
+                  )}
+                  <button type="button" className="tk-ghost tk-ghost-xs" onClick={() => setImportOpen(false)}>
+                    Close
+                  </button>
+                </div>
+              </div>
+              {filteredCandidates.length === 0 ? (
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '6px 2px' }}>
+                  No synced issues or connector tickets yet. Sync GitHub Issues or Connectors (Jira, Slack, Confluence) to queue them here in 1 click.
+                </div>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 8 }}>
+                  {filteredCandidates.slice(0, 8).map((c) => (
+                    <div
+                      key={c.id}
+                      style={{
+                        border: '1px solid var(--line)',
+                        borderRadius: 8,
+                        background: 'var(--surface)',
+                        padding: '8px 10px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 5,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <span className="tk-badge" style={{ fontSize: 9.5, fontFamily: 'var(--mono)', color: c.source === 'github_issue' ? 'var(--accent)' : 'var(--status-warning)' }}>
+                          {c.provider.toUpperCase()} · {c.key}
+                        </span>
+                        <button
+                          type="button"
+                          className={c.alreadyQueued ? 'tk-ghost tk-ghost-xs' : 'tk-btn-secondary'}
+                          style={{ fontSize: 10.5, height: 22, padding: '0 7px' }}
+                          disabled={busy || c.alreadyQueued}
+                          onClick={() =>
+                            onAddTask({
+                              title: `[${c.key}] ${c.title}`,
+                              prompt: c.prompt,
+                              branch: c.suggestedBranch,
+                            })
+                          }
+                        >
+                          {c.alreadyQueued ? 'Queued ✓' : '+ Queue'}
+                        </button>
+                      </div>
+                      <strong style={{ fontSize: 11.5, lineHeight: 1.3 }}>{c.title}</strong>
+                      <code style={{ fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>{c.suggestedBranch}</code>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           {spendBlocked && (
             <div
               style={{
@@ -428,7 +566,12 @@ export function WorklistModal({
                         <span>Drop cards here</span>
                       </div>
                     ) : (
-                      colTasks.map((t) => (
+                      colTasks.map((t) => {
+                        const tele = telemetryByTaskId[t.id];
+                        const cardPrUrl = t.prUrl || tele?.prUrl;
+                        const hasDiffStats =
+                          tele && ((tele.additions ?? 0) > 0 || (tele.deletions ?? 0) > 0);
+                        return (
                         <article
                           key={t.id}
                           className="tk-kanban-card"
@@ -466,6 +609,51 @@ export function WorklistModal({
                             >
                               {sandboxLabel}
                             </span>
+                            {tele?.liveSessionStatus === 'running' && (
+                              <span
+                                className="tk-badge"
+                                style={{
+                                  fontSize: 9.5,
+                                  fontFamily: 'var(--mono)',
+                                  color: 'var(--accent)',
+                                  background: 'color-mix(in srgb, var(--accent) 12%, var(--surface))',
+                                  borderColor: 'color-mix(in srgb, var(--accent) 36%, var(--line))',
+                                }}
+                              >
+                                ● Live
+                              </span>
+                            )}
+                            {hasDiffStats && (
+                              <span
+                                className="tk-badge tk-num"
+                                style={{ fontSize: 9.5, fontFamily: 'var(--mono)', gap: 4 }}
+                                title={tele?.filesChanged ? `${tele.filesChanged} file(s) changed` : 'Live worktree diff'}
+                              >
+                                <span style={{ color: 'var(--status-good)' }}>+{tele?.additions ?? 0}</span>
+                                <span style={{ color: 'var(--status-critical)' }}>-{tele?.deletions ?? 0}</span>
+                              </span>
+                            )}
+                            {tele?.checksStatus && tele.checksStatus !== 'unknown' && (
+                              <span
+                                className="tk-badge"
+                                style={{
+                                  fontSize: 9.5,
+                                  fontFamily: 'var(--mono)',
+                                  color:
+                                    tele.checksStatus === 'passed'
+                                      ? 'var(--status-good)'
+                                      : tele.checksStatus === 'failing'
+                                        ? 'var(--status-critical)'
+                                        : 'var(--status-warning)',
+                                }}
+                              >
+                                {tele.checksStatus === 'passed'
+                                  ? '✓ CI'
+                                  : tele.checksStatus === 'failing'
+                                    ? '✕ CI'
+                                    : '● CI'}
+                              </span>
+                            )}
                             {t.branch && (
                               <code
                                 style={{
@@ -554,20 +742,21 @@ export function WorklistModal({
                                 </button>
                               )}
                             </div>
-                            {t.prUrl && (
+                            {cardPrUrl && (
                               <a
-                                href={t.prUrl}
+                                href={cardPrUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="tk-badge"
                                 style={{ fontSize: 10, color: 'var(--accent)', textDecoration: 'none' }}
                               >
-                                Draft PR ↗
+                                {tele?.prNumber ? `PR #${tele.prNumber} ↗` : 'Draft PR ↗'}
                               </a>
                             )}
                           </div>
                         </article>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 );

@@ -9,6 +9,8 @@ import { useMemo, useState } from 'react';
 import { TextField } from '@mistriwork/mistri/page';
 import { extractCodeOutlineSymbols } from '../workbenchHelpers.ts';
 
+import type { DiagnosticItemView } from './DiagnosticsStrip.tsx';
+
 export interface SymbolDefinitionUi {
   readonly name: string;
   readonly kind: string;
@@ -48,10 +50,14 @@ export function CodeOutlineStrip({
   onPreviewRename,
   onApplyRename,
   editing = false,
+  autoInlineSuggest = true,
+  onToggleAutoInlineSuggest,
   inlineCompletion,
   onRequestInlineComplete,
   onAcceptInlineComplete,
   onDismissInlineComplete,
+  fileDiagnostics = [],
+  onFixFileDiagnostics,
 }: {
   readonly content: string;
   readonly onFindReferences: (symbolName: string) => void;
@@ -64,15 +70,21 @@ export function CodeOutlineStrip({
   readonly onPreviewRename?: (oldName: string, newName: string) => void;
   readonly onApplyRename?: (oldName: string, newName: string) => void;
   readonly editing?: boolean;
+  readonly autoInlineSuggest?: boolean;
+  readonly onToggleAutoInlineSuggest?: () => void;
   readonly inlineCompletion?: InlineCompletionUi | null;
   readonly onRequestInlineComplete?: () => void;
   readonly onAcceptInlineComplete?: (insertText: string) => void;
   readonly onDismissInlineComplete?: () => void;
+  readonly fileDiagnostics?: readonly DiagnosticItemView[];
+  readonly onFixFileDiagnostics?: () => void;
 }) {
   const symbols = useMemo(() => extractCodeOutlineSymbols(content, 20), [content]);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
-  if (symbols.length === 0 && !editing) return null;
+  const diagErrors = useMemo(() => fileDiagnostics.filter((d) => d.severity === 'error').length, [fileDiagnostics]);
+  const diagWarnings = useMemo(() => fileDiagnostics.filter((d) => d.severity !== 'error').length, [fileDiagnostics]);
+  if (symbols.length === 0 && !editing && fileDiagnostics.length === 0) return null;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
@@ -107,9 +119,25 @@ export function CodeOutlineStrip({
             className="tk-ghost tk-ghost-xs"
             style={{ color: 'var(--accent)', fontWeight: 600, flexShrink: 0 }}
             onClick={onRequestInlineComplete}
-            title="Suggest symbol-index or structural inline Tab completion at end of draft"
+            title="Suggest symbol-index or structural inline Tab completion (Alt+\\)"
           >
             Tab Suggest
+          </button>
+        )}
+        {editing && onToggleAutoInlineSuggest && (
+          <button
+            type="button"
+            className="tk-ghost tk-ghost-xs"
+            data-active={autoInlineSuggest ? 'true' : undefined}
+            style={{ fontSize: 10, flexShrink: 0 }}
+            onClick={onToggleAutoInlineSuggest}
+            title="Automatically surface live ghost-text Tab suggestions as you edit"
+          >
+            <span
+              className="tk-dot"
+              style={{ background: autoInlineSuggest ? 'var(--status-good)' : 'var(--line-strong)' }}
+            />
+            Auto-Tab
           </button>
         )}
         {symbols.map((sym) => (
@@ -132,8 +160,21 @@ export function CodeOutlineStrip({
             <span style={{ color: 'var(--ink-muted)' }}>:{sym.line}</span>
           </button>
         ))}
+        <span
+          style={{
+            marginLeft: 'auto',
+            fontSize: 10,
+            fontFamily: 'var(--mono)',
+            color: 'var(--ink-muted)',
+            opacity: 0.8,
+            flexShrink: 0,
+          }}
+          title="Hold Cmd/Ctrl and click any symbol in the code pane to inspect its definition (Cmd/Ctrl+Shift+Click for Find Refs)"
+        >
+          ⌘-Click: Def
+        </span>
       </div>
-      {editing && inlineCompletion && inlineCompletion.insertText && (
+      {fileDiagnostics.length > 0 && (
         <div
           style={{
             display: 'flex',
@@ -142,20 +183,91 @@ export function CodeOutlineStrip({
             gap: 8,
             padding: '5px 10px',
             borderBottom: '1px solid var(--line)',
-            background: 'var(--raised)',
+            background:
+              diagErrors > 0
+                ? 'color-mix(in srgb, var(--status-critical) 7%, var(--surface))'
+                : 'color-mix(in srgb, var(--status-warning) 8%, var(--surface))',
             fontSize: 11,
             flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
-            <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--status-good)', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0, flex: 1 }}>
+            <span
+              className="tk-badge tk-num"
+              style={{
+                fontSize: 10,
+                fontFamily: 'var(--mono)',
+                fontWeight: 600,
+                color: diagErrors > 0 ? 'var(--status-critical)' : 'var(--status-warning)',
+              }}
+            >
+              LSP · {diagErrors} err · {diagWarnings} warn
+            </span>
+            {fileDiagnostics.slice(0, 2).map((d, idx) => (
+              <span
+                key={`${d.line}-${idx}-${d.code ?? ''}`}
+                style={{
+                  fontFamily: 'var(--mono)',
+                  fontSize: 10.5,
+                  color: 'var(--ink)',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  maxWidth: 360,
+                }}
+                title={`Line ${d.line}: ${d.message}`}
+              >
+                <strong style={{ color: d.severity === 'error' ? 'var(--status-critical)' : 'var(--status-warning)' }}>
+                  L{d.line}
+                </strong>{' '}
+                {d.message}
+              </span>
+            ))}
+          </div>
+          {onFixFileDiagnostics && (
+            <button
+              type="button"
+              className="tk-btn-secondary"
+              style={{ fontSize: 10.5, height: 22, padding: '0 8px', flexShrink: 0 }}
+              onClick={onFixFileDiagnostics}
+            >
+              Fix with Agent →
+            </button>
+          )}
+        </div>
+      )}
+      {editing && inlineCompletion && inlineCompletion.insertText && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            padding: '6px 10px',
+            borderBottom: '1px solid var(--line)',
+            background: 'color-mix(in srgb, var(--accent) 7%, var(--raised))',
+            fontSize: 11,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, flex: 1 }}>
+            <span
+              className="tk-badge"
+              style={{
+                fontSize: 9.5,
+                fontFamily: 'var(--mono)',
+                color: 'var(--status-good)',
+                flexShrink: 0,
+              }}
+            >
               {inlineCompletion.label}
             </span>
             <code
               style={{
                 fontFamily: 'var(--mono)',
-                fontSize: 10.5,
+                fontSize: 11,
                 color: 'var(--ink-muted)',
+                fontStyle: 'italic',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
@@ -164,20 +276,20 @@ export function CodeOutlineStrip({
               {inlineCompletion.insertText.replace(/\n/g, ' ↵ ')}
             </code>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
             {onAcceptInlineComplete && (
               <button
                 type="button"
                 className="tk-primary-cta"
-                style={{ padding: '1px 8px', fontSize: 10.5 }}
+                style={{ padding: '1px 8px', height: 22, fontSize: 10.5 }}
                 onClick={() => onAcceptInlineComplete(inlineCompletion.insertText)}
               >
-                Insert (Tab)
+                Accept (Tab)
               </button>
             )}
             {onDismissInlineComplete && (
-              <button type="button" className="tk-ghost tk-ghost-xs" onClick={onDismissInlineComplete}>
-                ×
+              <button type="button" className="tk-ghost tk-ghost-xs" onClick={onDismissInlineComplete} title="Dismiss (Esc)">
+                Esc
               </button>
             )}
           </div>

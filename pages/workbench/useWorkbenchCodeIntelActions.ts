@@ -293,10 +293,14 @@ export function useWorkbenchCodeIntelActions(opts: UseWorkbenchCodeIntelActionsO
     }
   }
 
-  async function handleRequestInlineComplete() {
+  async function handleRequestInlineComplete(callOpts?: { readonly silent?: boolean }) {
     const repoId = resolveRepoId();
     if (!repoId || !opts.loadedFile) return;
     const text = opts.draftFileContent;
+    if (!text.trim()) {
+      opts.setInlineCompletion(null);
+      return;
+    }
     try {
       const outcome = await opts.cmdManageLspIntelligence.run(
         { id: repoId },
@@ -313,11 +317,15 @@ export function useWorkbenchCodeIntelActions(opts: UseWorkbenchCodeIntelActionsO
           opts.setInlineCompletion({ insertText: parsed.insertText, label: parsed.label, source: parsed.source });
         } else {
           opts.setInlineCompletion(null);
-          opts.notify('info', 'No inline completion available at the end of the current draft.');
+          if (!callOpts?.silent) {
+            opts.notify('info', 'No inline completion available at the end of the current draft.');
+          }
         }
       }
     } catch (err) {
-      opts.notify('bad', err instanceof Error ? err.message : String(err));
+      if (!callOpts?.silent) {
+        opts.notify('bad', err instanceof Error ? err.message : String(err));
+      }
     }
   }
 

@@ -5,7 +5,17 @@
  * `page.useAgentStream`, `page.useAgentStreams`), `@mistriwork/agent-ui`, and `@mistriwork/agent-ui/pierre`
  * backed by `@pierre/diffs@1.7.2` + `@pierre/diffs/edit`.
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
 import * as pierreDiffs from '@pierre/diffs/react';
 import { Editor as PierreEditor } from '@pierre/diffs/edit';
 import {
@@ -73,6 +83,11 @@ import {
   type WorktreeCheckpointView,
 } from './workbench/CheckpointsModal.tsx';
 import { CodeOutlineStrip } from './workbench/CodeOutlineStrip.tsx';
+import {
+  extractClickedIdentifierFromMouseEvent,
+  filterDiagnosticsForFile,
+  mergeDiagnosticsIntoAnnotations,
+} from './workbench/editorIntelHelpers.ts';
 import {
   ComposerDock,
   type ComposerImageAttachment,
@@ -172,6 +187,10 @@ import {
 } from './workbench/GitBranchStashModal.tsx';
 import { type TestRunReportView } from './workbench/TestRunnerPanel.tsx';
 import { WorklistModal, type WorklistTaskUiItem } from './workbench/WorklistModal.tsx';
+import {
+  buildKanbanImportCandidates,
+  computeKanbanTelemetryMap,
+} from './workbench/kanbanPipelineHelpers.ts';
 import { useLiveSessionPresence } from './workbench/useLiveSessionPresence.ts';
 import { useWorkbenchInboxAlerts } from './workbench/useWorkbenchInboxAlerts.ts';
 import { useWorkbenchShortcuts } from './workbench/useWorkbenchShortcuts.ts';
@@ -610,6 +629,7 @@ function TaksalIDE() {
   const [workspaceFilesCache, setWorkspaceFilesCache] = useState<Record<number, readonly string[]>>({});
   const [fileLoading, setFileLoading] = useState(false);
   const [editingFile, setEditingFile] = useState(false);
+  const [autoInlineSuggest, setAutoInlineSuggest] = useState(true);
   const [codeViewMode, setCodeViewMode] = useState<'preview' | 'split' | 'source'>('preview');
   const [draftFileContent, setDraftFileContent] = useState('');
   const hasUnsavedEditorChanges = editingFile && loadedFile != null && draftFileContent !== loadedFile.content;
@@ -1225,8 +1245,8 @@ function TaksalIDE() {
   const [hygieneSweeping, setHygieneSweeping] = useState(false);
   const [shippingPr, setShippingPr] = useState(false);
   const [diagnosticsByWs, setDiagnosticsByWs] = useState<Record<number, DiagnosticsReportView>>({});
-  const handleRunDiagnostics = async (workspaceId: number) => {
-    await runAction(async () => {
+  const handleRunDiagnostics = async (workspaceId: number, diagOpts?: { readonly silent?: boolean }) => {
+    const execDiag = async () => {
       const out = await cmdInspectDiagnostics.run({ id: workspaceId }, {});
       if (out.status === 'applied' && out.output) {
         let items: DiagnosticItemView[] = [];
@@ -1249,10 +1269,17 @@ function TaksalIDE() {
             summary: out.output.summary,
           },
         }));
-        notify(out.output.ok ? 'good' : 'bad', out.output.summary);
+        if (!diagOpts?.silent) {
+          notify(out.output.ok ? 'good' : 'bad', out.output.summary);
+        }
       }
       return out;
-    });
+    };
+    if (diagOpts?.silent) {
+      await execDiag().catch(() => undefined);
+      return;
+    }
+    await runAction(execDiag);
   };
   const [repoMemoryEntries, setRepoMemoryEntries] = useState<readonly RepoMemoryEntryView[]>([]);
   const [repoPersonas, setRepoPersonas] = useState<readonly AgentPersonaView[]>([]);
@@ -2093,9 +2120,16 @@ function TaksalIDE() {
     });
   }, [activeAttached, workspaceList, workspaceFilesCache, loadedFile, multiRepoFilePatches]);
 
+  const activeFileDiagnostics = useMemo(() => {
+    if (!loadedFile) return [];
+    const wsDiag = diagnosticsByWs[loadedFile.workspaceId];
+    if (!wsDiag || wsDiag.items.length === 0) return [];
+    return filterDiagnosticsForFile(wsDiag.items, loadedFile.path);
+  }, [diagnosticsByWs, loadedFile]);
+
   const activeFileAnnotations = useMemo<CodeAnnotation[]>(() => {
     if (!loadedFile) return [];
-    return diffCommentList
+    const comments: CodeAnnotation[] = diffCommentList
       .filter((c) => c.workspace_id === loadedFile.workspaceId && c.file_path === loadedFile.path)
       .map((c) => ({
         id: String(c.id),
@@ -2103,7 +2137,8 @@ function TaksalIDE() {
         author: c.body.startsWith('[GH @') ? 'GitHub' : c.status,
         body: c.body,
       }));
-  }, [diffCommentList, loadedFile]);
+    return mergeDiagnosticsIntoAnnotations(comments, activeFileDiagnostics, loadedFile.path);
+  }, [diffCommentList, loadedFile, activeFileDiagnostics]);
 
   const scopedComments = useMemo(() => {
     const allowedWsIds = new Set(scopedWorkspacesForDiff.map((w) => w.workspaceId));
@@ -2752,6 +2787,54 @@ function TaksalIDE() {
     cmdSearchSessionWorkspaces,
     cmdManageLspIntelligence,
   });
+
+  // Wave 72: Debounced live ghost-text inline Tab suggest while editing
+  useEffect(() => {
+    if (!editingFile || !autoInlineSuggest || !loadedFile) return;
+    if (draftFileContent === loadedFile.content) return;
+    const timer = window.setTimeout(() => {
+      void handleRequestInlineComplete({ silent: true });
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [editingFile, autoInlineSuggest, draftFileContent, loadedFile?.path]);
+
+  function handleCodeSurfaceKeyDown(ev: ReactKeyboardEvent<HTMLDivElement>) {
+    if (!editingFile) return;
+    if (ev.key === 'Tab' && inlineCompletion?.insertText && !ev.shiftKey && !ev.metaKey && !ev.ctrlKey) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const snippet = inlineCompletion.insertText;
+      setDraftFileContent((prev) => `${prev}${snippet}`);
+      setInlineCompletion(null);
+      return;
+    }
+    if (ev.key === 'Escape' && inlineCompletion) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setInlineCompletion(null);
+      return;
+    }
+    if (ev.altKey && (ev.key === '\\' || ev.code === 'Backslash')) {
+      ev.preventDefault();
+      void handleRequestInlineComplete();
+    }
+  }
+
+  function handleCodeSurfaceClick(ev: ReactMouseEvent<HTMLDivElement>) {
+    if (!ev.metaKey && !ev.ctrlKey) return;
+    const sym = extractClickedIdentifierFromMouseEvent(ev);
+    if (!sym) return;
+    ev.preventDefault();
+    if (ev.shiftKey) {
+      setSearchQuery(sym);
+      setMainTab('search');
+      void handleSearchCode(sym, 'attached');
+      notify('info', `Finding references for ${sym}…`);
+      return;
+    }
+    setRenamePreview(null);
+    void handleInspectSymbolDefinition(sym);
+  }
 
   async function handleInspectPrompt() {
     if (!activeSession) return;
@@ -6797,6 +6880,9 @@ function TaksalIDE() {
                                             if (res.status === 'applied') {
                                               setLoadedFile((prev) => (prev ? { ...prev, content: draftFileContent } : prev));
                                               setEditingFile(false);
+                                              setInlineCompletion(null);
+                                              // Wave 72: Stream live LSP/type diagnostics immediately after save
+                                              void handleRunDiagnostics(loadedFile.workspaceId, { silent: true });
                                             }
                                             return res;
                                           });
@@ -6844,6 +6930,8 @@ function TaksalIDE() {
                                       padding: '12px 14px',
                                       borderRight: '1px solid var(--line)',
                                     }}
+                                    onKeyDownCapture={handleCodeSurfaceKeyDown}
+                                    onClick={handleCodeSurfaceClick}
                                   >
                                     <CodeSurface
                                       path={loadedFile.path}
@@ -6904,6 +6992,8 @@ function TaksalIDE() {
                                       onPreviewRename={(oldName, newName) => void handleSymbolRename(oldName, newName, false)}
                                       onApplyRename={(oldName, newName) => void handleSymbolRename(oldName, newName, true)}
                                       editing={editingFile}
+                                      autoInlineSuggest={autoInlineSuggest}
+                                      onToggleAutoInlineSuggest={() => setAutoInlineSuggest((v) => !v)}
                                       inlineCompletion={inlineCompletion}
                                       onRequestInlineComplete={() => void handleRequestInlineComplete()}
                                       onAcceptInlineComplete={(insertText) => {
@@ -6911,6 +7001,20 @@ function TaksalIDE() {
                                         setInlineCompletion(null);
                                       }}
                                       onDismissInlineComplete={() => setInlineCompletion(null)}
+                                      fileDiagnostics={activeFileDiagnostics}
+                                      onFixFileDiagnostics={
+                                        loadedFile && activeFileDiagnostics.length > 0
+                                          ? () => {
+                                              const summary = activeFileDiagnostics
+                                                .slice(0, 6)
+                                                .map((d) => `- ${loadedFile.path}:${d.line} [${d.severity}${d.code ? ` ${d.code}` : ''}] ${d.message}`)
+                                                .join('\n');
+                                              setComposerText(`Fix these diagnostics in \`${loadedFile.path}\`:\n${summary}`);
+                                              setShowChatPane(true);
+                                              notify('info', `Loaded ${activeFileDiagnostics.length} diagnostic(s) into composer.`);
+                                            }
+                                          : undefined
+                                      }
                                       onFindReferences={(sym) => {
                                         setSearchQuery(sym);
                                         setMainTab('search');
@@ -6918,15 +7022,17 @@ function TaksalIDE() {
                                       }}
                                     />
                                   </div>
-                                  <CodeSurface
-                                    path={loadedFile?.path ?? 'server/worktree.ts'}
-                                    content={activeCodeText}
-                                    language={loadedFile?.language}
-                                    editable={editingFile}
-                                    onChange={setDraftFileContent}
-                                    annotations={activeFileAnnotations}
-                                    onAddToChat={handleAddToChat}
-                                  />
+                                  <div onKeyDownCapture={handleCodeSurfaceKeyDown} onClick={handleCodeSurfaceClick}>
+                                    <CodeSurface
+                                      path={loadedFile?.path ?? 'server/worktree.ts'}
+                                      content={activeCodeText}
+                                      language={loadedFile?.language}
+                                      editable={editingFile}
+                                      onChange={setDraftFileContent}
+                                      annotations={activeFileAnnotations}
+                                      onAddToChat={handleAddToChat}
+                                    />
+                                  </div>
                                 </div>
                               )}
                             </>
@@ -9234,7 +9340,7 @@ function TaksalIDE() {
           }}
         />
 
-        {/* === MODAL: AUTONOMOUS TASK WORKLIST (Wave 48.3) === */}
+        {/* === MODAL: AUTONOMOUS TASK WORKLIST (Wave 48.3 + Wave 73 Full-Canvas & Issue Pipeline) === */}
         <WorklistModal
           open={worklistOpen}
           repoName={focusedRepo?.name ?? repoList[0]?.name ?? 'Repository'}
@@ -9242,6 +9348,41 @@ function TaksalIDE() {
           digestMarkdown={worklistDigest}
           busy={busy}
           spendBlocked={spendBudget.shouldBlockLaunch}
+          importCandidates={buildKanbanImportCandidates(
+            externalItemList.map((item) => ({
+              id: item.id,
+              provider: item.provider,
+              external_key: item.external_key,
+              title: item.title,
+              summary: item.subtitle || item.body_markdown || '',
+              url: item.url,
+            })),
+            worklistTasks,
+          )}
+          telemetryByTaskId={computeKanbanTelemetryMap(worklistTasks, {
+            workspaces: workspaceList.map((w) => ({
+              id: w.id,
+              branch: w.branch,
+              pr_url: w.pr_url,
+              files_changed: w.files_changed,
+            })),
+            sessions: sessionList.map((s) => {
+              const primaryWs = workspaceList.find((w) => w.id === s.workspace_id);
+              return {
+                id: s.id,
+                title: s.title,
+                status: s.status,
+                branch: primaryWs?.branch ?? null,
+              };
+            }),
+            prs: githubPrList.map((p) => ({
+              pr_number: p.pr_number,
+              head_branch: p.head_branch,
+              pr_url: p.pr_url,
+              checks_status: p.ci_status,
+              state: p.state,
+            })),
+          })}
           onAddTask={(input) => void handleAddWorklistTask(input)}
           onRemoveTask={(taskId) => void handleRemoveWorklistTask(taskId)}
           onMarkStatus={(taskId, status) => void handleUpdateWorklistStatus(taskId, status)}
