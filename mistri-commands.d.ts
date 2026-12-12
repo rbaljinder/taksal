@@ -79,6 +79,7 @@ export type Commands = {
   pickRaceWinner: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["pickRaceWinner"]> };
   pinExternalItemToSession: { target: "external_item"; targets: "one"; input: "session_id"; output: CommandOutput<CommandModule["pinExternalItemToSession"]> };
   probeExternalMcpServers: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["probeExternalMcpServers"]> };
+  queryCodeIntelligence: { target: "repository"; targets: "one"; input: "action" | "query" | "symbol_name" | "from_file" | "limit" | "command" | "docker_image" | "network_mode" | "dry_run"; output: CommandOutput<CommandModule["queryCodeIntelligence"]> };
   readWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path"; output: CommandOutput<CommandModule["readWorktreeFile"]> };
   refreshDiff: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["refreshDiff"]> };
   registerGithubRepo: { target: "repository"; targets: "one"; input: "slug" | "name" | "default_branch" | "remote_url"; output: CommandOutput<CommandModule["registerGithubRepo"]> };

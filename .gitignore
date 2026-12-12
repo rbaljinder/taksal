@@ -1,5 +1,6 @@
 node_modules/
 .taksal/worktrees/
+.taksal/code-index.json
 .mistri/
 taksal.db
 taksal.db-wal

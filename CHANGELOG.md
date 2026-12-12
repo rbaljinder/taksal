@@ -28,9 +28,12 @@ All notable changes to **Taksal** are documented in this file.
 - **Edit & Approve:** Inline `Edit` / `Run Edited` command override on `Needs You` approval cards.
 - **Repo-Native Permission Rules (`.taksal/permissions.json`):** Enforce `allow` / `ask` / `deny` command and path rules deterministically in `server/agent.ts` and the inline Settings editor.
 - **Autonomous Worklist Agent Factory (`.taksal/worklist.json`):** Enqueue tasks and run unattended sequential batches (`Run Queue ▶` or `taksal worklist run`) with `.taksal/permissions.json` guardrails, daily USD spend caps, automatic failing-test retry-fix loops (`maxTestRetries`), deterministic branch slugs, and Draft PR creation hooks.
-- **Headless CLI Parity:** Added `taksal ask`, `taksal handoff`, `taksal deploy-verify`, `taksal worklist`, `taksal hooks`, and `taksal import` subcommands.
+- **Headless CLI Parity:** Added `taksal ask`, `taksal handoff`, `taksal deploy-verify`, `taksal worklist`, `taksal hooks`, `taksal import`, `taksal mesh`, `taksal index`, and `taksal sandbox` subcommands.
 
-### Code Intelligence, Diffs & Live Testing
+### Code Intelligence, Diffs, Sandboxing & Live Testing
+- **Hybrid BM25 + Import-Graph Semantic Codebase Index (`server/codeIndex.ts` + `Search → Semantic`):** Incremental mtime/size-cached `.taksal/code-index.json` supporting TS/JS/Python/Go/Rust symbols, CamelCase/snake_case BM25 ranking, symbol-name & filename boosts, reverse-import centrality (`imported by N`), and the **`search_codebase_semantic`** coding-agent tool.
+- **Go-to-Definition, Hover Signature & Caller Graph (`CodeOutlineStrip.tsx` + `resolve_symbol_definition`):** Clicking any symbol in the editor Outline resolves its exact definition, verbatim signature + JSDoc, and reverse importer callers inline with 1-click **Jump to Def** and **Find Refs**.
+- **Optional Hardened Docker Worktree Sandbox (`server/dockerSandbox.ts` + `taksal sandbox`):** Ephemeral capability-dropped container runner (`--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--network=none`, memory/CPU/PID limits, zero host secrets) strictly mounted to the isolated Git worktree, wired into autonomous worklist test runs (`sandboxMode: 'docker'`).
 - **Diff Scope Switcher (`Working` / `Staged` / `vs Base`):** Integrated directly into the Changed files rail (`ReviewFileTree.tsx`).
 - **Live Streaming Test Runner (`Tests` Tab):** Auto-detects `node --test`, `vitest`, `jest`, `pytest`, `go test`, and `cargo test`, streams live stdout/stderr over `/taksal/terminal-stream` SSE with a **Stop** button, and provides a 1-click **Fix Failing Test →** composer loop.
 - **Per-Hunk AI Actions, Related-Import Pinning & Chat Patch Apply:** Added per-hunk `Explain`/`Test` triggers, related-import pinning suggestions, cross-file symbol references, and 1-click **Apply Patch to Worktree** buttons on fenced diff blocks.

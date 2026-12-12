@@ -208,6 +208,7 @@ import {
   manageRepoHooks,
 } from './server/commands/wave58To59Commands.ts';
 import { manageAgentMesh } from './server/commands/wave61Commands.ts';
+import { queryCodeIntelligence } from './server/commands/wave62Commands.ts';
 
 export {
   findSymbolReferencesCmd,
@@ -219,6 +220,7 @@ export {
   manageRepoHooks,
   manageRepoPermissions,
   manageWorklistTasks,
+  queryCodeIntelligence,
   runWorktreeTestSuite,
   cancelGithubActionRun,
   createMultiRepoPRs,
@@ -3064,6 +3066,7 @@ export default defineCommands({
   manageRepoHooks,
   importExternalSetup,
   manageAgentMesh,
+  queryCodeIntelligence,
   inspectScopedWorktreeDiff,
   runWorktreeTestSuite,
   findSymbolReferencesCmd,

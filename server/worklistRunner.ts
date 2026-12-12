@@ -9,7 +9,13 @@
  * - Structured morning digest & per-task execution summary persistence
  */
 import { loadRepoPermissionPolicy, evaluateCommandPermission } from './permissions.ts';
-import { buildFixFailingTestPrompt, runWorktreeTests, type WorktreeTestRunReport } from './testRunner.ts';
+import { probeDockerSandbox, runInDockerSandbox } from './dockerSandbox.ts';
+import {
+  buildFixFailingTestPrompt,
+  detectWorkspaceTestRunner,
+  runWorktreeTests,
+  type WorktreeTestRunReport,
+} from './testRunner.ts';
 import {
   buildWorklistDigestMarkdown,
   loadWorklistTasks,
@@ -100,6 +106,9 @@ export async function runAutonomousWorklistBatch(
     readonly maxTasks?: number;
     readonly autoRunTests?: boolean;
     readonly maxTestRetries?: number;
+    readonly sandboxMode?: 'host' | 'docker';
+    readonly dockerImage?: string;
+    readonly dockerNetworkMode?: 'none' | 'bridge';
     readonly currentSpendUsd?: number;
     readonly dailyUsdCap?: number;
     readonly nowIso?: string;
@@ -120,6 +129,8 @@ export async function runAutonomousWorklistBatch(
   const maxTasks = Math.max(1, Math.min(20, options?.maxTasks ?? 3));
   const autoRunTests = Boolean(options?.autoRunTests);
   const maxTestRetries = Math.max(0, Math.min(3, options?.maxTestRetries ?? 1));
+  const sandboxMode = options?.sandboxMode === 'docker' ? 'docker' : 'host';
+  const dockerProbe = sandboxMode === 'docker' ? probeDockerSandbox() : null;
   const dailyUsdCap = options?.dailyUsdCap ?? 0;
   let runningSpendUsd = options?.currentSpendUsd ?? 0;
 
@@ -181,9 +192,33 @@ export async function runAutonomousWorklistBatch(
 
       if (autoRunTests) {
         try {
-          const testRes = options?.runTests
-            ? await options.runTests({ attempt, branch })
-            : await runWorktreeTests(repoRoot, { timeoutMs: 45_000 });
+          let testRes: Pick<WorktreeTestRunReport, 'ok' | 'summary'> & {
+            readonly command?: string;
+            readonly failureExcerpt?: string;
+          };
+          if (options?.runTests) {
+            testRes = await options.runTests({ attempt, branch });
+          } else if (sandboxMode === 'docker' && dockerProbe?.daemonReachable) {
+            const detected = detectWorkspaceTestRunner(repoRoot);
+            const testCmd = [detected.cmd, ...detected.baseArgs].join(' ');
+            const dockerRes = await runInDockerSandbox({
+              worktreePath: repoRoot,
+              command: testCmd,
+              image: options?.dockerImage,
+              networkMode: options?.dockerNetworkMode ?? 'none',
+              timeoutMs: 45_000,
+            });
+            testRes = {
+              ok: dockerRes.ok,
+              command: testCmd,
+              summary: dockerRes.ok
+                ? `Docker (${dockerRes.image}) passed in ${dockerRes.durationMs}ms`
+                : `Docker (${dockerRes.image}) exited ${dockerRes.exitCode}`,
+              failureExcerpt: (dockerRes.stderr || dockerRes.stdout).slice(0, 1200),
+            };
+          } else {
+            testRes = await runWorktreeTests(repoRoot, { timeoutMs: 45_000 });
+          }
           testsOk = testRes.ok;
           lastTestsSummary = testRes.summary;
           if (testRes.ok) {

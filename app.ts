@@ -143,6 +143,7 @@ const operatorCommands = [
   'manageRepoHooks',
   'importExternalSetup',
   'manageAgentMesh',
+  'queryCodeIntelligence',
   'inspectScopedWorktreeDiff',
   'runWorktreeTestSuite',
   'findSymbolReferencesCmd',

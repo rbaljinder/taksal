@@ -724,6 +724,94 @@ if (cmd === 'mesh') {
   process.exit(0);
 }
 
+if (cmd === 'index') {
+  const sub = (positionals[1] || 'stats').trim().toLowerCase();
+  const repoDir = resolve(process.cwd());
+  const { buildOrRefreshCodeIndex, resolveSymbolDefinition, searchCodebaseSemantic } = await import(
+    new URL('../server/codeIndex.ts', import.meta.url).href
+  );
+  if (sub === 'search') {
+    const query = positionals.slice(2).join(' ').trim();
+    if (!query) {
+      console.error('Usage: taksal index search "<conceptual query>" [--limit 10] [--json]');
+      process.exit(2);
+    }
+    const limit = Math.max(1, Math.min(30, Number(getFlagValue('--limit') ?? 10) || 10));
+    const out = searchCodebaseSemantic(repoDir, query, { limit });
+    if (asJson) console.log(JSON.stringify(out, null, 2));
+    else {
+      console.log(`Semantic search "${query}" -> ${out.results.length} file(s) (${out.stats.filesIndexed} indexed, ${out.stats.durationMs}ms)`);
+      for (const r of out.results) {
+        console.log(`  [${r.score.toFixed(2)}] ${r.path}:${r.line} (importedBy=${r.importedBy.length}) — ${r.snippet}`);
+      }
+    }
+    process.exit(0);
+  }
+  if (sub === 'def' || sub === 'definition') {
+    const symbolName = (positionals[2] || '').trim();
+    if (!symbolName) {
+      console.error('Usage: taksal index def <SymbolName> [--from <file>] [--json]');
+      process.exit(2);
+    }
+    const fromFile = getFlagValue('--from') || undefined;
+    const out = resolveSymbolDefinition(repoDir, symbolName, fromFile);
+    if (asJson) console.log(JSON.stringify(out, null, 2));
+    else if (out.definitions.length === 0) {
+      console.log(`No symbol definitions found for "${symbolName}".`);
+    } else {
+      for (const d of out.definitions) {
+        console.log(`  [${d.priority}] ${d.kind} ${d.name} @ ${d.path}:${d.line} (importedBy=${d.importedBy.length})`);
+        console.log(`    ${d.signature}`);
+        if (d.doc) console.log(`    // ${d.doc}`);
+      }
+    }
+    process.exit(0);
+  }
+  const built = buildOrRefreshCodeIndex(repoDir);
+  if (asJson) console.log(JSON.stringify(built.stats, null, 2));
+  else {
+    console.log(
+      `Taksal Code Index (${basename(repoDir)}): ${built.stats.filesIndexed} files, ${built.stats.totalSymbols} symbols, ${built.stats.totalEdges} import edges (${built.stats.cachedHits} cached, ${built.stats.reparsed} reparsed in ${built.stats.durationMs}ms)`,
+    );
+  }
+  process.exit(0);
+}
+
+if (cmd === 'sandbox') {
+  const sub = (positionals[1] || 'probe').trim().toLowerCase();
+  const repoDir = resolve(process.cwd());
+  const { probeDockerSandbox, runInDockerSandbox } = await import(
+    new URL('../server/dockerSandbox.ts', import.meta.url).href
+  );
+  if (sub === 'run') {
+    const command = positionals.slice(2).join(' ').trim();
+    if (!command) {
+      console.error('Usage: taksal sandbox run "<command>" [--image node:22-alpine] [--network none|bridge] [--dry-run] [--json]');
+      process.exit(2);
+    }
+    const image = getFlagValue('--image') || undefined;
+    const network = getFlagValue('--network') === 'bridge' ? 'bridge' : 'none';
+    const dryRun = rawArgs.includes('--dry-run');
+    const res = await runInDockerSandbox({
+      worktreePath: repoDir,
+      command,
+      image,
+      networkMode: network,
+      dryRun,
+    });
+    if (asJson) console.log(JSON.stringify(res, null, 2));
+    else {
+      if (res.stdout) console.log(res.stdout);
+      if (res.stderr) console.error(res.stderr);
+    }
+    process.exit(res.ok ? 0 : res.exitCode || 1);
+  }
+  const probe = probeDockerSandbox();
+  if (asJson) console.log(JSON.stringify(probe, null, 2));
+  else console.log(`Docker sandbox: installed=${probe.dockerInstalled} daemon=${probe.daemonReachable} (${probe.note})`);
+  process.exit(0);
+}
+
 if (cmd === 'review') {
   const targetDir = resolve(positionals[1] || process.cwd());
   const failOnHigh = rawArgs.includes('--fail-on-high');

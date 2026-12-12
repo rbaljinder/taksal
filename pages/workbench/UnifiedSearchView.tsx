@@ -6,7 +6,7 @@
 import { TextField } from '@mistriwork/mistri/page';
 import type { SearchHit } from './uiPrimitives.tsx';
 
-export type SearchScopeMode = 'attached' | 'all_registered' | 'history';
+export type SearchScopeMode = 'attached' | 'all_registered' | 'semantic' | 'history';
 
 export interface UnifiedHistoryHit {
   readonly kind: string;
@@ -14,6 +14,30 @@ export interface UnifiedHistoryHit {
   readonly sessionId: number | null;
   readonly title: string;
   readonly snippet: string;
+}
+
+export interface SemanticHitUi {
+  readonly path: string;
+  readonly score: number;
+  readonly line: number;
+  readonly matchedSymbols: readonly {
+    readonly name: string;
+    readonly kind: string;
+    readonly line: number;
+    readonly signature: string;
+  }[];
+  readonly imports: readonly string[];
+  readonly importedBy: readonly string[];
+  readonly snippet: string;
+}
+
+export interface SemanticIndexStatsUi {
+  readonly filesIndexed: number;
+  readonly cachedHits: number;
+  readonly reparsed: number;
+  readonly totalSymbols: number;
+  readonly totalEdges: number;
+  readonly durationMs: number;
 }
 
 export interface UnifiedSearchViewProps {
@@ -26,6 +50,8 @@ export interface UnifiedSearchViewProps {
   readonly searchMeta: { readonly total: number; readonly label: string; readonly truncated: boolean } | null;
   readonly searchHits: readonly SearchHit[];
   readonly historyHits: readonly UnifiedHistoryHit[];
+  readonly semanticHits?: readonly SemanticHitUi[];
+  readonly semanticStats?: SemanticIndexStatsUi | null;
   readonly repoCount: number;
   readonly attachedCount: number;
   readonly isMultiRepoAllScope: boolean;
@@ -43,6 +69,9 @@ export interface UnifiedSearchViewProps {
   readonly onAttachRepo: (repoId: number) => void;
   readonly onPinCodeHit: (hit: SearchHit) => void;
   readonly onAddHitToChat: (hit: SearchHit) => void;
+  readonly onOpenSemanticHit?: (hit: SemanticHitUi) => void;
+  readonly onPinSemanticHit?: (hit: SemanticHitUi) => void;
+  readonly onAddSemanticHitToChat?: (hit: SemanticHitUi) => void;
 }
 
 export function UnifiedSearchView({
@@ -55,6 +84,8 @@ export function UnifiedSearchView({
   searchMeta,
   searchHits,
   historyHits,
+  semanticHits = [],
+  semanticStats,
   repoCount,
   attachedCount,
   isMultiRepoAllScope,
@@ -72,6 +103,9 @@ export function UnifiedSearchView({
   onAttachRepo,
   onPinCodeHit,
   onAddHitToChat,
+  onOpenSemanticHit,
+  onPinSemanticHit,
+  onAddSemanticHitToChat,
 }: UnifiedSearchViewProps) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, padding: '16px 20px', gap: 10 }}>
@@ -89,11 +123,13 @@ export function UnifiedSearchView({
             value={searchQuery}
             onValueChange={onSearchQueryChange}
             placeholder={
-              searchScope === 'all_registered'
-                ? `Ripgrep across all ${repoCount} registered repos… (⌘⇧F)`
-                : isMultiRepoAllScope
-                  ? `Ripgrep across all ${attachedCount} attached repos… (⌘⇧F)`
-                  : `Ripgrep across ${focusedBranch || 'worktree'}… (⌘⇧F)`
+              searchScope === 'semantic'
+                ? '@codebase conceptual query (BM25 + symbols + import graph)…'
+                : searchScope === 'all_registered'
+                  ? `Ripgrep across all ${repoCount} registered repos… (⌘⇧F)`
+                  : isMultiRepoAllScope
+                    ? `Ripgrep across all ${attachedCount} attached repos… (⌘⇧F)`
+                    : `Ripgrep across ${focusedBranch || 'worktree'}… (⌘⇧F)`
             }
           />
         </div>
@@ -146,6 +182,17 @@ export function UnifiedSearchView({
           <button
             type="button"
             className="tk-seg"
+            data-active={searchScope === 'semantic' ? 'true' : undefined}
+            onClick={() => {
+              onSelectScope('semantic');
+              if (searchQuery.trim()) onSubmitSearch(searchQuery, 'semantic');
+            }}
+          >
+            Semantic
+          </button>
+          <button
+            type="button"
+            className="tk-seg"
             data-active={searchScope === 'history' ? 'true' : undefined}
             onClick={() => {
               onSelectScope('history');
@@ -162,12 +209,17 @@ export function UnifiedSearchView({
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: 12, color: 'var(--ink-muted)' }}>
         <span>
-          {searchMeta
-            ? `${searchMeta.total} match(es) across ${searchMeta.label}${searchMeta.truncated ? ' (truncated)' : ''}`
-            : 'Ripgrep-powered code search across attached/all repos, or unified history across sessions, transcripts, comments & terminals.'}
+          {searchScope === 'semantic' && semanticStats
+            ? `${semanticHits.length} ranked file(s) · ${semanticStats.filesIndexed} indexed · ${semanticStats.totalSymbols} symbols · ${semanticStats.totalEdges} import edges (${semanticStats.durationMs}ms)`
+            : searchMeta
+              ? `${searchMeta.total} match(es) across ${searchMeta.label}${searchMeta.truncated ? ' (truncated)' : ''}`
+              : 'Ripgrep code search, hybrid BM25 + import-graph Semantic @codebase search, or unified session history.'}
         </span>
         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-          {['createWorktreeSandbox', 'defineCommand', 'session_workspace'].map((q) => (
+          {(searchScope === 'semantic'
+            ? ['merge queue conflict probe', 'pty ghostty terminal snapshot', 'worktree docker sandbox']
+            : ['createWorktreeSandbox', 'defineCommand', 'session_workspace']
+          ).map((q) => (
             <button
               key={q}
               type="button"
@@ -175,7 +227,7 @@ export function UnifiedSearchView({
               style={{ fontFamily: 'var(--mono)' }}
               onClick={() => {
                 onSearchQueryChange(q);
-                onSubmitSearch(q);
+                onSubmitSearch(q, searchScope);
               }}
             >
               {q}
@@ -185,7 +237,7 @@ export function UnifiedSearchView({
       </div>
 
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-        {!searchMeta && searchHits.length === 0 && historyHits.length === 0 ? (
+        {!searchMeta && searchHits.length === 0 && historyHits.length === 0 && semanticHits.length === 0 ? (
           <div
             style={{
               marginTop: 18,
@@ -193,7 +245,7 @@ export function UnifiedSearchView({
               borderRadius: 10,
               background: 'var(--surface)',
               padding: '22px 24px',
-              maxWidth: 640,
+              maxWidth: 660,
               display: 'flex',
               flexDirection: 'column',
               gap: 14,
@@ -201,17 +253,17 @@ export function UnifiedSearchView({
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <strong style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink)' }}>
-                Search code, diffs &amp; session transcripts
+                Search code, semantic symbols &amp; session transcripts
               </strong>
               <span style={{ fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                Run instant ripgrep queries across {attachedCount} attached worktree(s) or all {repoCount} registered repositories, or switch to History to search past prompts, agent turns, and terminal logs.
+                Run instant ripgrep queries across {attachedCount} attached worktree(s) or all {repoCount} registered repositories, switch to Semantic for BM25 + import-graph conceptual ranking, or search History.
               </span>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 8 }}>
               {[
-                { label: 'Worktree sandbox', query: 'createWorktreeSandbox', desc: 'Git worktree isolation' },
-                { label: 'Command handlers', query: 'defineCommand', desc: 'Server actions & hooks' },
-                { label: 'Workspace links', query: 'session_workspace', desc: 'Multi-repo bindings' },
+                { label: 'Semantic: Merge Queue', query: 'merge queue conflict probe', desc: 'BM25 + import centrality', scope: 'semantic' as const },
+                { label: 'Semantic: PTY Ghostty', query: 'pty ghostty terminal snapshot', desc: 'VT100 terminal engine', scope: 'semantic' as const },
+                { label: 'Ripgrep: Commands', query: 'defineCommand', desc: 'Server actions & hooks', scope: 'attached' as const },
               ].map((item) => (
                 <button
                   key={item.query}
@@ -219,8 +271,9 @@ export function UnifiedSearchView({
                   className="tk-welcome-chip"
                   style={{ padding: '8px 10px' }}
                   onClick={() => {
+                    onSelectScope(item.scope);
                     onSearchQueryChange(item.query);
-                    onSubmitSearch(item.query);
+                    onSubmitSearch(item.query, item.scope);
                   }}
                 >
                   <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink)' }}>{item.label}</span>
@@ -235,7 +288,136 @@ export function UnifiedSearchView({
               <span><span className="tk-kbd">⌘⇧F</span> Toggle code search</span>
             </div>
           </div>
-        ) : searchScope === 'history'
+        ) : searchScope === 'semantic'
+          ? semanticHits.length === 0
+            ? (
+                <div style={{ padding: '18px 14px', fontSize: 12, color: 'var(--ink-muted)' }}>
+                  No semantic matches yet. Enter a natural-language concept (e.g. &ldquo;worktree merge conflict probe&rdquo;) and press Enter.
+                </div>
+              )
+            : semanticHits.map((sh) => (
+                <div
+                  key={sh.path}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    padding: '10px 12px',
+                    border: '1px solid var(--line)',
+                    borderRadius: 'var(--radius)',
+                    background: 'var(--surface)',
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          padding: 0,
+                          cursor: 'pointer',
+                          fontFamily: 'var(--mono)',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          color: 'var(--accent)',
+                        }}
+                        onClick={() => onOpenSemanticHit?.(sh)}
+                      >
+                        {sh.path}:{sh.line}
+                      </button>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontFamily: 'var(--mono)',
+                          padding: '1px 6px',
+                          borderRadius: 'var(--radius)',
+                          border: '1px solid var(--line)',
+                          color: 'var(--status-good)',
+                        }}
+                      >
+                        BM25 {sh.score.toFixed(2)}
+                      </span>
+                      {sh.importedBy.length > 0 && (
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontFamily: 'var(--mono)',
+                            padding: '1px 6px',
+                            borderRadius: 'var(--radius)',
+                            border: '1px solid var(--line)',
+                            color: 'var(--ink-muted)',
+                          }}
+                          title={`Imported by: ${sh.importedBy.join(', ')}`}
+                        >
+                          imported by {sh.importedBy.length}
+                        </span>
+                      )}
+                      {sh.imports.length > 0 && (
+                        <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
+                          → {sh.imports.length} local dep(s)
+                        </span>
+                      )}
+                    </div>
+                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+                      {sh.snippet}
+                    </span>
+                    {sh.matchedSymbols.length > 0 && (
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        {sh.matchedSymbols.slice(0, 4).map((sym) => (
+                          <span
+                            key={`${sym.kind}:${sym.name}:${sym.line}`}
+                            style={{
+                              fontFamily: 'var(--mono)',
+                              fontSize: 10.5,
+                              padding: '1px 6px',
+                              borderRadius: 'var(--radius)',
+                              border: '1px solid var(--line)',
+                              background: 'var(--raised)',
+                              color: 'var(--ink)',
+                            }}
+                            title={sym.signature}
+                          >
+                            <span style={{ color: 'var(--accent)' }}>{sym.kind}</span> {sym.name}:{sym.line}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                    {onOpenSemanticHit && (
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        onClick={() => onOpenSemanticHit(sh)}
+                      >
+                        Open
+                      </button>
+                    )}
+                    {hasActiveSession && onPinSemanticHit && (
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy}
+                        onClick={() => onPinSemanticHit(sh)}
+                      >
+                        Pin
+                      </button>
+                    )}
+                    {onAddSemanticHitToChat && (
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        onClick={() => onAddSemanticHitToChat(sh)}
+                      >
+                        + Chat
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+          : searchScope === 'history'
           ? historyHits.map((hh, idx) => (
               <div
                 key={`${hh.kind}:${hh.id}:${idx}`}

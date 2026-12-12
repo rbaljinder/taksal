@@ -62,6 +62,7 @@ import {
 import { buildAcpSelfMcpConfig, callTaksalMcpTool, listTaksalMcpTools } from './selfMcp.ts';
 import { callExternalMcpTool, loadExternalMcpConfigs } from './mcpClient.ts';
 import { runRepoLifecycleHooks } from './hooks.ts';
+import { resolveSymbolDefinition, searchCodebaseSemantic } from './codeIndex.ts';
 import {
   acquireFileLease,
   checkFileLeaseConflict,
@@ -985,12 +986,64 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
     },
   });
 
+  const searchCodebaseSemanticTool = defineTool({
+    name: 'search_codebase_semantic',
+    description:
+      'Run hybrid BM25 + symbol-boost + import-graph semantic search (@codebase) across the worktree to find conceptually relevant files, definitions, and dependency callers.',
+    authority: 'readOnly',
+    input: {
+      query: { type: 'string', required: true, description: 'Natural-language concept or identifier query (e.g. "worktree merge conflict probe")' },
+      limit: { type: 'number', description: 'Max ranked files to return (default 8, max 20)' },
+    },
+    async run(input: Record<string, unknown>) {
+      const q = String(input.query ?? '').trim();
+      const limit = typeof input.limit === 'number' ? Math.max(1, Math.min(20, input.limit)) : 8;
+      const res = searchCodebaseSemantic(ctx.worktreePath, q, { limit });
+      return {
+        label: `Semantic search "${q.slice(0, 40)}" (${res.results.length} hits)`,
+        summary: {
+          ok: true,
+          query: res.query,
+          stats: res.stats,
+          results: res.results,
+        },
+      };
+    },
+  });
+
+  const resolveSymbolDefinitionTool = defineTool({
+    name: 'resolve_symbol_definition',
+    description:
+      'Resolve exact Go-to-Definition, verbatim hover signature + JSDoc, and reverse importer callers (importedBy) for a symbol name across the worktree.',
+    authority: 'readOnly',
+    input: {
+      symbol: { type: 'string', required: true, description: 'Exact symbol identifier (function, class, interface, type, struct, trait)' },
+      from_file: { type: 'string', description: 'Optional relative path of calling file to prioritize direct imports' },
+    },
+    async run(input: Record<string, unknown>) {
+      const sym = String(input.symbol ?? '').trim();
+      const fromFile = typeof input.from_file === 'string' && input.from_file.trim() ? input.from_file.trim() : undefined;
+      const res = resolveSymbolDefinition(ctx.worktreePath, sym, fromFile);
+      return {
+        label: `Resolve symbol ${sym} (${res.definitions.length} def)`,
+        summary: {
+          ok: true,
+          symbol: res.symbol,
+          definitions: res.definitions,
+          stats: res.stats,
+        },
+      };
+    },
+  });
+
   return {
     readOnly: [
       listFilesTool,
       readFileTool,
       searchCodeTool,
       searchSymbolsTool,
+      searchCodebaseSemanticTool,
+      resolveSymbolDefinitionTool,
       gitDiffTool,
       listAvailableReposTool,
       updatePlanTool,
@@ -1008,6 +1061,8 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       readFileTool,
       searchCodeTool,
       searchSymbolsTool,
+      searchCodebaseSemanticTool,
+      resolveSymbolDefinitionTool,
       gitDiffTool,
       listAvailableReposTool,
       attachRepositoryTool,

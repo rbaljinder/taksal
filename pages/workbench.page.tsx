@@ -73,7 +73,7 @@ import {
   type TurnCheckpointDiffView,
   type WorktreeCheckpointView,
 } from './workbench/CheckpointsModal.tsx';
-import { CodeOutlineStrip } from './workbench/CodeOutlineStrip.tsx';
+import { CodeOutlineStrip, type SymbolDefinitionUi } from './workbench/CodeOutlineStrip.tsx';
 import {
   ComposerDock,
   type ComposerImageAttachment,
@@ -109,7 +109,12 @@ import {
 } from './workbench/SettingsModal.tsx';
 import { ShortcutsModal } from './workbench/ShortcutsModal.tsx';
 import { TopNavBar } from './workbench/TopNavBar.tsx';
-import { UnifiedSearchView } from './workbench/UnifiedSearchView.tsx';
+import {
+  UnifiedSearchView,
+  type SearchScopeMode,
+  type SemanticHitUi,
+  type SemanticIndexStatsUi,
+} from './workbench/UnifiedSearchView.tsx';
 import {
   TerminalPanel,
   type ParsedTerminalLocation,
@@ -386,6 +391,7 @@ const page = definePage({
     'manageRepoHooks',
     'importExternalSetup',
     'manageAgentMesh',
+    'queryCodeIntelligence',
     'inspectScopedWorktreeDiff',
     'runWorktreeTestSuite',
     'findSymbolReferencesCmd',
@@ -623,9 +629,13 @@ function TaksalIDE() {
   const [searchRegex, setSearchRegex] = useState(false);
   const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
   const [searchGlob, setSearchGlob] = useState('');
-  const [searchScope, setSearchScope] = useState<'attached' | 'all_registered' | 'history'>('attached');
+  const [searchScope, setSearchScope] = useState<SearchScopeMode>('attached');
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchHits, setSearchHits] = useState<readonly SearchHit[]>([]);
+  const [semanticHits, setSemanticHits] = useState<readonly SemanticHitUi[]>([]);
+  const [semanticStats, setSemanticStats] = useState<SemanticIndexStatsUi | null>(null);
+  const [inspectedSymbol, setInspectedSymbol] = useState<SymbolDefinitionUi | null>(null);
+  const [inspectSymbolLoading, setInspectSymbolLoading] = useState(false);
   const [historyHits, setHistoryHits] = useState<
     readonly { kind: string; id: number; sessionId: number | null; title: string; snippet: string; createdAt: string }[]
   >([]);
@@ -1150,6 +1160,7 @@ function TaksalIDE() {
   const cmdManageRepoHooks = page.useCommand('manageRepoHooks');
   const cmdImportExternalSetup = page.useCommand('importExternalSetup');
   const cmdManageAgentMesh = page.useCommand('manageAgentMesh');
+  const cmdQueryCodeIntelligence = page.useCommand('queryCodeIntelligence');
   const [meshState, setMeshState] = useState<ClusterMeshState>({
     leases: [],
     mailbox: [],
@@ -2739,12 +2750,44 @@ function TaksalIDE() {
     notify('info', `Attached ${label} to chat composer.`);
   }
 
-  async function handleSearchCode(rawQuery: string, overrideScope?: 'attached' | 'all_registered' | 'history') {
+  async function handleSearchCode(rawQuery: string, overrideScope?: SearchScopeMode) {
     const q = rawQuery.trim();
     if (!q || !activeSession) return;
     const effectiveScope = overrideScope ?? searchScope;
     setSearchLoading(true);
     try {
+      if (effectiveScope === 'semantic') {
+        const repoId = focusedRepo?.id ?? repoList[0]?.id;
+        if (!repoId) {
+          notify('bad', 'No repository selected for semantic codebase search.');
+          return;
+        }
+        const outcome = await cmdQueryCodeIntelligence.run(
+          { id: repoId },
+          { action: 'semantic_search', query: q, limit: 15 },
+        );
+        if (outcome.status === 'applied' && outcome.output) {
+          try {
+            setSemanticHits(JSON.parse(outcome.output.results_json) as readonly SemanticHitUi[]);
+          } catch {
+            setSemanticHits([]);
+          }
+          try {
+            setSemanticStats(JSON.parse(outcome.output.stats_json) as SemanticIndexStatsUi);
+          } catch {
+            setSemanticStats(null);
+          }
+          setSearchMeta({
+            total: outcome.output.total,
+            truncated: false,
+            label: 'semantic index (BM25 + symbols + import graph)',
+          });
+        } else if (outcome.status === 'refused') {
+          notify('bad', outcome.message);
+        }
+        return;
+      }
+
       if (effectiveScope === 'history') {
         const outcome = await cmdSearchUnifiedHistory.run({ id: activeSession.id }, { query: q, limit: 40 });
         if (outcome.status === 'applied' && outcome.output) {
@@ -2806,6 +2849,35 @@ function TaksalIDE() {
       notify('bad', err instanceof Error ? err.message : String(err));
     } finally {
       setSearchLoading(false);
+    }
+  }
+
+  async function handleInspectSymbolDefinition(symbolName: string) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId || !symbolName.trim()) return;
+    setInspectSymbolLoading(true);
+    try {
+      const outcome = await cmdQueryCodeIntelligence.run(
+        { id: repoId },
+        {
+          action: 'resolve_symbol',
+          symbol_name: symbolName.trim(),
+          ...(loadedFile?.path ? { from_file: loadedFile.path } : {}),
+        },
+      );
+      if (outcome.status === 'applied' && outcome.output) {
+        const defs = JSON.parse(outcome.output.definitions_json) as readonly SymbolDefinitionUi[];
+        if (defs.length > 0) {
+          setInspectedSymbol(defs[0]!);
+        } else {
+          setInspectedSymbol(null);
+          notify('info', `No indexed definition found for ${symbolName}; try Find Refs.`);
+        }
+      }
+    } catch (err) {
+      notify('bad', err instanceof Error ? err.message : String(err));
+    } finally {
+      setInspectSymbolLoading(false);
     }
   }
 
@@ -7096,10 +7168,19 @@ function TaksalIDE() {
                                   <div style={{ marginBottom: 8, borderRadius: 'var(--radius)', border: '1px solid var(--line)', overflow: 'hidden' }}>
                                     <CodeOutlineStrip
                                       content={activeCodeText}
+                                      onInspectSymbol={(sym) => void handleInspectSymbolDefinition(sym)}
+                                      inspectedSymbol={inspectedSymbol}
+                                      inspectLoading={inspectSymbolLoading}
+                                      onClearInspected={() => setInspectedSymbol(null)}
+                                      onJumpToDefinition={(path) => {
+                                        if (!focusedWorkspace) return;
+                                        setReviewPane('code');
+                                        void loadWorkspaceFile(focusedWorkspace.id, path);
+                                      }}
                                       onFindReferences={(sym) => {
                                         setSearchQuery(sym);
                                         setMainTab('search');
-                                        void handleSearchCode(sym);
+                                        void handleSearchCode(sym, 'attached');
                                       }}
                                     />
                                   </div>
@@ -7880,6 +7961,8 @@ function TaksalIDE() {
                 searchMeta={searchMeta}
                 searchHits={searchHits}
                 historyHits={historyHits}
+                semanticHits={semanticHits}
+                semanticStats={semanticStats}
                 repoCount={repoList.length}
                 attachedCount={activeAttached.length}
                 isMultiRepoAllScope={isMultiRepoSession && scopedWorkspaceId === 'all'}
@@ -7929,6 +8012,30 @@ function TaksalIDE() {
                     startLine: hit.line,
                     endLine: hit.line,
                     text: hit.preview,
+                  })
+                }
+                onOpenSemanticHit={(hit) => {
+                  if (!focusedWorkspace) return;
+                  setMainTab('workspace');
+                  setShowDiffPane(true);
+                  setFilesRailOpen(true);
+                  setReviewPane('code');
+                  void loadWorkspaceFile(focusedWorkspace.id, hit.path);
+                }}
+                onPinSemanticHit={(hit) =>
+                  void handleUpsertContext({
+                    kind: hit.path.toLowerCase().endsWith('.md') ? 'spec' : 'file',
+                    ref: `${hit.path}:${Math.max(1, hit.line - 15)}-${hit.line + 45}`,
+                    title: `${hit.path}:L${hit.line}`,
+                    enabled: true,
+                  })
+                }
+                onAddSemanticHitToChat={(hit) =>
+                  handleAddToChat({
+                    path: hit.path,
+                    startLine: hit.line,
+                    endLine: hit.line,
+                    text: hit.snippet,
                   })
                 }
               />
