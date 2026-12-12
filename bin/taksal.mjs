@@ -812,6 +812,42 @@ if (cmd === 'sandbox') {
   process.exit(0);
 }
 
+if (cmd === 'lsp') {
+  const sub = (positionals[1] || 'status').trim().toLowerCase();
+  const repoDir = resolve(process.cwd());
+  const { computeSafeSymbolRenamePreview, detectInstalledLspServers } = await import(
+    new URL('../server/lspClient.ts', import.meta.url).href
+  );
+  if (sub === 'rename') {
+    const oldName = (positionals[2] || '').trim();
+    const newName = (positionals[3] || '').trim();
+    if (!oldName || !newName) {
+      console.error('Usage: taksal lsp rename <OldSymbol> <NewSymbol> [--apply] [--json]');
+      process.exit(2);
+    }
+    const apply = rawArgs.includes('--apply');
+    const res = computeSafeSymbolRenamePreview(repoDir, oldName, newName, { apply });
+    if (asJson) console.log(JSON.stringify(res, null, 2));
+    else {
+      console.log(
+        `${res.applied ? 'Applied' : 'Preview'} rename ${res.oldName} -> ${res.newName}: ${res.totalOccurrences} hit(s) in ${res.filesAffected} file(s)`,
+      );
+      for (const h of res.hunks.slice(0, 12)) {
+        console.log(`  ${h.path}:${h.line}  ${h.before}  ==>  ${h.after}`);
+      }
+    }
+    process.exit(0);
+  }
+  const servers = detectInstalledLspServers(repoDir);
+  if (asJson) console.log(JSON.stringify({ servers }, null, 2));
+  else {
+    for (const s of servers) {
+      console.log(`  [${s.installed ? 'installed' : 'missing'}] ${s.language}: ${s.command}${s.projectDetected ? ' (project match)' : ''}`);
+    }
+  }
+  process.exit(0);
+}
+
 if (cmd === 'review') {
   const targetDir = resolve(positionals[1] || process.cwd());
   const failOnHigh = rawArgs.includes('--fail-on-high');

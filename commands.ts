@@ -209,6 +209,7 @@ import {
 } from './server/commands/wave58To59Commands.ts';
 import { manageAgentMesh } from './server/commands/wave61Commands.ts';
 import { queryCodeIntelligence } from './server/commands/wave62Commands.ts';
+import { manageLspIntelligence } from './server/commands/wave63Commands.ts';
 
 export {
   findSymbolReferencesCmd,
@@ -217,6 +218,7 @@ export {
   inspectScopedWorktreeDiff,
   manageAgentMesh,
   manageKnowledgeBase,
+  manageLspIntelligence,
   manageRepoHooks,
   manageRepoPermissions,
   manageWorklistTasks,
@@ -3067,6 +3069,7 @@ export default defineCommands({
   importExternalSetup,
   manageAgentMesh,
   queryCodeIntelligence,
+  manageLspIntelligence,
   inspectScopedWorktreeDiff,
   runWorktreeTestSuite,
   findSymbolReferencesCmd,

@@ -144,6 +144,7 @@ const operatorCommands = [
   'importExternalSetup',
   'manageAgentMesh',
   'queryCodeIntelligence',
+  'manageLspIntelligence',
   'inspectScopedWorktreeDiff',
   'runWorktreeTestSuite',
   'findSymbolReferencesCmd',

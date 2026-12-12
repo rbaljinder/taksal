@@ -73,7 +73,11 @@ import {
   type TurnCheckpointDiffView,
   type WorktreeCheckpointView,
 } from './workbench/CheckpointsModal.tsx';
-import { CodeOutlineStrip, type SymbolDefinitionUi } from './workbench/CodeOutlineStrip.tsx';
+import {
+  CodeOutlineStrip,
+  type SymbolDefinitionUi,
+  type SymbolRenamePreviewUi,
+} from './workbench/CodeOutlineStrip.tsx';
 import {
   ComposerDock,
   type ComposerImageAttachment,
@@ -392,6 +396,7 @@ const page = definePage({
     'importExternalSetup',
     'manageAgentMesh',
     'queryCodeIntelligence',
+    'manageLspIntelligence',
     'inspectScopedWorktreeDiff',
     'runWorktreeTestSuite',
     'findSymbolReferencesCmd',
@@ -1161,6 +1166,8 @@ function TaksalIDE() {
   const cmdImportExternalSetup = page.useCommand('importExternalSetup');
   const cmdManageAgentMesh = page.useCommand('manageAgentMesh');
   const cmdQueryCodeIntelligence = page.useCommand('queryCodeIntelligence');
+  const cmdManageLspIntelligence = page.useCommand('manageLspIntelligence');
+  const [renamePreview, setRenamePreview] = useState<SymbolRenamePreviewUi | null>(null);
   const [meshState, setMeshState] = useState<ClusterMeshState>({
     leases: [],
     mailbox: [],
@@ -2878,6 +2885,34 @@ function TaksalIDE() {
       notify('bad', err instanceof Error ? err.message : String(err));
     } finally {
       setInspectSymbolLoading(false);
+    }
+  }
+
+  async function handleSymbolRename(oldName: string, newName: string, apply: boolean) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    try {
+      const outcome = await cmdManageLspIntelligence.run(
+        { id: repoId },
+        {
+          action: apply ? 'rename_apply' : 'rename_preview',
+          symbol_name: oldName,
+          new_name: newName,
+        },
+      );
+      if (outcome.status === 'applied' && outcome.output) {
+        const parsed = JSON.parse(outcome.output.rename_json) as SymbolRenamePreviewUi;
+        setRenamePreview(apply ? null : parsed);
+        notify('good', outcome.output.message);
+        if (apply && focusedWorkspace && loadedFile?.path) {
+          setInspectedSymbol(null);
+          void loadWorkspaceFile(focusedWorkspace.id, loadedFile.path);
+        }
+      } else if (outcome.status === 'refused') {
+        notify('bad', outcome.message);
+      }
+    } catch (err) {
+      notify('bad', err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -7168,15 +7203,24 @@ function TaksalIDE() {
                                   <div style={{ marginBottom: 8, borderRadius: 'var(--radius)', border: '1px solid var(--line)', overflow: 'hidden' }}>
                                     <CodeOutlineStrip
                                       content={activeCodeText}
-                                      onInspectSymbol={(sym) => void handleInspectSymbolDefinition(sym)}
+                                      onInspectSymbol={(sym) => {
+                                        setRenamePreview(null);
+                                        void handleInspectSymbolDefinition(sym);
+                                      }}
                                       inspectedSymbol={inspectedSymbol}
                                       inspectLoading={inspectSymbolLoading}
-                                      onClearInspected={() => setInspectedSymbol(null)}
+                                      onClearInspected={() => {
+                                        setInspectedSymbol(null);
+                                        setRenamePreview(null);
+                                      }}
                                       onJumpToDefinition={(path) => {
                                         if (!focusedWorkspace) return;
                                         setReviewPane('code');
                                         void loadWorkspaceFile(focusedWorkspace.id, path);
                                       }}
+                                      renamePreview={renamePreview}
+                                      onPreviewRename={(oldName, newName) => void handleSymbolRename(oldName, newName, false)}
+                                      onApplyRename={(oldName, newName) => void handleSymbolRename(oldName, newName, true)}
                                       onFindReferences={(sym) => {
                                         setSearchQuery(sym);
                                         setMainTab('search');

@@ -63,6 +63,7 @@ import { buildAcpSelfMcpConfig, callTaksalMcpTool, listTaksalMcpTools } from './
 import { callExternalMcpTool, loadExternalMcpConfigs } from './mcpClient.ts';
 import { runRepoLifecycleHooks } from './hooks.ts';
 import { resolveSymbolDefinition, searchCodebaseSemantic } from './codeIndex.ts';
+import { computeSafeSymbolRenamePreview, detectInstalledLspServers } from './lspClient.ts';
 import {
   acquireFileLease,
   checkFileLeaseConflict,
@@ -1036,6 +1037,34 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
     },
   });
 
+  const previewSymbolRenameTool = defineTool({
+    name: 'preview_symbol_rename',
+    description:
+      'Preview a word-boundary-safe cross-file symbol rename (blast radius, affected files, and line hunks) and report installed host LSP servers.',
+    authority: 'readOnly',
+    input: {
+      old_name: { type: 'string', required: true, description: 'Existing identifier name' },
+      new_name: { type: 'string', required: true, description: 'Proposed replacement identifier name' },
+    },
+    async run(input: Record<string, unknown>) {
+      const oldName = String(input.old_name ?? '').trim();
+      const newName = String(input.new_name ?? '').trim();
+      const preview = computeSafeSymbolRenamePreview(ctx.worktreePath, oldName, newName, {
+        apply: false,
+        maxHunks: 40,
+      });
+      const lspServers = detectInstalledLspServers(ctx.worktreePath).filter((s) => s.installed);
+      return {
+        label: `Rename preview ${oldName} -> ${newName} (${preview.totalOccurrences} hits)`,
+        summary: {
+          ok: true,
+          preview,
+          installedLspServers: lspServers.map((s) => s.command),
+        },
+      };
+    },
+  });
+
   return {
     readOnly: [
       listFilesTool,
@@ -1044,6 +1073,7 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       searchSymbolsTool,
       searchCodebaseSemanticTool,
       resolveSymbolDefinitionTool,
+      previewSymbolRenameTool,
       gitDiffTool,
       listAvailableReposTool,
       updatePlanTool,
@@ -1063,6 +1093,7 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       searchSymbolsTool,
       searchCodebaseSemanticTool,
       resolveSymbolDefinitionTool,
+      previewSymbolRenameTool,
       gitDiffTool,
       listAvailableReposTool,
       attachRepositoryTool,
