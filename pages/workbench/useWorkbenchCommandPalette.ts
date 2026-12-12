@@ -45,10 +45,16 @@ export interface UseWorkbenchCommandPaletteOptions {
   readonly activeDiffFile?: string | null;
   readonly doctorSummary?: { readonly readyCount: number; readonly totalCount: number } | null;
   readonly promptTemplates: readonly PromptTemplateUiItem[];
+  readonly jumpSessions?: readonly { readonly id: number; readonly title: string; readonly status: string }[];
+  readonly jumpWorkspaces?: readonly { readonly id: number; readonly name: string; readonly branch: string }[];
+  readonly jumpPrs?: readonly { readonly number: number; readonly title: string; readonly repoSlug: string }[];
   readonly paletteFrecency: PaletteFrecencyMap;
   readonly setPaletteFrecency: (updater: (prev: PaletteFrecencyMap) => PaletteFrecencyMap) => void;
   readonly setPaletteOpen: (open: boolean) => void;
   readonly onInsertPromptTemplate: (expanded: string, slug: string) => void;
+  readonly onJumpSession?: (sessionId: number) => void;
+  readonly onJumpWorkspace?: (workspaceId: number) => void;
+  readonly onJumpPr?: (prNumber: number) => void;
   readonly actions: {
     readonly openWorklist: () => void;
     readonly runTests: () => void;
@@ -121,10 +127,16 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
     activeDiffFile,
     doctorSummary,
     promptTemplates,
+    jumpSessions = [],
+    jumpWorkspaces = [],
+    jumpPrs = [],
     paletteFrecency,
     setPaletteFrecency,
     setPaletteOpen,
     onInsertPromptTemplate,
+    onJumpSession,
+    onJumpWorkspace,
+    onJumpPr,
     actions,
   } = opts;
 
@@ -206,7 +218,7 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
       { id: 'open-worklist', label: 'Open Autonomous Task Worklist (.taksal/worklist.json)', group: 'Sessions' },
       { id: 'run-tests', label: 'Run Interactive Test Suite (Bottom Drawer → Tests)', group: 'Verify' },
       { id: 'download-digest', label: 'Download Engineering Digest Report (.md)', group: 'Analytics' },
-      { id: 'open-context', label: 'Open Context Budget, Efficiency, Skills & Plugins', group: 'Context' },
+      { id: 'open-context', label: 'Open Context Budget, Knowledge Base Docs, Skills & Plugins', group: 'Context' },
       { id: 'rewind-checkpoint', label: 'Rewind Worktree to Per-Turn Checkpoint (/rewind)', group: 'Git' },
       { id: 'ai-diff-review', label: 'Run AI Pre-PR Diff Review (Pin Findings to Gutter)', group: 'Verify' },
       { id: 'probe-external-mcp', label: 'Probe External .mcp.json Servers & Tools', group: 'Context' },
@@ -238,6 +250,22 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
         group: 'Layout',
       },
       { id: 'open-overview', label: 'Open Mistri Overview Dashboard', group: 'Navigation' },
+      // Wave 55.1: Live cross-resource record jumps directly inside ⌘K
+      ...jumpSessions.slice(0, 12).map((s) => ({
+        id: `jump:session:${s.id}`,
+        label: `Session #${s.id}: ${s.title} (${s.status})`,
+        group: 'Jump · Sessions',
+      })),
+      ...jumpWorkspaces.slice(0, 10).map((w) => ({
+        id: `jump:ws:${w.id}`,
+        label: `Branch ${w.branch} — ${w.name}`,
+        group: 'Jump · Worktrees',
+      })),
+      ...jumpPrs.slice(0, 10).map((p) => ({
+        id: `jump:pr:${p.number}`,
+        label: `PR #${p.number} (${p.repoSlug}): ${p.title}`,
+        group: 'Jump · Pull Requests',
+      })),
     ];
     return rankPaletteItems(raw, paletteFrecency);
   }, [
@@ -259,6 +287,9 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
     doctorSummary,
     resolvedTheme,
     promptTemplates,
+    jumpSessions,
+    jumpWorkspaces,
+    jumpPrs,
     paletteFrecency,
   ]);
 
@@ -266,6 +297,21 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
     (item: CommandPaletteItem) => {
       setPaletteOpen(false);
       setPaletteFrecency((prev) => recordPaletteFrecency(prev, item.id));
+      if (item.id.startsWith('jump:session:')) {
+        const sid = Number(item.id.slice('jump:session:'.length));
+        if (Number.isInteger(sid) && sid > 0) onJumpSession?.(sid);
+        return;
+      }
+      if (item.id.startsWith('jump:ws:')) {
+        const wid = Number(item.id.slice('jump:ws:'.length));
+        if (Number.isInteger(wid) && wid > 0) onJumpWorkspace?.(wid);
+        return;
+      }
+      if (item.id.startsWith('jump:pr:')) {
+        const prNum = Number(item.id.slice('jump:pr:'.length));
+        if (Number.isInteger(prNum) && prNum > 0) onJumpPr?.(prNum);
+        return;
+      }
       if (item.id.startsWith('tpl:')) {
         const slug = item.id.slice(4);
         const tpl = promptTemplates.find((t) => t.slug === slug);
@@ -428,7 +474,19 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
           break;
       }
     },
-    [setPaletteOpen, setPaletteFrecency, promptTemplates, activeDiffFile, focusedWorkspace, focusedRepoName, onInsertPromptTemplate, actions],
+    [
+      setPaletteOpen,
+      setPaletteFrecency,
+      promptTemplates,
+      activeDiffFile,
+      focusedWorkspace,
+      focusedRepoName,
+      onInsertPromptTemplate,
+      onJumpSession,
+      onJumpWorkspace,
+      onJumpPr,
+      actions,
+    ],
   );
 
   return { paletteItems, handlePaletteSelect };

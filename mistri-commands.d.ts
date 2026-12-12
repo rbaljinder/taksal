@@ -62,6 +62,7 @@ export type Commands = {
   listPromptTemplates: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["listPromptTemplates"]> };
   listSessionCheckpoints: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["listSessionCheckpoints"]> };
   listWorkflowTemplates: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["listWorkflowTemplates"]> };
+  manageKnowledgeBase: { target: "repository"; targets: "one"; input: "action" | "filename" | "text_content" | "base64_content" | "query"; output: CommandOutput<CommandModule["manageKnowledgeBase"]> };
   manageRepoMemory: { target: "repository"; targets: "one"; input: "action" | "category" | "title" | "content" | "tags" | "entry_id"; output: CommandOutput<CommandModule["manageRepoMemory"]> };
   manageRepoPermissions: { target: "repository"; targets: "one"; input: "action" | "allow_csv" | "ask_csv" | "deny_csv" | "deny_paths_csv"; output: CommandOutput<CommandModule["manageRepoPermissions"]> };
   manageRepoPersonas: { target: "repository"; targets: "one"; input: "action" | "slug" | "name" | "role" | "summary" | "instructions" | "recommended_tier"; output: CommandOutput<CommandModule["manageRepoPersonas"]> };

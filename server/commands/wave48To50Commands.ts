@@ -438,3 +438,76 @@ export const generateEngineeringDigest = defineCommand({
     };
   },
 });
+
+/** Wave 55.2 (Mistri 1.12.0): Manage `.taksal/knowledge/` docs (`.md`/`.txt`/`.pdf`) and search with numbered citations. */
+export const manageKnowledgeBase = defineCommand({
+  source: home,
+  target: 'repository',
+  read: ['repository'],
+  write: [],
+  input: {
+    action: field.choice(['list', 'save', 'remove', 'search'] as const),
+    filename: field.text({ max: 120, optional: true }),
+    text_content: field.text({ max: 60_000, optional: true }),
+    base64_content: field.text({ max: 65_536, optional: true }),
+    query: field.text({ max: 200, optional: true }),
+  },
+  output: shape({
+    docs_json: text({ max: 32_000 }),
+    citations_json: text({ max: 24_000 }),
+    count: int(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record }, input) {
+    const { listKnowledgeDocs, removeKnowledgeDoc, saveKnowledgeDoc, searchKnowledgeDocs } = await import(
+      '../knowledgeBase.ts'
+    );
+    if (input.action === 'save') {
+      const filename = input.filename?.trim() ?? '';
+      if (!filename) refuse('filename is required to save a knowledge document.');
+      try {
+        const res = saveKnowledgeDoc(record.local_path, {
+          filename,
+          textContent: input.text_content,
+          base64Content: input.base64_content,
+        });
+        return {
+          docs: res.docs,
+          citations: [] as readonly unknown[],
+          message: `Saved ${res.saved.filename} (${res.saved.charsExtracted.toLocaleString()} chars indexed).`,
+        };
+      } catch (err) {
+        refuse(err instanceof Error ? err.message : String(err));
+      }
+    }
+    if (input.action === 'remove') {
+      const filename = input.filename?.trim() ?? '';
+      if (!filename) refuse('filename is required to remove a knowledge document.');
+      const docs = removeKnowledgeDoc(record.local_path, filename);
+      return { docs, citations: [] as readonly unknown[], message: `Removed ${filename} (${docs.length} remaining).` };
+    }
+    if (input.action === 'search') {
+      const q = input.query?.trim() ?? '';
+      const docs = listKnowledgeDocs(record.local_path);
+      const citations = q ? searchKnowledgeDocs(record.local_path, q, 8) : [];
+      return {
+        docs,
+        citations,
+        message: q
+          ? `Found ${citations.length} knowledge citation(s) for "${q}".`
+          : `Loaded ${docs.length} knowledge document(s).`,
+      };
+    }
+    const docs = listKnowledgeDocs(record.local_path);
+    return { docs, citations: [] as readonly unknown[], message: `Loaded ${docs.length} knowledge document(s) for ${record.name}.` };
+  },
+  async handle({ prepared }) {
+    return {
+      docs_json: JSON.stringify(prepared.docs).slice(0, 32_000),
+      citations_json: JSON.stringify(prepared.citations).slice(0, 24_000),
+      count: prepared.docs.length,
+      message: prepared.message.slice(0, 240),
+    };
+  },
+});
+

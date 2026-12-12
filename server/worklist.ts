@@ -18,6 +18,8 @@ export interface WorklistTaskItem {
   readonly status: WorklistTaskStatus;
   readonly branch?: string;
   readonly sessionId?: number;
+  readonly prUrl?: string;
+  readonly attempts?: number;
   readonly summary?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -82,7 +84,7 @@ export function enqueueWorklistTask(
 export function updateWorklistTaskStatus(
   repoRoot: string,
   taskId: string,
-  patch: Partial<Pick<WorklistTaskItem, 'status' | 'sessionId' | 'branch' | 'summary'>>,
+  patch: Partial<Pick<WorklistTaskItem, 'status' | 'sessionId' | 'branch' | 'prUrl' | 'attempts' | 'summary'>>,
   nowIso = new Date().toISOString(),
 ): WorklistTaskItem[] {
   const list = loadWorklistTasks(repoRoot);

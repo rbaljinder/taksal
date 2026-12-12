@@ -72,6 +72,8 @@ const VALUE_FLAGS = new Set([
   '--format',
   '--out',
   '--days',
+  '--max-tasks',
+  '--max-retries',
 ]);
 const BOOL_FLAGS = new Set([
   '--json',
@@ -92,6 +94,7 @@ const BOOL_FLAGS = new Set([
   '--save-baseline',
   '--gate',
   '--source',
+  '--no-tests',
 ]);
 const positionals = [];
 for (let i = 0; i < rawArgs.length; i += 1) {
@@ -570,6 +573,59 @@ if (cmd === 'deploy-verify') {
     env: process.env,
   });
   process.exit(child.status ?? 0);
+}
+
+if (cmd === 'worklist') {
+  const sub = (positionals[1] || 'list').trim().toLowerCase();
+  const repoDir = resolve(process.cwd());
+  const { loadWorklistTasks, enqueueWorklistTask, buildWorklistDigestMarkdown } = await import(
+    new URL('../server/worklist.ts', import.meta.url).href
+  );
+  if (sub === 'add') {
+    const prompt = positionals.slice(2).join(' ').trim();
+    if (!prompt) {
+      console.error('Usage: taksal worklist add "<prompt>" [--title "..."] [--branch "..."] [--json]');
+      process.exit(2);
+    }
+    const res = enqueueWorklistTask(repoDir, {
+      title: getFlagValue('--title') || prompt.slice(0, 64),
+      prompt,
+      branch: getFlagValue('--branch') || undefined,
+      source: 'manual',
+    });
+    if (asJson) console.log(JSON.stringify(res, null, 2));
+    else console.log(`Queued task ${res.created.id}: "${res.created.title}" (${res.all.length} total)`);
+    process.exit(0);
+  }
+  if (sub === 'run') {
+    const { runAutonomousWorklistBatch } = await import(new URL('../server/worklistRunner.ts', import.meta.url).href);
+    const maxTasks = Math.max(1, Math.min(20, Number(getFlagValue('--max-tasks') ?? 3) || 3));
+    const maxRetries = Math.max(0, Math.min(3, Number(getFlagValue('--max-retries') ?? 1) || 1));
+    const autoRunTests = !rawArgs.includes('--no-tests');
+    const report = await runAutonomousWorklistBatch(repoDir, basename(repoDir), {
+      maxTasks,
+      autoRunTests,
+      maxTestRetries: maxRetries,
+    });
+    if (asJson) console.log(JSON.stringify(report, null, 2));
+    else {
+      console.log(report.message);
+      for (const o of report.outcomes) {
+        console.log(`  [${o.status}] ${o.title} (${o.branch ?? '—'}) — ${o.summary}`);
+      }
+    }
+    process.exit(report.failedCount > 0 ? 1 : 0);
+  }
+  const tasks = loadWorklistTasks(repoDir);
+  const digest = buildWorklistDigestMarkdown(basename(repoDir), tasks);
+  if (asJson) console.log(JSON.stringify({ tasks, digest }, null, 2));
+  else if (tasks.length === 0) console.log('No tasks in .taksal/worklist.json. Add one with: taksal worklist add "<prompt>"');
+  else {
+    for (const t of tasks) {
+      console.log(`[${t.status}] ${t.id} ${t.title}${t.branch ? ` (${t.branch})` : ''}`);
+    }
+  }
+  process.exit(0);
 }
 
 if (cmd === 'review') {

@@ -12,6 +12,11 @@ import { useEffect, useState } from 'react';
 import { BudgetMeter } from '@mistriwork/agent-ui';
 import { Select, TextField } from '@mistriwork/mistri/page';
 import { formatTokens } from '../workbenchHelpers.ts';
+import {
+  KnowledgeBasePanel,
+  type KnowledgeCitationUiItem,
+  type KnowledgeDocUiItem,
+} from './KnowledgeBasePanel.tsx';
 import { UiIcon } from './uiPrimitives.tsx';
 
 export interface RepoMemoryEntryView {
@@ -180,8 +185,14 @@ export interface ContextSkillsModalProps {
   readonly onAddRepoMemory?: (input: { category: string; title: string; content: string }) => void;
   readonly onRemoveRepoMemory?: (entryId: string) => void;
   readonly onApplyPersona?: (persona: AgentPersonaView) => void;
+  readonly knowledgeDocs?: readonly KnowledgeDocUiItem[];
+  readonly knowledgeCitations?: readonly KnowledgeCitationUiItem[];
+  readonly onLoadKnowledgeDocs?: () => void;
+  readonly onSaveKnowledgeDoc?: (input: { readonly filename: string; readonly textContent?: string; readonly base64Content?: string }) => void;
+  readonly onRemoveKnowledgeDoc?: (filename: string) => void;
+  readonly onSearchKnowledgeDocs?: (query: string) => void;
   readonly busy: boolean;
-  readonly initialTab?: 'context' | 'prompt' | 'skills' | 'plugins' | 'memory';
+  readonly initialTab?: 'context' | 'prompt' | 'skills' | 'plugins' | 'memory' | 'knowledge';
   readonly onClose: () => void;
   readonly onSyncCatalog: () => void;
   readonly onInspectPrompt?: () => void;
@@ -224,6 +235,12 @@ export function ContextSkillsModal({
   onAddRepoMemory,
   onRemoveRepoMemory,
   onApplyPersona,
+  knowledgeDocs = [],
+  knowledgeCitations = [],
+  onLoadKnowledgeDocs,
+  onSaveKnowledgeDoc,
+  onRemoveKnowledgeDoc,
+  onSearchKnowledgeDocs,
   busy,
   initialTab = 'context',
   onClose,
@@ -237,7 +254,7 @@ export function ContextSkillsModal({
   onWriteMcpJson,
   onOpenFile,
 }: ContextSkillsModalProps) {
-  const [tab, setTab] = useState<'context' | 'prompt' | 'skills' | 'plugins' | 'memory'>(initialTab);
+  const [tab, setTab] = useState<'context' | 'prompt' | 'skills' | 'plugins' | 'memory' | 'knowledge'>(initialTab);
   const [pinPath, setPinPath] = useState(activeFilePath || 'SPEC.md');
   const [noteText, setNoteText] = useState('');
   const [packNameInput, setPackNameInput] = useState('');
@@ -371,6 +388,17 @@ export function ContextSkillsModal({
           <button
             type="button"
             className="tk-underline-tab"
+            data-active={tab === 'knowledge' ? 'true' : undefined}
+            onClick={() => {
+              setTab('knowledge');
+              if (onLoadKnowledgeDocs) onLoadKnowledgeDocs();
+            }}
+          >
+            Knowledge ({knowledgeDocs.length})
+          </button>
+          <button
+            type="button"
+            className="tk-underline-tab"
             data-active={tab === 'prompt' ? 'true' : undefined}
             onClick={() => {
               setTab('prompt');
@@ -398,6 +426,25 @@ export function ContextSkillsModal({
         </div>
 
         <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {tab === 'knowledge' && (
+            <KnowledgeBasePanel
+              docs={knowledgeDocs}
+              citations={knowledgeCitations}
+              busy={busy}
+              onSaveDoc={(input) => onSaveKnowledgeDoc?.(input)}
+              onRemoveDoc={(fname) => onRemoveKnowledgeDoc?.(fname)}
+              onSearch={(q) => onSearchKnowledgeDocs?.(q)}
+              onPinCitation={(c) =>
+                onUpsertContext({
+                  kind: 'spec',
+                  ref: `.taksal/knowledge/${c.filename}`,
+                  title: c.citationTag,
+                  content: c.excerpt,
+                  enabled: true,
+                })
+              }
+            />
+          )}
           {tab === 'memory' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {/* Add Repo Memory Form */}

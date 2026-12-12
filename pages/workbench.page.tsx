@@ -95,7 +95,10 @@ import {
 } from './workbench/ContextSkillsModal.tsx';
 import { QuickOpenModal } from './workbench/QuickOpenModal.tsx';
 import { RaceArenaView } from './workbench/RaceArenaView.tsx';
+import { DiffReviewHeaderBar } from './workbench/DiffReviewHeaderBar.tsx';
+import { MobileWorkspaceNav } from './workbench/MobileWorkspaceNav.tsx';
 import { SessionCrudModals } from './workbench/SessionCrudModals.tsx';
+import type { KnowledgeCitationUiItem, KnowledgeDocUiItem } from './workbench/KnowledgeBasePanel.tsx';
 import { useWorkbenchCommandPalette } from './workbench/useWorkbenchCommandPalette.ts';
 import { ChatThreadView } from './workbench/ChatThreadView.tsx';
 import {
@@ -378,6 +381,7 @@ const page = definePage({
     'runMultiRepoGitSync',
     'manageRepoPermissions',
     'manageWorklistTasks',
+    'manageKnowledgeBase',
     'inspectScopedWorktreeDiff',
     'runWorktreeTestSuite',
     'findSymbolReferencesCmd',
@@ -1138,9 +1142,12 @@ function TaksalIDE() {
   const cmdMultiRepoGitSync = page.useCommand('runMultiRepoGitSync');
   const cmdManageRepoPermissions = page.useCommand('manageRepoPermissions');
   const cmdManageWorklistTasks = page.useCommand('manageWorklistTasks');
+  const cmdManageKnowledgeBase = page.useCommand('manageKnowledgeBase');
   const cmdInspectScopedDiff = page.useCommand('inspectScopedWorktreeDiff');
   const cmdRunWorktreeTests = page.useCommand('runWorktreeTestSuite');
   const cmdGenerateDigest = page.useCommand('generateEngineeringDigest');
+  const [knowledgeDocs, setKnowledgeDocs] = useState<readonly KnowledgeDocUiItem[]>([]);
+  const [knowledgeCitations, setKnowledgeCitations] = useState<readonly KnowledgeCitationUiItem[]>([]);
   const [repoPermissions, setRepoPermissions] = useState<{
     readonly allowCommands: readonly string[];
     readonly askCommands: readonly string[];
@@ -4851,6 +4858,19 @@ function TaksalIDE() {
     activeDiffFile: selectedDiffFile ? selectedDiffFile.split(':').slice(1).join(':') : loadedFile?.path ?? null,
     doctorSummary: doctorReport ? { readyCount: doctorReport.readyCount, totalCount: doctorReport.totalCount } : null,
     promptTemplates,
+    jumpSessions: sessionList
+      .filter((s) => !s.archived)
+      .slice(0, 12)
+      .map((s) => ({ id: s.id, title: s.title, status: s.status })),
+    jumpWorkspaces: workspaceList
+      .filter((w) => w.status !== 'archived')
+      .slice(0, 10)
+      .map((w) => ({ id: w.id, name: w.name, branch: w.branch })),
+    jumpPrs: githubPrList.slice(0, 10).map((p) => ({
+      number: p.pr_number,
+      title: p.title,
+      repoSlug: p.repo_slug,
+    })),
     paletteFrecency,
     setPaletteFrecency,
     setPaletteOpen,
@@ -4858,6 +4878,19 @@ function TaksalIDE() {
       setShowChatPane(true);
       setComposerText(expanded);
       notify('info', `Inserted /${slug} prompt template.`);
+    },
+    onJumpSession: (sessionId) => {
+      setSessionParam(sessionId);
+      setMainTab('workspace');
+      setShowChatPane(true);
+    },
+    onJumpWorkspace: (workspaceId) => {
+      setScopedWorkspaceId(workspaceId);
+      setMainTab('workspace');
+      setShowDiffPane(true);
+    },
+    onJumpPr: () => {
+      setMainTab('github');
     },
     actions: {
       openWorklist: () => void handleOpenWorklist(),
@@ -5069,537 +5102,99 @@ function TaksalIDE() {
 
   const viewedFileCount = multiRepoFilePatches.filter((f) => viewedFiles[f.key]).length;
 
-  // Single-row sleek 40px Review Bar: Repo scope + PR + Unified/Split + GitHub actions.
+  // Single-row sleek 40px Review Bar (extracted & memoized Wave 57).
   const renderMultiRepoAndGithubBar = () => (
-    <div style={{ display: 'flex', flexDirection: 'column', borderBottom: '1px solid var(--line)', background: 'var(--surface)', flexShrink: 0 }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 10,
-          padding: '0 12px',
-          minHeight: 40,
-          overflow: 'visible',
-          position: 'relative',
-        }}
-      >
-        {/* Left: Compact Segmented Repo Scope + PR link (zero clipping) */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            flex: '1 1 auto',
-            minWidth: 0,
-            overflowX: 'auto',
-            scrollbarWidth: 'none',
-            paddingRight: 6,
-          }}
-        >
-          {!filesRailOpen && (
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-sm"
-              onClick={() => setFilesRailOpen(true)}
-              title="Show File Tree Browser (⌘⇧E)"
-            >
-              Files ({viewedFileCount > 0 ? `${viewedFileCount}/${multiRepoFilePatches.length}` : multiRepoFilePatches.length})
-            </button>
-          )}
-
-          {activeAttached.length > 0 && (
-            <div className="tk-seg-track" style={{ flexShrink: 0 }}>
-              {isMultiRepoSession && (
-                <button
-                  type="button"
-                  className="tk-seg"
-                  data-active={scopedWorkspaceId === 'all' ? 'true' : undefined}
-                  onClick={() => setScopedWorkspaceId('all')}
-                >
-                  All ({activeAttached.length})
-                </button>
-              )}
-              {activeAttached.map((att) => {
-                const isScoped = scopedWorkspaceId === att.workspaceId || (!isMultiRepoSession && att.role === 'primary');
-                return (
-                  <div key={att.workspaceId} style={{ display: 'inline-flex', alignItems: 'center', minWidth: 0 }}>
-                    <button
-                      type="button"
-                      className="tk-seg tk-repo-seg"
-                      data-active={isScoped ? 'true' : undefined}
-                      onClick={() => setScopedWorkspaceId(att.workspaceId)}
-                      title={`${att.alias} · branch ${att.branch} (+${att.insertions}/-${att.deletions})`}
-                    >
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block' }}>
-                        {att.shortLabel}
-                      </span>
-                    </button>
-                    {att.role === 'secondary' && activeSession && (
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        style={{ padding: '2px 3px' }}
-                        title={`Detach ${att.alias} from session`}
-                        aria-label={`Detach ${att.alias}`}
-                        onClick={() => {
-                          void runAction(() =>
-                            cmdDetachWorkspace.run({ id: activeSession.id }, { workspace_id: att.workspaceId }),
-                          );
-                        }}
-                      >
-                        <UiIcon name="close" size={10} />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {focusedWorkspace && focusedPrUrl && !isMultiRepoSession && (
-            <a
-              href={focusedPrUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{
-                color: 'var(--accent)',
-                fontWeight: 600,
-                textDecoration: 'none',
-                fontSize: 11.5,
-                whiteSpace: 'nowrap',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 3,
-                flexShrink: 0,
-              }}
-              title={`${focusedWorkspace.branch} → ${focusedWorkspace.base_branch}`}
-            >
-              <span className="tk-num">PR #{focusedPrNumber ?? 'open'}</span>
-              <UiIcon name="external" size={11} />
-            </a>
-          )}
-
-          {focusedPrState && focusedPrState.ciOverall !== 'none' && (
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-sm tk-num"
-              style={{ color: ciToneColor(focusedPrState.ciOverall), fontWeight: 600, flexShrink: 0 }}
-              onClick={() => setChecksExpanded((v) => !v)}
-            >
-              <span>CI</span>
-              <UiIcon name="check" size={11} />
-              <span>{focusedPrState.ciPassed}</span>
-              <UiIcon name="close" size={10} />
-              <span>{focusedPrState.ciFailed}</span>
-            </button>
-          )}
-          {!filesRailOpen && reviewProgress.total > 0 && (
-            <span
-              className="tk-review-progress tk-num"
-              title={`${reviewProgress.viewed} of ${reviewProgress.total} changed file(s) marked reviewed (${reviewProgress.pct}%)`}
-            >
-              <span>
-                {reviewProgress.viewed}/{reviewProgress.total}
-              </span>
-              <span className="tk-review-progress-track" aria-hidden="true">
-                <span className="tk-review-progress-fill" style={{ width: `${reviewProgress.pct}%` }} />
-              </span>
-            </span>
-          )}
-
-          {focusedWorkspace && (
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-sm tk-num"
-              style={{
-                fontFamily: 'var(--mono)',
-                fontSize: 11,
-                flexShrink: 0,
-                color: activeBranchSnapshot && activeBranchSnapshot.behindBase > 0 ? 'var(--status-warning)' : 'var(--ink-muted)',
-              }}
-              onClick={() => void handleOpenBranchDrawer()}
-              title={`Branches & Stashes (⌘⇧B) · ${focusedWorkspace.branch} vs ${focusedWorkspace.base_branch}${activeBranchSnapshot?.stashes.length ? ` · ${activeBranchSnapshot.stashes.length} stash(es)` : ''}`}
-            >
-              <span>{focusedWorkspace.branch}</span>
-              {activeBranchSnapshot && activeBranchSnapshot.behindBase > 0 && (
-                <span style={{ fontWeight: 700 }}>↓{activeBranchSnapshot.behindBase}</span>
-              )}
-              {activeBranchSnapshot && activeBranchSnapshot.stashes.length > 0 && (
-                <span style={{ opacity: 0.8 }}>· {activeBranchSnapshot.stashes.length}st</span>
-              )}
-            </button>
-          )}
-
-          {overlapCount > 0 && (
-            <button
-              type="button"
-              className="tk-overlap-pill tk-num"
-              onClick={() => {
-                setConflictsPanelOpen(true);
-                void handleInspectConflicts();
-              }}
-              title={`${overlapCount} file(s) are also being edited by another active session — click to inspect or resolve overlaps`}
-            >
-              <span>⚡{overlapCount}</span>
-            </button>
-          )}
-        </div>
-
-        {/* Right: Clean Primary View Controls + Single Primary CTA + Overflow Menu */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
-          <button
-            type="button"
-            className="tk-ghost tk-ghost-sm"
-            data-active={reviewPane === 'preview' ? 'true' : undefined}
-            onClick={() => {
-              if (reviewPane === 'preview') {
-                setReviewPane('diff');
-              } else {
-                setReviewPane('preview');
-                const runningWeb =
-                  sessionProcessList.find((p) => p.id === selectedProcessId && (p.preview_url || p.port)) ??
-                  sessionProcessList.find(
-                    (p) => (p.status === 'healthy' || p.status === 'running') && (p.preview_url || p.port),
-                  );
-                if (runningWeb) {
-                  setSelectedProcessId(runningWeb.id);
-                  void handleInspectPreview(runningWeb.preview_url || `http://127.0.0.1:${runningWeb.port}`);
-                }
-              }
-            }}
-            title="Toggle Built-In Browser Preview for session test apps & Docker web services"
-          >
-            {activeProcessCount > 0 && (
-              <span
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: 'var(--radius)',
-                  background: 'var(--status-good)',
-                  display: 'inline-block',
-                }}
-              />
-            )}
-            <span>Preview</span>
-          </button>
-          <button
-            type="button"
-            className="tk-ghost tk-ghost-sm"
-            data-active={reviewPane === 'diff' && diffStyle === 'split' ? 'true' : undefined}
-            onClick={() => {
-              setReviewPane('diff');
-              setDiffStyle((m) => (m === 'unified' ? 'split' : 'unified'));
-            }}
-            title={diffStyle === 'split' ? 'Switch to Unified diff' : 'Switch to Side-by-Side Split diff'}
-          >
-            {diffStyle === 'split' ? 'Split' : 'Unified'}
-          </button>
-
-          {focusedWorkspace && (
-            <>
-              <span className="tk-sep" />
-              {focusedPrState && focusedPrState.ciFailed > 0 && (
-                <button
-                  type="button"
-                  className="tk-ghost tk-ghost-sm"
-                  style={{ color: 'var(--status-critical)', fontWeight: 600 }}
-                  disabled={busy}
-                  onClick={() => void handleAskAgentToFixCi()}
-                >
-                  Fix CI
-                </button>
-              )}
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                style={{ padding: '0 5px' }}
-                data-active={commitHistoryOpen ? 'true' : undefined}
-                disabled={busy}
-                onClick={() => {
-                  if (commitHistoryOpen) {
-                    setCommitHistoryOpen(false);
-                    setSelectedCommitDiff(null);
-                  } else {
-                    void handleLoadCommitHistory();
-                  }
-                }}
-                title="Commit History — inspect commits, diffs, cherry-pick & squash"
-                aria-label="Commit History"
-              >
-                <UiIcon name="history" size={12.5} />
-              </button>
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                disabled={busy || runningAiReview || (focusedWorkspace.files_changed ?? 0) === 0}
-                onClick={() => void handleRunAiDiffReview()}
-                title="Run pre-PR diff audit and pin findings to Pierre gutter comments"
-              >
-                {runningAiReview ? 'Reviewing…' : 'Review'}
-              </button>
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                disabled={busy || (focusedWorkspace.files_changed ?? 0) === 0}
-                onClick={() => setModal('commit')}
-              >
-                Commit
-              </button>
-              <button
-                type="button"
-                className="tk-subtle-accent-btn"
-                disabled={busy}
-                onClick={() => openPrModal(isMultiRepoSession)}
-                title={isMultiRepoSession ? `Open linked GitHub PRs for all ${activeAttached.length} attached repos` : undefined}
-              >
-                {isMultiRepoSession
-                  ? `PRs (${activeAttached.length})`
-                  : focusedPrUrl
-                    ? 'Update PR'
-                    : 'Open PR'}
-              </button>
-              <div className="tk-popover-wrap">
-                <button
-                  type="button"
-                  className="tk-ghost tk-ghost-sm"
-                  style={{ padding: '4px 5px' }}
-                  data-active={diffMoreOpen ? 'true' : undefined}
-                  onClick={() => {
-                    setChatMoreOpen(false);
-                    setDiffMoreOpen((v) => !v);
-                  }}
-                  title="More worktree & Git actions"
-                  aria-label="More worktree actions"
-                >
-                  <UiIcon name="more" size={13} />
-                </button>
-                {diffMoreOpen && (
-                  <div className="tk-popover-menu">
-                    <button
-                      type="button"
-                      className="tk-popover-item"
-                      disabled={busy}
-                      onClick={() => {
-                        setDiffMoreOpen(false);
-                        if (commitHistoryOpen) {
-                          setCommitHistoryOpen(false);
-                          setSelectedCommitDiff(null);
-                        } else {
-                          void handleLoadCommitHistory();
-                        }
-                      }}
-                    >
-                      <span>{commitHistoryOpen ? 'Hide Commit History' : 'Commit History…'}</span>
-                      <UiIcon name="history" size={11} />
-                    </button>
-                    <button
-                      type="button"
-                      className="tk-popover-item"
-                      disabled={busy}
-                      onClick={() => {
-                        setDiffMoreOpen(false);
-                        void handleRunDiagnostics(focusedWorkspace.id);
-                      }}
-                    >
-                      <span>Run Code Diagnostics (tsc/lint)</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="tk-popover-item"
-                      disabled={busy || shippingPr}
-                      onClick={() => {
-                        setDiffMoreOpen(false);
-                        void handleShipPr();
-                      }}
-                    >
-                      <span style={{ color: 'var(--accent)', fontWeight: 600 }}>
-                        {shippingPr ? 'Preparing PR…' : 'Ship PR (Proof + Auto-Commit)…'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="tk-popover-item"
-                      disabled={busy}
-                      onClick={() => {
-                        setDiffMoreOpen(false);
-                        setConflictsPanelOpen(true);
-                        void handleInspectConflicts();
-                      }}
-                    >
-                      <span>Check Merge Conflicts…</span>
-                    </button>
-                    <div
-                      style={{
-                        borderTop: '1px solid var(--line)',
-                        margin: '4px 0',
-                        paddingTop: 4,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 4,
-                        paddingLeft: 8,
-                        paddingRight: 8,
-                      }}
-                    >
-                      <span style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>Open in:</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                        {(['vscode', 'cursor', 'zed', 'terminal'] as const).map((ed) => (
-                          <button
-                            key={ed}
-                            type="button"
-                            className="tk-ghost tk-ghost-xs"
-                            style={{ fontSize: 10.5 }}
-                            onClick={() => {
-                              setDiffMoreOpen(false);
-                              void handleOpenInExternalEditor(ed, loadedFile?.path);
-                            }}
-                          >
-                            {ed === 'vscode' ? 'VS Code' : ed === 'cursor' ? 'Cursor' : ed === 'zed' ? 'Zed' : 'Term'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    {focusedPrUrl && (
-                      <a
-                        href={focusedPrUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="tk-popover-item"
-                        style={{ textDecoration: 'none', color: 'var(--accent)' }}
-                        onClick={() => setDiffMoreOpen(false)}
-                      >
-                        <span>Open PR #{focusedPrNumber ?? 'open'} on GitHub</span>
-                        <UiIcon name="external" size={11} />
-                      </a>
-                    )}
-                    {activeSession && (
-                      <button
-                        type="button"
-                        className="tk-popover-item"
-                        onClick={() => {
-                          setDiffMoreOpen(false);
-                          openAttachRepoModal();
-                        }}
-                      >
-                        <span>Attach Repository…</span>
-                        <UiIcon name="plus" size={11} />
-                      </button>
-                    )}
-                    {['ready', 'running', 'needs_review'].includes(focusedWorkspace.status) && (
-                      <button
-                        type="button"
-                        className="tk-popover-item"
-                        disabled={busy}
-                        onClick={() => {
-                          setDiffMoreOpen(false);
-                          openMergeModal(focusedWorkspace);
-                        }}
-                      >
-                        <span>Merge Branch…</span>
-                      </button>
-                    )}
-                    <div className="tk-popover-sep" />
-                    <button
-                      type="button"
-                      className="tk-popover-item"
-                      disabled={busy || runningAiReview}
-                      onClick={() => {
-                        setDiffMoreOpen(false);
-                        void handleRunAiDiffReview('deep');
-                      }}
-                    >
-                      <span>Deep Pre-PR Review (Hybrid)</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="tk-popover-item"
-                      disabled={multiRepoFilePatches.length === 0}
-                      onClick={() => {
-                        setDiffMoreOpen(false);
-                        handleDownloadPatch();
-                      }}
-                    >
-                      <span>Download .patch</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="tk-popover-item"
-                      disabled={busy}
-                      onClick={() => {
-                        setDiffMoreOpen(false);
-                        setPatchPasteText('');
-                        setPatchCheckNote(null);
-                        setModal('apply_patch');
-                      }}
-                    >
-                      <span>Apply Pasted Patch…</span>
-                    </button>
-                    <div className="tk-popover-sep" />
-                    <button
-                      type="button"
-                      className="tk-popover-item"
-                      onClick={() => {
-                        const next = !autoWatchDiff;
-                        setAutoWatchDiff(next);
-                        setDiffMoreOpen(false);
-                        if (next) void handleGitWorktreeOp(focusedWorkspace.id, 'inspect', { silent: true });
-                      }}
-                    >
-                      <span>Auto-Watch Diff</span>
-                      <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: autoWatchDiff ? 'var(--status-good)' : 'var(--ink-muted)' }}>
-                        {autoWatchDiff ? 'ON' : 'OFF'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="tk-popover-item"
-                      disabled={syncingPr || busy}
-                      onClick={() => {
-                        setDiffMoreOpen(false);
-                        void handleSyncGithubPr(focusedWorkspace.id);
-                      }}
-                    >
-                      <span>Sync GitHub PR &amp; CI</span>
-                      <UiIcon name="refresh" size={11} />
-                    </button>
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Expandable CI Check Runs list */}
-      {checksExpanded && focusedPrState && focusedPrState.checks.length > 0 && (
-        <div
-          style={{
-            padding: '6px 14px',
-            borderTop: '1px solid var(--line)',
-            background: 'var(--raised)',
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 6,
-          }}
-        >
-          {focusedPrState.checks.map((chk, idx) => (
-            <span
-              key={`${chk.name}-${idx}`}
-              style={{
-                fontSize: 11,
-                padding: '2px 7px',
-                borderRadius: 'var(--radius)',
-                border: '1px solid var(--line)',
-                background: 'var(--surface)',
-              }}
-            >
-              {chk.name}: <strong>{chk.conclusion || chk.state}</strong>
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
+    <DiffReviewHeaderBar
+      filesRailOpen={filesRailOpen}
+      viewedFileCount={viewedFileCount}
+      totalFilePatchCount={multiRepoFilePatches.length}
+      reviewProgress={reviewProgress}
+      activeAttached={activeAttached}
+      isMultiRepoSession={isMultiRepoSession}
+      scopedWorkspaceId={scopedWorkspaceId}
+      hasActiveSession={Boolean(activeSession)}
+      focusedWorkspace={focusedWorkspace}
+      focusedPrUrl={focusedPrUrl}
+      focusedPrNumber={focusedPrNumber}
+      focusedPrState={focusedPrState}
+      checksExpanded={checksExpanded}
+      activeBranchSnapshot={activeBranchSnapshot}
+      overlapCount={overlapCount}
+      reviewPane={reviewPane}
+      activeProcessCount={activeProcessCount}
+      diffStyle={diffStyle}
+      busy={busy}
+      runningAiReview={runningAiReview}
+      shippingPr={shippingPr}
+      syncingPr={syncingPr}
+      commitHistoryOpen={commitHistoryOpen}
+      diffMoreOpen={diffMoreOpen}
+      autoWatchDiff={autoWatchDiff}
+      onOpenFilesRail={() => setFilesRailOpen(true)}
+      onSelectScopeWorkspace={setScopedWorkspaceId}
+      onDetachWorkspace={(workspaceId) => {
+        if (!activeSession) return;
+        void runAction(() => cmdDetachWorkspace.run({ id: activeSession.id }, { workspace_id: workspaceId }));
+      }}
+      onToggleChecksExpanded={() => setChecksExpanded((v) => !v)}
+      onOpenBranchDrawer={() => void handleOpenBranchDrawer()}
+      onOpenConflicts={() => {
+        setConflictsPanelOpen(true);
+        void handleInspectConflicts();
+      }}
+      onTogglePreviewPane={() => {
+        if (reviewPane === 'preview') {
+          setReviewPane('diff');
+        } else {
+          setReviewPane('preview');
+          const runningWeb =
+            sessionProcessList.find((p) => p.id === selectedProcessId && (p.preview_url || p.port)) ??
+            sessionProcessList.find((p) => (p.status === 'healthy' || p.status === 'running') && (p.preview_url || p.port));
+          if (runningWeb) {
+            setSelectedProcessId(runningWeb.id);
+            void handleInspectPreview(runningWeb.preview_url || `http://127.0.0.1:${runningWeb.port}`);
+          }
+        }
+      }}
+      onToggleDiffStyle={() => {
+        setReviewPane('diff');
+        setDiffStyle((m) => (m === 'unified' ? 'split' : 'unified'));
+      }}
+      onAskAgentFixCi={() => void handleAskAgentToFixCi()}
+      onToggleCommitHistory={() => {
+        if (commitHistoryOpen) {
+          setCommitHistoryOpen(false);
+          setSelectedCommitDiff(null);
+        } else {
+          void handleLoadCommitHistory();
+        }
+      }}
+      onRunAiDiffReview={(mode) => void handleRunAiDiffReview(mode)}
+      onOpenCommitModal={() => setModal('commit')}
+      onOpenPrModal={() => openPrModal(isMultiRepoSession)}
+      onToggleDiffMore={() => {
+        setChatMoreOpen(false);
+        setDiffMoreOpen((v) => !v);
+      }}
+      onCloseDiffMore={() => setDiffMoreOpen(false)}
+      onRunDiagnostics={(workspaceId) => void handleRunDiagnostics(workspaceId)}
+      onShipPr={() => void handleShipPr()}
+      onOpenExternalEditor={(ed) => void handleOpenInExternalEditor(ed, loadedFile?.path)}
+      onOpenAttachRepoModal={() => openAttachRepoModal()}
+      onOpenMergeModal={() => openMergeModal(focusedWorkspace)}
+      onDownloadPatch={handleDownloadPatch}
+      onOpenApplyPatchModal={() => {
+        setPatchPasteText('');
+        setPatchCheckNote(null);
+        setModal('apply_patch');
+      }}
+      onToggleAutoWatchDiff={() => {
+        const next = !autoWatchDiff;
+        setAutoWatchDiff(next);
+        if (next && focusedWorkspace) void handleGitWorktreeOp(focusedWorkspace.id, 'inspect', { silent: true });
+      }}
+      onSyncGithubPr={(workspaceId) => void handleSyncGithubPr(workspaceId)}
+    />
   );
 
   // Reusable Pierre Diff list + inline review comments panel.
@@ -9270,6 +8865,73 @@ function TaksalIDE() {
             onRunEvalBenchmark={(trials, saveBaseline) => void handleRunEvalBenchmark(trials, saveBaseline)}
             repoMemory={repoMemoryEntries}
             repoPersonas={repoPersonas}
+            knowledgeDocs={knowledgeDocs}
+            knowledgeCitations={knowledgeCitations}
+            onLoadKnowledgeDocs={() => {
+              const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+              if (!targetRepoId) return;
+              void cmdManageKnowledgeBase.run({ id: targetRepoId }, { action: 'list' }).then((out) => {
+                if (out.status === 'applied') {
+                  try {
+                    setKnowledgeDocs(JSON.parse(out.output.docs_json) as KnowledgeDocUiItem[]);
+                  } catch {
+                    // ignore
+                  }
+                }
+              });
+            }}
+            onSaveKnowledgeDoc={(payload) => {
+              const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+              if (!targetRepoId) return;
+              void runAction(async () => {
+                const out = await cmdManageKnowledgeBase.run(
+                  { id: targetRepoId },
+                  {
+                    action: 'save',
+                    filename: payload.filename,
+                    ...(payload.textContent ? { text_content: payload.textContent } : {}),
+                    ...(payload.base64Content ? { base64_content: payload.base64Content } : {}),
+                  },
+                );
+                if (out.status === 'applied') {
+                  try {
+                    setKnowledgeDocs(JSON.parse(out.output.docs_json) as KnowledgeDocUiItem[]);
+                  } catch {
+                    // ignore
+                  }
+                }
+                return out;
+              });
+            }}
+            onRemoveKnowledgeDoc={(fname) => {
+              const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+              if (!targetRepoId) return;
+              void runAction(async () => {
+                const out = await cmdManageKnowledgeBase.run({ id: targetRepoId }, { action: 'remove', filename: fname });
+                if (out.status === 'applied') {
+                  try {
+                    setKnowledgeDocs(JSON.parse(out.output.docs_json) as KnowledgeDocUiItem[]);
+                  } catch {
+                    // ignore
+                  }
+                }
+                return out;
+              });
+            }}
+            onSearchKnowledgeDocs={(q) => {
+              const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
+              if (!targetRepoId) return;
+              void cmdManageKnowledgeBase.run({ id: targetRepoId }, { action: 'search', query: q }).then((out) => {
+                if (out.status === 'applied') {
+                  try {
+                    setKnowledgeDocs(JSON.parse(out.output.docs_json) as KnowledgeDocUiItem[]);
+                    setKnowledgeCitations(JSON.parse(out.output.citations_json) as KnowledgeCitationUiItem[]);
+                  } catch {
+                    // ignore
+                  }
+                }
+              });
+            }}
             onLoadMemoryAndPersonas={() => {
               const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
               if (!targetRepoId) return;
@@ -9766,57 +9428,35 @@ function TaksalIDE() {
           onClose={() => setWorklistOpen(false)}
         />
 
-        {/* === MOBILE / TABLET PWA BOTTOM NAV BAR (<= 900px, Wave 50.1) === */}
-        <nav className="tk-mobile-nav" aria-label="Mobile workspace navigation">
-          <button
-            type="button"
-            className="tk-mobile-nav-btn"
-            data-active={sidebarMode !== 'hidden' ? 'true' : undefined}
-            onClick={() => {
-              setMainTab('workspace');
-              setSidebarMode((m) => (m === 'hidden' ? 'wide' : 'hidden'));
-            }}
-          >
-            Sessions
-          </button>
-          <button
-            type="button"
-            className="tk-mobile-nav-btn"
-            data-active={mainTab === 'workspace' && showChatPane && !showDiffPane ? 'true' : undefined}
-            onClick={() => {
-              setMainTab('workspace');
-              setSidebarMode('hidden');
-              setShowChatPane(true);
-              setShowDiffPane(false);
-            }}
-          >
-            Chat
-          </button>
-          <button
-            type="button"
-            className="tk-mobile-nav-btn"
-            data-active={mainTab === 'workspace' && showDiffPane && !showChatPane ? 'true' : undefined}
-            onClick={() => {
-              setMainTab('workspace');
-              setSidebarMode('hidden');
-              setShowChatPane(false);
-              setShowDiffPane(true);
-            }}
-          >
-            Diff ({multiRepoFilePatches.length})
-          </button>
-          <button
-            type="button"
-            className="tk-mobile-nav-btn"
-            data-active={!bottomCollapsed && bottomTab === 'approvals' ? 'true' : undefined}
-            onClick={() => {
-              setBottomTab('approvals');
-              setBottomCollapsed(false);
-            }}
-          >
-            Needs You{approvalItems.length > 0 ? ` (${approvalItems.length})` : ''}
-          </button>
-        </nav>
+        {/* === MOBILE / TABLET PWA BOTTOM NAV BAR (<= 900px, extracted Wave 57) === */}
+        <MobileWorkspaceNav
+          sidebarOpen={sidebarMode !== 'hidden'}
+          chatFocused={mainTab === 'workspace' && showChatPane && !showDiffPane}
+          diffFocused={mainTab === 'workspace' && showDiffPane && !showChatPane}
+          approvalsOpen={!bottomCollapsed && bottomTab === 'approvals'}
+          diffCount={multiRepoFilePatches.length}
+          approvalCount={approvalItems.length}
+          onToggleSessions={() => {
+            setMainTab('workspace');
+            setSidebarMode((m) => (m === 'hidden' ? 'wide' : 'hidden'));
+          }}
+          onFocusChat={() => {
+            setMainTab('workspace');
+            setSidebarMode('hidden');
+            setShowChatPane(true);
+            setShowDiffPane(false);
+          }}
+          onFocusDiff={() => {
+            setMainTab('workspace');
+            setSidebarMode('hidden');
+            setShowChatPane(false);
+            setShowDiffPane(true);
+          }}
+          onOpenApprovals={() => {
+            setBottomTab('approvals');
+            setBottomCollapsed(false);
+          }}
+        />
 
         {/* Wave 50.2: Screen-reader ARIA live announcements for status & approvals */}
         <div

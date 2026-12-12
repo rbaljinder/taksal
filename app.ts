@@ -139,6 +139,7 @@ const operatorCommands = [
   'runMultiRepoGitSync',
   'manageRepoPermissions',
   'manageWorklistTasks',
+  'manageKnowledgeBase',
   'inspectScopedWorktreeDiff',
   'runWorktreeTestSuite',
   'findSymbolReferencesCmd',
