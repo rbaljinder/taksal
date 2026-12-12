@@ -90,6 +90,22 @@ export interface SettingsModalProps {
   } | null;
   readonly onImportExternalRules?: () => void;
   readonly onImportCliSession?: (filePath: string) => void;
+  readonly remoteRunners?: {
+    readonly runners: readonly {
+      readonly name: string;
+      readonly host: string;
+      readonly user: string;
+      readonly port: number;
+      readonly remoteWorkdir: string;
+    }[];
+    readonly dockerInstalled: boolean;
+    readonly dockerDaemonReachable: boolean;
+    readonly dockerNote: string;
+    readonly lastMessage?: string | null;
+  } | null;
+  readonly onSaveRemoteRunner?: (input: { name: string; host: string; user: string; port: number; remoteWorkdir: string }) => void;
+  readonly onRemoveRemoteRunner?: (name: string) => void;
+  readonly onProbeRemoteRunner?: (name: string) => void;
   readonly onChangeTheme: (mode: ThemeModePref) => void;
   readonly onChangeAccent: (accent: AccentPalettePref) => void;
   readonly onChangeDensity: (density: DensityPref) => void;
@@ -144,6 +160,10 @@ export function SettingsModal({
   externalSetup,
   onImportExternalRules,
   onImportCliSession,
+  remoteRunners,
+  onSaveRemoteRunner,
+  onRemoveRemoteRunner,
+  onProbeRemoteRunner,
   isStandaloneApp = false,
   hasDeferredInstallPrompt = false,
   onChangeTheme,
@@ -166,6 +186,9 @@ export function SettingsModal({
   const [askRules, setAskRules] = useState('');
   const [denyRules, setDenyRules] = useState('');
   const [denyPaths, setDenyPaths] = useState('');
+  const [runnerName, setRunnerName] = useState('');
+  const [runnerTarget, setRunnerTarget] = useState('');
+  const [runnerDir, setRunnerDir] = useState('');
 
   useEffect(() => {
     if (!repoPermissions) return;
@@ -806,6 +829,113 @@ export function SettingsModal({
                 )}
                 {externalSetup.lastMessage && (
                   <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{externalSetup.lastMessage}</div>
+                )}
+              </section>
+            </>
+          )}
+
+          {remoteRunners && (
+            <>
+              <div style={{ height: 1, background: 'var(--line)' }} />
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                    Remote SSH &amp; Docker Sandboxes (.taksal/runners.json)
+                  </div>
+                  <span
+                    className="tk-badge"
+                    style={{
+                      fontSize: 10,
+                      color: remoteRunners.dockerDaemonReachable ? 'var(--status-good)' : 'var(--ink-muted)',
+                    }}
+                    title={remoteRunners.dockerNote}
+                  >
+                    Docker: {remoteRunners.dockerDaemonReachable ? 'Ready' : remoteRunners.dockerInstalled ? 'Daemon Offline' : 'Not Installed'}
+                  </span>
+                </div>
+                {remoteRunners.runners.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    {remoteRunners.runners.map((r) => (
+                      <div
+                        key={r.name}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '6px 8px',
+                          borderRadius: 'var(--radius)',
+                          border: '1px solid var(--line)',
+                          background: 'var(--raised)',
+                          fontSize: 11.5,
+                        }}
+                      >
+                        <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <strong style={{ marginRight: 6 }}>{r.name}</strong>
+                          <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                            {r.user}@{r.host}:{r.port} · {r.remoteWorkdir}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                          {onProbeRemoteRunner && (
+                            <button type="button" className="tk-ghost tk-ghost-xs" onClick={() => onProbeRemoteRunner(r.name)}>
+                              Probe
+                            </button>
+                          )}
+                          {onRemoveRemoteRunner && (
+                            <button type="button" className="tk-ghost tk-ghost-xs" onClick={() => onRemoveRemoteRunner(r.name)}>
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    No remote SSH/VM runners configured yet. Add one below for unattended cloud/VM worklist runs.
+                  </div>
+                )}
+                {onSaveRemoteRunner && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr 1.4fr auto', gap: 6, alignItems: 'center' }}>
+                    <div className="tk-compact-field">
+                      <TextField label="Runner name" labelHidden value={runnerName} onValueChange={setRunnerName} placeholder="name (e.g. cloud-vm)" />
+                    </div>
+                    <div className="tk-compact-field">
+                      <TextField label="SSH target" labelHidden value={runnerTarget} onValueChange={setRunnerTarget} placeholder="user@host:22" />
+                    </div>
+                    <div className="tk-compact-field">
+                      <TextField label="Remote workdir" labelHidden value={runnerDir} onValueChange={setRunnerDir} placeholder="/srv/repo" />
+                    </div>
+                    <button
+                      type="button"
+                      className="tk-btn-secondary"
+                      style={{ fontSize: 11 }}
+                      disabled={!runnerName.trim() || !runnerTarget.trim() || !runnerDir.trim()}
+                      onClick={() => {
+                        const raw = runnerTarget.trim();
+                        const [uPart, hostPort] = raw.includes('@') ? raw.split('@', 2) : ['ubuntu', raw];
+                        const [host, portStr] = (hostPort ?? '').split(':', 2);
+                        onSaveRemoteRunner({
+                          name: runnerName.trim(),
+                          user: uPart || 'ubuntu',
+                          host: host || '',
+                          port: Number(portStr) || 22,
+                          remoteWorkdir: runnerDir.trim(),
+                        });
+                        setRunnerName('');
+                        setRunnerTarget('');
+                        setRunnerDir('');
+                      }}
+                    >
+                      Add Runner
+                    </button>
+                  </div>
+                )}
+                {remoteRunners.lastMessage && (
+                  <div style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                    {remoteRunners.lastMessage}
+                  </div>
                 )}
               </section>
             </>

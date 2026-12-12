@@ -397,6 +397,7 @@ const page = definePage({
     'manageAgentMesh',
     'queryCodeIntelligence',
     'manageLspIntelligence',
+    'manageAutoFixAndRunners',
     'inspectScopedWorktreeDiff',
     'runWorktreeTestSuite',
     'findSymbolReferencesCmd',
@@ -1167,7 +1168,21 @@ function TaksalIDE() {
   const cmdManageAgentMesh = page.useCommand('manageAgentMesh');
   const cmdQueryCodeIntelligence = page.useCommand('queryCodeIntelligence');
   const cmdManageLspIntelligence = page.useCommand('manageLspIntelligence');
+  const cmdManageAutoFixAndRunners = page.useCommand('manageAutoFixAndRunners');
   const [renamePreview, setRenamePreview] = useState<SymbolRenamePreviewUi | null>(null);
+  const [remoteRunnersState, setRemoteRunnersState] = useState<{
+    readonly runners: readonly {
+      readonly name: string;
+      readonly host: string;
+      readonly user: string;
+      readonly port: number;
+      readonly remoteWorkdir: string;
+    }[];
+    readonly dockerInstalled: boolean;
+    readonly dockerDaemonReachable: boolean;
+    readonly dockerNote: string;
+    readonly lastMessage?: string | null;
+  } | null>(null);
   const [meshState, setMeshState] = useState<ClusterMeshState>({
     leases: [],
     mailbox: [],
@@ -4499,6 +4514,129 @@ function TaksalIDE() {
         // ignore parse error
       }
     }
+    void handleLoadRemoteRunners();
+  }
+
+  async function handleLoadRemoteRunners(lastMessage?: string | null) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    const out = await cmdManageAutoFixAndRunners.run({ id: repoId }, { action: 'snapshot' });
+    if (out.status === 'applied' && out.output) {
+      try {
+        const runners = JSON.parse(out.output.runners_json) as NonNullable<typeof remoteRunnersState>['runners'];
+        const docker = JSON.parse(out.output.docker_json) as {
+          dockerInstalled?: boolean;
+          daemonReachable?: boolean;
+          note?: string;
+        };
+        setRemoteRunnersState({
+          runners: Array.isArray(runners) ? runners : [],
+          dockerInstalled: Boolean(docker?.dockerInstalled),
+          dockerDaemonReachable: Boolean(docker?.daemonReachable),
+          dockerNote: docker?.note ?? '',
+          lastMessage: lastMessage ?? null,
+        });
+      } catch {
+        // ignore malformed json
+      }
+    }
+  }
+
+  async function handleSaveRemoteRunner(input: {
+    name: string;
+    host: string;
+    user: string;
+    port: number;
+    remoteWorkdir: string;
+  }) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    await runAction(async () => {
+      const out = await cmdManageAutoFixAndRunners.run(
+        { id: repoId },
+        {
+          action: 'save_runner',
+          runner_name: input.name,
+          host: input.host,
+          ssh_user: input.user,
+          port: input.port,
+          remote_workdir: input.remoteWorkdir,
+        },
+      );
+      if (out.status === 'applied' && out.output) {
+        notify('good', out.output.message);
+        void handleLoadRemoteRunners(out.output.message);
+      }
+      return out;
+    });
+  }
+
+  async function handleRemoveRemoteRunner(name: string) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    await runAction(async () => {
+      const out = await cmdManageAutoFixAndRunners.run(
+        { id: repoId },
+        { action: 'remove_runner', runner_name: name },
+      );
+      if (out.status === 'applied' && out.output) {
+        notify('info', out.output.message);
+        void handleLoadRemoteRunners(out.output.message);
+      }
+      return out;
+    });
+  }
+
+  async function handleProbeRemoteRunner(name: string) {
+    const repoId = focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    await runAction(async () => {
+      const out = await cmdManageAutoFixAndRunners.run(
+        { id: repoId },
+        { action: 'probe_runner', runner_name: name },
+      );
+      if (out.status === 'applied' && out.output) {
+        notify(out.output.ok ? 'good' : 'info', out.output.message);
+        void handleLoadRemoteRunners(out.output.message);
+      }
+      return out;
+    });
+  }
+
+  async function handlePlanPrAutoFix(pr: {
+    readonly id: number;
+    readonly repository_id?: number | null;
+    readonly repo_slug: string;
+    readonly pr_number: number;
+    readonly threads_json: string | null;
+  }) {
+    const repoId = pr.repository_id ?? focusedRepo?.id ?? repoList[0]?.id;
+    if (!repoId) return;
+    await runAction(async () => {
+      const out = await cmdManageAutoFixAndRunners.run(
+        { id: repoId },
+        {
+          action: 'plan_pr_autofix',
+          pr_number: pr.pr_number,
+          repo_slug: pr.repo_slug,
+          threads_json: pr.threads_json ?? '[]',
+        },
+      );
+      if (out.status === 'applied' && out.output) {
+        try {
+          const plan = JSON.parse(out.output.autofix_plan_json) as { scopedPrompt?: string };
+          if (plan?.scopedPrompt) {
+            setComposerText(plan.scopedPrompt);
+            setMainTab('workspace');
+            setShowChatPane(true);
+          }
+        } catch {
+          // ignore
+        }
+        notify('good', out.output.message);
+      }
+      return out;
+    });
   }
 
   async function handleInstallHookPreset(presetId: string) {
@@ -8474,6 +8612,7 @@ function TaksalIDE() {
                 onUpdatePrBranch={(prId) =>
                   void runAction(() => cmdUpdatePrBranchFromBase.run({ id: prId }, {}))
                 }
+                onPlanPrAutoFix={(pr) => void handlePlanPrAutoFix(pr)}
                 onFixAllPrThreads={(prId) => {
                   void runAction(async () => {
                     const out = await cmdFixAllPrThreads.run({ id: prId }, {});
@@ -9160,6 +9299,10 @@ function TaksalIDE() {
           externalSetup={externalSetup}
           onImportExternalRules={() => void handleImportExternalRules()}
           onImportCliSession={(filePath) => void handleImportCliSession(filePath)}
+          remoteRunners={remoteRunnersState}
+          onSaveRemoteRunner={(input) => void handleSaveRemoteRunner(input)}
+          onRemoveRemoteRunner={(name) => void handleRemoveRemoteRunner(name)}
+          onProbeRemoteRunner={(name) => void handleProbeRemoteRunner(name)}
           isStandaloneApp={isStandaloneApp}
           hasDeferredInstallPrompt={Boolean(deferredInstallPrompt)}
           onChangeTheme={setThemePref}

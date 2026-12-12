@@ -10,6 +10,7 @@
  */
 import { loadRepoPermissionPolicy, evaluateCommandPermission } from './permissions.ts';
 import { probeDockerSandbox, runInDockerSandbox } from './dockerSandbox.ts';
+import { loadRemoteRunners, runOnRemoteRunner } from './remoteRunner.ts';
 import {
   buildFixFailingTestPrompt,
   detectWorkspaceTestRunner,
@@ -106,9 +107,10 @@ export async function runAutonomousWorklistBatch(
     readonly maxTasks?: number;
     readonly autoRunTests?: boolean;
     readonly maxTestRetries?: number;
-    readonly sandboxMode?: 'host' | 'docker';
+    readonly sandboxMode?: 'host' | 'docker' | 'ssh';
     readonly dockerImage?: string;
     readonly dockerNetworkMode?: 'none' | 'bridge';
+    readonly remoteRunnerName?: string;
     readonly currentSpendUsd?: number;
     readonly dailyUsdCap?: number;
     readonly nowIso?: string;
@@ -129,8 +131,15 @@ export async function runAutonomousWorklistBatch(
   const maxTasks = Math.max(1, Math.min(20, options?.maxTasks ?? 3));
   const autoRunTests = Boolean(options?.autoRunTests);
   const maxTestRetries = Math.max(0, Math.min(3, options?.maxTestRetries ?? 1));
-  const sandboxMode = options?.sandboxMode === 'docker' ? 'docker' : 'host';
+  const sandboxMode =
+    options?.sandboxMode === 'docker' ? 'docker' : options?.sandboxMode === 'ssh' ? 'ssh' : 'host';
   const dockerProbe = sandboxMode === 'docker' ? probeDockerSandbox() : null;
+  const remoteRunner =
+    sandboxMode === 'ssh'
+      ? loadRemoteRunners(repoRoot).find(
+          (r) => r.enabled && (!options?.remoteRunnerName || r.name === options.remoteRunnerName),
+        ) ?? null
+      : null;
   const dailyUsdCap = options?.dailyUsdCap ?? 0;
   let runningSpendUsd = options?.currentSpendUsd ?? 0;
 
@@ -198,6 +207,18 @@ export async function runAutonomousWorklistBatch(
           };
           if (options?.runTests) {
             testRes = await options.runTests({ attempt, branch });
+          } else if (sandboxMode === 'ssh' && remoteRunner) {
+            const detected = detectWorkspaceTestRunner(repoRoot);
+            const testCmd = [detected.cmd, ...detected.baseArgs].join(' ');
+            const sshRes = await runOnRemoteRunner(remoteRunner, testCmd, { timeoutMs: 45_000 });
+            testRes = {
+              ok: sshRes.ok,
+              command: testCmd,
+              summary: sshRes.ok
+                ? `SSH (${remoteRunner.name}) passed in ${sshRes.durationMs}ms`
+                : `SSH (${remoteRunner.name}) exited ${sshRes.exitCode}`,
+              failureExcerpt: (sshRes.stderr || sshRes.stdout).slice(0, 1200),
+            };
           } else if (sandboxMode === 'docker' && dockerProbe?.daemonReachable) {
             const detected = detectWorkspaceTestRunner(repoRoot);
             const testCmd = [detected.cmd, ...detected.baseArgs].join(' ');

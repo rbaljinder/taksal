@@ -190,6 +190,7 @@ export interface GithubCockpitViewProps {
   readonly onResolvePrThread?: (prId: number, resolve: boolean, threadId?: string) => void;
   readonly onUpdatePrBranch?: (prId: number) => void;
   readonly onFixAllPrThreads?: (prId: number) => void;
+  readonly onPlanPrAutoFix?: (pr: GithubPrRow) => void;
   readonly latestVerifyStatus?: string | null;
   readonly onListActionsRuns?: (repoId: number, repoSlug?: string, branch?: string) => void;
   readonly onInspectActionJob?: (repoId: number, repoSlug: string, runId: number, jobId?: number) => void;
@@ -305,6 +306,7 @@ export function GithubCockpitView({
   onResolvePrThread,
   onUpdatePrBranch,
   onFixAllPrThreads,
+  onPlanPrAutoFix,
   latestVerifyStatus = null,
   onListActionsRuns,
   onInspectActionJob,
@@ -940,6 +942,17 @@ export function GithubCockpitView({
                               title="Send all unresolved review threads on this PR to the active agent"
                             >
                               Fix Threads ({pr.unresolved_comments})
+                            </button>
+                          )}
+                          {onPlanPrAutoFix && (pr.unresolved_comments ?? 0) > 0 && (
+                            <button
+                              type="button"
+                              className="tk-ghost tk-ghost-sm"
+                              disabled={busy}
+                              onClick={() => onPlanPrAutoFix(pr)}
+                              title="Classify unresolved PR review threads (security/bugs vs questions) and build a test-gated Bugbot fix plan"
+                            >
+                              Bugbot Plan
                             </button>
                           )}
                           {onTogglePrDraft && (

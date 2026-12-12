@@ -848,6 +848,89 @@ if (cmd === 'lsp') {
   process.exit(0);
 }
 
+if (cmd === 'runner') {
+  const sub = (positionals[1] || 'list').trim().toLowerCase();
+  const repoDir = resolve(process.cwd());
+  const { loadRemoteRunners, probeRemoteRunner, removeRemoteRunner, runOnRemoteRunner, upsertRemoteRunner } =
+    await import(new URL('../server/remoteRunner.ts', import.meta.url).href);
+  if (sub === 'add') {
+    const name = (positionals[2] || '').trim();
+    const target = (positionals[3] || '').trim();
+    const remoteWorkdir = (positionals[4] || '').trim();
+    if (!name || !target || !remoteWorkdir) {
+      console.error('Usage: taksal runner add <name> <user@host> <remoteWorkdir> [--port 22] [--json]');
+      process.exit(2);
+    }
+    const [userPart, hostPart] = target.includes('@') ? target.split('@', 2) : ['ubuntu', target];
+    const port = Number(getFlagValue('--port') ?? 22) || 22;
+    const res = upsertRemoteRunner(repoDir, {
+      name,
+      user: userPart,
+      host: hostPart,
+      port,
+      remoteWorkdir,
+      identityFile: getFlagValue('--identity') || undefined,
+    });
+    if (asJson) console.log(JSON.stringify(res, null, 2));
+    else console.log(`Saved remote runner "${res.saved.name}" (${res.saved.user}@${res.saved.host}:${res.saved.port} -> ${res.saved.remoteWorkdir})`);
+    process.exit(0);
+  }
+  if (sub === 'remove') {
+    const name = (positionals[2] || '').trim();
+    const res = removeRemoteRunner(repoDir, name);
+    if (asJson) console.log(JSON.stringify(res, null, 2));
+    else console.log(res.removed ? `Removed runner "${name}".` : `Runner "${name}" not found.`);
+    process.exit(0);
+  }
+  if (sub === 'probe' || sub === 'run') {
+    const name = (positionals[2] || '').trim();
+    const runner = loadRemoteRunners(repoDir).find((r) => r.name === name);
+    if (!runner) {
+      console.error(`Runner "${name}" not found in .taksal/runners.json`);
+      process.exit(2);
+    }
+    if (sub === 'probe') {
+      const probe = probeRemoteRunner(runner);
+      if (asJson) console.log(JSON.stringify(probe, null, 2));
+      else console.log(`[${probe.reachable ? 'ok' : 'unreachable'}] ${probe.target} — ${probe.note}`);
+      process.exit(probe.reachable ? 0 : 1);
+    }
+    const remoteCmd = positionals.slice(3).join(' ').trim();
+    if (!remoteCmd) {
+      console.error('Usage: taksal runner run <name> "<cmd>" [--dry-run] [--json]');
+      process.exit(2);
+    }
+    const out = await runOnRemoteRunner(runner, remoteCmd, { dryRun: rawArgs.includes('--dry-run') });
+    if (asJson) console.log(JSON.stringify(out, null, 2));
+    else {
+      if (out.stdout) console.log(out.stdout);
+      if (out.stderr) console.error(out.stderr);
+    }
+    process.exit(out.ok ? 0 : out.exitCode || 1);
+  }
+  const runners = loadRemoteRunners(repoDir);
+  if (asJson) console.log(JSON.stringify({ runners }, null, 2));
+  else if (runners.length === 0) console.log('No remote runners configured in .taksal/runners.json. Add one with: taksal runner add <name> <user@host> <dir>');
+  else {
+    for (const r of runners) console.log(`  ${r.name}: ${r.user}@${r.host}:${r.port} (${r.remoteWorkdir})`);
+  }
+  process.exit(0);
+}
+
+if (cmd === 'autofix') {
+  const repoDir = resolve(process.cwd());
+  const { loadPrAutoFixHistory } = await import(new URL('../server/prAutoFixer.ts', import.meta.url).href);
+  const history = loadPrAutoFixHistory(repoDir);
+  if (asJson) console.log(JSON.stringify({ history }, null, 2));
+  else if (history.length === 0) console.log('No PR Bugbot auto-fix runs recorded yet in .taksal/pr-autofix.json.');
+  else {
+    for (const h of history) {
+      console.log(`  [PR #${h.prNumber}] ${h.testsPassed ? 'PASS' : 'FAIL'} (${h.threadsAddressed} threads) — ${h.summary}`);
+    }
+  }
+  process.exit(0);
+}
+
 if (cmd === 'review') {
   const targetDir = resolve(positionals[1] || process.cwd());
   const failOnHigh = rawArgs.includes('--fail-on-high');
