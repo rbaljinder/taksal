@@ -1,3 +1,4 @@
+import type { FolderSessionActions } from './LocalFolderPicker.tsx';
 /**
  * Memoized Session & Git CRUD Modal Host (`pages/workbench/SessionCrudModals.tsx`).
  *
@@ -71,6 +72,7 @@ export interface SessionCrudModalsProps {
   readonly onConfirmPr: () => void;
   // New Session
   readonly sessTitle: string;
+  readonly folderSession?: FolderSessionActions;
   readonly sessWsId: string;
   readonly sessExtraRepoIds: readonly number[];
   readonly sessRole: string;
@@ -209,6 +211,7 @@ export const SessionCrudModals = memo(function SessionCrudModals(p: SessionCrudM
     return (
       <NewSessionModal
         title={p.sessTitle}
+        folderSession={p.folderSession}
         wsId={p.sessWsId}
         extraRepoIds={p.sessExtraRepoIds}
         role={p.sessRole}

@@ -23,6 +23,7 @@ export interface WorkbenchShortcutsHandlers {
   readonly onCloseQuickOpen: () => void;
   readonly onCloseInbox: () => void;
   readonly onCloseModal: () => void;
+  readonly onPreviousSession?: () => void;
   readonly onToggleShortcuts: () => void;
   readonly onToggleSettings: () => void;
   readonly onTogglePalette: () => void;
@@ -116,7 +117,10 @@ export function useWorkbenchShortcuts(handlers: WorkbenchShortcutsHandlers): voi
       }
       if (ev.shiftKey && !['b', 'e', 'f', 'o'].includes(ev.key.toLowerCase())) return;
       const k = ev.key.toLowerCase();
-      if (k === ',') {
+      if (k === ';' && h.onPreviousSession) {
+        ev.preventDefault();
+        if (!ev.repeat) h.onPreviousSession();
+      } else if (k === ',') {
         ev.preventDefault();
         h.onToggleSettings();
       } else if (k === 'k') {

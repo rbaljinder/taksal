@@ -1,3 +1,4 @@
+import type { FolderSessionActions } from './LocalFolderPicker.tsx';
 /**
  * Memoized Workbench Modal Host (`pages/workbench/WorkbenchModalHost.tsx`).
  *
@@ -99,6 +100,8 @@ export interface ModalHostSessionRow {
 }
 
 export interface ModalHostWorkspaceRow {
+  readonly repository_id: number;
+  readonly worktree_path?: string | null;
   readonly id: number;
   readonly name: string;
   readonly branch: string;
@@ -170,6 +173,7 @@ export interface WorkbenchModalHostProps {
   readonly doctorOpen: boolean;
   readonly setDoctorOpen: Dispatch<SetStateAction<boolean>>;
   readonly doctorReport: EnvironmentDoctorViewReport | null;
+  readonly onUseAgent: (accountId: number) => Promise<void>;
   readonly doctorLoading: boolean;
   readonly signingInTarget: string | null;
   readonly onRunDoctor: (silent?: boolean) => Promise<void>;
@@ -332,6 +336,7 @@ export interface WorkbenchModalHostProps {
   readonly setPrDraft: (v: boolean) => void;
   readonly setPrAutoCommit: (v: boolean) => void;
   readonly sessTitle: string;
+  readonly folderSession?: FolderSessionActions;
   readonly sessWsId: string;
   readonly sessExtraRepoIds: readonly number[];
   readonly sessRole: string;
@@ -751,12 +756,21 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
         providerOptions: [] as { value: string; label: string }[],
       };
     }
+    // Sessions arrive newest first. Keep the first occurrence of each workspace.
+    const recent = new Map<number, number>();
+    for (const session of sessionList) {
+      if (!recent.has(session.workspace_id)) recent.set(session.workspace_id, recent.size);
+    }
     return {
       repoOptions: repoList.map((r) => ({ value: String(r.id), label: `${r.name} (${r.slug})` })),
       repoItems: repoList.map((r) => ({ id: r.id, name: r.name })),
       workspaceOptions: workspaceList
         .filter((w) => w.status !== 'archived')
-        .map((w) => ({ value: String(w.id), label: w.name.endsWith(`(${w.branch})`) ? w.name : `${w.name} [${w.branch}]` })),
+        .sort((a, b) => (recent.get(a.id) ?? Infinity) - (recent.get(b.id) ?? Infinity))
+        .map(w => ({
+          value: String(w.id), path: w.worktree_path, repoId: w.repository_id, branch: w.branch,
+          label: w.name.endsWith(` (${w.branch})`) ? w.name.slice(0, -w.branch.length - 3) : w.name,
+        })),
       unattachedWorkspaceOptions: workspaceList
         .filter((w) => w.status !== 'archived' && !activeAttached.some((a) => a.workspaceId === w.id))
         .map((w) => ({ value: String(w.id), label: w.name.endsWith(`(${w.branch})`) ? w.name : `${w.name} [${w.branch}]` })),
@@ -766,7 +780,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
         disabled: p.tier === 'disabled',
       })),
     };
-  }, [modal, repoList, workspaceList, activeAttached, providerList]);
+  }, [modal, repoList, workspaceList, activeAttached, providerList, sessionList]);
 
   const kanbanImportCandidates = useMemo(() => {
     if (!worklistOpen) return [];
@@ -835,6 +849,8 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
       {doctorOpen && (
         <EnvironmentDoctorModal
           report={doctorReport}
+          readyAgents={providerList.filter(p => p.tier === 'ready')}
+          onUseAgent={activeSession && activeSession.status !== 'stopped' && !props.busy ? props.onUseAgent : undefined}
           loading={doctorLoading}
           signingInTarget={signingInTarget}
           onClose={() => setDoctorOpen(false)}
@@ -1286,6 +1302,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
           });
         }}
         sessTitle={sessTitle}
+        folderSession={props.folderSession}
         sessWsId={sessWsId}
         sessExtraRepoIds={sessExtraRepoIds}
         sessRole={sessRole}
@@ -1293,7 +1310,10 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
         sessRuntime={sessRuntime}
         sessProviderId={sessProviderId}
         onSessTitleChange={setSessTitle}
-        onSessWsIdChange={setSessWsId}
+        onSessWsIdChange={id => {
+          setSessWsId(id);
+          setSessExtraRepoIds([]);
+        }}
         onToggleSessExtraRepo={(repoId, checked) =>
           setSessExtraRepoIds((prev) => (checked ? [...prev, repoId] : prev.filter((id) => id !== repoId)))
         }
@@ -1306,7 +1326,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
             const res = await commands.cmdStartSession.run(
               { id: Number(sessWsId) },
               {
-                title: sessTitle.trim(),
+                title: sessTitle.trim() || 'New session',
                 agent_role: sessRole as 'lead' | 'coder' | 'researcher' | 'reviewer',
                 runtime_kind: sessRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
                 permission_mode: sessMode as 'plan' | 'ask' | 'auto',

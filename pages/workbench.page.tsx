@@ -1,3 +1,4 @@
+import type { TaskActivity } from './workbench/SessionActivity.tsx';
 import { providerCheck, runtimeForProvider } from '../shared/providerRuntime.ts';
 import type { CheckoutStatus } from '../shared/checkout.ts';
 import { composePrompt, promptError, useSessionValue } from './workbench/sessionWorkflow.ts';
@@ -282,6 +283,8 @@ const page = definePage({
     'addDiffComment',
     'sendCommentToAgent',
     'startSession',
+    'browseLocalFolders',
+    'startFolderSession',
     'readWorktreeFile',
     'saveWorktreeFile',
     'runTerminalCommand',
@@ -429,6 +432,11 @@ function TaksalIDE() {
     sessionList[0];
 
   const sid = activeSession?.id ?? 0;
+  const [visited, setVisited] = useState<number[]>([]);
+  useEffect(() => {
+    if (sid) setVisited(ids => [sid, ...ids.filter(id => id !== sid)].slice(0, 12));
+  }, [sid]);
+  const previousSession = visited.map(id => sessionList.find(s => s.id === id && !s.archived && id !== sid)).find(Boolean);
   const threadPositions = useRef(new Map<number, number>());
   // Standalone app / PWA detection + install prompt handle.
   const [isStandaloneApp, setIsStandaloneApp] = useState(false);
@@ -584,8 +592,9 @@ function TaksalIDE() {
   const [bottomTab, setBottomTab] = useSessionValue<BottomTab>(sid, 'approvals');
   const [bottomCollapsed, setBottomCollapsed] = useSessionValue(sid, true);
   // Apply navigation requests only once the destination session has loaded.
-  const [focusRequest, setFocusRequest] = useState<{ id: number; openChat?: boolean; openDiff?: boolean }>();
-  const focusSession = (id: number, options: { openChat?: boolean; openDiff?: boolean } = { openChat: true }) => {
+  type SessionFocus = { openChat?: boolean; openDiff?: boolean; compose?: boolean };
+  const [focusRequest, setFocusRequest] = useState<SessionFocus & { id: number }>();
+  const focusSession = (id: number, options: SessionFocus = { openChat: true }) => {
     setSessionParam(id);
     setMainTab('workspace');
     setFocusRequest({ id, ...options });
@@ -597,8 +606,15 @@ function TaksalIDE() {
       setShowDiffPane(true);
       setReviewPane('diff');
     }
+    if (focusRequest.compose) {
+      setChatSubTab('chat');
+      if (!showChatPane || chatSubTab !== 'chat') return;
+    }
+    if (showChatPane && chatSubTab === 'chat' && !focusRequest.openDiff) {
+      document.querySelector<HTMLTextAreaElement>('.tk-composer-card textarea')?.focus({ preventScroll: true });
+    }
     setFocusRequest(undefined);
-  }, [sid, focusRequest]);
+  }, [sid, focusRequest, showChatPane, chatSubTab]);
 
   const [bottomHeight, setBottomHeight] = useState(240);
   const [draggingPane, setDraggingPane] = useState<'sidebar' | 'files' | 'split' | 'bottom' | null>(null);
@@ -633,6 +649,12 @@ function TaksalIDE() {
   const [collapsedTreeNodes, setCollapsedTreeNodes] = useState<Record<string, boolean>>({
     'section:archived': true,
   });
+  // Switching via the palette or back button should reveal a previously folded folder.
+  useEffect(() => {
+    if (!activeSession) return;
+    const key = `folder:${activeSession.workspace_id}`;
+    setCollapsedTreeNodes(prev => prev[key] ? { ...prev, [key]: false } : prev);
+  }, [sid, activeSession?.workspace_id]);
   const [inlineRenameId, setInlineRenameId] = useState<number | null>(null);
   const [inlineRenameText, setInlineRenameText] = useState('');
   const [deepSearchHits, setDeepSearchHits] = useState<readonly DeepSessionSearchHit[] | null>(null);
@@ -805,14 +827,13 @@ function TaksalIDE() {
   const [attachAlias, setAttachAlias] = useState('');
 
   // Live-synced Mistri rows.
-  const repos = page.useRows('repository', { limit: 30 });
+  const repos = page.useRows('repository', { sort: 'id desc', limit: 100 });
   const workspaces = page.useRows('workspace', { sort: 'created_at desc', limit: 80 });
   const sessionWorkspaces = page.useRows('session_workspace', { limit: 240 });
   const providers = page.useRows('provider_account', { sort: 'priority asc', limit: 30 });
   const pendingApprovals = page.useRows('approval', { query: 'status = pending', sort: 'created_at desc', limit: 80 });
   const diffComments = page.useRows('diff_comment', { sort: 'created_at desc', limit: 100 });
 
-  const workspaceList = workspaces.data ?? [];
   const swList = sessionWorkspaces.data ?? [];
   const providerList = providers.data ?? [];
   const repoList = repos.data ?? [];
@@ -820,6 +841,11 @@ function TaksalIDE() {
   const diffCommentList = diffComments.data ?? [];
 
   const repoById = useMemo(() => new Map(repoList.map((r) => [r.id, r])), [repoList]);
+  // The database branch key may have a uniqueness suffix for a second checkout of the same branch.
+  const workspaceList = useMemo(() => (workspaces.data ?? []).map(w =>
+    w.worktree_path === repoById.get(w.repository_id)?.local_path
+      ? { ...w, branch: w.base_branch || 'Local folder' } : w
+  ), [workspaces.data, repoById]);
   const workspaceById = useMemo(() => new Map(workspaceList.map((w) => [w.id, w])), [workspaceList]);
 
   // Build attached workspaces list for any session via `session_workspace` + primary fallback.
@@ -842,6 +868,8 @@ function TaksalIDE() {
           role: 'primary',
           addedBy: primaryBinding?.added_by ?? 'auto',
           name: primaryWs.name,
+          folderName: primaryRepo?.name ?? primaryWs.name,
+          path: primaryWs.worktree_path,
           branch: primaryWs.branch,
           baseBranch: primaryWs.base_branch,
           status: primaryWs.status,
@@ -1130,6 +1158,9 @@ function TaksalIDE() {
   const cmdAddDiffComment = page.useCommand('addDiffComment');
   const cmdSendComment = page.useCommand('sendCommentToAgent');
   const cmdStartSession = page.useCommand('startSession');
+  const cmdBrowseFolders = page.useCommand('browseLocalFolders');
+  const cmdFolderSession = page.useCommand('startFolderSession');
+  const canOpenFolder = cmdFolderSession.granted && cmdBrowseFolders.granted;
   const cmdReadFile = page.useCommand('readWorktreeFile');
   const cmdSaveFile = page.useCommand('saveWorktreeFile');
   const cmdRunTerminal = page.useCommand('runTerminalCommand');
@@ -1545,12 +1576,27 @@ function TaksalIDE() {
   const [doctorLoading, setDoctorLoading] = useState(false);
   const [signingInTarget, setSigningInTarget] = useState<string | null>(null);
   const [doctorReport, setDoctorReport] = useState<EnvironmentDoctorViewReport | null>(null);
-  const [optimisticTurn, setOptimisticTurn] = useSessionValue<{
+  const [optimisticTurn, setOptimisticTurn, submittedTurns] = useSessionValue<{
     readonly sessionId: number;
     readonly prompt: string;
     readonly modelLabel: string;
     readonly startedAt: number;
   } | null>(sid, null);
+  // An answer is seen only in its own chat. A selection in Review or
+  // another view must not silently acknowledge a background completion.
+  const visibleChatId = mainTab === 'workspace' && showChatPane && chatSubTab === 'chat' ? sid : 0;
+  const visibleChat = useRef(visibleChatId);
+  const [updates, setUpdates] = useState<Record<number, 'Ready' | 'Check draft'>>({});
+  useEffect(() => {
+    visibleChat.current = visibleChatId;
+    if (!visibleChatId) return;
+    setUpdates(prev => {
+      if (!prev[visibleChatId]) return prev;
+      const next = { ...prev };
+      delete next[visibleChatId];
+      return next;
+    });
+  }, [visibleChatId]);
   const [turnElapsedSec, setTurnElapsedSec] = useSessionValue(sid, 0);
   const [stagedFilesByWs, setStagedFilesByWs] = useState<Record<number, readonly string[]>>({});
   const [stashCountByWs, setStashCountByWs] = useState<Record<number, number>>({});
@@ -1703,7 +1749,7 @@ function TaksalIDE() {
     setToast((cur) => (cur && cur.tone !== 'bad' ? null : cur));
   }, [mainTab]);
 
-  async function runAction<T>(fn: () => Promise<T>, fallbackOk?: string): Promise<T | undefined> {
+  async function runAction<T>(fn: () => Promise<T>, fallbackOk?: string, turnId?: number): Promise<T | undefined> {
     setBusy(true);
     try {
       const outcome = (await fn()) as
@@ -1719,7 +1765,7 @@ function TaksalIDE() {
         return undefined;
       }
       const msg = outcome?.output?.message || outcome?.message || fallbackOk;
-      if (msg) notify('good', msg);
+      if (msg && (!turnId || visibleChat.current === turnId)) notify('good', msg);
       return outcome as T;
     } catch (err) {
       notify('bad', err instanceof Error ? err.message : String(err));
@@ -1781,14 +1827,14 @@ function TaksalIDE() {
     else setFilesRailOpen((v) => !v);
   };
 
-  const setSessionAccess = (mode: 'plan' | 'ask' | 'auto' | 'full') => {
+  const setSessionAccess = async (mode: 'plan' | 'ask' | 'auto' | 'full') => {
     if (!activeSession || busy) return;
     if (mode === 'full' && !window.confirm(`Enable Full Access for “${activeSession.title}”? The agent can execute without approval pauses.`)) return;
-    void runAction(() => cmdSwitchModel.run({ id: activeSession.id }, {
+    const result = await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, {
       permission_mode: mode === 'full' ? 'auto' : mode,
       full_access: mode === 'full',
     }));
-    return true;
+    return result?.status === 'applied';
   };
   const togglePlanMode = () => setSessionAccess(activeSession?.permission_mode === 'plan' ? 'ask' : 'plan');
   const toggleFullAccess = () => setSessionAccess(activeSession?.full_access ? 'ask' : 'full');
@@ -1927,6 +1973,7 @@ function TaksalIDE() {
     onCloseQuickOpen: () => setQuickOpenOpen(false),
     onCloseInbox: () => setInboxOpen(false),
     onCloseModal: () => setModal(null),
+    onPreviousSession: previousSession ? () => resumeSession(previousSession.id) : undefined,
     onToggleShortcuts: () => setShortcutsOpen((v) => !v),
     onToggleSettings: () => setSettingsOpen((v) => !v),
     onTogglePalette: () => setPaletteOpen((v) => !v),
@@ -1948,9 +1995,58 @@ function TaksalIDE() {
     onToggleObserveTab: () => setMainTab((t) => (t === 'observe' ? 'workspace' : 'observe')),
   });
 
-  function openNewSession() {
-    if (focusedWorkspace) setSessWsId(String(focusedWorkspace.id));
-    setSessProviderId('');
+  function resumeSession(id: number, fresh = false) {
+    setSidebarQuery('');
+    setDeepSearchHits(null);
+    setSelectedProjectId('all');
+    setCollapsedTreeNodes(prev => ({ ...prev, 'section:sessions': false }));
+    focusSession(id, fresh ? { openChat: true, compose: true } : {});
+  }
+
+  function showCreatedSession(id: number) {
+    resumeSession(id, true);
+  }
+
+  function defaultProvider() {
+    const current = modelOptions.find(m => m.id === String(activeSession?.provider_account_id) && !m.disabled);
+    return current?.tier === 'ready' ? current : modelOptions.find(m => m.tier === 'ready') ?? current ?? modelOptions.find(m => !m.disabled);
+  }
+
+  // Never silently substitute the first loaded workspace for a missing or filtered checkout.
+  const sessionWorkspace = activeSession && !workspaceById.has(activeSession.workspace_id) ? undefined
+    : selectedProjectId === 'all' || selectedProjectId === focusedWorkspace?.repository_id ? focusedWorkspace
+    : workspaceList.find(w => w.repository_id === selectedProjectId && w.status !== 'archived');
+
+  const [starting, setStarting] = useState(false);
+  async function startHere(workspaceId?: number) {
+    const target = workspaceId == null ? sessionWorkspace : workspaceById.get(workspaceId);
+    const provider = defaultProvider();
+    if (starting) return;
+    if (!target || target.status === 'archived' || !provider ||
+        (workspaceId == null && target.id !== focusedWorkspace?.id)) {
+      openNewSession();
+      if (workspaceId != null) setSessWsId(target?.status === 'archived' ? '' : String(workspaceId));
+      return;
+    }
+    setStarting(true);
+    try {
+      const result = await runAction(() => cmdStartSession.run({ id: target.id }, {
+        title: 'New session', agent_role: 'lead', permission_mode: 'ask',
+        runtime_kind: runtimeForProvider(providerList.find(p => String(p.id) === provider.id)?.provider),
+        provider_account_id: Number(provider.id),
+      }));
+      if (result?.status === 'applied' && result.output?.session_id) showCreatedSession(result.output.session_id);
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  function openNewSession(destination?: 'folder') {
+    setSessWsId(destination === 'folder' ? 'folder' : String(sessionWorkspace?.id ?? ''));
+    setSessTitle('');
+    setSessRole('lead');
+    setSessExtraRepoIds([]);
+    setSessProviderId(defaultProvider()?.id ?? '');
     setSessMode('ask');
     setModal('session');
   }
@@ -1958,11 +2054,8 @@ function TaksalIDE() {
   // Seed default modal selections.
   useEffect(() => {
     if (!wtRepoId && repoList[0]) setWtRepoId(String(repoList[0].id));
-    if (!sessWsId && focusedWorkspace) setSessWsId(String(focusedWorkspace.id));
     if (!sessProviderId && providerList.length) {
-      const current = modelOptions.find(m => m.id === String(activeSession?.provider_account_id) && !m.disabled);
-      const preferred = current?.tier === 'ready' ? current : modelOptions.find(m => m.tier === 'ready') ?? current;
-      setSessProviderId(preferred?.id ?? modelOptions.find(m => !m.disabled)?.id ?? '');
+      setSessProviderId(defaultProvider()?.id ?? '');
     }
   }, [repoList, focusedWorkspace, providerList, wtRepoId, sessWsId, sessProviderId]);
 
@@ -2119,6 +2212,11 @@ function TaksalIDE() {
 
   const overlapCount = Object.keys(fileOverlapsByKey).length;
 
+  function sessionLabel(session: { id: number; title: string }) {
+    const draft = submittedTurns[session.id]?.prompt.trim() || draftsBySession[session.id]?.trim();
+    return session.title === 'New session' && draft ? draft.split('\n')[0]!.slice(0, 80) : session.title;
+  }
+
   const draftSessionIds = useMemo(() => {
     const ids = new Set<number>();
     for (const [k, v] of Object.entries(draftsBySession)) {
@@ -2128,14 +2226,21 @@ function TaksalIDE() {
     return ids;
   }, [draftsBySession]);
 
-  // One source of truth prevents the old draft being saved under the new ID.
+  // A failed background send can restore text while another task is open.
+  // Write only changed drafts so switching tabs cannot overwrite newer edits.
+  const savedDrafts = useRef(draftsBySession);
   useEffect(() => {
-    if (!sid) return;
+    const previous = savedDrafts.current;
+    if (previous === draftsBySession) return;
     try {
-      const saved = parseDraftMap(window.localStorage.getItem(DRAFT_STORAGE_KEY));
-      window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(updateDraftMap(saved, sid, composerText)));
+      let saved = parseDraftMap(window.localStorage.getItem(DRAFT_STORAGE_KEY));
+      for (const [key, text] of Object.entries(draftsBySession)) {
+        if (text !== previous[key]) saved = updateDraftMap(saved, Number(key), text);
+      }
+      window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(saved));
+      savedDrafts.current = draftsBySession;
     } catch { /* Keep editing in memory if browser storage is unavailable. */ }
-  }, [sid, composerText]);
+  }, [draftsBySession]);
 
   // Build file tree entries for focused workspace.
   const fileTreeEntries = useMemo<FileTreeEntry[]>(() => {
@@ -2550,7 +2655,8 @@ function TaksalIDE() {
       const attached = attachedBySession.get(s.id) ?? [];
       const repoText = attached.map((a) => `${a.alias} ${a.branch}`).join(' ').toLowerCase();
       return (
-        s.title.toLowerCase().includes(q) ||
+        sessionLabel(s).toLowerCase().includes(q) ||
+        workspaceById.get(s.workspace_id)?.worktree_path?.toLowerCase().includes(q) ||
         s.agent_role.toLowerCase().includes(q) ||
         (s.race_group ?? '').toLowerCase().includes(q) ||
         (s.model_override ?? '').toLowerCase().includes(q) ||
@@ -2576,7 +2682,7 @@ function TaksalIDE() {
         if (sDiff !== 0) return sDiff;
         return String(b.updated_at).localeCompare(String(a.updated_at));
       });
-  }, [sessionList, sidebarQuery, deepSearchHits, attachedBySession, selectedProjectId, workspaceById]);
+  }, [sessionList, sidebarQuery, deepSearchHits, attachedBySession, selectedProjectId, workspaceById, draftsBySession, submittedTurns]);
 
   const sidebarTree = useMemo(() => {
     const visibleIds = new Set(matchedSessions.map((s) => s.id));
@@ -3179,23 +3285,14 @@ function TaksalIDE() {
     const text = raw.trim();
     if (!text && !attachments.length) return;
 
-    if (text === '/plan' || text.startsWith('/plan ')) {
-      setComposerText('');
-      await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, { permission_mode: 'plan', full_access: false }));
-      return;
-    }
-    if (text === '/sandbox' || text.startsWith('/sandbox ') || text === '/auto' || text.startsWith('/auto ')) {
-      setComposerText('');
-      await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, { permission_mode: 'auto', full_access: false }));
-      return;
-    }
-    if (text === '/full-access' || text.startsWith('/full-access ')) {
-      if (setSessionAccess('full')) setComposerText('');
-      return;
-    }
-    if (text === '/ask' || text.startsWith('/ask ')) {
-      setComposerText('');
-      await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, { permission_mode: 'ask', full_access: false }));
+    // Mode commands change the session. Keep the rest of the prompt as an editable
+    // draft and never send it implicitly, especially after a permission change.
+    const access = /^\/(plan|ask|sandbox|auto|full-access)(?:\s+|$)/.exec(text);
+    if (access) {
+      const mode = access[1] === 'full-access' ? 'full' : access[1] === 'plan' ? 'plan' : access[1] === 'ask' ? 'ask' : 'auto';
+      if (await setSessionAccess(mode)) {
+        setComposerText(current => current.trim() === text ? text.slice(access[0].length) : current);
+      }
       return;
     }
     if (text.startsWith('/steer ')) {
@@ -3301,6 +3398,10 @@ function TaksalIDE() {
       return;
     }
 
+    if (activeSession.status === 'awaiting_approval' || activeSessionApprovals.length) {
+      notify('info', 'Review the pending action first. Your draft is saved.');
+      return;
+    }
     const fullText = fromComposer ? composePrompt(text, attachments, imageAttachments) : text;
     const error = promptError(fullText, isRunning);
     if (error) return notify('bad', error);
@@ -3330,10 +3431,13 @@ function TaksalIDE() {
     });
     setTurnElapsedSec(0);
     try {
-      const result = await runAction(() => cmdSendPrompt.run({ id }, { prompt: fullText }));
+      const result = await runAction(() => cmdSendPrompt.run({ id }, { prompt: fullText }, { quiet: true }), undefined, id);
       // A lost response cannot authorize sending the next message.
       const confirmed = result?.status === 'applied' && typeof result.output?.awaiting_approval === 'boolean';
       if (!confirmed || result.output.awaiting_approval) queuePaused.current.add(id);
+      if (visibleChat.current !== id && (!confirmed || !result.output.awaiting_approval)) {
+        setUpdates(prev => ({ ...prev, [id]: confirmed ? 'Ready' : 'Check draft' }));
+      }
       if (result && !confirmed) notify('info', 'No turn result received. Check the conversation before resending.');
       return confirmed;
     } finally {
@@ -4989,8 +5093,8 @@ function TaksalIDE() {
     promptTemplates,
     jumpSessions: sessionList
       .filter((s) => !s.archived)
-      .slice(0, 12)
-      .map((s) => ({ id: s.id, title: s.title, status: s.status })),
+      .map(s => ({ id: s.id, title: sessionLabel(s), status: s.status,
+        project: attachedBySession.get(s.id)?.[0]?.shortLabel })),
     jumpWorkspaces: workspaceList
       .filter((w) => w.status !== 'archived')
       .slice(0, 10)
@@ -5008,7 +5112,7 @@ function TaksalIDE() {
       setComposerText(expanded);
       notify('info', `Inserted /${slug} prompt template.`);
     },
-    onJumpSession: focusSession,
+    onJumpSession: id => resumeSession(id),
     onJumpWorkspace: (workspaceId) => {
       setScopedWorkspaceId(workspaceId);
       setMainTab('workspace');
@@ -5064,6 +5168,7 @@ function TaksalIDE() {
       togglePlanMode,
       toggleFullAccess,
       openNewSession,
+      openFolder: canOpenFolder ? () => openNewSession('folder') : undefined,
       openShortcuts: () => setShortcutsOpen(true),
       openRenameSession: () => {
         if (activeSession) openRenameModal(activeSession);
@@ -5265,7 +5370,7 @@ function TaksalIDE() {
     }
   }
 
-  const runningCount = sessionList.filter((s) => !s.archived && s.status === 'running').length;
+  const runningCount = sessionList.filter((s) => !s.archived && (s.status === 'running' || submittedTurns[s.id])).length;
 
   // Unified Notification Inbox feed (extracted Wave 52).
   const {
@@ -5562,6 +5667,15 @@ function TaksalIDE() {
 
   // Co-primary drag-resizable IDE layout shell.
   const allNonArchivedSessions = sessionList.filter((s) => !s.archived);
+  const activity = allNonArchivedSessions.flatMap<TaskActivity>(s => {
+    if (visibleChatId === s.id) return [];
+    const status = pendingCountBySession.has(s.id) || s.status === 'awaiting_approval' ? 'Review'
+      : submittedTurns[s.id] || s.status === 'running' ? 'Running' : updates[s.id];
+    if (!status) return [];
+    const workspace = attachedBySession.get(s.id)?.find(a => a.role === 'primary');
+    return [{ id: s.id, status, title: sessionLabel(s), folder: workspace?.folderName ?? workspace?.shortLabel ?? '',
+      path: workspace?.path }];
+  });
   const activeContextLabel =
     activeAttached.length > 0
       ? `${activeAttached.map((a) => a.shortLabel).join(' + ')}${focusedWorkspace?.branch ? ` · ${focusedWorkspace.branch}` : ''}`
@@ -5645,7 +5759,8 @@ function TaksalIDE() {
                 setBottomTab('approvals');
                 setBottomCollapsed(false);
               }}
-              onJumpToSession={focusSession}
+              activity={activity.filter(a => a.status !== 'Review')}
+              onJumpToSession={id => resumeSession(id, true)}
               onFixCi={() => void handleAskAgentToFixCi()}
               onSendComment={(id) => void runAction(() => cmdSendComment.run({ id }, {}))}
               onOpenCommentFile={(wsId, filePath) => {
@@ -5674,6 +5789,8 @@ function TaksalIDE() {
             activeSessionId={activeSession?.id}
             hasActiveSession={Boolean(activeSession)}
             allNonArchivedSessions={allNonArchivedSessions}
+            activity={activity}
+            onOpenActivity={id => resumeSession(id, true)}
             sidebarTree={sidebarTree}
             attachedBySession={attachedBySession}
             pendingCountBySession={pendingCountBySession}
@@ -5688,9 +5805,14 @@ function TaksalIDE() {
               if (!v.trim()) setDeepSearchHits(null);
             }}
             onDeepSearchSubmit={() => void handleDeepSessionSearch()}
-            onSelectSession={(id) => setSessionParam(id)}
+            onSelectSession={id => focusSession(id, activity.some(a => a.id === id) ? { openChat: true, compose: true } : {})}
             onToggleTreeNode={toggleTreeNode}
-            onNewSession={openNewSession}
+            onNewSession={() => openNewSession()}
+            onStartHere={workspaceId => void startHere(workspaceId)}
+            startLabel={sessionWorkspace?.id === focusedWorkspace?.id ? sessionWorkspace?.name : undefined}
+            starting={starting}
+            sessionLabel={sessionLabel}
+            previous={previousSession ? { title: sessionLabel(previousSession), onClick: () => resumeSession(previousSession.id) } : undefined}
             onNewSubagent={() => setModal('subagent')}
             onOpenRaceCompare={() => setMainTab('race')}
             onToggleWatch={toggleWatchSession}
@@ -5737,7 +5859,8 @@ function TaksalIDE() {
             onBulkArchiveSelected={() => void handleBulkArchiveSessions()}
             projects={repoList.map((r) => ({
               id: r.id,
-              label: r.name || r.slug.split('/').pop() || r.slug,
+              label: repoList.some(other => other.name === r.name && other.id !== r.id)
+                ? r.local_path : r.name || r.slug.split('/').pop() || r.slug,
               slug: r.slug,
             }))}
             selectedProjectId={selectedProjectId}
@@ -5749,10 +5872,7 @@ function TaksalIDE() {
                 if (matchingWs) setSessWsId(String(matchingWs.id));
               }
             }}
-            onAddProject={() => {
-              setMainTab('github');
-              notify('info', 'Register or discover repositories in GitHub Cockpit, or attach a worktree from any session.');
-            }}
+            onAddProject={canOpenFolder ? () => openNewSession('folder') : undefined}
             draftSessionIds={draftSessionIds}
           />
 
@@ -6422,15 +6542,19 @@ function TaksalIDE() {
                       });
                     }}
                     doctorReport={doctorReport}
+                    demoMode={doctorReport?.canRunLiveAi === false && activeSession?.runtime_kind === 'native'
+                      && modelOptions.some(m => m.id === String(activeSession.provider_account_id) && m.tier === 'setup needed')}
                     onOpenDoctor={() => {
                       setDoctorOpen(true);
                       void handleRunDoctor();
                     }}
                     onBrowseCodeAndDiff={() => {
                       setShowDiffPane(true);
+                      // The file-loading effect opens the workspace when necessary.
+                      // Keep the edited file and its unsaved draft if it is already open.
+                      setFilesRailOpen(true);
                       setFileBrowserTab('all');
                       setReviewPane('code');
-                      if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id);
                     }}
                     onOpenGithubTab={() => setMainTab('github')}
                     onOpenAttachRepo={() => openAttachRepoModal()}
@@ -6955,7 +7079,26 @@ function TaksalIDE() {
             spendBudget={spendBudget}
             notify={notify}
             runAction={runAction}
-            setSessionParam={focusSession}
+            setSessionParam={showCreatedSession}
+            folderSession={canOpenFolder ? {
+              browse: async path => {
+                const result = await cmdBrowseFolders.run({}, { path }, { quiet: true });
+                if (result.status === 'applied' && result.output) return result.output;
+                throw new Error(result.status === 'refused' ? result.message : 'Could not read this folder.');
+              },
+              start: async path => {
+                const result = await cmdFolderSession.run({}, {
+                  path, title: sessTitle.trim() || undefined, agent_role: sessRole, permission_mode: sessMode,
+                  runtime_kind: runtimeForProvider(providerList.find(p => String(p.id) === sessProviderId)?.provider),
+                  provider_account_id: Number(sessProviderId),
+                }, { quiet: true });
+                if (result.status !== 'applied' || !result.output?.session_id) {
+                  throw new Error(result.status === 'refused' ? result.message : 'Check the session list before retrying.');
+                }
+                showCreatedSession(result.output.session_id);
+                setModal(null);
+              },
+            } : undefined}
             setMainTab={setMainTab}
             setShowChatPane={setShowChatPane}
             setComposerText={setComposerText}
@@ -6978,6 +7121,14 @@ function TaksalIDE() {
             onOpenQuickOpen={handleOpenQuickOpen}
             doctorOpen={doctorOpen}
             setDoctorOpen={setDoctorOpen}
+            onUseAgent={async accountId => {
+              if (!activeSession || busy) return;
+              const result = await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, { provider_account_id: accountId }));
+              if (result?.status === 'applied') {
+                setDoctorOpen(false);
+                focusSession(activeSession.id, { openChat: true, compose: true });
+              }
+            }}
             doctorReport={doctorReport}
             doctorLoading={doctorLoading}
             signingInTarget={signingInTarget}

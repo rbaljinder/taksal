@@ -241,6 +241,26 @@ test('full two-phase sendPrompt -> native { pause } checkpoint -> approveRequest
     assertApplied(revertRes, t);
     const revertOut = (revertRes.value as { result?: { files_changed?: number } }).result;
     assert.equal(revertOut?.files_changed, 0);
+
+    // Stopping a paused task retires the request together with its checkpoint.
+    assertApplied(await client.command('startSession', wsKey, {
+      title: 'Stop before approving', agent_role: 'lead', runtime_kind: 'native', permission_mode: 'ask',
+    }), t);
+    const fresh = await client.rows('session', { where: `workspace_id = ${ws.id} and title = "Stop before approving"` });
+    assert.ok(fresh.ok && fresh.value.length === 1);
+    const task = fresh.value[0]!;
+    const taskKey = await client.key('session', task);
+    assertApplied(await client.command('sendPrompt', taskKey, { prompt: 'Create paused.ts with a greeting' }), t);
+    const requests = await client.rows('approval', { where: `session_id = ${task.id} and status = pending` });
+    assert.ok(requests.ok && requests.value.length === 1);
+    const pendingKey = await client.key('approval', requests.value[0]!);
+    assertApplied(await client.command('stopSession', taskKey, {}), t);
+    const denied = await client.rows('approval', { where: `session_id = ${task.id} and status = denied` });
+    assert.ok(denied.ok && denied.value.length === 1);
+    const stale = await client.command('approveRequest', pendingKey, { decision_note: 'Outdated request' });
+    assert.equal(stale.ok, false);
+    const stopped = await client.rows('session', { where: `id = ${task.id}` });
+    assert.ok(stopped.ok && stopped.value[0]?.status === 'stopped' && !stopped.value[0].checkpoint_json);
   } finally {
     // Clean up the test worktree from disk via archiveWorkspace.
     await client.command('archiveWorkspace', wsKey, {}).catch(() => undefined);

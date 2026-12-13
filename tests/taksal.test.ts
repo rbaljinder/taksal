@@ -3866,6 +3866,15 @@ test('Wave 38 Daily-Driver: hunk stepping, review progress, cross-session overla
       changedPaths: ['src/auth.ts'],
     },
     {
+      sessionId: 13,
+      sessionTitle: 'Draft in the same checkout',
+      sessionStatus: 'idle',
+      repositoryId: 1,
+      workspaceId: 1,
+      branch: 'feat/auth',
+      changedPaths: ['src/auth.ts', 'src/ui.ts'],
+    },
+    {
       sessionId: 12,
       sessionTitle: 'Other repo auth',
       sessionStatus: 'idle',

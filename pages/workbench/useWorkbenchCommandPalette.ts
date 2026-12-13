@@ -46,7 +46,7 @@ export interface UseWorkbenchCommandPaletteOptions {
   readonly activeDiffFile?: string | null;
   readonly doctorSummary?: { readonly readyCount: number; readonly totalCount: number } | null;
   readonly promptTemplates: readonly PromptTemplateUiItem[];
-  readonly jumpSessions?: readonly { readonly id: number; readonly title: string; readonly status: string }[];
+  readonly jumpSessions?: readonly { readonly id: number; readonly title: string; readonly status: string; readonly project?: string }[];
   readonly jumpWorkspaces?: readonly { readonly id: number; readonly name: string; readonly branch: string }[];
   readonly jumpPrs?: readonly { readonly number: number; readonly title: string; readonly repoSlug: string }[];
   readonly paletteFrecency: PaletteFrecencyMap;
@@ -85,6 +85,7 @@ export interface UseWorkbenchCommandPaletteOptions {
     readonly togglePlanMode: () => void;
     readonly toggleFullAccess: () => void;
     readonly openNewSession: () => void;
+    readonly openFolder?: () => void;
     readonly openShortcuts: () => void;
     readonly openRenameSession: () => void;
     readonly openAttachRepo: () => void;
@@ -169,6 +170,7 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
       },
       { id: 'open-shortcuts', label: 'Keyboard Shortcuts Cheat Sheet', shortcut: '?', group: 'Help' },
       { id: 'new-session', label: 'New Coding Session (Single or Multi-Repo)', group: 'Sessions' },
+      ...(actions.openFolder ? [{ id: 'open-folder', label: 'Open folder in a new session', group: 'Sessions' }] : []),
       ...(activeSession
         ? [
             {
@@ -251,9 +253,9 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
       },
       { id: 'open-overview', label: 'Open Mistri Overview Dashboard', group: 'Navigation' },
       // Wave 55.1: Live cross-resource record jumps directly inside ⌘K
-      ...jumpSessions.slice(0, 12).map((s) => ({
+      ...jumpSessions.map((s) => ({
         id: `jump:session:${s.id}`,
-        label: `Session #${s.id}: ${s.title} (${s.status})`,
+        label: [s.title, s.project, s.status, `#${s.id}`].filter(Boolean).join(' · '),
         group: 'Jump · Sessions',
       })),
       ...jumpWorkspaces.slice(0, 10).map((w) => ({
@@ -269,6 +271,7 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
     ];
     return rankPaletteItems(raw, paletteFrecency);
   }, [
+    !!actions.openFolder,
     activeSession,
     focusedWorkspace,
     isMultiRepoSession,
@@ -412,6 +415,9 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
           break;
         case 'toggle-full-access':
           actions.toggleFullAccess();
+          break;
+        case 'open-folder':
+          actions.openFolder?.();
           break;
         case 'new-session':
           actions.openNewSession();

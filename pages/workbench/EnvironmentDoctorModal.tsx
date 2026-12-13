@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { DialogLayer } from './DialogLayer.tsx';
 /**
  * Environment & Provider Doctor Modal (`pages/workbench/EnvironmentDoctorModal.tsx`).
@@ -71,6 +72,8 @@ export type DoctorSignInTarget = 'acp_claude' | 'acp_codex' | 'acp_gemini' | 'to
 
 export interface EnvironmentDoctorModalProps {
   readonly report: EnvironmentDoctorViewReport | null;
+  readonly readyAgents: readonly { id: number; name: string }[];
+  readonly onUseAgent?: (accountId: number) => Promise<void>;
   readonly loading: boolean;
   readonly signingInTarget?: string | null;
   readonly onClose: () => void;
@@ -93,23 +96,25 @@ const SECTION_META: readonly {
 }[] = [
   {
     id: 'ai_providers',
-    title: 'LLM API Keys (Native Harness)',
-    subtitle: 'Presence checked locally from shell environment — raw keys are never stored in SQLite.',
+    title: 'Use an API key',
+    subtitle: 'Set one key in the terminal that starts Taksal, then restart Taksal from that terminal. Keep the key out of chat.',
   },
   {
     id: 'acp_workers',
-    title: 'Bundled Leading ACP Harnesses',
-    subtitle: 'Claude Code (`claude-agent-acp`), OpenAI Codex (`codex-acp`), and Gemini CLI (`gemini`) — bundled with Taksal.',
+    title: 'Sign in with one coding agent',
+    subtitle: 'Select Sign in to open a terminal, or copy the command and run it yourself. After signing in, select Re-check.',
   },
   {
     id: 'toolchain',
-    title: 'Local IDE Toolchain',
+    title: 'Developer tools',
     subtitle: 'Git worktrees, GitHub CLI cockpit, ripgrep search, Docker stacks, and Playwright Visual QA.',
   },
 ];
 
 export function EnvironmentDoctorModal({
   report,
+  readyAgents,
+  onUseAgent,
   loading,
   signingInTarget = null,
   onClose,
@@ -122,6 +127,7 @@ export function EnvironmentDoctorModal({
   onScanWorktrees,
   onSweepSafeWorktrees,
 }: EnvironmentDoctorModalProps) {
+  const [section, setSection] = useState<DoctorCheckViewItem['category']>('acp_workers');
   const statusColor = (status: 'ready' | 'missing' | 'warning') =>
     status === 'ready'
       ? 'var(--status-good)'
@@ -130,7 +136,7 @@ export function EnvironmentDoctorModal({
         : 'var(--ink-muted)';
 
   const statusLabel = (status: 'ready' | 'missing' | 'warning') =>
-    status === 'ready' ? 'Ready' : status === 'warning' ? 'Optional / Action' : 'Not Configured';
+    status === 'ready' ? 'Ready' : status === 'warning' ? 'Needs setup' : 'Missing';
 
   return (
     <DialogLayer title="Environment and keys" onDismiss={onClose}
@@ -147,7 +153,7 @@ export function EnvironmentDoctorModal({
       }}
     >
       <section
-        aria-label="Environment & Provider Doctor"
+        aria-label="Agent setup and tools"
         className="tk-modal-card"
         style={{
           width: 'min(740px, 95vw)',
@@ -164,11 +170,10 @@ export function EnvironmentDoctorModal({
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Environment &amp; Provider Doctor</h3>
+            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Agent setup and tools</h3>
             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontFamily: 'var(--mono)', marginTop: 2 }}>
-              {report
-                ? `Node ${report.nodeVersion} · ${report.platform} · ${report.readyCount}/${report.totalCount} ready`
-                : 'Inspecting local credentials, ACP workers, and CLI tools…'}
+              {section === 'toolchain' && report ? `Node ${report.nodeVersion} · ${report.platform}`
+                : 'Connect one agent to start working. The other tools are optional.'}
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -187,52 +192,41 @@ export function EnvironmentDoctorModal({
           </div>
         </div>
 
-        {report && (
-          <div
-            style={{
-              padding: '9px 12px',
-              borderRadius: 9,
-              border: `1px solid ${report.canRunLiveAi ? 'color-mix(in srgb, var(--status-good) 35%, var(--line))' : 'color-mix(in srgb, var(--status-warning) 40%, var(--line))'}`,
-              background: report.canRunLiveAi
-                ? 'color-mix(in srgb, var(--status-good) 8%, var(--surface))'
-                : 'color-mix(in srgb, var(--status-warning) 8%, var(--surface))',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              fontSize: 12,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span
-                className="tk-dot"
-                style={{ background: report.canRunLiveAi ? 'var(--status-good)' : 'var(--status-warning)' }}
-              />
-              <span>
-                <strong>{report.canRunLiveAi ? 'Live AI Enabled' : 'Offline Fallback Active'}</strong>
-                {' — '}
-                {report.canRunLiveAi
-                  ? 'At least one LLM API key or external ACP CLI worker is ready.'
-                  : 'Export an API key (e.g. ANTHROPIC_API_KEY) or install an ACP CLI and restart Taksal to run live coding turns.'}
-              </span>
-            </div>
+        {report && section !== 'toolchain' && (
+          <div className="tk-agent-status" data-ready={readyAgents.length > 0}>
+            <strong>{readyAgents.length ? 'Available for this session' : 'No ready agent detected'}</strong>
+            {readyAgents.length ? <div className="tk-agent-choices">
+              {readyAgents.map(agent => <button type="button" className="tk-btn-secondary" key={agent.id}
+                disabled={!onUseAgent || loading} onClick={() => void onUseAgent?.(agent.id)}>
+                Use {agent.name}
+              </button>)}
+            </div> : <p>{report.canRunLiveAi
+              ? 'Credentials were detected. Check the selected model and its account status.'
+              : 'You can still explore files, review changes and draft a task. A local demo can run tools in your workspace.'}</p>}
           </div>
         )}
-
-        <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div role="group" aria-label="Setup options" className="tk-seg-track tk-destination">
+          {(['acp_workers', 'ai_providers', 'toolchain'] as const).map(id => (
+            <button type="button" key={id} className="tk-seg" aria-pressed={section === id}
+              data-active={section === id} onClick={() => setSection(id)}>
+              {id === 'acp_workers' ? 'CLI sign-in' : id === 'ai_providers' ? 'API keys' : 'Tool checks'}
+            </button>
+          ))}
+        </div>
+        <div key={section} className="tk-agent-content">
           {!report ? (
             <div style={{ padding: 24, textAlign: 'center', fontSize: 12.5, color: 'var(--ink-muted)' }}>
-              Running local environment diagnostics…
+              {loading ? 'Checking local tools…' : 'Unable to check your setup. Select Re-check to try again.'}
             </div>
           ) : (
-            SECTION_META.map((sec) => {
+            SECTION_META.filter(sec => sec.id === section).map((sec) => {
               const rows = report.items.filter((i) => i.category === sec.id);
               if (rows.length === 0) return null;
               return (
                 <div key={sec.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div>
-                    <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink)' }}>{sec.title}</div>
-                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)' }}>{sec.title}</div>
+                    <div style={{ fontSize: 13, lineHeight: 1.55, marginTop: 4, color: 'var(--ink-muted)' }}>
                       {sec.subtitle.split(/(`[^`]+`)/g).map((seg, i) =>
                         seg.startsWith('`') && seg.endsWith('`') ? (
                           <code key={i} style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink)' }}>
@@ -256,7 +250,7 @@ export function EnvironmentDoctorModal({
                       <div
                         key={item.id}
                         style={{
-                          padding: '8px 11px',
+                          padding: '12px',
                           borderBottom: idx < rows.length - 1 ? '1px solid var(--line)' : undefined,
                           display: 'flex',
                           alignItems: 'center',
@@ -269,7 +263,7 @@ export function EnvironmentDoctorModal({
                           <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
                             <span className="tk-dot" style={{ background: statusColor(item.status) }} />
                             <strong style={{ fontSize: 12 }}>
-                              {item.name.replace(/`/g, '')}
+                              {item.name.replace(/`/g, '').replace(/ ACP Harness$/, '')}
                             </strong>
                             <span
                               style={{
@@ -296,7 +290,7 @@ export function EnvironmentDoctorModal({
 
                         {item.setupCommand && (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, maxWidth: '100%' }}>
-                            {onSignIn && item.status !== 'ready' && SIGN_IN_ELIGIBLE.has(item.id) && (
+                            {onSignIn && item.status === 'warning' && SIGN_IN_ELIGIBLE.has(item.id) && (
                               <button
                                 type="button"
                                 className="tk-primary-cta"
@@ -305,7 +299,7 @@ export function EnvironmentDoctorModal({
                                 onClick={() => onSignIn(item.id as DoctorSignInTarget)}
                                 title={`Launch ${item.setupCommand} in Terminal`}
                               >
-                                {signingInTarget === item.id ? 'Opening…' : 'Sign In'}
+                                {signingInTarget === item.id ? 'Opening…' : 'Sign in'}
                               </button>
                             )}
                             <div style={{ width: 'min(290px, 100%)' }}>
@@ -326,7 +320,7 @@ export function EnvironmentDoctorModal({
           )}
 
           {/* Wave 45.4: Mistri 1.10.0 Team Self-Host Deploy Readiness */}
-          {report?.deployReadiness && report.deployReadiness.checks.length > 0 && (
+          {section === 'toolchain' && report?.deployReadiness && report.deployReadiness.checks.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <div>
@@ -401,7 +395,7 @@ export function EnvironmentDoctorModal({
           )}
 
           {/* Wave 4a: Stale Worktree & Disk Hygiene Sweeper */}
-          {onScanWorktrees && (
+          {section === 'toolchain' && onScanWorktrees && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                 <div>

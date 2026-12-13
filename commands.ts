@@ -9,6 +9,7 @@
  * - `gitHistoryCommands.ts` (Hunks, Commits, Blame, Stash/Branch, Prompt Templates, Handoff, Multi-Repo Sync)
  * - `intelligenceCommands.ts` (Workflow DAGs, Memory, Personas, Conflicts, Visual Baselines, Analytics, Diagnostics)
  */
+import { inspectLocalFolder, listLocalFolders } from './server/localFolders.ts';
 import { runtimeForProvider } from './shared/providerRuntime.ts';
 import { existsSync } from 'node:fs';
 import {
@@ -26,6 +27,7 @@ import {
 import type { Rows } from './mistri-schema.d.ts';
 import {
   cancelActiveTurn,
+  checkCodingTool,
   closePooledAcpRuntime,
   deriveSmartSessionTitle,
   executeCodingTurn,
@@ -753,12 +755,131 @@ export const archiveWorkspace = defineCommand({
     }
 
     const repo = await sources.taksal.repository.get(record.repository_id);
+    if (repo.local_path === record.worktree_path) refuse('Archive individual sessions to keep the original folder intact.');
     await removeWorktree(repo.local_path, record.worktree_path);
     return { removed: true };
   },
   async handle({ db, record }) {
     await db.workspace.update(record, { status: 'archived' });
     return { message: `Archived workspace "${record.name}" and cleaned up worktree.` };
+  },
+});
+
+const sessionSettings = {
+  agent_role: field.choice(['lead', 'coder', 'researcher', 'reviewer', 'cli_worker'] as const, {
+    optional: true,
+  }),
+  runtime_kind: field.choice(['native', 'acp_claude', 'acp_codex', 'acp_gemini', 'acp_custom'] as const, {
+    optional: true,
+  }),
+  permission_mode: field.choice(['plan', 'ask', 'auto'] as const, {
+    optional: true,
+  }),
+  provider_account_id: field.choice({
+    from: 'provider_account',
+    labelColumn: 'name',
+    label: 'Provider account',
+    optional: true,
+  }),
+};
+
+function sessionValues(workspaceId: number, input: {
+  title: string;
+  agent_role?: string;
+  runtime_kind?: string;
+  permission_mode?: string;
+  full_access?: boolean;
+}, providerAccountId: number | null, stamp: string) {
+  return {
+    workspace_id: workspaceId,
+    parent_session_id: null,
+    title: input.title.trim(),
+    agent_role: (input.agent_role as AgentRoleKind | undefined) ?? 'lead',
+    runtime_kind: (input.runtime_kind as RuntimeKind | undefined) ?? 'native',
+    permission_mode: (input.permission_mode as PermissionMode | undefined) ?? 'auto',
+    provider_account_id: providerAccountId,
+    model_override: null,
+    race_group: null,
+    acp_session_id: null,
+    checkpoint_json: null,
+    status: 'idle',
+    turns_count: 0,
+    tokens_used: 0,
+    last_error: null,
+    pinned: false,
+    archived: false,
+    full_access: Boolean(input.full_access && input.permission_mode !== 'plan'),
+    created_at: stamp,
+    updated_at: stamp,
+  } as const;
+}
+
+export const browseLocalFolders = defineCommand({
+  source: home,
+  target: 'repository',
+  targets: 'none',
+  input: { path: field.text({ max: 4096 }) },
+  output: shape({
+    path: text({ max: 4096 }), parent: text({ max: 4096 }),
+    folders: list(text({ max: 255 }), { max: 200 }), truncated: bool(),
+  }),
+  async prepare(_, input) { return listLocalFolders(input.path); },
+  async handle({ prepared }) { return prepared; },
+});
+
+// Register the folder and open the independent session in one transaction.
+export const startFolderSession = defineCommand({
+  source: home,
+  target: 'repository',
+  targets: 'none',
+  read: ['provider_account', 'workspace'],
+  write: ['repository', 'workspace', 'session', 'session_workspace'],
+  input: {
+    path: field.text({ max: 4096 }),
+    title: field.text({ optional: true, max: 140 }),
+    ...sessionSettings,
+  },
+  output: shape({ session_id: int() }),
+  async prepare(_, input) { return inspectLocalFolder(input.path); },
+  async handle({ db, prepared: folder, now }, input) {
+    if (!input.provider_account_id) refuse('Choose an agent and model.');
+    const account = await db.provider_account.get(Number(input.provider_account_id));
+    if (account.status === 'disabled') refuse('Selected provider account is disabled.');
+    const stamp = isoNow(now);
+    let workspace = await db.workspace.where({ worktree_path: folder.path }).first();
+    if (workspace?.status === 'archived') refuse('This workspace is archived.');
+    let repo = workspace ? await db.repository.get(workspace.repository_id)
+      : await db.repository.where({ local_path: folder.path }).first();
+    if (repo && !repo.active) refuse('This project is inactive.');
+    // Both slug and branch are globally unique in the current schema. Neither identifies a checkout.
+    if (!repo) {
+      let slug = folder.slug;
+      for (let i = 2; await db.repository.where({ slug }).first(); i++) slug = `${folder.slug}-${i}`;
+      repo = await db.repository.insert({
+        name: folder.name, slug, local_path: folder.path, default_branch: folder.branch,
+        setup_script: null, remote_url: null, active: true, watched: false,
+      });
+    }
+    if (!workspace) {
+      const base = folder.branch || 'local';
+      let branch = base;
+      for (let i = 2; await db.workspace.where({ branch }).first(); i++) branch = `${base}-${i}`;
+      workspace = await db.workspace.insert({
+        repository_id: repo.id, name: `${folder.name} (${folder.branch || 'Local folder'})`,
+        branch, base_branch: folder.branch, worktree_path: folder.path, status: 'ready',
+        files_changed: 0, insertions: 0, deletions: 0, diff_summary: null,
+        pr_url: null, is_race_winner: false, created_at: stamp,
+      });
+    }
+    const session = await db.session.insert(sessionValues(workspace.id, {
+      ...input, permission_mode: input.permission_mode ?? 'ask',
+      title: input.title?.trim() || `Work on ${folder.name}`.slice(0, 140),
+    }, account.id, stamp));
+    await db.session_workspace.insert({
+      session_id: session.id, workspace_id: workspace.id, role: 'primary',
+      alias: repo.slug, added_by: 'auto', created_at: stamp,
+    });
+    return { session_id: session.id };
   },
 });
 
@@ -772,22 +893,8 @@ export const startSession = defineCommand({
   write: ['session', 'session_workspace', 'workspace'],
   input: {
     title: field.text({ label: 'Session title', min: 2, max: 140, placeholder: 'Implement JWT refresh flow' }),
-    agent_role: field.choice(['lead', 'coder', 'researcher', 'reviewer', 'cli_worker'] as const, {
-      optional: true,
-    }),
-    runtime_kind: field.choice(['native', 'acp_claude', 'acp_codex', 'acp_gemini', 'acp_custom'] as const, {
-      optional: true,
-    }),
-    permission_mode: field.choice(['plan', 'ask', 'auto'] as const, {
-      optional: true,
-    }),
+    ...sessionSettings,
     full_access: field.bool({ optional: true }),
-    provider_account_id: field.choice({
-      from: 'provider_account',
-      labelColumn: 'name',
-      label: 'Provider account',
-      optional: true,
-    }),
     extra_repository_ids: field.text({
       optional: true,
       max: 200,
@@ -888,28 +995,7 @@ export const startSession = defineCommand({
     }
 
     const stamp = isoNow(now);
-    const created = await db.session.insert({
-      workspace_id: record.id,
-      parent_session_id: null,
-      title: input.title.trim(),
-      agent_role: (input.agent_role as AgentRoleKind | undefined) ?? 'lead',
-      runtime_kind: (input.runtime_kind as RuntimeKind | undefined) ?? 'native',
-      permission_mode: (input.permission_mode as PermissionMode | undefined) ?? 'auto',
-      provider_account_id: providerAccountId,
-      model_override: null,
-      race_group: null,
-      acp_session_id: null,
-      checkpoint_json: null,
-      status: 'idle',
-      turns_count: 0,
-      tokens_used: 0,
-      last_error: null,
-      pinned: false,
-      archived: false,
-      full_access: Boolean(input.full_access && input.permission_mode !== 'plan'),
-      created_at: stamp,
-      updated_at: stamp,
-    });
+    const created = await db.session.insert(sessionValues(record.id, input, providerAccountId, stamp));
 
     await db.session_workspace.insert({
       session_id: created.id,
@@ -1310,7 +1396,7 @@ export const sendPrompt = defineCommand({
     const turnText =
       turn.text ||
       (pendingToolCalls.length > 0
-        ? `Paused for operator approval ("Needs You"): ${pendingToolCalls.map((p) => p.summary).join('; ')}.`
+        ? `Waiting for approval · ${pendingToolCalls.map((p) => p.summary).join(' · ')}`
         : 'Turn finished.');
     const prefixChars =
       3400 + pinnedContext.reduce((sum, c) => sum + c.content.length, 0);
@@ -1346,7 +1432,10 @@ export const sendPrompt = defineCommand({
       turn.totalTokens > 0
         ? turn.totalTokens
         : split.inputTokens + split.cachedTokens + split.outputTokens;
-    const turnCostUsd = estimateSplitTokenCost({
+    // The resolver keeps the requested model for routing. A native demo turn
+    // must not be attributed or billed to that account. ACP runs independently.
+    const localDemo = (record.runtime_kind ?? 'native') === 'native' && chain.isOfflineFallback;
+    const turnCostUsd = localDemo ? 0 : estimateSplitTokenCost({
       inputTokens: split.inputTokens,
       cachedTokens: split.cachedTokens,
       outputTokens: split.outputTokens,
@@ -1355,8 +1444,9 @@ export const sendPrompt = defineCommand({
 
     return {
       userStamp: stamp,
-      modelId: chain.modelId,
-      accountId: chain.accountId,
+      defaultTitle: primaryRepo ? `Work on ${primaryRepo.name}`.slice(0, 140) : null,
+      modelId: localDemo ? 'taksal-local' : chain.modelId,
+      accountId: localDemo ? null : chain.accountId,
       failedModels,
       turnText,
       reasoning: joinReasoning(turn.reasoning),
@@ -1552,7 +1642,8 @@ export const sendPrompt = defineCommand({
     });
 
     const nextStatus = prepared.pendingToolCalls.length > 0 ? 'awaiting_approval' : 'idle';
-    const shouldAutoTitle = (record.turns_count ?? 0) === 0 && isGenericSessionTitle(record.title);
+    const shouldAutoTitle = (record.turns_count ?? 0) === 0 &&
+      (isGenericSessionTitle(record.title) || record.title === prepared.defaultTitle);
     await db.session.update(record, {
       ...(shouldAutoTitle ? { title: deriveSmartSessionTitle(input.prompt) } : {}),
       status: nextStatus,
@@ -1599,8 +1690,10 @@ export const sendPrompt = defineCommand({
       awaiting_approval: nextStatus === 'awaiting_approval',
       message:
         prepared.pendingToolCalls.length > 0
-          ? `Turn paused with checkpoint: ${prepared.pendingToolCalls.length} tool call(s) queued in Needs You (${prepared.modelId}).`
-          : `Turn complete via ${prepared.modelId} (${prepared.stepCount} tool step(s), ${prepared.totalTokens} tokens).`,
+          ? 'Review the next action to continue.'
+          : prepared.modelId === 'taksal-local'
+            ? 'Local demo complete. No live provider was used.'
+            : `Turn complete via ${prepared.modelId} (${prepared.stepCount} tool step(s), ${prepared.totalTokens} tokens).`,
     };
   },
 });
@@ -1971,7 +2064,7 @@ export const stopSession = defineCommand({
   target: 'session',
   when: 'status != stopped',
   sources: { taksal: ['session_process'] } as const,
-  write: ['session', 'session_process'],
+  write: ['session', 'session_process', 'approval'],
   output: shape({ message: text({ max: 240 }) }),
   async prepare({ record, sources }) {
     if (record.status === 'stopped' || record.status === 'completed') {
@@ -1994,6 +2087,13 @@ export const stopSession = defineCommand({
   },
   async handle({ db, record, prepared, now }) {
     const stamp = isoNow(now);
+    // The checkpoint is gone when a session stops. Its requests must never
+    // fall back to the standalone executor or bring back a stopped session.
+    for (const request of await db.approval.where({ session_id: record.id, status: 'pending' })) {
+      await db.approval.update(request, {
+        status: 'denied', decision_note: 'Session stopped before approval.', decided_at: stamp,
+      });
+    }
     await db.session.update(record, { status: 'stopped', checkpoint_json: null, updated_at: stamp });
     for (const proc of prepared.stoppedProcesses) {
       await db.session_process.update(proc, { status: 'stopped', stopped_at: stamp });
@@ -2003,6 +2103,18 @@ export const stopSession = defineCommand({
     return { message: `Stopped session "${record.title}"${suffix}.` };
   },
 });
+
+// Mistri pauses at one tool at a time. Never extend a decision to sibling
+// calls or execute a stale request against a different checkpoint.
+function approvalCheckpoint(raw: string | null, record: Pick<Rows['approval'], 'call_id' | 'tool_name'>) {
+  if (!raw) return null;
+  const checkpoint = parseCheckpoint(raw);
+  const pending = checkpoint?.pendingToolCalls;
+  if (pending?.length !== 1 || pending[0]?.id !== record.call_id || pending[0]?.name !== record.tool_name) {
+    refuse('This request no longer matches the paused action. Refresh the session to review it.');
+  }
+  return checkpoint;
+}
 
 /** 13. Herder "Needs You": approve a pending tool gate and resume the turn natively via `resumeAgentTurn` (`prepare` -> `handle`). */
 export const approveRequest = defineCommand({
@@ -2022,12 +2134,35 @@ export const approveRequest = defineCommand({
 
     const ws = await sources.taksal.workspace.get(record.workspace_id);
     const sess = await sources.taksal.session.get(record.session_id);
-    const checkpoint = parseCheckpoint(sess.checkpoint_json);
+    if (sess.status === 'stopped' || sess.status === 'completed') refuse('This session has ended.');
+    const checkpoint = approvalCheckpoint(sess.checkpoint_json, record);
     const toolCalls: CapturedToolCall[] = [];
     const terminalLogs: CapturedTerminalLog[] = [];
-    const effectivePreview = input.edited_command?.trim() || record.command_preview;
+    const edit = input.edited_command?.trim();
+    const context = {
+      sessionId: sess.id, workspaceName: ws.name, branch: ws.branch, worktreePath: ws.worktree_path,
+      agentRole: sess.agent_role as AgentRoleKind, permissionMode: sess.permission_mode as PermissionMode,
+      fullAccess: Boolean(sess.full_access), modelId: sess.model_override ?? 'default', steeringNotes: [],
+      toolCalls, terminalLogs,
+    };
+    let editedInput: Record<string, unknown> | undefined;
+    if (input.edited_command != null && !edit) refuse('Enter the edited command.');
+    if (edit) {
+      if (record.tool_name !== 'run_shell') refuse('Only shell commands can be edited.');
+      let original = checkpoint?.pendingToolCalls[0]?.input;
+      if (!original) {
+        try { original = JSON.parse(record.command_preview)?.input; }
+        catch { refuse('Cannot read the original shell command.'); }
+      }
+      if (typeof original?.command !== 'string') refuse('No shell command to edit.');
+      const replacement = { ...original, command: edit };
+      const gate = await checkCodingTool(context, { name: 'run_shell', input: replacement });
+      editedInput = replacement;
+      if (gate && 'allow' in gate && gate.allow === false) refuse(gate.reason);
+    }
+    const preview = editedInput ? JSON.stringify({ tool: 'run_shell', input: editedInput }) : record.command_preview;
 
-    if (checkpoint && checkpoint.pendingToolCalls.length > 0 && !input.edited_command?.trim()) {
+    if (checkpoint) {
       const accounts = await sources.taksal.provider_account.where().orderBy('priority', 'asc');
       const priorMessages = await sources.taksal.message.where({ session_id: sess.id }).orderBy('created_at', 'asc').limit(20);
       const steeringNotes = priorMessages
@@ -2041,32 +2176,10 @@ export const approveRequest = defineCommand({
         nowIso: isoNow(now),
       });
 
-      const targetCallId = record.call_id || checkpoint.pendingToolCalls[0]!.id;
-      const decisions = Object.fromEntries(
-        checkpoint.pendingToolCalls.map((pending: { id: string }) => [
-          pending.id,
-          pending.id === targetCallId || checkpoint.pendingToolCalls.length === 1
-            ? { approved: true as const }
-            : { approved: true as const },
-        ]),
-      );
-
       const resumed = await resumeCodingTurn({
-        context: {
-          sessionId: sess.id,
-          workspaceName: ws.name,
-          branch: ws.branch,
-          worktreePath: ws.worktree_path,
-          agentRole: sess.agent_role as AgentRoleKind,
-          permissionMode: sess.permission_mode as PermissionMode,
-          fullAccess: Boolean(sess.full_access),
-          modelId: chain.modelId,
-          steeringNotes,
-          toolCalls,
-          terminalLogs,
-        },
+        context: { ...context, modelId: chain.modelId, steeringNotes },
         checkpoint,
-        decisions,
+        decisions: { [checkpoint.pendingToolCalls[0]!.id]: { approved: true, input: editedInput } },
         model: chain.model,
         principal: { accountId: actor.id ?? 'operator', roles: actor.roles?.length ? actor.roles : ['operator'] },
       });
@@ -2074,10 +2187,11 @@ export const approveRequest = defineCommand({
       const diff = await inspectWorktreeDiff(ws.worktree_path);
       return {
         resumedFromCheckpoint: true,
+        preview,
         summary: resumed.text || `Resumed turn after approving ${record.tool_name}.`,
         reasoning: joinReasoning(resumed.reasoning),
         totalTokens: resumed.totalTokens,
-        modelId: chain.modelId,
+        modelId: chain.isOfflineFallback ? 'taksal-local' : chain.modelId,
         nextCheckpointJson: resumed.checkpoint ? JSON.stringify(resumed.checkpoint) : null,
         nextPending: mapPendingToolCalls(resumed.pendingToolCalls),
         diff: {
@@ -2091,12 +2205,13 @@ export const approveRequest = defineCommand({
       };
     }
 
-    const standalone = await executeStandaloneApprovedTool(ws.worktree_path, effectivePreview);
+    const standalone = await executeStandaloneApprovedTool(ws.worktree_path, preview);
     if (standalone.terminal) terminalLogs.push(standalone.terminal);
     const diff = await inspectWorktreeDiff(ws.worktree_path);
 
     return {
       resumedFromCheckpoint: false,
+      preview,
       summary: standalone.summary,
       reasoning: null,
       totalTokens: 0,
@@ -2122,6 +2237,7 @@ export const approveRequest = defineCommand({
 
     await db.approval.update(record, {
       status: 'approved',
+      command_preview: prepared.preview,
       decision_note: input.decision_note?.trim() || 'Approved by operator.',
       decided_by: actor.email ?? actor.id ?? 'owner@local',
       decided_at: stamp,
@@ -2211,7 +2327,9 @@ export const approveRequest = defineCommand({
     }
 
     return {
-      message: input.always_allow
+      message: prepared.nextPending.length
+        ? 'Action approved. Review the next request.'
+        : input.always_allow
         ? `Approved "${record.tool_name}" and switched session to auto mode.`
         : prepared.resumedFromCheckpoint
           ? `Approved "${record.tool_name}" and resumed agent turn cleanly.`
@@ -2226,7 +2344,8 @@ export const denyRequest = defineCommand({
   target: 'approval',
   when: 'status = pending',
   sources: { taksal: ['session', 'workspace', 'provider_account'] } as const,
-  write: ['session', 'message'],
+  read: ['workspace'],
+  write: ['session', 'message', 'approval'],
   input: {
     decision_note: field.text({
       label: 'Reason for denial',
@@ -2239,9 +2358,10 @@ export const denyRequest = defineCommand({
   async prepare({ record, sources, actor, now }, input) {
     if (record.status !== 'pending') refuse('Approval request is no longer pending.');
     const sess = await sources.taksal.session.get(record.session_id);
-    const checkpoint = parseCheckpoint(sess.checkpoint_json);
-    if (!checkpoint || !checkpoint.pendingToolCalls.length) {
-      return { resumedText: null, totalTokens: 0, modelId: sess.model_override };
+    if (sess.status === 'stopped' || sess.status === 'completed') refuse('This session has ended.');
+    const checkpoint = approvalCheckpoint(sess.checkpoint_json, record);
+    if (!checkpoint) {
+      return { resumedText: null, totalTokens: 0, modelId: sess.model_override, nextPending: [], nextCheckpointJson: null };
     }
 
     const ws = await sources.taksal.workspace.get(record.workspace_id);
@@ -2253,13 +2373,6 @@ export const denyRequest = defineCommand({
       worktreePath: ws.worktree_path,
       nowIso: isoNow(now),
     });
-
-    const decisions = Object.fromEntries(
-      checkpoint.pendingToolCalls.map((pending: { id: string }) => [
-        pending.id,
-        { approved: false as const, reason: input.decision_note.trim() },
-      ]),
-    );
 
     const resumed = await resumeCodingTurn({
       context: {
@@ -2273,7 +2386,7 @@ export const denyRequest = defineCommand({
         steeringNotes: [],
       },
       checkpoint,
-      decisions,
+      decisions: { [checkpoint.pendingToolCalls[0]!.id]: { approved: false, reason: input.decision_note.trim() } },
       model: chain.model,
       principal: { accountId: actor.id ?? 'operator', roles: actor.roles?.length ? actor.roles : ['operator'] },
     });
@@ -2281,7 +2394,9 @@ export const denyRequest = defineCommand({
     return {
       resumedText: resumed.text || null,
       totalTokens: resumed.totalTokens,
-      modelId: chain.modelId,
+      modelId: chain.isOfflineFallback ? 'taksal-local' : chain.modelId,
+      nextPending: mapPendingToolCalls(resumed.pendingToolCalls),
+      nextCheckpointJson: resumed.checkpoint ? JSON.stringify(resumed.checkpoint) : null,
     };
   },
   async handle({ db, record, prepared, actor, now }, input) {
@@ -2321,15 +2436,31 @@ export const denyRequest = defineCommand({
       });
     }
 
+    for (const nextReq of prepared.nextPending) {
+      await db.approval.insert({
+        session_id: sess.id,
+        workspace_id: record.workspace_id,
+        call_id: nextReq.id,
+        tool_name: nextReq.name,
+        command_preview: nextReq.preview,
+        risk_level: nextReq.risk,
+        status: 'pending',
+        decision_note: null,
+        decided_by: null,
+        created_at: stamp,
+        decided_at: null,
+      });
+    }
+
     const remainingPending = await db.approval.where({ session_id: sess.id, status: 'pending' });
     await db.session.update(sess, {
       status: remainingPending.length > 0 ? 'awaiting_approval' : 'idle',
-      checkpoint_json: null,
+      checkpoint_json: prepared.nextCheckpointJson,
       tokens_used: (sess.tokens_used ?? 0) + prepared.totalTokens,
       updated_at: stamp,
     });
 
-    return { message: `Denied "${record.tool_name}" and resumed session "${sess.title}".` };
+    return { message: prepared.nextPending.length ? 'Action denied. Review the next request.' : `Denied "${record.tool_name}" and resumed session "${sess.title}".` };
   },
 });
 
@@ -2949,6 +3080,8 @@ export default defineCommands({
   commitWorkspace,
   archiveWorkspace,
   startSession,
+  browseLocalFolders,
+  startFolderSession,
   sendPrompt,
   steerSession,
   switchModel,

@@ -296,7 +296,7 @@ export default defineApp({
           'workspace',
         ],
         fields: ownerFields,
-        commands: [...operatorCommands, 'archiveWorkspace', 'resetCooldown'],
+        commands: [...operatorCommands, 'archiveWorkspace', 'resetCooldown', 'browseLocalFolders', 'startFolderSession'],
       },
       admin: {
         label: 'Administrator',

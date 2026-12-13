@@ -1,3 +1,5 @@
+import { SessionActivity, type TaskActivity } from './SessionActivity.tsx';
+import { FolderIcon } from './LocalFolderPicker.tsx';
 import { shortcut } from './desktopLayout.ts';
 import { resizeKeys } from './desktopControls.tsx';
 /**
@@ -5,7 +7,7 @@ import { resizeKeys } from './desktopControls.tsx';
  * Uses recessed neutral chrome surface (`tk-chrome-rail`), authored 1.5px SVG icons,
  * smooth rotating chevrons, tabular counts, and pointer-captured drag resizing.
  */
-import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Select, TextField } from '@mistriwork/mistri/page';
 import {
   sessionMonogram,
@@ -41,6 +43,8 @@ export interface SessionTreeSidebarProps<T extends SidebarSessionRecord = Sideba
   readonly dragging: boolean;
   readonly activeSessionId?: number;
   readonly hasActiveSession: boolean;
+  readonly activity: readonly TaskActivity[];
+  readonly onOpenActivity: (id: number) => void;
   readonly allNonArchivedSessions: readonly T[];
   readonly sidebarTree: SidebarTreeData<T>;
   readonly attachedBySession: ReadonlyMap<number, readonly AttachedWorkspaceItem[]>;
@@ -56,6 +60,11 @@ export interface SessionTreeSidebarProps<T extends SidebarSessionRecord = Sideba
   readonly onSelectSession: (id: number) => void;
   readonly onToggleTreeNode: (key: string) => void;
   readonly onNewSession: () => void;
+  readonly onStartHere: (workspaceId?: number) => void;
+  readonly startLabel?: string;
+  readonly starting: boolean;
+  readonly sessionLabel: (session: T) => string;
+  readonly previous?: { title: string; onClick: () => void };
   readonly onNewSubagent: () => void;
   readonly onOpenRaceCompare: () => void;
   readonly onToggleWatch: (id: number) => void;
@@ -93,6 +102,8 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
   activeSessionId,
   hasActiveSession,
   allNonArchivedSessions,
+  activity,
+  onOpenActivity,
   sidebarTree,
   attachedBySession,
   pendingCountBySession,
@@ -106,7 +117,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
   onDeepSearchSubmit,
   onSelectSession,
   onToggleTreeNode,
-  onNewSession,
+  onNewSession, onStartHere, startLabel, starting, sessionLabel, previous,
   onNewSubagent,
   onOpenRaceCompare,
   onToggleWatch,
@@ -136,14 +147,16 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
   onAddProject,
   draftSessionIds,
 }: SessionTreeSidebarProps<T>) {
+  const [actionsId, setActionsId] = useState<number>();
   if (mode === 'hidden') return null;
 
-  const initials = new Map<string, number>();
+  const labelFor = (title: string) => mode === 'thin' ? sessionMonogram(title) : title;
+  const counts = new Map<string, number>();
   for (const session of allNonArchivedSessions) {
-    const key = sessionMonogram(session.title);
-    initials.set(key, (initials.get(key) ?? 0) + 1);
+    const key = labelFor(sessionLabel(session));
+    counts.set(key, (counts.get(key) ?? 0) + 1);
   }
-  const ambiguous = (title: string) => (initials.get(sessionMonogram(title)) ?? 0) > 1;
+  const ambiguous = (title: string) => (counts.get(labelFor(title)) ?? 0) > 1;
   if (mode === 'thin') {
     return (
       <aside
@@ -163,12 +176,19 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
         <button
           type="button"
           className="tk-rail-btn"
-          onClick={onNewSession}
-          title="New coding session"
+          onClick={() => onStartHere()}
+          disabled={starting}
+          title={startLabel ? `New session in ${startLabel}` : 'Choose a workspace'}
           aria-label="New coding session"
         >
           <UiIcon name="plus" size={14} />
         </button>
+        <button type="button" className="tk-rail-btn" aria-label="Session options" onClick={onNewSession} title="Choose workspace and session options">
+          <UiIcon name="settings" size={14}/>
+        </button>
+        {onAddProject && <button type="button" className="tk-rail-btn" aria-label="Open folder" onClick={onAddProject} title="Open folder">
+          <FolderIcon/>
+        </button>}
         <div style={{ width: 22, height: 1, background: 'var(--line)' }} />
         {allNonArchivedSessions.map((s) => {
           const selected = activeSessionId === s.id;
@@ -186,7 +206,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
               key={s.id}
               type="button"
               className="tk-rail-btn"
-              aria-label={`${s.title} · ${s.agent_role} · ${att[0]?.branch ?? 'workspace'} · #${s.id}`}
+              aria-label={`${sessionLabel(s)} · ${s.agent_role} · ${att[0]?.branch ?? 'workspace'} · #${s.id}`}
               aria-current={selected || undefined}
               data-selected={selected ? 'true' : undefined}
               style={
@@ -197,9 +217,9 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                     : undefined
               }
               onClick={() => onSelectSession(s.id)}
-              title={`${s.title}${needsHelp ? ` · Needs you (${totalPending || 1})` : isFailed ? ' · FAILED' : ''} (${s.agent_role} · ${att.map((a) => a.shortLabel).join(' + ') || 'workspace'})`}
+              title={`${sessionLabel(s)}${needsHelp ? ` · Needs you (${totalPending || 1})` : isFailed ? ' · FAILED' : ''} (${s.agent_role} · ${att.map((a) => a.shortLabel).join(' + ') || 'workspace'})`}
             >
-              {ambiguous(s.title) ? `#${s.id}` : sessionMonogram(s.title)}
+              {ambiguous(sessionLabel(s)) ? `#${s.id}` : sessionMonogram(sessionLabel(s))}
               {(needsHelp || isFailed) && (
                 <span
                   className="tk-num"
@@ -282,7 +302,22 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
     );
   }
 
-  const renderNode = (s: T, isChild = false): ReactNode => {
+  // Keep separate checkouts of the same branch distinct. An unloaded primary
+  // workspace must never pick up the ID of a secondary attachment.
+  const groups = new Map<number, { workspace: AttachedWorkspaceItem; sessions: T[] }>();
+  const ungrouped: T[] = [];
+  for (const session of sidebarTree.regularRoots) {
+    const primary = attachedBySession.get(session.id)?.find(item => item.role === 'primary');
+    if (!primary) {
+      ungrouped.push(session);
+      continue;
+    }
+    const group = groups.get(primary.workspaceId);
+    if (group) group.sessions.push(session);
+    else groups.set(primary.workspaceId, { workspace: primary, sessions: [session] });
+  }
+
+  const renderNode = (s: T, isChild = false, grouped = false): ReactNode => {
     const selected = activeSessionId === s.id;
     const watched = watchedSessionIds.includes(s.id);
     const attached = attachedBySession.get(s.id) ?? [];
@@ -300,6 +335,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
     const needsHelp = effectivePending > 0 || s.status === 'awaiting_approval';
     const isFailed = s.status === 'failed';
 
+    const compact = grouped && !bulkMode && !isRenaming && !needsHelp && !isFailed && s.agent_role === 'lead' && attached.length === 1 && s.status !== 'running';
     const repoSummary =
       attached.length > 1
         ? attached.map((a) => a.shortLabel).join(' + ')
@@ -309,6 +345,10 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
       <div key={s.id} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
         <div
           className="tk-session-row"
+          data-compact={compact || undefined}
+          onBlur={e => {
+            if (actionsId === s.id && !e.currentTarget.contains(e.relatedTarget)) setActionsId(undefined);
+          }}
           data-selected={selected ? 'true' : undefined}
           data-attention={needsHelp ? 'warning' : isFailed ? 'critical' : undefined}
           style={{
@@ -385,7 +425,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                   onDoubleClick={() => {
                     if (!bulkMode) onStartInlineRename(s);
                   }}
-                  title={[s.title, repoSummary, attached[0]?.branch, bulkMode ? 'Toggle selection' : 'Double-click to rename'].filter(Boolean).join(' · ')}
+                  title={[sessionLabel(s), repoSummary, attached[0]?.branch, bulkMode ? 'Toggle selection' : 'Double-click to rename'].filter(Boolean).join(' · ')}
                 >
                   {bulkMode ? (
                     <span
@@ -427,13 +467,18 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    {ambiguous(s.title) && <span className="tk-num">#{s.id} · </span>}{s.title}
+                    {ambiguous(sessionLabel(s)) && <span className="tk-num">#{s.id} · </span>}{sessionLabel(s)}
                   </span>
                 </button>
               )}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+              {compact && draftSessionIds?.has(s.id) && <span className="tk-draft-tag">Draft</span>}
+              {compact && <button className="tk-ghost tk-session-more" type="button" aria-expanded={actionsId === s.id}
+                aria-label={`Actions for ${sessionLabel(s)}`} onClick={() => setActionsId(actionsId === s.id ? undefined : s.id)}>
+                <UiIcon name="more" size={14}/>
+              </button>}
               {hasChildren && isCollapsed && (
                 <span className="tk-num" style={{ fontSize: 10, color: 'var(--ink-muted)', fontFamily: 'var(--mono)' }}>
                   {children.length}
@@ -465,8 +510,8 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
           </div>
 
           {/* Quiet metadata + hover-revealed authored SVG inline actions */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, paddingLeft: isChild ? 12 : 24 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, overflow: 'hidden' }}>
+          {(!compact || actionsId === s.id) && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, paddingLeft: isChild ? 12 : 24 }}>
+            {!compact && <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, overflow: 'hidden' }}>
               <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', flexShrink: 0 }}>
                 {s.agent_role}
               </span>
@@ -526,9 +571,9 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                   </span>
                 );
               })()}
-            </div>
+            </div>}
 
-            <div className="tk-row-actions" style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+            <div className={compact ? 'tk-folder-actions' : 'tk-row-actions'} onClick={() => setActionsId(undefined)} style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
               <button
                 type="button"
                 className="tk-ghost tk-ghost-sm"
@@ -576,7 +621,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                 <UiIcon name={s.archived ? 'restore' : 'archive'} size={11} />
               </button>
             </div>
-          </div>
+          </div>}
         </div>
 
         {/* Collapsible subagent branch with crisp 1px hairline tree guide */}
@@ -604,6 +649,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
           <button
             type="button"
             className="tk-tree-group-btn"
+            aria-expanded={!collapsed}
             style={{ flex: 1, minWidth: 0 }}
             onClick={() => onToggleTreeNode(key)}
           >
@@ -657,6 +703,10 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
             Sessions
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+            {previous && <button type="button" className="tk-ghost tk-ghost-sm" onClick={previous.onClick}
+              aria-label="Previous session" title={`Back to ${previous.title} (${shortcut('⌘;')})`}>
+              <UiIcon name="arrow-left" size={14}/>
+            </button>}
             {onToggleBulkMode && sidebarTree.totalCount > 1 && (
               <button
                 type="button"
@@ -670,21 +720,36 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                 {bulkMode ? 'Done' : <UiIcon name="checklist" size={12} />}
               </button>
             )}
-            <button type="button" className="tk-ghost tk-ghost-sm" aria-label="New coding session" onClick={onNewSession}>
-              <UiIcon name="plus" size={11} />
-              <span>New</span>
-            </button>
             {hasActiveSession && (
               <button type="button" className="tk-ghost tk-ghost-sm" onClick={onNewSubagent}>
                 <UiIcon name="plus" size={11} />
-                <span>Sub</span>
+                <span>Subagent</span>
               </button>
             )}
           </div>
         </div>
 
+        <div className="tk-session-actions">
+          <div className="tk-new-session">
+            <button type="button" className="tk-primary-cta" aria-label="New coding session" onClick={() => onStartHere()}
+              disabled={starting} title={startLabel ? `Start a new session in ${startLabel}` : 'Choose a workspace'}>
+              <UiIcon name="plus" size={14}/> New session
+            </button>
+            <button type="button" className="tk-primary-cta" onClick={onNewSession} aria-label="Session options"
+              title="Choose workspace, model and permissions"><UiIcon name="chevron" open size={13}/></button>
+          </div>
+          {onAddProject && (
+            <button type="button" className="tk-btn-secondary" onClick={onAddProject}
+              title="Start a new session in another repository or folder">
+              <FolderIcon/> Open folder
+            </button>
+          )}
+        </div>
+
+        <SessionActivity items={activity} onOpen={onOpenActivity}/>
+
         {/* Multi-Project Switcher */}
-        {projects.length > 0 && onSelectProject && (
+        {projects.length > 1 && onSelectProject && (
           <div
             style={{
               display: 'flex',
@@ -706,18 +771,6 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                 ]}
               />
             </div>
-            {onAddProject && (
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-xs"
-                style={{ height: 26, padding: '0 6px', flexShrink: 0 }}
-                onClick={onAddProject}
-                title="Register or open a local Git repository"
-                aria-label="Add project repository"
-              >
-                <UiIcon name="plus" size={11} />
-              </button>
-            )}
           </div>
         )}
 
@@ -762,7 +815,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
               labelHidden
               value={sidebarQuery}
               onValueChange={onSidebarQueryChange}
-              placeholder={deepSearching ? 'Searching transcripts…' : 'Filter or Enter to search…'}
+              placeholder={deepSearching ? 'Searching transcripts…' : 'Find a task or folder…'}
             />
           </form>
         </div>
@@ -783,20 +836,33 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                   sidebarTree.pinnedRoots.map((root) => renderNode(root, false)),
                 )}
 
-              {sidebarTree.regularRoots.length > 0 &&
-                (sidebarTree.pinnedRoots.length > 0 || sidebarTree.raceGroups.length > 0 ? (
-                  renderGroup(
-                    'section:sessions',
-                    'Sessions',
-                    sidebarTree.regularRoots.length,
-                    sidebarTree.regularRoots.map((root) => renderNode(root, false)),
-                  )
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    {sidebarTree.regularRoots.map((root) => renderNode(root, false))}
-                  </div>
-                ))}
-
+              {Array.from(groups.values()).map(({ workspace, sessions }) => {
+                const key = `folder:${workspace.workspaceId}`;
+                const collapsed = Boolean(collapsedTreeNodes[key]) && !sidebarQuery.trim();
+                const label = workspace.folderName || workspace.shortLabel;
+                const path = workspace.path || workspace.name;
+                const active = sessions.some(s => s.id === activeSessionId);
+                return (
+                  <section key={key} className="tk-folder-group" data-active={active} aria-label={path}>
+                    <div className="tk-folder-heading">
+                      <button type="button" title={path} aria-expanded={!collapsed} disabled={Boolean(sidebarQuery.trim())}
+                        onClick={() => onToggleTreeNode(key)}>
+                        <UiIcon name="chevron" size={11} open={!collapsed}/>
+                        <FolderIcon/>
+                        <span><strong>{label}</strong><small><bdi dir="ltr">{path}</bdi></small></span>
+                      </button>
+                      {workspace.status !== 'archived' &&
+                        <button type="button" className="tk-ghost" disabled={starting}
+                          title={`New session in ${path}`} aria-label={`New session in ${path}`}
+                          onClick={() => onStartHere(workspace.workspaceId)}>
+                          <UiIcon name="plus" size={15}/>
+                        </button>}
+                    </div>
+                    {!collapsed && sessions.map(s => renderNode(s, false, true))}
+                  </section>
+                );
+              })}
+              {ungrouped.map(s => renderNode(s))}
               {sidebarTree.raceGroups.map((group) =>
                 renderGroup(
                   `race:${group.name}`,

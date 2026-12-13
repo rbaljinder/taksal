@@ -52,6 +52,16 @@ node bin/taksal.mjs /path/to/repo   # open directly against any Git repository o
 
 On first launch, Taksal automatically initializes its local SQLite database, registers your repository, and opens straight into the workbench with no login screen.
 
+### Start a task in another project
+
+Select **New session** to start a supervised task in the current workspace and begin typing. Use the arrow beside it to choose a recent workspace, give the task a title or change the agent and permissions.
+
+Use **Ctrl+;** (**⌘;** on Mac) to switch back to the previous session. Press **Ctrl+K** (**⌘K** on Mac) to find an open task by title or project.
+
+Choose **Open folder** in the Sessions sidebar for a different local project. Browse from your home directory or paste an absolute path or a path starting with `~/`. Choose **Start Session** to work in that repository or plain folder. Leave the title blank to use the folder name.
+
+Choose the checkout root for a Git project. Taksal works directly in the selected folder and leaves your previous session and draft available in the sidebar. To use multiple repositories in the same conversation, choose **Attach repo** instead.
+
 ### Connecting Agents & Credentials
 
 Taksal bundles the three major coding-agent CLI adapters so your existing logins work immediately with zero API keys:

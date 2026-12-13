@@ -168,8 +168,11 @@ export function computeFileOverlaps(
   const overlaps: Record<string, FileOverlapHit> = {};
   for (const [key, bucket] of byRepoAndPath.entries()) {
     if (!bucket.holders.has(activeSessionId) || bucket.holders.size < 2) continue;
+    // Every session in one checkout inherits the same Git patch. That
+    // shared snapshot alone is not evidence of competing edits.
+    const current = bucket.holders.get(activeSessionId)!;
     const otherSessions = [...bucket.holders.values()].filter(
-      (h) => h.sessionId !== activeSessionId,
+      h => h.sessionId !== activeSessionId && h.workspaceId !== current.workspaceId,
     );
     if (otherSessions.length > 0) {
       overlaps[key] = {

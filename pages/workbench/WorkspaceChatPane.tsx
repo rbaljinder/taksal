@@ -59,7 +59,7 @@ export interface WorkspaceChatPaneProps {
   readonly focusedRepoName?: string;
   readonly repoPath?: string;
   readonly onCreateWorktree: () => void;
-  readonly focusedWorkspace: { readonly id: number; readonly branch: string; readonly worktree_path?: string | null } | null;
+  readonly focusedWorkspace: { readonly id: number; readonly branch: string; readonly base_branch?: string | null; readonly worktree_path?: string | null } | null;
   readonly chatSubTab: ChatSubTab;
   readonly onChangeChatSubTab: (tab: ChatSubTab) => void;
   readonly chatMoreOpen: boolean;
@@ -76,6 +76,7 @@ export interface WorkspaceChatPaneProps {
   readonly onExportSessionMarkdown: () => void;
   readonly onExportReplayHtml: () => void;
   readonly doctorReport: EnvironmentDoctorViewReport | null;
+  readonly demoMode: boolean;
   readonly onOpenDoctor: () => void;
   readonly onBrowseCodeAndDiff: () => void;
   readonly onOpenGithubTab: () => void;
@@ -255,7 +256,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
   const selectedModel = activeSession?.provider_account_id
     ? modelOptions.find(m => m.id === String(activeSession.provider_account_id)) : modelOptions[0];
   const location = focusedWorkspace?.worktree_path;
-  const checkout = !location || !repoPath ? 'Workspace' : location === repoPath ? 'Current checkout' : 'Separate workspace';
+  const checkout = focusedWorkspace?.base_branch === '' ? 'Local folder' : !location || !repoPath ? 'Workspace' : location === repoPath ? 'Current checkout' : 'Separate workspace';
   const insertStarter = (prompt: string) => {
     const field = document.querySelector<HTMLTextAreaElement>('.tk-composer-card textarea');
     const point = field?.selectionEnd ?? composerText.length;
@@ -576,6 +577,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
           </div>
         )}
         <ComposerDock key={activeSession?.id}
+          demoMode={props.demoMode}
           activeSession={activeSession ?? undefined}
           activeAttached={activeAttached}
           activeSessionApprovals={activeSessionApprovals}

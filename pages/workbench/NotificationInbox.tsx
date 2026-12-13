@@ -1,3 +1,4 @@
+import { SessionActivity, type TaskActivity } from './SessionActivity.tsx';
 import { shortcut } from './desktopLayout.ts';
 /**
  * Unified Notification Inbox (replaces noisy footer chips with a calm, Linear/GitHub-style
@@ -67,6 +68,7 @@ export interface NotificationInboxProps {
   readonly openComments: readonly InboxCommentAlert[];
   readonly coolingProviders: readonly InboxProviderAlert[];
   readonly externalAlerts?: readonly InboxExternalAlert[];
+  readonly activity: readonly TaskActivity[];
   readonly runningCount: number;
   readonly busy: boolean;
   readonly onApprove: (id: number) => void;
@@ -90,6 +92,7 @@ export function NotificationInbox({
   openComments,
   coolingProviders,
   externalAlerts = [],
+  activity,
   runningCount,
   busy,
   onApprove,
@@ -108,7 +111,7 @@ export function NotificationInbox({
 
   const urgentCount = approvals.length + sessionAlerts.length + ciAlerts.length;
   const reviewCount = ciAlerts.length + openComments.length + coolingProviders.length + externalAlerts.length;
-  const totalCount =
+  const totalCount = activity.length +
     approvals.length +
     sessionAlerts.length +
     ciAlerts.length +
@@ -147,7 +150,7 @@ export function NotificationInbox({
 
   const showApprovals = filter === 'all' || filter === 'approvals';
   const showReviews = filter === 'all' || filter === 'reviews';
-  const visibleCount =
+  const visibleCount = (filter === 'all' ? activity.length : 0) +
     (showApprovals ? approvals.length + sessionAlerts.length : 0) +
     (showReviews ? ciAlerts.length + openComments.length + coolingProviders.length + externalAlerts.length : 0);
 
@@ -293,6 +296,10 @@ export function NotificationInbox({
               </div>
             ) : (
               <>
+                {filter === 'all' && <SessionActivity items={activity} onOpen={id => {
+                  onJumpToSession(id);
+                  onOpenChange(false);
+                }}/>}
                 {showApprovals &&
                   approvals.map((ap) => {
                     const parsed = summarizeApprovalPreview(ap.toolName, ap.commandPreview);

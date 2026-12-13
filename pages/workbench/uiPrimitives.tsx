@@ -86,6 +86,8 @@ export interface DeepSessionSearchHit {
 }
 
 export interface AttachedWorkspaceItem {
+  readonly folderName?: string;
+  readonly path?: string;
   readonly workspaceId: number;
   readonly repositoryId: number;
   readonly alias: string;
