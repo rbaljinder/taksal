@@ -2447,7 +2447,7 @@ export const TAKSAL_CSS = `
   .tk-current-hit { box-shadow:inset 3px 0 var(--accent); }
   .tk-code-preview { flex:1.25; min-width:0; padding:18px; overflow:auto; border:1px solid var(--line); border-radius:10px; background:var(--surface); font-size:13px; }
   .tk-code-preview pre { line-height:1.7; width:max-content; min-width:100%; }
-  .tk-code-preview [data-current=true] { display:inline-block; width:100%; background:color-mix(in srgb,var(--accent) 16%, transparent); }
+  .tk-code-preview [data-current=true] { display:block; background:color-mix(in srgb,var(--accent) 16%, transparent); }
   .tk-diff-scroll { container: patches / inline-size; }
   .tk-review-stack { display:grid; gap:14px; }
   .tk-discussion-nav { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:12px; position:sticky; top:0; z-index:2; background:var(--surface); border-radius:6px; }

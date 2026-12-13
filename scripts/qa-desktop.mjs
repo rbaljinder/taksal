@@ -63,9 +63,16 @@ export async function runDesktopChecks(browser, url, shots) {
         assert.equal(await page.locator('button[title^="Command Palette"]').first().innerText(), '⌘K');
         await key('Meta+Shift+f');
         const query = page.locator('input[placeholder^="Ripgrep"]').first();
-        await query.fill('defineCommand');
+        await query.fill('mergeBlocker');
         await query.press('Enter');
-        await page.locator('[data-search-result]').first().click();
+        await page.locator('[data-search-result]').filter({ hasText: 'GithubCockpitView.tsx' }).first().click();
+        const current = page.locator('.tk-code-preview [data-current=true]');
+        await current.waitFor();
+        assert.ok(await current.evaluate(line => {
+          const match = line.getBoundingClientRect();
+          const next = line.nextElementSibling?.getBoundingClientRect();
+          return next && next.top >= match.bottom && Math.abs(next.left - match.left) < 1;
+        }), 'The following line must start below the highlighted search match');
         await page.getByRole('button', { name: 'Open file', exact: true }).click();
         await page.locator('[data-tk-code-surface]').first().waitFor();
         await key('Meta+1');
