@@ -431,6 +431,11 @@ function TaksalIDE() {
     sessionList[0];
 
   const sid = activeSession?.id ?? 0;
+  const [visited, setVisited] = useState<number[]>([]);
+  useEffect(() => {
+    if (sid) setVisited(ids => [sid, ...ids.filter(id => id !== sid)].slice(0, 12));
+  }, [sid]);
+  const previousSession = visited.map(id => sessionList.find(s => s.id === id && !s.archived && id !== sid)).find(Boolean);
   const threadPositions = useRef(new Map<number, number>());
   // Standalone app / PWA detection + install prompt handle.
   const [isStandaloneApp, setIsStandaloneApp] = useState(false);
@@ -586,8 +591,9 @@ function TaksalIDE() {
   const [bottomTab, setBottomTab] = useSessionValue<BottomTab>(sid, 'approvals');
   const [bottomCollapsed, setBottomCollapsed] = useSessionValue(sid, true);
   // Apply navigation requests only once the destination session has loaded.
-  const [focusRequest, setFocusRequest] = useState<{ id: number; openChat?: boolean; openDiff?: boolean }>();
-  const focusSession = (id: number, options: { openChat?: boolean; openDiff?: boolean } = { openChat: true }) => {
+  type SessionFocus = { openChat?: boolean; openDiff?: boolean; compose?: boolean };
+  const [focusRequest, setFocusRequest] = useState<SessionFocus & { id: number }>();
+  const focusSession = (id: number, options: SessionFocus = { openChat: true }) => {
     setSessionParam(id);
     setMainTab('workspace');
     setFocusRequest({ id, ...options });
@@ -599,8 +605,15 @@ function TaksalIDE() {
       setShowDiffPane(true);
       setReviewPane('diff');
     }
+    if (focusRequest.compose) {
+      setChatSubTab('chat');
+      if (!showChatPane || chatSubTab !== 'chat') return;
+    }
+    if (showChatPane && chatSubTab === 'chat' && !focusRequest.openDiff) {
+      document.querySelector<HTMLTextAreaElement>('.tk-composer-card textarea')?.focus({ preventScroll: true });
+    }
     setFocusRequest(undefined);
-  }, [sid, focusRequest]);
+  }, [sid, focusRequest, showChatPane, chatSubTab]);
 
   const [bottomHeight, setBottomHeight] = useState(240);
   const [draggingPane, setDraggingPane] = useState<'sidebar' | 'files' | 'split' | 'bottom' | null>(null);
@@ -1936,6 +1949,7 @@ function TaksalIDE() {
     onCloseQuickOpen: () => setQuickOpenOpen(false),
     onCloseInbox: () => setInboxOpen(false),
     onCloseModal: () => setModal(null),
+    onPreviousSession: previousSession ? () => resumeSession(previousSession.id) : undefined,
     onToggleShortcuts: () => setShortcutsOpen((v) => !v),
     onToggleSettings: () => setSettingsOpen((v) => !v),
     onTogglePalette: () => setPaletteOpen((v) => !v),
@@ -1957,21 +1971,53 @@ function TaksalIDE() {
     onToggleObserveTab: () => setMainTab((t) => (t === 'observe' ? 'workspace' : 'observe')),
   });
 
-  function showCreatedSession(id: number) {
+  function resumeSession(id: number, fresh = false) {
     setSidebarQuery('');
     setDeepSearchHits(null);
     setSelectedProjectId('all');
-    focusSession(id);
+    setCollapsedTreeNodes(prev => ({ ...prev, 'section:sessions': false }));
+    focusSession(id, fresh ? { openChat: true, compose: true } : {});
+  }
+
+  function showCreatedSession(id: number) {
+    resumeSession(id, true);
+  }
+
+  function defaultProvider() {
+    const current = modelOptions.find(m => m.id === String(activeSession?.provider_account_id) && !m.disabled);
+    return current?.tier === 'ready' ? current : modelOptions.find(m => m.tier === 'ready') ?? current ?? modelOptions.find(m => !m.disabled);
+  }
+
+  // Never silently substitute the first loaded workspace for a missing or filtered checkout.
+  const sessionWorkspace = activeSession && !workspaceById.has(activeSession.workspace_id) ? undefined
+    : selectedProjectId === 'all' || selectedProjectId === focusedWorkspace?.repository_id ? focusedWorkspace
+    : workspaceList.find(w => w.repository_id === selectedProjectId && w.status !== 'archived');
+
+  const [starting, setStarting] = useState(false);
+  async function startHere() {
+    const provider = defaultProvider();
+    if (starting) return;
+    if (!provider || !sessionWorkspace || sessionWorkspace.status === 'archived' ||
+        sessionWorkspace.id !== focusedWorkspace?.id) return openNewSession();
+    setStarting(true);
+    try {
+      const result = await runAction(() => cmdStartSession.run({ id: sessionWorkspace.id }, {
+        title: 'New session', agent_role: 'lead', permission_mode: 'ask',
+        runtime_kind: runtimeForProvider(providerList.find(p => String(p.id) === provider.id)?.provider),
+        provider_account_id: Number(provider.id),
+      }));
+      if (result?.status === 'applied' && result.output?.session_id) showCreatedSession(result.output.session_id);
+    } finally {
+      setStarting(false);
+    }
   }
 
   function openNewSession(destination?: 'folder') {
-    const selected = selectedProjectId === 'all' ? focusedWorkspace
-      : workspaceList.find(w => w.repository_id === selectedProjectId && w.status !== 'archived');
-    setSessWsId(destination === 'folder' ? 'folder' : String(selected?.id ?? focusedWorkspace?.id ?? ''));
+    setSessWsId(destination === 'folder' ? 'folder' : String(sessionWorkspace?.id ?? ''));
     setSessTitle('');
     setSessRole('lead');
     setSessExtraRepoIds([]);
-    setSessProviderId('');
+    setSessProviderId(defaultProvider()?.id ?? '');
     setSessMode('ask');
     setModal('session');
   }
@@ -1979,11 +2025,8 @@ function TaksalIDE() {
   // Seed default modal selections.
   useEffect(() => {
     if (!wtRepoId && repoList[0]) setWtRepoId(String(repoList[0].id));
-    if (!sessWsId && focusedWorkspace) setSessWsId(String(focusedWorkspace.id));
     if (!sessProviderId && providerList.length) {
-      const current = modelOptions.find(m => m.id === String(activeSession?.provider_account_id) && !m.disabled);
-      const preferred = current?.tier === 'ready' ? current : modelOptions.find(m => m.tier === 'ready') ?? current;
-      setSessProviderId(preferred?.id ?? modelOptions.find(m => !m.disabled)?.id ?? '');
+      setSessProviderId(defaultProvider()?.id ?? '');
     }
   }, [repoList, focusedWorkspace, providerList, wtRepoId, sessWsId, sessProviderId]);
 
@@ -2139,6 +2182,11 @@ function TaksalIDE() {
   }, [activeSession?.id, sessionList, attachedBySession, workspaceById, multiRepoFilePatches]);
 
   const overlapCount = Object.keys(fileOverlapsByKey).length;
+
+  function sessionLabel(session: { id: number; title: string }) {
+    const draft = draftsBySession[session.id]?.trim();
+    return session.title === 'New session' && draft ? draft.split('\n')[0]!.slice(0, 80) : session.title;
+  }
 
   const draftSessionIds = useMemo(() => {
     const ids = new Set<number>();
@@ -2571,7 +2619,7 @@ function TaksalIDE() {
       const attached = attachedBySession.get(s.id) ?? [];
       const repoText = attached.map((a) => `${a.alias} ${a.branch}`).join(' ').toLowerCase();
       return (
-        s.title.toLowerCase().includes(q) ||
+        sessionLabel(s).toLowerCase().includes(q) ||
         s.agent_role.toLowerCase().includes(q) ||
         (s.race_group ?? '').toLowerCase().includes(q) ||
         (s.model_override ?? '').toLowerCase().includes(q) ||
@@ -2597,7 +2645,7 @@ function TaksalIDE() {
         if (sDiff !== 0) return sDiff;
         return String(b.updated_at).localeCompare(String(a.updated_at));
       });
-  }, [sessionList, sidebarQuery, deepSearchHits, attachedBySession, selectedProjectId, workspaceById]);
+  }, [sessionList, sidebarQuery, deepSearchHits, attachedBySession, selectedProjectId, workspaceById, draftsBySession]);
 
   const sidebarTree = useMemo(() => {
     const visibleIds = new Set(matchedSessions.map((s) => s.id));
@@ -5010,8 +5058,8 @@ function TaksalIDE() {
     promptTemplates,
     jumpSessions: sessionList
       .filter((s) => !s.archived)
-      .slice(0, 12)
-      .map((s) => ({ id: s.id, title: s.title, status: s.status })),
+      .map(s => ({ id: s.id, title: sessionLabel(s), status: s.status,
+        project: attachedBySession.get(s.id)?.[0]?.shortLabel })),
     jumpWorkspaces: workspaceList
       .filter((w) => w.status !== 'archived')
       .slice(0, 10)
@@ -5029,7 +5077,7 @@ function TaksalIDE() {
       setComposerText(expanded);
       notify('info', `Inserted /${slug} prompt template.`);
     },
-    onJumpSession: focusSession,
+    onJumpSession: id => resumeSession(id),
     onJumpWorkspace: (workspaceId) => {
       setScopedWorkspaceId(workspaceId);
       setMainTab('workspace');
@@ -5710,9 +5758,14 @@ function TaksalIDE() {
               if (!v.trim()) setDeepSearchHits(null);
             }}
             onDeepSearchSubmit={() => void handleDeepSessionSearch()}
-            onSelectSession={(id) => setSessionParam(id)}
+            onSelectSession={id => focusSession(id, {})}
             onToggleTreeNode={toggleTreeNode}
             onNewSession={() => openNewSession()}
+            onStartHere={() => void startHere()}
+            startLabel={sessionWorkspace?.id === focusedWorkspace?.id ? sessionWorkspace?.name : undefined}
+            starting={starting}
+            sessionLabel={sessionLabel}
+            previous={previousSession ? { title: sessionLabel(previousSession), onClick: () => resumeSession(previousSession.id) } : undefined}
             onNewSubagent={() => setModal('subagent')}
             onOpenRaceCompare={() => setMainTab('race')}
             onToggleWatch={toggleWatchSession}

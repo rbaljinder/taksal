@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TextField } from '@mistriwork/mistri/page';
 
 interface Directory {
@@ -29,8 +29,24 @@ export function LocalFolderPicker({ path, onChange, browse, busy, onBusy, error,
   onError: (message: string) => void;
 }) {
   const [directory, setDirectory] = useState<Directory>();
+  const [loadingHome, setLoadingHome] = useState(!path);
+  const field = useRef<HTMLDivElement>(null);
+  const edited = useRef(false);
+  useEffect(() => {
+    field.current?.querySelector('input')?.focus();
+    if (path) return;
+    // Show places to go without selecting the user's home as the task directory.
+    let active = true;
+    void browse('~').then(home => {
+      if (active && !edited.current) setDirectory(home);
+    }).catch(() => {
+      if (active && !edited.current) onError('Enter a full path to browse a folder.');
+    }).finally(() => { if (active) setLoadingHome(false); });
+    return () => { active = false; };
+  }, []);
   const open = async (target: string) => {
     if (busy) return;
+    edited.current = true;
     onBusy(true);
     onError('');
     try {
@@ -45,17 +61,19 @@ export function LocalFolderPicker({ path, onChange, browse, busy, onBusy, error,
   };
   return <div className="tk-folder-picker">
     <div className="tk-folder-input">
-      <div onKeyDown={e => {
-        if (e.key === 'Enter') { e.preventDefault(); void open(path || '~'); }
+      <div ref={field} onKeyDown={e => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void open(path || '~'); }
       }}>
         <TextField label="Folder path" placeholder="~/Projects/my-app" value={path} disabled={busy}
-          onValueChange={value => { onChange(value); onError(''); setDirectory(undefined); }}/>
+          onValueChange={value => { edited.current = true; onChange(value); onError(''); setDirectory(undefined); }}/>
       </div>
       <button type="button" className="tk-btn-secondary" disabled={busy} onClick={() => void open(path || '~')}>
         Browse
       </button>
     </div>
     {error && <div role="alert">{error}</div>}
+    {loadingHome && !edited.current && <p className="tk-session-hint" role="status">Loading folders…</p>}
+    {directory && !path && <span className="tk-start-label">Home</span>}
     {directory && <div className="tk-folder-list" key={directory.path} aria-label="Folders" role="group">
       {directory.parent !== directory.path && <button type="button" disabled={busy} onClick={() => void open(directory.parent)}>
         ↑ Up one level
@@ -67,6 +85,6 @@ export function LocalFolderPicker({ path, onChange, browse, busy, onBusy, error,
       {!directory.folders.length && <p>No visible subfolders</p>}
       {directory.truncated && <p>Showing the first 200 folders. Paste a full path to open another.</p>}
     </div>}
-    <p className="tk-session-hint">Choose a repository or folder on the computer running Taksal. This session starts with only that folder.</p>
+    <p className="tk-session-hint">Choose a folder or paste its path. This task opens separately from your current session.</p>
   </div>;
 }

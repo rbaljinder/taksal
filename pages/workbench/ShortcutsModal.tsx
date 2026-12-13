@@ -21,6 +21,7 @@ const SHORTCUT_GROUPS: readonly { readonly title: string; readonly items: readon
   {
     title: 'Command & Discovery',
     items: [
+      { keys: ['⌘', ';'], label: 'Switch to the previous session' },
       { keys: ['⌘', 'K'], label: 'Open Command Palette (actions, modes, sessions)' },
       { keys: ['⌘', 'P'], label: 'Quick Open File & Code Symbol Jump' },
       { keys: ['⌘', '⇧', 'F'], label: 'Cross-Repo Ripgrep & Session History Search' },

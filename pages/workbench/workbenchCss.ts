@@ -1038,7 +1038,34 @@ export const TAKSAL_CSS = `
   .tk-start-agent[data-ready=true] .tk-dot { background:var(--status-good); }
   .tk-destination.tk-seg-track { height:34px; flex-shrink:0; padding:3px; }
   .tk-destination .tk-seg { flex:1; height:100%; font-size:12px; }
-  .tk-session-path { overflow-wrap:anywhere; color:var(--ink-muted); font-size:12px; margin-top:-6px; }
+  .tk-session-actions { display:flex; flex-wrap:wrap; padding:10px 8px 2px; gap:6px; }
+  .tk-session-actions > * { flex:1 0 auto; }
+  .tk-session-actions button { height:32px; padding-inline:7px; font-size:12px; }
+  .tk-new-session { display:flex; }
+  .tk-new-session button:first-child { flex:1; border-radius:7px 0 0 7px; border-right:none; }
+  .tk-new-session button + button { padding:0 6px; border-radius:0 7px 7px 0; border-left:1px solid #ffffff55; }
+  .tk-modal-card:has(.tk-session-settings) { gap:14px !important; padding:20px !important; width:min(560px,100%) !important; }
+  .tk-modal-card:has(.tk-session-settings) > * { flex-shrink:0; min-width:0; }
+  .tk-modal-card:has(.tk-session-settings) > div:first-child strong { font-size:17px !important; }
+  .tk-modal-card:has(.tk-session-settings) > div:last-child button { height:34px; padding:0 14px; font-size:13px; }
+  .tk-workspaces { grid-template-columns:minmax(0,1fr); max-height:clamp(128px,28vh,256px); overflow:auto; display:grid; gap:4px; }
+  .tk-workspaces button { display:flex; align-items:center; min-width:0; gap:10px; background:none; border:1px solid var(--line);
+    border-radius:9px; padding:10px 12px; cursor:pointer; text-align:left; font:inherit; color:var(--ink); }
+  .tk-workspaces button:hover, .tk-session-settings summary:hover { background:var(--raised); }
+  .tk-workspaces button[aria-pressed=true] { background:color-mix(in srgb,var(--accent) 6%,var(--surface)); border-color:var(--accent); }
+  .tk-workspaces button svg { color:var(--accent); flex-shrink:0; }
+  .tk-workspaces button span, .tk-session-settings summary span { min-width:0; flex:1; }
+  .tk-workspaces strong, .tk-workspaces small, .tk-workspaces code, .tk-session-settings summary span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tk-workspaces strong { font-size:13px; }
+  .tk-workspaces small { color:var(--ink-muted); font-size:12px; margin-top:4px; }
+  .tk-workspaces code { max-width:32%; font-size:11px; color:var(--ink-muted); }
+  .tk-session-settings { border:1px solid var(--line); border-radius:9px; font-size:12px; }
+  .tk-session-settings summary { display:flex; align-items:center; gap:9px; padding:12px; cursor:pointer; border-radius:8px; }
+  .tk-session-settings summary strong { font-size:11px; color:var(--accent); font-weight:600; }
+  .tk-session-settings[open] summary .tk-chevron { transform:rotate(90deg); }
+  .tk-session-controls { display:grid; grid-template-columns:minmax(0,1fr); padding:0 12px 12px; gap:8px; }
+  .tk-session-controls fieldset { border:0; padding:0; margin:6px 0 0; display:flex; flex-wrap:wrap; gap:8px 16px; }
+  .tk-session-controls legend { margin-bottom:8px; font-weight:600; }
   .tk-folder-picker { display:grid; gap:8px; grid-template-columns:minmax(0,1fr); }
   .tk-folder-input { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:8px; }
   .tk-folder-input input { font-family:var(--mono); }

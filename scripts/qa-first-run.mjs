@@ -54,7 +54,7 @@ try {
   await page.locator('.tk-mention-row').first().waitFor({ state: 'hidden' });
   const original = await composer.inputValue();
   assert.match(original, /@\S+/);
-  await button('New coding session').click();
+  await button('Session options').click();
   await modal.getByText('Supervised (ask)', { exact: true }).first().waitFor();
   await modal.getByPlaceholder('What will this session work on?').fill('Check activity feed');
   await button('Start Session').click();
@@ -64,6 +64,22 @@ try {
   await composer.fill('Second draft');
   const select = title => page.locator('aside').getByText(title, { exact: true }).first().click();
   const waitDraft = text => page.waitForFunction(t => document.querySelector('.tk-composer-card textarea')?.value === t, text);
+  // One click opens an independent task with the composer ready for input.
+  const waitComposer = () => page.waitForFunction(() => document.activeElement === document.querySelector('.tk-composer-card textarea'));
+  await button('New coding session').click();
+  await waitDraft('');
+  await waitComposer();
+  assert.equal(await modal.count(), 0);
+  await page.keyboard.type('Review export flow');
+  await page.locator('aside').getByText('Review export flow', { exact: true }).waitFor();
+  await page.keyboard.press('Control+;');
+  await waitDraft('Second draft');
+  await waitComposer();
+  await button('Previous session').click();
+  await waitDraft('Review export flow');
+  await page.getByText('Cluster', { exact: true }).first().click();
+  await select('Check activity feed');
+  await waitDraft('Second draft');
   // Switch projects without restarting, even if the folder and branch names coincide.
   const sibling = join(root, 'other', 'atlas-dashboard');
   mkdirSync(sibling, { recursive: true });
@@ -76,6 +92,7 @@ try {
     await modal.waitFor({ state: 'hidden' });
     await page.locator('.tk-start-footer code').filter({ hasText: path }).waitFor();
     await waitDraft('');
+    await waitComposer();
     const db = new DatabaseSync(env.TAKSAL_DB, { readOnly: true });
     try {
       const links = db.prepare(`SELECT s.parent_session_id, s.permission_mode, sw.role, w.worktree_path
@@ -88,6 +105,9 @@ try {
     } finally { db.close(); }
   };
   await button('Open folder').click();
+  await modal.getByRole('button', { name: 'other', exact: true }).waitFor();
+  assert.equal(await folderPath.inputValue(), '');
+  assert.equal(await modal.getByRole('button', { name: 'Start Session' }).isDisabled(), true);
   await folderPath.fill(join(root, 'missing'));
   await modal.getByPlaceholder('What will this session work on?').fill('Independent task');
   await button('Start Session').click();
@@ -97,9 +117,9 @@ try {
   await modal.getByRole('button', { name: 'atlas-dashboard', exact: true }).click();
   await page.waitForFunction(path => document.querySelector('dialog input[placeholder="~/Projects/my-app"]')?.value === path, sibling);
   await start('Independent task', sibling);
-  await button('New coding session').click();
+  await button('Session options').click();
   await modal.getByRole('button', { name: 'Open folder' }).click();
-  await folderPath.fill(plain);
+  await modal.getByRole('button', { name: 'Release notes', exact: true }).click();
   await start('Work on Release notes', plain);
   assert.ok(!existsSync(join(plain, '.git')));
   const alias = join(root, 'alias');
@@ -110,6 +130,17 @@ try {
   await folderPath.fill(alias);
   await modal.getByPlaceholder('What will this session work on?').fill('Another task');
   await start('Another task', sibling);
+  await button('Session options').click();
+  const recent = modal.getByRole('group', { name: 'Recent workspaces' });
+  assert.equal(await recent.getByRole('button').count(), 3);
+  await recent.getByRole('button').filter({ hasText: plain }).click();
+  await modal.getByPlaceholder('What will this session work on?').fill('Prepare release');
+  await start('Prepare release', plain);
+  await page.keyboard.press('Control+k');
+  await page.getByPlaceholder(/Jump to file, session, or command/).fill('Review export flow');
+  await page.keyboard.press('Enter');
+  await waitDraft('Review export flow');
+  await waitComposer();
   await select('Work on atlas-dashboard');
   await waitDraft(original);
   await select('Check activity feed');

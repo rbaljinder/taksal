@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { LocalFolderPicker, type FolderSessionActions } from './LocalFolderPicker.tsx';
+import { UiIcon } from './uiPrimitives.tsx';
+import { FolderIcon, LocalFolderPicker, type FolderSessionActions } from './LocalFolderPicker.tsx';
 /**
  * Session, Worktree, Multi-Repo Attach & GitHub PR Modals (`pages/workbench/SessionModals.tsx`).
  */
@@ -8,6 +9,8 @@ import { ModalFooter, ModalShell } from './ModalPrimitives.tsx';
 
 export interface SelectOptionItem {
   readonly path?: string | null;
+  readonly repoId?: number;
+  readonly branch?: string;
   readonly value: string;
   readonly label: string;
 }
@@ -264,9 +267,19 @@ export function NewSessionModal({
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [previous, setPrevious] = useState(wsId === 'folder' ? workspaceOptions[0]?.value : wsId);
+  const [filter, setFilter] = useState('');
+  const [initialWorkspace] = useState(wsId);
+  const choices = workspaceOptions.filter(w => [w.label, w.path, w.branch].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
+  const initialIndex = choices.findIndex(w => w.value === initialWorkspace);
+  if (initialIndex > 0) choices.unshift(...choices.splice(initialIndex, 1));
   const local = wsId === 'folder' && folderSession;
   const selected = workspaceOptions.find(option => option.value === wsId);
+  const extras = repoItems.filter(r => r.id !== selected?.repoId);
+  const invalidTitle = title.trim().length === 1 || title.trim().length > 140;
+  const disabled = busy || pending || invalidTitle || !providerId ||
+    (local ? !path.trim() : !selected || !choices.includes(selected));
   const start = async () => {
+    if (disabled) return;
     if (!local) return onConfirm();
     setError('');
     setPending(true);
@@ -278,7 +291,7 @@ export function NewSessionModal({
     <ModalShell title="New coding session" onClose={() => { if (!pending) onClose(); }}>
       {folderSession && <div className="tk-seg-track tk-destination" role="group" aria-label="Session location">
         <button type="button" className="tk-seg" data-active={!local} aria-pressed={!local}
-          disabled={pending || !previous} onClick={() => { if (local && previous) onWsIdChange(previous); }}>
+          disabled={pending || !workspaceOptions.length} onClick={() => { if (local) onWsIdChange(previous || workspaceOptions[0]!.value); }}>
           Existing workspace
         </button>
         <button type="button" className="tk-seg" data-active={!!local} aria-pressed={!!local} disabled={pending}
@@ -288,69 +301,77 @@ export function NewSessionModal({
       </div>}
       {local ? <LocalFolderPicker path={path} onChange={setPath} browse={local.browse}
         error={error} onError={setError} busy={pending} onBusy={setPending}/> : <>
-        <Select
-          label="Workspace and branch"
-          value={wsId}
-          onValueChange={onWsIdChange}
-          options={[...workspaceOptions]}
-        />
-        {selected?.path && <code className="tk-session-path">{selected.path}</code>}
-        <button type="button" className="tk-ghost tk-ghost-sm" style={{ alignSelf: 'flex-start', color: 'var(--accent)' }}
-          onClick={onProvisionWorkspace}>+ Create isolated worktree</button>
-        {repoItems.length > 1 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: 12, fontWeight: 600 }}>Attach additional repositories upfront (optional)</span>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-              {repoItems.map((r) => (
-                <Checkbox
-                  key={r.id}
-                  label={r.name}
-                  checked={extraRepoIds.includes(r.id)}
-                  onCheckedChange={(next) => onToggleExtraRepo(r.id, next)}
-                />
-              ))}
-            </div>
-          </div>
-        )}
+        {workspaceOptions.length > 4 && <TextField label="Find a workspace" labelHidden
+          placeholder="Search projects, branches or paths" value={filter} onValueChange={setFilter}/>}
+        <div className="tk-workspaces" role="group" aria-label="Recent workspaces">
+          {choices.map(w => <button type="button" key={w.value} aria-pressed={wsId === w.value}
+            title={w.path || w.label} onClick={() => { if (wsId !== w.value) onWsIdChange(w.value); }}>
+            <FolderIcon/>
+            <span><strong>{w.label}</strong><small>{w.path}</small></span>
+            <code>{w.branch}</code>
+            {wsId === w.value && <UiIcon name="check" size={15}/>}
+          </button>)}
+          {!choices.length && <p className="tk-session-hint">No matching workspaces</p>}
+        </div>
+        {selected && !choices.includes(selected) && <p className="tk-session-hint">Selected folder · {selected.path || selected.label}</p>}
+        {selected && selected.branch !== 'Local folder' && <button type="button" className="tk-ghost tk-ghost-sm"
+          style={{ alignSelf: 'flex-start', color: 'var(--accent)' }} onClick={onProvisionWorkspace}>+ Create isolated worktree</button>}
       </>}
-      <TextField
-        label={local ? 'Session title (optional)' : 'Session title'}
-        value={title}
-        onValueChange={onTitleChange}
-        placeholder="What will this session work on?"
-      />
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-        <Select
-          label="Agent role"
-          value={role}
-          onValueChange={onRoleChange}
-          options={[
-            { value: 'lead', label: 'Lead' },
-            { value: 'coder', label: 'Coder' },
-            { value: 'researcher', label: 'Researcher' },
-            { value: 'reviewer', label: 'Reviewer' },
-          ]}
-        />
-        <Select
-          label="Permissions"
-          value={mode}
-          onValueChange={onModeChange}
-          options={[
-            { value: 'auto', label: 'Sandbox (auto)' },
-            { value: 'plan', label: 'Plan (read-only)' },
-            { value: 'ask', label: 'Supervised (ask)' },
-          ]}
-        />
+      <div onKeyDown={e => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void start(); }
+      }}>
+        <TextField label="Session title (optional)" value={title} onValueChange={onTitleChange}
+          placeholder="What will this session work on?"/>
+        {invalidTitle && <p role="alert" className="tk-session-hint">Use 2–140 characters or leave the title blank.</p>}
       </div>
-      <p className="tk-session-hint">{mode === 'plan' ? 'Read files and propose a plan without editing.' :
-        mode === 'ask' ? 'Ask for approval before running actions that need permission.' :
-        'Run permitted actions automatically within sandbox limits.'}</p>
-      <Select label="Agent and model" value={providerId} onValueChange={onProviderIdChange} options={[...providerOptions]} />
-      <p className="tk-session-hint">{runtime === 'native' ? 'Direct API' : 'Local CLI'} · You can switch models from the composer.</p>
+      <details className="tk-session-settings">
+        <summary>
+          <UiIcon name="settings" size={15}/>
+          <span>{providerOptions.find(p => p.value === providerId)?.label ?? 'Choose an agent'}</span>
+          <strong>{mode === 'ask' ? 'Supervised (ask)' : mode === 'auto' ? 'Sandbox (auto)' : 'Plan (read-only)'}</strong>
+          <UiIcon name="chevron"/>
+        </summary>
+        <div className="tk-session-controls">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+            <Select
+              label="Agent role"
+              value={role}
+              onValueChange={onRoleChange}
+              options={[
+                { value: 'lead', label: 'Lead' },
+                { value: 'coder', label: 'Coder' },
+                { value: 'researcher', label: 'Researcher' },
+                { value: 'reviewer', label: 'Reviewer' },
+              ]}
+            />
+            <Select
+              label="Permissions"
+              value={mode}
+              onValueChange={onModeChange}
+              options={[
+                { value: 'auto', label: 'Sandbox (auto)' },
+                { value: 'plan', label: 'Plan (read-only)' },
+                { value: 'ask', label: 'Supervised (ask)' },
+              ]}
+            />
+          </div>
+          <p className="tk-session-hint">{mode === 'plan' ? 'Read files and propose a plan without editing.' :
+            mode === 'ask' ? 'Ask for approval before running actions that need permission.' :
+            'Run permitted actions automatically within sandbox limits.'}</p>
+          <Select label="Agent and model" value={providerId} onValueChange={onProviderIdChange} options={[...providerOptions]} />
+          <p className="tk-session-hint">{runtime === 'native' ? 'Direct API' : 'Local CLI'} · You can switch models from the composer.</p>
+          {!local && extras.length > 0 && <fieldset>
+            <legend>Additional repositories (optional)</legend>
+            {extras.map(r => <Checkbox key={r.id} label={r.name} checked={extraRepoIds.includes(r.id)}
+              onCheckedChange={next => onToggleExtraRepo(r.id, next)}/>)}
+          </fieldset>}
+        </div>
+      </details>
+      {!!extraRepoIds.length && !local && <span className="tk-session-hint">Also attached · {extras.filter(r => extraRepoIds.includes(r.id)).map(r => r.name).join(', ')}</span>}
       <ModalFooter
         busy={busy || pending}
         confirmLabel="Start Session"
-        disabled={(local ? !path.trim() : !selected || title.trim().length < 2) || title.trim().length > 140 || !providerId}
+        disabled={disabled}
         onCancel={() => { if (!pending) onClose(); }}
         onConfirm={() => void start()}
       />

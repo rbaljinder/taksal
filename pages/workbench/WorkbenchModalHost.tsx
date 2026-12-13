@@ -100,6 +100,7 @@ export interface ModalHostSessionRow {
 }
 
 export interface ModalHostWorkspaceRow {
+  readonly repository_id: number;
   readonly worktree_path?: string | null;
   readonly id: number;
   readonly name: string;
@@ -754,15 +755,20 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
         providerOptions: [] as { value: string; label: string }[],
       };
     }
+    // Sessions arrive newest first. Keep the first occurrence of each workspace.
+    const recent = new Map<number, number>();
+    for (const session of sessionList) {
+      if (!recent.has(session.workspace_id)) recent.set(session.workspace_id, recent.size);
+    }
     return {
       repoOptions: repoList.map((r) => ({ value: String(r.id), label: `${r.name} (${r.slug})` })),
       repoItems: repoList.map((r) => ({ id: r.id, name: r.name })),
       workspaceOptions: workspaceList
         .filter((w) => w.status !== 'archived')
+        .sort((a, b) => (recent.get(a.id) ?? Infinity) - (recent.get(b.id) ?? Infinity))
         .map(w => ({
-          value: String(w.id), path: w.worktree_path,
-          label: w.worktree_path && workspaceList.some(other => other.name === w.name && other.id !== w.id)
-            ? w.worktree_path : w.name.endsWith(`(${w.branch})`) ? w.name : `${w.name} [${w.branch}]`,
+          value: String(w.id), path: w.worktree_path, repoId: w.repository_id, branch: w.branch,
+          label: w.name.endsWith(` (${w.branch})`) ? w.name.slice(0, -w.branch.length - 3) : w.name,
         })),
       unattachedWorkspaceOptions: workspaceList
         .filter((w) => w.status !== 'archived' && !activeAttached.some((a) => a.workspaceId === w.id))
@@ -773,7 +779,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
         disabled: p.tier === 'disabled',
       })),
     };
-  }, [modal, repoList, workspaceList, activeAttached, providerList]);
+  }, [modal, repoList, workspaceList, activeAttached, providerList, sessionList]);
 
   const kanbanImportCandidates = useMemo(() => {
     if (!worklistOpen) return [];
@@ -1317,7 +1323,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
             const res = await commands.cmdStartSession.run(
               { id: Number(sessWsId) },
               {
-                title: sessTitle.trim(),
+                title: sessTitle.trim() || 'New session',
                 agent_role: sessRole as 'lead' | 'coder' | 'researcher' | 'reviewer',
                 runtime_kind: sessRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini',
                 permission_mode: sessMode as 'plan' | 'ask' | 'auto',
