@@ -2917,6 +2917,7 @@ export const searchSessions = defineCommand({
   target: 'session',
   sources: { taksal: ['session', 'workspace', 'repository', 'session_workspace', 'message'] } as const,
   input: {
+    offset: field.number({ optional: true, integer: true, min: 0 }),
     query: field.text({ optional: true, max: 200, placeholder: 'Search sessions, subagents, repos, or messages…' }),
     status: field.choice(['all', 'running', 'awaiting_approval', 'idle', 'completed', 'failed', 'stopped'] as const, {
       optional: true,
@@ -2936,6 +2937,7 @@ export const searchSessions = defineCommand({
         pinned: bool(),
         archived: bool(),
         repos: text({ max: 240 }),
+        folder: text({ max: 4096 }),
         branch: text({ max: 120 }),
         match_source: text({ max: 40 }),
         snippet: text({ max: 220 }),
@@ -2967,8 +2969,10 @@ export const searchSessions = defineCommand({
     if (needle) {
       for (const m of allMessages) {
         if (msgMatchBySession.has(m.session_id)) continue;
-        if (m.content.toLowerCase().includes(needle)) {
-          msgMatchBySession.set(m.session_id, m.content.replace(/\s+/g, ' ').trim().slice(0, 180));
+        const index = m.content.toLowerCase().indexOf(needle);
+        if (index >= 0) {
+          const start = Math.max(0, index - Math.min(50, 210 - needle.length));
+          msgMatchBySession.set(m.session_id, (start ? '…' : '') + m.content.slice(start, start + 210).replace(/\s+/g, ' ').trim());
         }
       }
     }
@@ -2982,6 +2986,7 @@ export const searchSessions = defineCommand({
       pinned: boolean;
       archived: boolean;
       repos: string;
+      folder: string;
       branch: string;
       match_source: string;
       snippet: string;
@@ -3012,7 +3017,9 @@ export const searchSessions = defineCommand({
       }
 
       const reposText = repoLabels.join(', ').slice(0, 240);
-      const branch = primaryWs?.branch ?? '';
+      const folder = primaryWs?.worktree_path ?? '';
+      const branch = primaryWs && folder === repoById.get(primaryWs.repository_id)?.local_path
+        ? primaryWs.base_branch : primaryWs?.branch ?? '';
       let matchSource = 'all';
       let snippet = `${s.agent_role} · ${branch || 'no branch'}`;
 
@@ -3020,7 +3027,7 @@ export const searchSessions = defineCommand({
         if (s.title.toLowerCase().includes(needle) || s.agent_role.toLowerCase().includes(needle)) {
           matchSource = s.parent_session_id ? 'subagent' : 'title';
           snippet = s.title;
-        } else if (reposText.toLowerCase().includes(needle) || branch.toLowerCase().includes(needle)) {
+        } else if (folder.toLowerCase().includes(needle) || reposText.toLowerCase().includes(needle) || branch.toLowerCase().includes(needle)) {
           matchSource = 'repo';
           snippet = `${reposText} (${branch})`;
         } else if (msgMatchBySession.has(s.id)) {
@@ -3040,6 +3047,7 @@ export const searchSessions = defineCommand({
         pinned: Boolean(s.pinned),
         archived: Boolean(s.archived),
         repos: reposText,
+        folder: folder.slice(0, 4096),
         branch: branch.slice(0, 120),
         match_source: matchSource,
         snippet: snippet.slice(0, 220),
@@ -3049,7 +3057,7 @@ export const searchSessions = defineCommand({
     hits.sort((a, b) => Number(b.pinned) - Number(a.pinned));
     return {
       total: hits.length,
-      hits: hits.slice(0, 40),
+      hits: hits.slice(input.offset ?? 0, (input.offset ?? 0) + 40),
     };
   },
   async handle({ prepared }) {
