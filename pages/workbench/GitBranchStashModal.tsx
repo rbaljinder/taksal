@@ -1,3 +1,4 @@
+import { shortcut } from './desktopLayout.ts';
 import { DialogLayer } from './DialogLayer.tsx';
 /**
  * Interactive Stash & Branch Switcher Drawer Modal (`pages/workbench/GitBranchStashModal.tsx`).
@@ -145,7 +146,7 @@ export function GitBranchStashModal({
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <strong style={{ fontSize: 13.5, fontWeight: 600 }}>Branches &amp; Stash Drawer</strong>
-              <kbd className="tk-kbd">⌘⇧B</kbd>
+              <kbd className="tk-kbd">{shortcut('⌘⇧B')}</kbd>
               {snapshot && (
                 <span className="tk-badge tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}>
                   {snapshot.currentBranch}

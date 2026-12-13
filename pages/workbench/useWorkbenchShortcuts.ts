@@ -106,7 +106,14 @@ export function useWorkbenchShortcuts(handlers: WorkbenchShortcutsHandlers): voi
         }
       }
       const mod = ev.metaKey || ev.ctrlKey;
-      if (!mod || h.hasModal || h.inboxOpen) return;
+      if (!mod || h.hasModal) return;
+      if (h.inboxOpen) {
+        if (!ev.shiftKey && ev.key.toLowerCase() === 'i') {
+          ev.preventDefault();
+          h.onCloseInbox();
+        }
+        return;
+      }
       if (ev.shiftKey && !['b', 'e', 'f', 'o'].includes(ev.key.toLowerCase())) return;
       const k = ev.key.toLowerCase();
       if (k === ',') {
@@ -120,6 +127,8 @@ export function useWorkbenchShortcuts(handlers: WorkbenchShortcutsHandlers): voi
         ev.preventDefault();
         h.onToggleQuickOpen();
       } else if (k === 'i') {
+        // Let the focused editor handle Inline Edit, including inside a shadow root.
+        if (ev.composedPath().some(el => el instanceof Element && el.hasAttribute('data-tk-code-surface'))) return;
         ev.preventDefault();
         h.onToggleInbox();
       } else if (k === '1') {

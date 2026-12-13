@@ -230,7 +230,7 @@ export const DiffReviewHeaderBar = memo(function DiffReviewHeaderBar(p: DiffRevi
                 color: p.activeBranchSnapshot && p.activeBranchSnapshot.behindBase > 0 ? 'var(--status-warning)' : 'var(--ink-muted)',
               }}
               onClick={p.onOpenBranchDrawer}
-              title={`Branches & Stashes (⌘⇧B) · ${p.focusedWorkspace.branch} vs ${p.focusedWorkspace.base_branch}${p.activeBranchSnapshot?.stashes.length ? ` · ${p.activeBranchSnapshot.stashes.length} stash(es)` : ''}`}
+              title={`Branches & Stashes (${shortcut('⌘⇧B')}) · ${p.focusedWorkspace.branch} vs ${p.focusedWorkspace.base_branch}${p.activeBranchSnapshot?.stashes.length ? ` · ${p.activeBranchSnapshot.stashes.length} stash(es)` : ''}`}
             >
               <span>{p.focusedWorkspace.branch}</span>
               {p.activeBranchSnapshot && p.activeBranchSnapshot.behindBase > 0 && (

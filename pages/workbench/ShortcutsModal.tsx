@@ -25,7 +25,7 @@ const SHORTCUT_GROUPS: readonly { readonly title: string; readonly items: readon
       { keys: ['⌘', 'K'], label: 'Open Command Palette (actions, modes, sessions)' },
       { keys: ['⌘', 'P'], label: 'Quick Open File & Code Symbol Jump' },
       { keys: ['⌘', '⇧', 'F'], label: 'Cross-Repo Ripgrep & Session History Search' },
-      { keys: ['⌘', 'I'], label: 'Toggle Unified Notification Inbox' },
+      { keys: ['⌘', 'I'], label: 'Inline Edit in code · Inbox elsewhere' },
       { keys: ['⌘', ','], label: 'Open Settings & Appearance (Theme, Accent, Density)' },
       { keys: ['?'], label: 'Open this Keyboard Shortcuts Cheat Sheet' },
       { keys: ['Esc'], label: 'Close active modal, popover, or search overlay' },

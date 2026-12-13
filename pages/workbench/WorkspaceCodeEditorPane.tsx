@@ -1,3 +1,4 @@
+import { shortcut } from './desktopLayout.ts';
 /**
  * Memoized Workspace Code Editor Surface (`pages/workbench/WorkspaceCodeEditorPane.tsx`).
  *
@@ -256,7 +257,7 @@ export const WorkspaceCodeEditorPane = memo(function WorkspaceCodeEditorPane(
               className="tk-ghost tk-ghost-sm"
               data-active={inlineEditState ? 'true' : undefined}
               onClick={onToggleInlineEdit}
-              title="Open floating ⌘I Inline Edit bar to patch a line range or dispatch a surgical edit"
+              title={shortcut('Open Inline Edit (⌘I while focused on code)')}
             >
               Inline Edit
             </button>
@@ -318,6 +319,7 @@ export const WorkspaceCodeEditorPane = memo(function WorkspaceCodeEditorPane(
               padding: '12px 14px',
               borderRight: '1px solid var(--line)',
             }}
+            data-tk-code-surface tabIndex={0} role="region" aria-label="Source code"
             onKeyDownCapture={onCodeSurfaceKeyDown}
             onClick={onCodeSurfaceClick}
           >
@@ -396,7 +398,7 @@ export const WorkspaceCodeEditorPane = memo(function WorkspaceCodeEditorPane(
               onClose={() => onSetInlineEditState(null)}
             />
           )}
-          <div onKeyDownCapture={onCodeSurfaceKeyDown} onClick={onCodeSurfaceClick}>
+          <div data-tk-code-surface tabIndex={0} role="region" aria-label="Source code" onKeyDownCapture={onCodeSurfaceKeyDown} onClick={onCodeSurfaceClick}>
             <CodeSurface
               path={loadedFile?.path ?? 'server/worktree.ts'}
               content={activeCodeText}

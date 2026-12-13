@@ -1,3 +1,4 @@
+import { shortcut } from './desktopLayout.ts';
 /**
  * Unified Notification Inbox (replaces noisy footer chips with a calm, Linear/GitHub-style
  * Top Bar inbox aggregating approvals, blocked/failed sessions, failed CI, open review
@@ -159,8 +160,8 @@ export function NotificationInbox({
         onClick={() => onOpenChange(!open)}
         title={
           urgentCount > 0
-            ? `Unified Inbox · ${urgentCount} item(s) need attention (⌘I)`
-            : 'Unified Notification Inbox (⌘I)'
+            ? `Unified Inbox · ${urgentCount} item(s) need attention (${shortcut('⌘I')})`
+            : shortcut('Unified Notification Inbox (⌘I)')
         }
         aria-label={totalCount > 0 ? `Inbox (${totalCount})` : 'Inbox'}
         aria-expanded={open}

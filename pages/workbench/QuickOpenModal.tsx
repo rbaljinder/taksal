@@ -1,3 +1,4 @@
+import { shortcut } from './desktopLayout.ts';
 import { DialogLayer } from './DialogLayer.tsx';
 /**
  * Quick-Open File & Symbol Modal (`⌘P`) extracted from `pages/workbench.page.tsx`.
@@ -82,7 +83,7 @@ export function QuickOpenModal({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-          <strong style={{ fontSize: 13.5, color: 'var(--ink)' }}>Quick-Open File or Symbol (⌘P)</strong>
+          <strong style={{ fontSize: 13.5, color: 'var(--ink)' }}>{shortcut('Quick-Open File or Symbol (⌘P)')}</strong>
           <button type="button" className="tk-ghost tk-ghost-sm" onClick={onClose} aria-label="Close Quick-Open">
             <UiIcon name="close" size={12} />
           </button>

@@ -1,3 +1,4 @@
+import { shortcut } from './desktopLayout.ts';
 /**
  * Sandbox-first Agent Composer Dock:
  * - Pinned inline `Needs You` approval banner with `@starting-style` entrance
@@ -1196,7 +1197,7 @@ export function ComposerDock({
           placeholder={
             activeSession
               ? isActiveRunning
-                ? `Type a follow-up to queue while "${activeSession.title}" runs… (Enter to queue · ⌘↵ to steer now)`
+                ? `Type a follow-up to queue while "${activeSession.title}" runs… (Enter to queue · ${shortcut('⌘Enter')} to steer now)`
                 : isPlanMode
                   ? `Plan architecture read-only (${activeAttached.map((a) => a.shortLabel).join(' + ')})…`
                   : `Describe a change…`

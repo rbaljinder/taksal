@@ -2859,7 +2859,8 @@ function TaksalIDE() {
   }, [loadedFile, editingFile, draftFileContent]);
 
   function handleCodeSurfaceKeyDown(ev: ReactKeyboardEvent<HTMLDivElement>) {
-    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'i') {
+    if (ev.nativeEvent.isComposing) return;
+    if (!ev.shiftKey && !ev.altKey && (ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'i') {
       ev.preventDefault();
       ev.stopPropagation();
       setInlineEditState((prev) => (prev ? null : { startLine: 1 }));

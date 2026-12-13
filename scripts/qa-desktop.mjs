@@ -7,8 +7,11 @@ export async function runDesktopChecks(browser, url, shots) {
   const measurements = [];
   for (const [width, height] of sizes) {
     const page = await browser.newPage({
-      viewport: { width, height }, reducedMotion: 'reduce', colorScheme: width % 3 ? 'light' : 'dark',
+      serviceWorkers: 'block', viewport: { width, height }, reducedMotion: 'reduce', colorScheme: width % 3 ? 'light' : 'dark',
     });
+    // Exercise Mac labels on Linux CI as well as the native platform path.
+    const mac = width === 1536;
+    if (mac) await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }));
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const shot = async name => {
@@ -35,7 +38,16 @@ export async function runDesktopChecks(browser, url, shots) {
       return data;
     }
     try {
-      await page.route('**/pty-stream?capability=1', route => route.fulfill({ json: { available: false } }));
+      let capabilityChecks = 0;
+      let shellAttempts = 0;
+      await page.route(url => url.pathname.endsWith('/pty-stream'), route => {
+        if (new URL(route.request().url()).searchParams.get('capability') === '1') {
+          capabilityChecks++;
+          return route.fulfill({ json: { available: false } });
+        }
+        shellAttempts++;
+        return route.abort();
+      });
       await page.clock.setFixedTime(new Date('2026-05-20T12:00:00Z'));
       await page.goto(url);
       await composer.waitFor();
@@ -46,6 +58,14 @@ export async function runDesktopChecks(browser, url, shots) {
       measurements.push(await measure());
       await shot('build');
       const inbox = page.getByRole('button', { name: /^Inbox/ }).first();
+      if (mac) {
+        assert.match(await inbox.getAttribute('title'), /⌘I/);
+        assert.equal(await page.locator('button[title^="Command Palette"]').first().innerText(), '⌘K');
+        await key('Meta+Shift+f');
+        await page.locator('input[placeholder^="Ripgrep"]').first().waitFor();
+        await key('Meta+1');
+        await assistant.waitFor();
+      }
       await inbox.focus();
       await key('Enter');
       const close = page.getByRole('button', { name: 'Close inbox' });
@@ -54,6 +74,21 @@ export async function runDesktopChecks(browser, url, shots) {
       await key('Escape');
       await close.waitFor({ state: 'hidden' });
       assert.ok(await inbox.evaluate(el => el === document.activeElement));
+      if (width === 1440) {
+        await key('Control+i');
+        await close.waitFor();
+        await key('Control+i');
+        await close.waitFor({ state: 'hidden' });
+        await patch.locator('button[title$="in code editor"]').click();
+        const surface = page.locator('[data-tk-code-surface]').first();
+        await surface.waitFor();
+        await page.getByRole('button', { name: 'Inline Edit', exact: true }).waitFor();
+        await surface.press('Control+i');
+        await page.getByText(/^(Ctrl\+|⌘)I Inline Edit$/).first().waitFor();
+        assert.equal(await page.locator('.tk-inbox-popover').count(), 0);
+        await key('Control+1');
+        await patch.waitFor();
+      }
       if (width === 1920) {
         const settings = page.getByRole('button', { name: 'Settings and Appearance' });
         await settings.click();
@@ -109,7 +144,10 @@ export async function runDesktopChecks(browser, url, shots) {
         await page.locator('[title="Expand drawer for terminal & test output"]').first().click();
         const thread = await composer.evaluate(el => el.closest('section').children[1].getBoundingClientRect().height);
         assert.ok(thread >= 200, `Thread only ${thread}px`);
-        await page.getByRole('button', { name: 'Retry', exact: true }).first().waitFor();
+        await page.getByText('Interactive shell unavailable. Use Command Log.', { exact: true }).first().waitFor({ timeout: 5000 });
+        assert.equal(capabilityChecks, 1);
+        assert.equal(shellAttempts, 0);
+        assert.ok(await page.getByRole('button', { name: 'Retry', exact: true }).first().isVisible());
         await shot('terminal-unavailable');
         await page.getByRole('button', { name: /Command Log/ }).first().click();
         await key('Control+j');
