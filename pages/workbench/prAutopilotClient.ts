@@ -9,17 +9,15 @@
  * - Persists per-PR Autopilot toggle preferences in `localStorage` and synthesizes self-healing prompts.
  */
 
-export interface ClientStackPrItem {
+import { mergeBlocker, type PullRequest } from '../../shared/prReadiness.ts';
+
+export interface ClientStackPrItem extends PullRequest {
   readonly id: number;
   readonly pr_number: number;
   readonly repo_slug: string;
   readonly title: string;
   readonly head_branch: string;
   readonly base_branch: string;
-  readonly ci_status: string;
-  readonly review_status?: string | null;
-  readonly unresolved_comments: number | null;
-  readonly state: string;
 }
 
 export interface ClientStackedPrNode {
@@ -71,7 +69,7 @@ export function saveAutopilotPrMap(map: Readonly<Record<string, boolean>>): void
   }
 }
 
-export function buildClientStackedPrGraph(prs: readonly ClientStackPrItem[]): readonly ClientStackedPrNode[] {
+export function buildClientStackedPrGraph(prs: readonly ClientStackPrItem[], verify?: string | null): readonly ClientStackedPrNode[] {
   const byHead = new Map<string, ClientStackPrItem>();
   for (const pr of prs) {
     byHead.set(`${pr.repo_slug}::${pr.head_branch}`, pr);
@@ -97,19 +95,12 @@ export function buildClientStackedPrGraph(prs: readonly ClientStackPrItem[]): re
       const parent = byHead.get(`${pr.repo_slug}::${pr.base_branch}`);
       const parentPrNumber = parent && parent.id !== pr.id ? parent.pr_number : null;
       const depth = computeDepth(pr);
-      let blockedReason: string | null = null;
-      if (pr.state === 'draft') blockedReason = 'Draft';
-      else if (pr.ci_status === 'failing') blockedReason = 'CI failing';
-      else if (pr.review_status === 'changes_requested') blockedReason = 'Changes requested';
-      else if ((pr.unresolved_comments ?? 0) > 0) blockedReason = `${pr.unresolved_comments} unresolved`;
-      else if (parent && parent.id !== pr.id && (parent.ci_status !== 'passing' || parent.state === 'draft')) {
-        blockedReason = `Parent #${parent.pr_number}`;
-      }
+      const blockedReason = mergeBlocker(pr, verify) || null;
       return {
         pr,
         parentPrNumber,
         depth,
-        ready: blockedReason === null && pr.ci_status === 'passing',
+        ready: blockedReason === null,
         blockedReason,
       };
     })

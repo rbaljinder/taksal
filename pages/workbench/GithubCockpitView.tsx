@@ -38,6 +38,7 @@ export interface GithubPrRow {
   readonly deletions: number | null;
   readonly changed_files: number | null;
   readonly pr_url: string;
+  readonly head_sha: string | null;
   readonly checks_json: string | null;
   readonly threads_json: string | null;
   readonly updated_at: string;
@@ -598,7 +599,7 @@ export function GithubCockpitView({
                       gap: 5,
                     }}
                   >
-                    {buildClientStackedPrGraph(openList).map((node) => (
+                    {buildClientStackedPrGraph(openList, latestVerifyStatus).map((node) => (
                       <div
                         key={node.pr.id}
                         style={{

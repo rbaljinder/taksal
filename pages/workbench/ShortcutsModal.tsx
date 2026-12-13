@@ -5,7 +5,6 @@ import { shortcut } from './desktopLayout.ts';
  *
  * Triggered by `?` (when focus is outside inputs) or via the `⌘K` command palette.
  */
-import { useEffect } from 'react';
 import { UiIcon } from './uiPrimitives.tsx';
 
 export interface ShortcutsModalProps {
@@ -62,18 +61,6 @@ const SHORTCUT_GROUPS: readonly { readonly title: string; readonly items: readon
 ];
 
 export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
   if (!open) return null;
 
   return (

@@ -206,8 +206,9 @@ export function AppPreviewPane({
             <span>Diffs</span>
           </button>
 
-          {activeProc && <span className="tk-num" role="status">{activeProc.status} · {Math.min(requestedWidth, canvasWidth)}px
-            {requestedWidth > canvasWidth ? ` of ${requestedWidth}px` : ''}</span>}
+          {activeProc && <span className="tk-num" role="status">{activeProc.status}
+            {canvasWidth > 0 && <> · {Math.min(requestedWidth, canvasWidth)}px
+              {requestedWidth > canvasWidth ? ` of ${requestedWidth}px` : ''}</>}</span>}
           {webCandidates.length > 0 && (
             <div className="tk-seg-track" style={{ flexWrap: 'wrap', maxWidth: '100%' }}>
               {webCandidates.map((proc) => (

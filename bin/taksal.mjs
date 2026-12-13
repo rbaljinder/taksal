@@ -269,32 +269,49 @@ function bootstrapFirstRun({ targetDir, demo }) {
 
   mkdirSync(dirname(dbPath), { recursive: true });
 
-  // 1. Auto-migrate if SQLite DB doesn't exist or hasn't been migrated yet.
-  if (!dbHasSchema(dbPath)) {
+  // Older CLI builds could initialize V1 without a Mistri migration history.
+  const fresh = !dbHasSchema(dbPath);
+  let needsUpgrade = false;
+  let managed = false;
+  if (!fresh) {
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      needsUpgrade = !db.prepare("SELECT 1 FROM pragma_table_info('github_pr') WHERE name = 'head_sha'").get();
+      managed = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name = '__mistri_schema_history'").get());
+    } finally {
+      db.close();
+    }
+  }
+  if (fresh || (needsUpgrade && managed)) {
     const mistriBin = resolveMistriBin();
     const configPath = resolveMistriConfigPath();
     const usePrebuilt = hasPrebuiltDist() && !rawArgs.includes('--source');
     const migrateAppArgs = usePrebuilt
       ? ['--app', resolve(taksalRoot, 'dist'), '--commands', resolve(taksalRoot, 'dist', 'server', 'commands.mjs')]
       : ['--app', '.'];
-    if (!asJson) console.log('Taksal: initializing SQLite database (single migration V1__create.sql)...');
+    if (!asJson) console.log('Taksal: applying SQLite migrations...');
     try {
       execFileSync(mistriBin, ['migrate', 'up', '--config', configPath, ...migrateAppArgs, '--no-check'], {
         cwd: taksalRoot,
         env: { ...process.env, TAKSAL_DB: dbPath },
         stdio: asJson ? 'ignore' : 'inherit',
       });
-    } catch {
-      // Fallback below applies V1__create.sql directly if mistri migrate is unavailable.
-    }
-    if (!dbHasSchema(dbPath)) {
-      const schemaSql = readFileSync(resolve(taksalRoot, 'db/migrations/V1__create.sql'), 'utf8');
-      const initDb = new DatabaseSync(dbPath);
+    } catch (error) {
+      // Never bypass failed migrations on a managed or partially initialized database.
+      if (!fresh || dbHasSchema(dbPath)) throw error;
+      const db = new DatabaseSync(dbPath);
       try {
-        initDb.exec(schemaSql);
+        db.exec(readFileSync(resolve(taksalRoot, 'db/schema.sql'), 'utf8'));
       } finally {
-        initDb.close();
+        db.close();
       }
+    }
+  } else if (needsUpgrade) {
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(readFileSync(resolve(taksalRoot, 'db/migrations/V2__github_pr_head.sql'), 'utf8'));
+    } finally {
+      db.close();
     }
   }
 

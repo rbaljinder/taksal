@@ -120,17 +120,6 @@ export function AnalyticsModal({
     setStepDownInput(String(policy.budgetStepDownPct));
   }, [policy?.preset, policy?.dailyUsdCap, policy?.budgetStepDownPct]);
 
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const dailyPoints = report?.daily ?? [];
   const maxDailyTokens = Math.max(1, ...dailyPoints.map((d) => d.tokens));
   const maxModelTokens = Math.max(1, ...(report?.models.map((m) => m.tokens) ?? [1]));

@@ -62,7 +62,12 @@ export async function runDesktopChecks(browser, url, shots) {
         assert.match(await inbox.getAttribute('title'), /⌘I/);
         assert.equal(await page.locator('button[title^="Command Palette"]').first().innerText(), '⌘K');
         await key('Meta+Shift+f');
-        await page.locator('input[placeholder^="Ripgrep"]').first().waitFor();
+        const query = page.locator('input[placeholder^="Ripgrep"]').first();
+        await query.fill('defineCommand');
+        await query.press('Enter');
+        await page.locator('[data-search-result]').first().click();
+        await page.getByRole('button', { name: 'Open file', exact: true }).click();
+        await page.locator('[data-tk-code-surface]').first().waitFor();
         await key('Meta+1');
         await assistant.waitFor();
       }
@@ -118,6 +123,17 @@ export async function runDesktopChecks(browser, url, shots) {
           await input.waitFor({ state: 'hidden' });
           assert.equal(await editor.evaluate(el => el.value ?? el.textContent), 'Desktop draft');
         }
+        await key('Control+k');
+        await page.getByPlaceholder(/Jump to file, session, or command/).fill('New Isolated Git Worktree');
+        await page.getByText('New Isolated Git Worktree', { exact: true }).first().click();
+        const repository = modal.getByRole('button', { name: /^Repository/ });
+        await repository.click();
+        assert.equal(await repository.getAttribute('aria-expanded'), 'true');
+        await key('Escape');
+        await modal.locator('[aria-haspopup="listbox"][aria-expanded="false"]').waitFor();
+        assert.ok(await modal.isVisible());
+        await key('Escape');
+        await modal.waitFor({ state: 'hidden' });
         const grip = await assistant.boundingBox();
         await page.mouse.move(grip.x + 2, grip.y + 90);
         await page.mouse.down();
@@ -136,6 +152,16 @@ export async function runDesktopChecks(browser, url, shots) {
         await shot('preview');
       }
       if (width === 1366) {
+        await page.setViewportSize({ width: 1200, height });
+        const files = page.getByRole('button', { name: /^Files \(/ });
+        const picker = page.locator('.tk-file-picker');
+        for (const button of [files, page.getByRole('button', { name: 'Toggle File Tree Browser' })]) {
+          await button.click();
+          await picker.waitFor();
+          await button.click();
+          await picker.waitFor({ state: 'hidden' });
+        }
+        await page.setViewportSize({ width, height });
         await assistant.press('End');
         await measure();
         await assistant.press('Home');

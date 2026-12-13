@@ -3,7 +3,6 @@ import { DialogLayer } from './DialogLayer.tsx';
 /**
  * Quick-Open File & Symbol Modal (`⌘P`) extracted from `pages/workbench.page.tsx`.
  */
-import { useEffect } from 'react';
 import { TextField } from '@mistriwork/mistri/page';
 import { UiIcon } from './uiPrimitives.tsx';
 
@@ -43,17 +42,6 @@ export function QuickOpenModal({
   onOpenTarget,
   onPinContext,
 }: QuickOpenModalProps) {
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   return (
     <DialogLayer title="Quick open file or symbol" onDismiss={onClose}
       style={{

@@ -302,7 +302,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
               whiteSpace: 'nowrap',
               minWidth: 0,
             }}
-            title={`${activeSession?.title} · ${checkout} · ${location ?? 'path unavailable'}`}
+            title={`${activeSession?.title ?? 'Agent Chat'} · ${checkout} · ${location ?? 'path unavailable'}`}
           >
             {activeSession?.title ?? 'Agent Chat'}
           </strong>

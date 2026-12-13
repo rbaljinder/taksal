@@ -6,6 +6,7 @@ import { liveBlocker } from '../shared/prReadiness.ts';
  * review decisions, and inline PR review comments via the authenticated `gh` CLI
  * inside `@mistriwork/acp`'s root-contained `createWorkspaceSandbox`.
  */
+import { setTimeout as delay } from 'node:timers/promises';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createWorkspaceSandbox } from '@mistriwork/acp';
@@ -453,6 +454,7 @@ export interface GithubRepoCatalogEntry {
 }
 
 export interface SyncedGithubPrEntry {
+  readonly headSha: string | null;
   readonly repoSlug: string;
   readonly prNumber: number;
   readonly title: string;
@@ -623,7 +625,8 @@ export async function syncWatchedGithubPrs(opts: {
           state: item.isDraft ? 'draft' : 'open',
           reviewDecision: mapReviewDecision(item.reviewDecision),
           ciStatus: ci.ciStatus,
-          checks: ci.checks.map(check => ({ ...check, headOid: item.headRefOid })),
+          headSha: typeof item.headRefOid === 'string' ? item.headRefOid : null,
+          checks: ci.checks,
           unresolvedComments: counts.get(String(prNum)) ?? null,
           additions: Number(item.additions ?? 0),
           deletions: Number(item.deletions ?? 0),
@@ -722,7 +725,8 @@ export async function mergeGithubPr(opts: {
   readonly method?: 'squash' | 'merge' | 'rebase';
   readonly expectedHead: string;
   readonly baseBranch: string;
-}): Promise<{ readonly ok: boolean; readonly summary: string }> {
+  readonly mergedParentBase?: string;
+}): Promise<{ ok: true; summary: string; mergedBase: string } | { ok: false; summary: string }> {
   const method = opts.method ?? 'squash';
   const [owner, name] = opts.repoSlug.split('/');
   if (!owner || !name || !/^[a-f0-9]{40}$/.test(opts.expectedHead)) {
@@ -742,20 +746,31 @@ export async function mergeGithubPr(opts: {
   try {
     const parsed = JSON.parse(live.stdout);
     const reason = liveBlocker(live.exitCode === 0 && !parsed.errors ? parsed.data?.repository?.pullRequest : undefined,
-      opts.expectedHead, opts.baseBranch);
+      opts.expectedHead, opts.baseBranch, opts.mergedParentBase);
     if (reason) return { ok: false, summary: reason };
   } catch { return { ok: false, summary: 'Cannot verify GitHub status. Sync and try again.' }; }
   const res = await sandbox.exec(
     `gh pr merge ${opts.prNumber} --repo ${shellQuote(opts.repoSlug)} --${method} --match-head-commit ${opts.expectedHead} --delete-branch=false`,
   );
   if (res.exitCode === 0) {
-    const status = await sandbox.exec(
-      `gh pr view ${opts.prNumber} --repo ${shellQuote(opts.repoSlug)} --json state --jq .state`,
-    );
-    if (status.exitCode !== 0 || status.stdout.trim() !== 'MERGED') {
-      return { ok: false, summary: 'GitHub accepted the request but has not confirmed a merge. Check the merge queue before retrying.' };
+    // GitHub may briefly return OPEN after merging. Only retry the read.
+    for (const wait of [0, 250, 750]) {
+      if (wait) await delay(wait);
+      const status = await sandbox.exec(
+        `gh pr view ${opts.prNumber} --repo ${shellQuote(opts.repoSlug)} --json state,headRefOid,baseRefName`,
+      );
+      if (status.exitCode !== 0) continue;
+      try {
+        const merged = JSON.parse(status.stdout);
+        if (merged.state !== 'MERGED') continue;
+        if (merged.headRefOid !== opts.expectedHead ||
+            !merged.baseRefName || (merged.baseRefName !== opts.baseBranch && merged.baseRefName !== opts.mergedParentBase)) {
+          return { ok: false, summary: 'Merged head or base differs from the reviewed train. Sync and review again.' };
+        }
+        return { ok: true, mergedBase: merged.baseRefName, summary: `Merged ${opts.repoSlug}#${opts.prNumber} via ${method}.` };
+      } catch { /* retry an incomplete response */ }
     }
-    return { ok: true, summary: `Merged ${opts.repoSlug}#${opts.prNumber} via ${method}.` };
+    return { ok: false, summary: 'GitHub accepted the request but has not confirmed a merge. Check the merge queue before retrying.' };
   }
   return {
     ok: false,
@@ -886,6 +901,8 @@ export interface GithubPrCommitItem {
 }
 
 export interface GithubPrDetailResult {
+  readonly headSha: string | null;
+  readonly ciStatus: SyncedGithubPrEntry['ciStatus'];
   readonly ok: boolean;
   readonly source: 'live' | 'fallback';
   readonly repoSlug: string;
@@ -933,7 +950,7 @@ export async function fetchGithubPrDetail(opts: {
   const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 25_000 });
   if (opts.repoSlug.includes('/')) {
     const viewRes = await sandbox.exec(
-      `gh pr view ${opts.prNumber} --repo ${shellQuote(opts.repoSlug)} --json title,body,author,state,isDraft,mergeable,headRefName,baseRefName,commits,statusCheckRollup`,
+      `gh pr view ${opts.prNumber} --repo ${shellQuote(opts.repoSlug)} --json title,body,author,state,isDraft,mergeable,headRefName,headRefOid,baseRefName,commits,statusCheckRollup`,
     );
     if (viewRes.exitCode === 0 && viewRes.stdout.trim()) {
       try {
@@ -944,6 +961,7 @@ export async function fetchGithubPrDetail(opts: {
           state?: string;
           isDraft?: boolean;
           mergeable?: string;
+          headRefOid?: string;
           headRefName?: string;
           baseRefName?: string;
           commits?: Array<{
@@ -1005,7 +1023,9 @@ export async function fetchGithubPrDetail(opts: {
           headBranch: parsed.headRefName || opts.headBranch,
           baseBranch: parsed.baseRefName || opts.baseBranch,
           commits,
-          checks: ci.checks.length > 0 ? ci.checks : opts.fallbackChecks ?? [],
+          headSha: parsed.headRefOid ?? null,
+          ciStatus: ci.ciOverall,
+          checks: ci.checks,
           threads: threads.length > 0 ? threads : opts.fallbackThreads ?? [],
           diffPatch,
           note: `Loaded live PR #${opts.prNumber} (${commits.length} commit(s), ${ci.checks.length} check(s)).`,
@@ -1051,6 +1071,8 @@ export async function fetchGithubPrDetail(opts: {
         committedAt: new Date().toISOString(),
       },
     ],
+    headSha: null,
+    ciStatus: 'none',
     checks: opts.fallbackChecks ?? [],
     threads: opts.fallbackThreads ?? [],
     diffPatch: samplePatch,

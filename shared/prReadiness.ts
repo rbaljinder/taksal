@@ -1,17 +1,14 @@
 // This module also runs in the cockpit. Keep it free of Node dependencies.
-interface PullRequest {
+export interface PullRequest {
   state: string;
   ci_status: string;
   review_decision: string;
   unresolved_comments: number | null;
-  checks_json: string | null;
+  head_sha: string | null;
 }
 
 export function checkedHead(pr: PullRequest): string {
-  try {
-    const sha = JSON.parse(pr.checks_json || '[]')[0]?.headOid;
-    return typeof sha === 'string' && /^[a-f0-9]{40}$/.test(sha) ? sha : '';
-  } catch { return ''; }
+  return pr.head_sha && /^[a-f0-9]{40}$/.test(pr.head_sha) ? pr.head_sha : '';
 }
 
 export function mergeBlocker(pr: PullRequest, verify?: string | null): string {
@@ -34,9 +31,10 @@ interface LiveState {
   reviewThreads?: { nodes?: { isResolved?: boolean }[]; pageInfo?: { hasNextPage?: boolean } };
 }
 
-export function liveBlocker(pr: LiveState | undefined, expectedHead: string, base: string): string {
+export function liveBlocker(pr: LiveState | undefined, expectedHead: string, base: string, mergedParentBase?: string): string {
   if (!pr || pr.state !== 'OPEN' || pr.isDraft !== false) return 'Cannot verify an open, non-draft PR.';
-  if (!expectedHead || pr.headRefOid !== expectedHead || pr.baseRefName !== base) return 'Head or base changed. Sync and review again.';
+  const validBase = pr.baseRefName === base || (mergedParentBase && pr.baseRefName === mergedParentBase);
+  if (!expectedHead || pr.headRefOid !== expectedHead || !validBase) return 'Head or base changed. Sync and review again.';
   if (pr.reviewDecision !== 'APPROVED') return 'Approval required.';
   if (pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state !== 'SUCCESS') return 'Checks are incomplete or failing.';
   const threads = pr.reviewThreads;

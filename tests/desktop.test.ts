@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BUILD_RATIO, drawerLimit, fitDesktop } from '../pages/workbench/desktopLayout.ts';
+import { buildClientStackedPrGraph } from '../pages/workbench/prAutopilotClient.ts';
 import { preferredPreview } from '../pages/workbench/previewServices.ts';
 import { liveBlocker, mergeBlocker } from '../shared/prReadiness.ts';
 
@@ -37,13 +38,18 @@ test('preview ignores databases even when selected and respects explicit web cho
 
 test('cards and train require an approved commit with known CI and threads', () => {
   const pr = { state: 'open', ci_status: 'passing', review_decision: 'approved',
-    unresolved_comments: 0, checks_json: JSON.stringify([{ headOid: 'a'.repeat(40) }]) };
+    unresolved_comments: 0, head_sha: 'a'.repeat(40) };
+  const stack = { id: 1, pr_number: 17, repo_slug: 'org/repo', title: 'PR', head_branch: 'feature', base_branch: 'main', ...pr };
   assert.equal(mergeBlocker(pr), '');
+  assert.equal(buildClientStackedPrGraph([stack])[0]?.ready, true);
   for (const change of [{ ci_status: 'none' }, { review_decision: 'none' }, { state: 'draft' },
-    { unresolved_comments: null }, { checks_json: null }, { checks_json: 'bad' }, { unresolved_comments: 2 }]) {
-    assert.ok(mergeBlocker({ ...pr, ...change }));
+    { unresolved_comments: null }, { head_sha: null }, { head_sha: 'bad' }, { unresolved_comments: 2 }]) {
+    const blocker = mergeBlocker({ ...pr, ...change });
+    assert.ok(blocker);
+    assert.equal(buildClientStackedPrGraph([{ ...stack, ...change }])[0]?.blockedReason, blocker);
   }
   assert.ok(mergeBlocker(pr, 'failed'));
+  assert.equal(buildClientStackedPrGraph([stack], 'failed')[0]?.ready, false);
 });
 
 test('live preflight rejects a changed head, base, review, CI, or incomplete threads', () => {
@@ -51,6 +57,11 @@ test('live preflight rejects a changed head, base, review, CI, or incomplete thr
     reviewDecision: 'APPROVED', commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] },
     reviewThreads: { nodes: [{ isResolved: true }], pageInfo: { hasNextPage: false } } };
   assert.equal(liveBlocker(pr, pr.headRefOid, 'main'), '');
+  assert.equal(liveBlocker(pr, pr.headRefOid, 'parent', 'main'), '');
+  assert.ok(liveBlocker(pr, pr.headRefOid, 'parent'));
+  assert.ok(liveBlocker(pr, pr.headRefOid, 'parent', 'other'));
+  assert.ok(liveBlocker(pr, 'b'.repeat(40), 'parent', 'main'));
+  assert.ok(liveBlocker({ ...pr, baseRefName: undefined }, pr.headRefOid, 'main'));
   for (const change of [{ headRefOid: 'b'.repeat(40) }, { baseRefName: 'new' }, { isDraft: true },
     { reviewDecision: 'CHANGES_REQUESTED' }, { commits: {} }, { reviewThreads: { pageInfo: { hasNextPage: true } } },
     { reviewThreads: { nodes: [{ isResolved: false }], pageInfo: { hasNextPage: false } } }]) {

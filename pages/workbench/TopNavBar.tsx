@@ -263,6 +263,8 @@ export function TopNavBar({
           type="button"
           className="tk-pane-btn tk-topbar-desktop-only"
           data-active={mainTab === 'workspace' && showDiffPane && filesRailOpen ? 'true' : undefined}
+          data-file-picker-trigger=""
+          aria-expanded={mainTab === 'workspace' && showDiffPane && filesRailOpen}
           onClick={onToggleFileTree}
           title={shortcut("Toggle File Tree Browser (⌘⇧E)")}
           aria-label="Toggle File Tree Browser"

@@ -8,7 +8,6 @@ import { DialogLayer } from './DialogLayer.tsx';
  * - Local IDE toolchain (`git`, `gh` auth, `rg`, `docker`, optional `playwright`)
  * with 1-click Copy buttons for setup commands and instant live Re-check.
  */
-import { useEffect } from 'react';
 import { CopyField } from '@mistriwork/mistri/primitives';
 import { formatBytesCompact } from './dailyWorkflowHelpers.ts';
 import { UiIcon } from './uiPrimitives.tsx';
@@ -123,17 +122,6 @@ export function EnvironmentDoctorModal({
   onScanWorktrees,
   onSweepSafeWorktrees,
 }: EnvironmentDoctorModalProps) {
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const statusColor = (status: 'ready' | 'missing' | 'warning') =>
     status === 'ready'
       ? 'var(--status-good)'

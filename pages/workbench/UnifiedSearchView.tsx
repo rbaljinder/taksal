@@ -537,6 +537,7 @@ export function UnifiedSearchView({
                   aria-pressed={hit === selected}
                   onFocus={() => setSelection(hit)}
                   onClick={() => setSelection(hit)}
+                  onDoubleClick={() => onOpenCodeHit(hit)}
                   onKeyDown={e => {
                     if (e.key === 'Enter') { e.preventDefault(); onOpenCodeHit(hit); return; }
                     if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return;
@@ -592,7 +593,12 @@ export function UnifiedSearchView({
             ))}
       </div>
       {selected && <aside className="tk-code-preview" aria-label="Search preview">
-        <strong>{selected.repoAlias} · {selected.path}:{selected.line}</strong>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
+          <strong style={{ overflowWrap: 'anywhere' }}>{selected.repoAlias} · {selected.path}:{selected.line}</strong>
+          <button type="button" className="tk-primary-cta" style={{ flexShrink: 0 }}
+            disabled={selected.attached === false || !selected.workspaceId}
+            onClick={() => onOpenCodeHit(selected)}>Open file</button>
+        </div>
         <p>{selected.attached === false ? 'Attach this repository for full context.' : preview?.hit !== selected && selected.workspaceId
           ? 'Loading source…' : lines?.[selected.line - 1] === undefined ? 'Source unavailable. Showing the matching excerpt.' : '↑ ↓ Select a result · Enter opens the file'}</p>
         <pre>{lines?.[selected.line - 1] === undefined ? selected.preview :

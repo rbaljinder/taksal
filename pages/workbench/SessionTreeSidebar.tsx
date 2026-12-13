@@ -385,7 +385,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                   onDoubleClick={() => {
                     if (!bulkMode) onStartInlineRename(s);
                   }}
-                  title={s.title + ' · ' + repoSummary + ' · ' + (attached[0]?.branch ?? '') + (bulkMode ? ' · Toggle selection' : ' · Double-click to rename')}
+                  title={[s.title, repoSummary, attached[0]?.branch, bulkMode ? 'Toggle selection' : 'Double-click to rename'].filter(Boolean).join(' · ')}
                 >
                   {bulkMode ? (
                     <span

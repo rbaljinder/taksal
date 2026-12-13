@@ -531,7 +531,7 @@ function TaksalIDE() {
   useEffect(() => {
     if (!floatingTree) return;
     const dismiss = (e: PointerEvent) => {
-      if (!(e.target as Element).closest('.tk-file-picker, [aria-label="Toggle File Tree Browser"]')) setPickerOpen(false);
+      if (!(e.target as Element).closest('.tk-file-picker, [data-file-picker-trigger]')) setPickerOpen(false);
     };
     const escape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setPickerOpen(false);
@@ -5231,6 +5231,7 @@ function TaksalIDE() {
   // Single-row sleek 40px Review Bar (extracted & memoized Wave 57).
   const renderMultiRepoAndGithubBar = () => (
     <DiffReviewHeaderBar
+      floatingTree={floatingTree}
       filesRailOpen={treeVisible}
       viewedFileCount={viewedFileCount}
       totalFilePatchCount={multiRepoFilePatches.length}

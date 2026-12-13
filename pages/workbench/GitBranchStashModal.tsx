@@ -7,7 +7,7 @@ import { DialogLayer } from './DialogLayer.tsx';
  * Supports filtering local/remote branches, creating & switching branches, stashing WIP changes,
  * inspecting inline stash diffs, and popping/dropping stashes cleanly.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { TextField } from '@mistriwork/mistri/ui';
 import { UiIcon } from './uiPrimitives.tsx';
 
@@ -82,18 +82,6 @@ export function GitBranchStashModal({
   const [newBranch, setNewBranch] = useState('');
   const [stashMessage, setStashMessage] = useState('');
   const [multiCommitMsg, setMultiCommitMsg] = useState('');
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
 
   const filteredBranches = useMemo(() => {
     const q = filter.trim().toLowerCase();

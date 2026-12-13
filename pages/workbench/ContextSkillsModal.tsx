@@ -9,7 +9,7 @@ import { DialogLayer } from './DialogLayer.tsx';
  *   with per-session enable/disable toggles.
  * - Plugins & MCP tab: built-in Taksal toolkits + discovered .mcp.json servers.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { BudgetMeter } from '@mistriwork/agent-ui';
 import { Select, TextField } from '@mistriwork/mistri/page';
 import { formatTokens } from '../workbenchHelpers.ts';
@@ -264,17 +264,6 @@ export function ContextSkillsModal({
   const [memContent, setMemContent] = useState('');
   const [budgetCapInput, setBudgetCapInput] = useState(String(efficiency?.tokenBudget ?? 250000));
   const [autoCompactInput, setAutoCompactInput] = useState(String(efficiency?.autoCompactPct ?? 70));
-
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
 
   const cacheHitPct =
     efficiency && efficiency.inputTokens > 0

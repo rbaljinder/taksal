@@ -5,7 +5,6 @@ import { DialogLayer } from './DialogLayer.tsx';
  * Displays lightweight Git tree snapshots captured automatically before every agent turn,
  * lets operators inspect the exact patch delta of any single turn, and undo/rewind in 1 click.
  */
-import { useEffect } from 'react';
 import { UiIcon } from './uiPrimitives.tsx';
 
 export interface WorktreeCheckpointView {
@@ -61,17 +60,6 @@ export function CheckpointsModal({
   onRefresh,
   onRewind,
 }: CheckpointsModalProps) {
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const showDiffPane = Boolean(selectedCheckpointId || checkpointDiff || loadingDiff);
 
   return (

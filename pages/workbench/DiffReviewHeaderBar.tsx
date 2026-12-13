@@ -12,6 +12,7 @@ import { ciToneColor, UiIcon, type AttachedWorkspaceItem, type ReviewPane } from
 
 export interface DiffReviewHeaderBarProps {
   readonly filesRailOpen: boolean;
+  readonly floatingTree: boolean;
   readonly viewedFileCount: number;
   readonly totalFilePatchCount: number;
   readonly reviewProgress: { readonly viewed: number; readonly total: number; readonly pct: number };
@@ -104,12 +105,14 @@ export const DiffReviewHeaderBar = memo(function DiffReviewHeaderBar(p: DiffRevi
             paddingRight: 6,
           }}
         >
-          {!p.filesRailOpen && (
+          {(!p.filesRailOpen || p.floatingTree) && (
             <button
               type="button"
               className="tk-ghost tk-ghost-sm"
+              data-file-picker-trigger=""
+              aria-expanded={p.filesRailOpen}
               onClick={p.onOpenFilesRail}
-              title={shortcut("Show File Tree Browser (⌘⇧E)")}
+              title={shortcut("Toggle File Tree Browser (⌘⇧E)")}
             >
               Files ({p.viewedFileCount > 0 ? `${p.viewedFileCount}/${p.totalFilePatchCount}` : p.totalFilePatchCount})
             </button>

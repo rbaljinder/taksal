@@ -14,7 +14,7 @@ Thank you for your interest in contributing to Taksal!
 git clone https://github.com/rbaljinder/taksal.git
 cd taksal
 npm install
-npm run migrate        # initializes local taksal.db from db/migrations/V1__create.sql
+npm run migrate        # initializes local taksal.db from db/migrations/
 npm start              # starts local workbench at http://127.0.0.1:4111
 ```
 
@@ -44,7 +44,7 @@ npm run verify:pack    # clean-machine tarball & isolated CLI smoke test
 - `routes/` — Custom HTTP/SSE streaming and webhook endpoints
 - `pages/workbench.page.tsx` & `pages/workbench/` — Full-bleed workbench UI components
 - `bin/taksal.mjs` — Standalone CLI, daemon manager, and stdio MCP bridge
-- `db/migrations/V1__create.sql` — Consolidated SQLite/Postgres-ready schema
+- `db/migrations/` — Versioned changes to the SQLite schema
 - `tests/taksal.test.ts` — Unit & integration test suite
 - `scripts/` — E2E QA runner (`qa-e2e.mjs`), domain seeder, and packaging verifier (`verify-pack.mjs`)
 

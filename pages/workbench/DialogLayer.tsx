@@ -12,19 +12,14 @@ export function DialogLayer({ title, children, style, onDismiss, dismissOutside 
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current!;
-    dialog.showModal();
-    return () => dialog.close();
+    if (!dialog.open) dialog.showModal();
+    return () => { if (dialog.open) dialog.close(); };
   }, []);
   return (
     <dialog ref={ref} className="tk-modal-backdrop" aria-label={title} style={style}
       onCancel={e => { e.preventDefault(); onDismiss(); }}
       onClick={e => { if (dismissOutside && e.target === e.currentTarget) onDismiss(); }}
       onKeyDown={e => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          onDismiss();
-        }
         if (e.key !== 'Tab') return;
         const controls = [...e.currentTarget.querySelectorAll<HTMLElement>(
           'button, input, textarea, select, a[href], [tabindex]',

@@ -1,6 +1,6 @@
 # Taksal Architecture
 
-Taksal is a local-first, full-stack coding workbench backed by SQLite (`taksal.db`) and a single consolidated schema migration ([`db/migrations/V1__create.sql`](../db/migrations/V1__create.sql)).
+Taksal is a local-first, full-stack coding workbench backed by SQLite (`taksal.db`) and [versioned migrations](../db/migrations/). The GitHub cockpit stores the synced commit in `github_pr.head_sha`. Inspecting a new commit clears that value until sync verifies its review and thread status.
 
 ## High-Level Flow
 
@@ -18,7 +18,7 @@ flowchart LR
 
 ## Core Layers
 
-### 1. Data Model (`db/migrations/V1__create.sql`, `resources.ts`)
+### 1. Data Model (`db/migrations/`, `resources.ts`)
 20 relational tables covering repositories, isolated worktrees, multi-repo sessions, turn messages, approval queues, inline diff comments, managed dev processes, pinned context items, visual snapshots, verification runs, scheduled routines, GitHub PRs, and team connectors.
 
 ### 2. Two-Phase Server Commands (`commands.ts`, `server/commands/`)
