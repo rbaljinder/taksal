@@ -1616,7 +1616,6 @@ const ACP_BINARY_BY_KIND: Record<
     readonly loginHint: string;
     readonly installHint: string;
     readonly passThroughEnv: readonly string[];
-    readonly fallbackCli?: 'claude' | 'codex';
   }
 > = {
   acp_claude: {
@@ -1634,7 +1633,6 @@ const ACP_BINARY_BY_KIND: Record<
       'CLAUDE_CODE_USE_FOUNDRY',
       ...MACOS_KEYCHAIN_ENV,
     ],
-    fallbackCli: 'claude',
   },
   acp_codex: {
     bin: 'codex-acp',
@@ -1642,7 +1640,6 @@ const ACP_BINARY_BY_KIND: Record<
     loginHint: 'Run "codex login" once in your terminal (or export OPENAI_API_KEY and restart Taksal), then send your message again.',
     installHint: 'npm install -g @agentclientprotocol/codex-acp',
     passThroughEnv: ['OPENAI_API_KEY', 'CODEX_HOME', ...MACOS_KEYCHAIN_ENV],
-    fallbackCli: 'codex',
   },
   acp_gemini: {
     bin: 'gemini',
@@ -1664,7 +1661,6 @@ const ACP_BINARY_BY_KIND: Record<
     loginHint: 'Sign in to your ACP CLI or export its API key and restart Taksal.',
     installHint: 'npm install -g @agentclientprotocol/claude-agent-acp',
     passThroughEnv: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CONFIG_DIR', ...MACOS_KEYCHAIN_ENV],
-    fallbackCli: 'claude',
   },
 };
 
@@ -1907,12 +1903,15 @@ export function hasActiveTurn(sessionId: string | number): boolean {
   return activeTurnControllers.has(String(sessionId));
 }
 
+export class AgentRuntimeUnavailable extends Error {}
+
 /**
  * Execute one coding-agent turn via Mistri 1.6.0 `runAgentTurn` (or bundled/global ACP v1
  * runtime when `runtimeKind !== 'native'`), reusing live ACP sessions per `(sessionId, runtimeKind, worktreePath)`
  * for instant multi-turn memory, live abort support, and streaming `AgentEvent`s to `createAgentStreamBridge`.
  */
 export async function executeCodingTurn(options: {
+  readonly runtimeFactory?: typeof createAcpRuntimeForKind;
   readonly context: CodingAgentRunContext;
   readonly prompt: string;
   readonly model: RunAgentOptions['model'];
@@ -1933,19 +1932,17 @@ export async function executeCodingTurn(options: {
   activeTurnControllers.set(sessionKey, turnHandle);
 
   try {
-    let fallbackNotice = '';
-    let acpAuthError: string | null = null;
     if (options.context.runtimeKind && options.context.runtimeKind !== 'native') {
       const spec = ACP_BINARY_BY_KIND[options.context.runtimeKind];
       const check = resolveAcpBinaryAvailability(options.context.runtimeKind);
-      if (check.available) {
+      if (options.runtimeFactory || check.available) {
         const poolKey = `${sessionKey}:${options.context.runtimeKind}:${options.context.worktreePath}`;
         const existing = acpRuntimePool.get(poolKey);
         const isColdStart = !existing;
         const entry: PooledAcpEntry =
           existing ??
           (() => {
-            const runtime = createAcpRuntimeForKind(options.context.runtimeKind, options.context.worktreePath, {
+            const runtime = (options.runtimeFactory ?? createAcpRuntimeForKind)(options.context.runtimeKind, options.context.worktreePath, {
               sessionId: options.context.sessionId,
             });
             const created: PooledAcpEntry = {
@@ -1979,6 +1976,7 @@ export async function executeCodingTurn(options: {
           touchPooledEntry(entry);
           return acpResult;
         } catch (err) {
+          await evictPooledEntry(poolKey);
           if (controller.signal.aborted) {
             return {
               agentId: options.context.runtimeKind,
@@ -1993,72 +1991,18 @@ export async function executeCodingTurn(options: {
               stopReason: 'cancelled',
             } as unknown as AgentTurnResult;
           }
-          // Evict broken/unauthenticated runtime so next turn starts fresh after login.
-          await evictPooledEntry(poolKey);
+          // The agent may already have acted. Replaying through another provider can repeat edits.
           if (err instanceof AcpBinaryNotFoundError) {
-            fallbackNotice = `ACP harness ${err.binary} not found — ${err.installHint}.\n\n`;
-          } else {
-            const msg = err instanceof Error ? err.message : String(err);
-            if (/auth|api key|login|sign in|unauthorized|401|not configured/i.test(msg)) {
-              acpAuthError = msg.slice(0, 180);
-            } else {
-              fallbackNotice = `${spec.label} (${check.binary}) could not complete turn: ${msg.slice(0, 160)}\n\n`;
-            }
+            throw new AgentRuntimeUnavailable(`${spec.label} is unavailable. ${spec.installHint}`);
           }
-        }
-      } else {
-        fallbackNotice = `ACP harness ${check.binary} not found — run "npm install" in Taksal or "${check.installHint}".\n\n`;
-      }
-
-      // Secondary fallback: try standard `claude` or `codex` CLI on PATH if installed & logged in.
-      if (spec.fallbackCli && !controller.signal.aborted) {
-        const cli = createCliAgentAdapter({
-          kind: spec.fallbackCli,
-          cwd: options.context.worktreePath,
-          passThroughEnv: [...spec.passThroughEnv],
-        });
-        if (await cli.isAvailable()) {
-          try {
-            const cliRes = await cli.run(options.prompt, { signal: controller.signal });
-            if (cliRes.exitCode === 0 && cliRes.stdout.trim()) {
-              const text = cliRes.stdout.trim();
-              return {
-                status: 'completed',
-                text,
-                steps: [],
-                usage: { input: 0, output: Math.max(20, Math.round(text.length / 4)), cacheRead: 0, cacheWrite: 0 },
-                durationMs: cliRes.durationMs,
-                messages: [],
-                artifacts: [],
-              } as unknown as AgentTurnResult;
-            }
-          } catch {
-            // continue to auth notice or native harness fallback
+          const message = err instanceof Error ? err.message : String(err);
+          if (/auth|api key|login|sign in|unauthorized|401|not configured/i.test(message)) {
+            throw new AgentRuntimeUnavailable(`${spec.label} needs sign-in. ${spec.loginHint}`);
           }
+          throw new AgentRuntimeUnavailable(`${spec.label} disconnected. Check the workspace before retrying.`);
         }
       }
-
-      // If the user explicitly selected an ACP harness and it requires sign-in, return a crisp
-      // actionable Sign-In message instead of dumping the Offline Demo Mode workspace stub below it.
-      if (acpAuthError) {
-        const text = [
-          `${spec.label} needs sign-in before it can answer (${acpAuthError}).`,
-          '',
-          spec.loginHint,
-        ].join('\n');
-        return {
-          agentId: options.context.runtimeKind,
-          text,
-          reasoning: [],
-          steps: [],
-          blocks: [],
-          artifacts: [],
-          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          totalTokens: 0,
-          modelSteps: 0,
-          stopReason: 'end_turn',
-        } as unknown as AgentTurnResult;
-      }
+      throw new AgentRuntimeUnavailable(`${spec.label} is unavailable. ${check.installHint}`);
     }
 
     const agent = buildCodingAgent(options.context);
@@ -2110,10 +2054,10 @@ export async function executeCodingTurn(options: {
           // non-fatal Stop hook failure
         }
       }
-      if ((fallbackNotice || stopHookNote) && 'text' in nativeTurn && typeof nativeTurn.text === 'string') {
+      if (stopHookNote && 'text' in nativeTurn && typeof nativeTurn.text === 'string') {
         return {
           ...nativeTurn,
-          text: `${fallbackNotice}${nativeTurn.text}${stopHookNote}`,
+          text: `${nativeTurn.text}${stopHookNote}`,
         };
       }
       return nativeTurn;

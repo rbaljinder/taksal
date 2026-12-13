@@ -30,6 +30,7 @@ import {
   checkCodingTool,
   closePooledAcpRuntime,
   deriveSmartSessionTitle,
+  AgentRuntimeUnavailable,
   executeCodingTurn,
   executeStandaloneApprovedTool,
   isGenericSessionTitle,
@@ -1081,9 +1082,10 @@ export const sendPrompt = defineCommand({
       placeholder: 'Inspect the worktree and create src/limiter.ts with unit tests...',
     }),
   },
-  output: shape({ message: text({ max: 240 }), awaiting_approval: bool() }),
+  output: shape({ message: text({ max: 240 }), awaiting_approval: bool(), cancelled: bool() }),
   async prepare({ record, sources, actor, now }, input) {
     if (record.status === 'stopped') refuse('Session is stopped.');
+    if (record.archived) refuse('Restore the session before sending a message.');
     if (record.status === 'awaiting_approval') {
       refuse('Session is awaiting approval. Approve or deny pending requests first.');
     }
@@ -1153,10 +1155,8 @@ export const sendPrompt = defineCommand({
     }> = [];
 
     const accounts = await sources.taksal.provider_account.where().orderBy('priority', 'asc');
-    const priorMessages = await sources.taksal.message
-      .where({ session_id: record.id })
-      .orderBy('created_at', 'asc')
-      .limit(30);
+    const priorMessages = [...await sources.taksal.message.where({ session_id: record.id })
+      .orderBy('id', 'desc').limit(30)].reverse();
 
     const sessionProcs = await sources.taksal.session_process.where({ session_id: record.id });
     const activeProc = sessionProcs.find(
@@ -1352,6 +1352,9 @@ export const sendPrompt = defineCommand({
       model: chain.model,
       principal: { accountId: actor.id ?? 'operator', roles: actor.roles?.length ? actor.roles : ['operator'] },
       history,
+    }).catch(error => {
+      if (error instanceof AgentRuntimeUnavailable) refuse(error.message);
+      throw error;
     });
 
     if (existsSync(ws.worktree_path)) {
@@ -1421,7 +1424,8 @@ export const sendPrompt = defineCommand({
       prefixChars,
       turnIndex: record.turns_count ?? 0,
     });
-    const split = hasStructuredUsage
+    const cancelled = /cancel|abort/i.test(String(turn.stopReason ?? ''));
+    const split = hasStructuredUsage || cancelled
       ? {
           inputTokens: liveInput,
           cachedTokens: liveCached,
@@ -1434,19 +1438,23 @@ export const sendPrompt = defineCommand({
         : split.inputTokens + split.cachedTokens + split.outputTokens;
     // The resolver keeps the requested model for routing. A native demo turn
     // must not be attributed or billed to that account. ACP runs independently.
-    const localDemo = (record.runtime_kind ?? 'native') === 'native' && chain.isOfflineFallback;
+    const cli = record.runtime_kind && record.runtime_kind !== 'native' ? record.runtime_kind : null;
+    const cliAccount = cli && accounts.find(a => a.id === record.provider_account_id && runtimeForProvider(a.provider) === cli);
+    const localDemo = !cli && chain.isOfflineFallback;
+    const modelId = cli ? cliAccount?.model_id || cli : localDemo ? 'taksal-local' : chain.modelId;
     const turnCostUsd = localDemo ? 0 : estimateSplitTokenCost({
       inputTokens: split.inputTokens,
       cachedTokens: split.cachedTokens,
       outputTokens: split.outputTokens,
-      modelId: chain.modelId,
+      modelId,
     });
 
     return {
+      cancelled,
       userStamp: stamp,
       defaultTitle: primaryRepo ? `Work on ${primaryRepo.name}`.slice(0, 140) : null,
-      modelId: localDemo ? 'taksal-local' : chain.modelId,
-      accountId: localDemo ? null : chain.accountId,
+      modelId,
+      accountId: cli ? cliAccount?.id ?? null : localDemo ? null : chain.accountId,
       failedModels,
       turnText,
       reasoning: joinReasoning(turn.reasoning),
@@ -1688,7 +1696,8 @@ export const sendPrompt = defineCommand({
 
     return {
       awaiting_approval: nextStatus === 'awaiting_approval',
-      message:
+      cancelled: prepared.cancelled,
+      message: prepared.cancelled ? 'Turn cancelled. Follow-ups paused.' :
         prepared.pendingToolCalls.length > 0
           ? 'Review the next action to continue.'
           : prepared.modelId === 'taksal-local'
