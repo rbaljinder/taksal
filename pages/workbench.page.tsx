@@ -20,12 +20,9 @@ import * as pierreDiffs from '@pierre/diffs/react';
 import { Editor as PierreEditor } from '@pierre/diffs/edit';
 import {
   AgentUiProvider,
-  CodeSurface,
   CommandPalette,
-  PlanView,
   RaceCompare,
   TabStrip,
-  ToolCallInspector,
   mergeStreamingTurn,
   streamStateToApprovals,
   streamStateToToolCalls,
@@ -80,7 +77,6 @@ import {
   type TurnCheckpointDiffView,
   type WorktreeCheckpointView,
 } from './workbench/CheckpointsModal.tsx';
-import { CodeOutlineStrip } from './workbench/CodeOutlineStrip.tsx';
 import {
   extractClickedIdentifierFromMouseEvent,
   filterDiagnosticsForFile,
@@ -91,10 +87,7 @@ import {
   upsertOpenEditorTab,
   type OpenEditorTab,
 } from './workbench/editorTabsHelpers.ts';
-import { EditorTabsStrip } from './workbench/EditorTabsStrip.tsx';
-import { InlineCodeEditBar } from './workbench/InlineCodeEditBar.tsx';
 import {
-  ComposerDock,
   type ComposerImageAttachment,
   type ComposerMentionCandidate,
   type QueuedFollowupItem,
@@ -122,7 +115,8 @@ import { WorkbenchBottomDrawer } from './workbench/WorkbenchBottomDrawer.tsx';
 import { PierreDiffReviewList } from './workbench/PierreDiffReviewList.tsx';
 import { WorkbenchSecondaryViews } from './workbench/WorkbenchSecondaryViews.tsx';
 import { WorkbenchModalHost } from './workbench/WorkbenchModalHost.tsx';
-import { ChatThreadView } from './workbench/ChatThreadView.tsx';
+import { WorkspaceCodeEditorPane } from './workbench/WorkspaceCodeEditorPane.tsx';
+import { WorkspaceChatPane } from './workbench/WorkspaceChatPane.tsx';
 import {
   type AccentPalettePref,
   type DensityPref,
@@ -134,7 +128,7 @@ import {
   type SemanticHitUi,
 } from './workbench/UnifiedSearchView.tsx';
 import type { ParsedTerminalLocation } from './workbench/TerminalPanel.tsx';
-import { BlameGutterPanel, CommitHistoryPanel } from './workbench/CommitHistoryPanel.tsx';
+import { CommitHistoryPanel } from './workbench/CommitHistoryPanel.tsx';
 import {
   type ConnectorRow,
   type ExternalItemRow,
@@ -166,7 +160,6 @@ import {
 } from './workbench/NotificationInbox.tsx';
 import { ObservedSessionCard } from './workbench/ObservedSessionCard.tsx';
 import { PrePrReviewCard } from './workbench/PrePrReviewCard.tsx';
-import { RichPreviewSurface } from './workbench/RichPreviewSurface.tsx';
 import { ReviewFileTree } from './workbench/ReviewFileTree.tsx';
 import { type RoutineRow, type RoutineRunRow } from './workbench/RoutinesView.tsx';
 import { type DagRunSnapshotView } from './workbench/WorkflowDagPanel.tsx';
@@ -199,7 +192,6 @@ import {
   computeReviewProgress,
   DRAFT_STORAGE_KEY,
   evaluateSpendBudgetClient,
-  expandPromptTemplateClient,
   extractChangedPathsFromPatch,
   extractRelatedImportPaths,
   flattenFileHunks,
@@ -5966,7 +5958,7 @@ function TaksalIDE() {
                                 report={aiReviewByWs[focusedWorkspace.id]!}
                                 changedFiles={multiRepoFilePatches.map((f) => ({
                                   path: f.path,
-                                  insertions: f.insertions,
+                                  insertions: f.additions,
                                   deletions: f.deletions,
                                 }))}
                                 onCopyWalkthrough={(md) => {
@@ -6057,375 +6049,174 @@ function TaksalIDE() {
                               setBottomCollapsed(false);
                             }}
                           />
-                        ) : (() => {
-                          const richKind = loadedFile ? detectRichPreviewKind(loadedFile.path, loadedFile.language) : null;
-                          const effectiveView: 'preview' | 'split' | 'source' = richKind ? codeViewMode : 'source';
-                          const activeCodeText = editingFile
-                            ? draftFileContent
-                            : loadedFile?.content ?? '// Select a file from the left tree…';
-                          const themeMode = look.mode === 'dark' ? 'dark' : 'light';
-                          return (
-                            <>
-                              <EditorTabsStrip
-                                tabs={openEditorTabs}
-                                activeWorkspaceId={loadedFile?.workspaceId}
-                                activePath={loadedFile?.path}
-                                onSelectTab={(tab) => {
-                                  setScopedWorkspaceId(tab.workspaceId);
-                                  void loadWorkspaceFile(tab.workspaceId, tab.path);
-                                }}
-                                onCloseTab={(tab) => {
-                                  const { nextTabs, nextActive } = closeOpenEditorTab(
-                                    openEditorTabs,
-                                    tab.workspaceId,
-                                    tab.path,
-                                  );
-                                  setOpenEditorTabs(nextTabs);
-                                  if (loadedFile && loadedFile.workspaceId === tab.workspaceId && loadedFile.path === tab.path) {
-                                    if (nextActive) {
-                                      void loadWorkspaceFile(nextActive.workspaceId, nextActive.path);
-                                    } else {
-                                      setLoadedFile(null);
-                                      setReviewPane('diff');
-                                    }
-                                  }
-                                }}
-                                onJumpToDiff={(fp) => {
-                                  setSelectedDiffFile(fp);
+                        ) : (
+                          <WorkspaceCodeEditorPane
+                            openEditorTabs={openEditorTabs}
+                            loadedFile={loadedFile}
+                            fileLoading={fileLoading}
+                            editingFile={editingFile}
+                            draftFileContent={draftFileContent}
+                            codeViewMode={codeViewMode}
+                            themeMode={look.mode === 'dark' ? 'dark' : 'light'}
+                            busy={busy}
+                            blameOpen={blameOpen}
+                            blameLoading={blameLoading}
+                            blameLines={blameLines}
+                            inspectedSymbol={inspectedSymbol}
+                            inspectSymbolLoading={inspectSymbolLoading}
+                            renamePreview={renamePreview}
+                            autoInlineSuggest={autoInlineSuggest}
+                            inlineCompletion={inlineCompletion}
+                            activeFileDiagnostics={activeFileDiagnostics}
+                            activeFileAnnotations={activeFileAnnotations}
+                            inlineEditState={inlineEditState}
+                            onSelectTab={(tab) => {
+                              setScopedWorkspaceId(tab.workspaceId);
+                              void loadWorkspaceFile(tab.workspaceId, tab.path);
+                            }}
+                            onCloseTab={(tab) => {
+                              const { nextTabs, nextActive } = closeOpenEditorTab(
+                                openEditorTabs,
+                                tab.workspaceId,
+                                tab.path,
+                              );
+                              setOpenEditorTabs(nextTabs);
+                              if (loadedFile && loadedFile.workspaceId === tab.workspaceId && loadedFile.path === tab.path) {
+                                if (nextActive) {
+                                  void loadWorkspaceFile(nextActive.workspaceId, nextActive.path);
+                                } else {
+                                  setLoadedFile(null);
                                   setReviewPane('diff');
-                                }}
-                              />
-                              <div
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'space-between',
-                                  gap: 8,
-                                  padding: '0 14px',
-                                  height: 38,
-                                  borderBottom: '1px solid var(--line)',
-                                  background: 'var(--surface)',
-                                  fontSize: 12,
-                                  flexShrink: 0,
-                                }}
-                              >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                                  <button
-                                    type="button"
-                                    className="tk-ghost tk-ghost-sm"
-                                    onClick={() => {
-                                      setReviewPane('diff');
-                                      setFileBrowserTab('changed');
-                                    }}
-                                  >
-                                    <UiIcon name="arrow-left" size={12} />
-                                    <span>Diffs</span>
-                                  </button>
-                                  <span style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                    {fileLoading
-                                      ? 'Loading file…'
-                                      : loadedFile
-                                        ? `${loadedFile.path} · ${loadedFile.repoAlias}`
-                                        : 'Select a file to view or edit'}
-                                  </span>
-                                </div>
-                                {loadedFile && (
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                                    {richKind && (
-                                      <div className="tk-seg-track">
-                                        {(
-                                          [
-                                            ['preview', 'Preview'],
-                                            ['split', 'Split'],
-                                            ['source', 'Source'],
-                                          ] as const
-                                        ).map(([modeId, label]) => (
-                                          <button
-                                            key={modeId}
-                                            type="button"
-                                            className="tk-seg"
-                                            data-active={effectiveView === modeId ? 'true' : undefined}
-                                            onClick={() => setCodeViewMode(modeId)}
-                                          >
-                                            {label}
-                                          </button>
-                                        ))}
-                                      </div>
-                                    )}
-                                    <button
-                                      type="button"
-                                      className="tk-ghost tk-ghost-sm"
-                                      data-active={blameOpen ? 'true' : undefined}
-                                      disabled={blameLoading}
-                                      onClick={() => void handleToggleBlame()}
-                                      title="Toggle inline git blame annotations for this file"
-                                    >
-                                      {blameLoading ? 'Blame…' : 'Blame'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="tk-ghost tk-ghost-sm"
-                                      onClick={() => {
-                                        setComposerText(`Explain \`${loadedFile.path}\` concisely — key responsibilities, invariants, and edge cases.`);
-                                        setShowChatPane(true);
-                                        notify('info', `Loaded Explain prompt for ${loadedFile.path}.`);
-                                      }}
-                                      title="Ask assistant to explain this file"
-                                    >
-                                      Explain
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="tk-ghost tk-ghost-sm"
-                                      onClick={() => {
-                                        setComposerText(`Review and suggest clean, minimal refactors for \`${loadedFile.path}\` without changing public behavior.`);
-                                        setShowChatPane(true);
-                                        notify('info', `Loaded Refactor prompt for ${loadedFile.path}.`);
-                                      }}
-                                      title="Ask assistant to refactor this file"
-                                    >
-                                      Refactor
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="tk-ghost tk-ghost-sm"
-                                      data-active={inlineEditState ? 'true' : undefined}
-                                      onClick={() => setInlineEditState((prev) => (prev ? null : { startLine: 1 }))}
-                                      title="Open floating ⌘I Inline Edit bar to patch a line range or dispatch a surgical edit"
-                                    >
-                                      Inline Edit
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="tk-ghost tk-ghost-sm"
-                                      data-active={editingFile ? 'true' : undefined}
-                                      onClick={() => {
-                                        const nextEditing = !editingFile;
-                                        setDraftFileContent(loadedFile.content);
-                                        setEditingFile(nextEditing);
-                                        if (nextEditing && richKind && codeViewMode === 'preview') {
-                                          setCodeViewMode('split');
-                                        }
-                                      }}
-                                    >
-                                      {editingFile ? 'Cancel' : 'Edit'}
-                                    </button>
-                                    {editingFile && (
-                                      <button
-                                        type="button"
-                                        className="tk-primary-cta"
-                                        disabled={busy}
-                                        onClick={() => {
-                                          void runAction(async () => {
-                                            const res = await cmdSaveFile.run(
-                                              { id: loadedFile.workspaceId },
-                                              { file_path: loadedFile.path, content: draftFileContent },
-                                            );
-                                            if (res.status === 'applied') {
-                                              setLoadedFile((prev) => (prev ? { ...prev, content: draftFileContent } : prev));
-                                              setEditingFile(false);
-                                              setInlineCompletion(null);
-                                              // Wave 72: Stream live LSP/type diagnostics immediately after save
-                                              void handleRunDiagnostics(loadedFile.workspaceId, { silent: true });
-                                            }
-                                            return res;
-                                          });
-                                        }}
-                                      >
-                                        Save
-                                      </button>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                              {richKind && loadedFile && effectiveView === 'preview' ? (
-                                <div
-                                  style={{
-                                    flex: 1,
-                                    minHeight: 0,
-                                    overflow: richKind === 'markdown' ? 'auto' : 'hidden',
-                                    padding: richKind === 'markdown' ? '18px 24px' : '12px 14px',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                  }}
-                                >
-                                  <RichPreviewSurface
-                                    kind={richKind}
-                                    content={activeCodeText}
-                                    path={loadedFile.path}
-                                    themeMode={themeMode}
-                                    onAddToChat={handleAddToChat}
-                                  />
-                                </div>
-                              ) : richKind && loadedFile && effectiveView === 'split' ? (
-                                <div
-                                  style={{
-                                    flex: 1,
-                                    minHeight: 0,
-                                    display: 'grid',
-                                    gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
-                                    overflow: 'hidden',
-                                  }}
-                                >
-                                  <div
-                                    style={{
-                                      minHeight: 0,
-                                      overflow: 'auto',
-                                      padding: '12px 14px',
-                                      borderRight: '1px solid var(--line)',
-                                    }}
-                                    onKeyDownCapture={handleCodeSurfaceKeyDown}
-                                    onClick={handleCodeSurfaceClick}
-                                  >
-                                    <CodeSurface
-                                      path={loadedFile.path}
-                                      content={activeCodeText}
-                                      language={loadedFile.language}
-                                      editable={editingFile}
-                                      onChange={setDraftFileContent}
-                                      annotations={activeFileAnnotations}
-                                      onAddToChat={handleAddToChat}
-                                    />
-                                  </div>
-                                  <div
-                                    style={{
-                                      minHeight: 0,
-                                      overflow: richKind === 'markdown' ? 'auto' : 'hidden',
-                                      padding: richKind === 'markdown' ? '16px 20px' : '12px 14px',
-                                      display: 'flex',
-                                      flexDirection: 'column',
-                                    }}
-                                  >
-                                    <RichPreviewSurface
-                                      kind={richKind}
-                                      content={activeCodeText}
-                                      path={loadedFile.path}
-                                      themeMode={themeMode}
-                                      onAddToChat={handleAddToChat}
-                                    />
-                                  </div>
-                                </div>
-                              ) : (
-                                <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
-                                  {blameOpen && (
-                                    <BlameGutterPanel
-                                      lines={blameLines}
-                                      loading={blameLoading}
-                                      onClose={() => setBlameOpen(false)}
-                                    />
-                                  )}
-                                  <div style={{ marginBottom: 8, borderRadius: 'var(--radius)', border: '1px solid var(--line)', overflow: 'hidden' }}>
-                                    <CodeOutlineStrip
-                                      content={activeCodeText}
-                                      onInspectSymbol={(sym) => {
-                                        setRenamePreview(null);
-                                        void handleInspectSymbolDefinition(sym);
-                                      }}
-                                      inspectedSymbol={inspectedSymbol}
-                                      inspectLoading={inspectSymbolLoading}
-                                      onClearInspected={() => {
-                                        setInspectedSymbol(null);
-                                        setRenamePreview(null);
-                                      }}
-                                      onJumpToDefinition={(path) => {
-                                        if (!focusedWorkspace) return;
-                                        setReviewPane('code');
-                                        void loadWorkspaceFile(focusedWorkspace.id, path);
-                                      }}
-                                      renamePreview={renamePreview}
-                                      onPreviewRename={(oldName, newName) => void handleSymbolRename(oldName, newName, false)}
-                                      onApplyRename={(oldName, newName) => void handleSymbolRename(oldName, newName, true)}
-                                      editing={editingFile}
-                                      autoInlineSuggest={autoInlineSuggest}
-                                      onToggleAutoInlineSuggest={() => setAutoInlineSuggest((v) => !v)}
-                                      inlineCompletion={inlineCompletion}
-                                      onRequestInlineComplete={() => void handleRequestInlineComplete()}
-                                      onAcceptInlineComplete={(insertText) => {
-                                        setDraftFileContent((prev) => `${prev}${insertText}`);
-                                        setInlineCompletion(null);
-                                      }}
-                                      onDismissInlineComplete={() => setInlineCompletion(null)}
-                                      fileDiagnostics={activeFileDiagnostics}
-                                      onFixFileDiagnostics={
-                                        loadedFile && activeFileDiagnostics.length > 0
-                                          ? () => {
-                                              const summary = activeFileDiagnostics
-                                                .slice(0, 6)
-                                                .map((d) => `- ${loadedFile.path}:${d.line} [${d.severity}${d.code ? ` ${d.code}` : ''}] ${d.message}`)
-                                                .join('\n');
-                                              setComposerText(`Fix these diagnostics in \`${loadedFile.path}\`:\n${summary}`);
-                                              setShowChatPane(true);
-                                              notify('info', `Loaded ${activeFileDiagnostics.length} diagnostic(s) into composer.`);
-                                            }
-                                          : undefined
-                                      }
-                                      onQuickFixDiagnostic={
-                                        loadedFile
-                                          ? (diag) => {
-                                              setInlineEditState({
-                                                startLine: Math.max(1, diag.line - 2),
-                                                endLine: diag.line + 3,
-                                                instruction: `Fix LSP ${diag.severity}${diag.code ? ` (${diag.code})` : ''} at line ${diag.line}: ${diag.message}`,
-                                              });
-                                            }
-                                          : undefined
-                                      }
-                                      onFindReferences={(sym) => {
-                                        setSearchQuery(sym);
-                                        setMainTab('search');
-                                        void handleSearchCode(sym, 'attached');
-                                      }}
-                                    />
-                                  </div>
-                                  {loadedFile && inlineEditState && (
-                                    <InlineCodeEditBar
-                                      key={`${loadedFile.path}:${inlineEditState.startLine}:${inlineEditState.instruction ?? ''}`}
-                                      path={loadedFile.path}
-                                      content={activeCodeText}
-                                      initialStartLine={inlineEditState.startLine}
-                                      initialEndLine={inlineEditState.endLine}
-                                      initialInstruction={inlineEditState.instruction}
-                                      busy={busy}
-                                      onApplyInlineContent={(nextContent, summary) => {
-                                        void runAction(async () => {
-                                          const res = await cmdSaveFile.run(
-                                            { id: loadedFile.workspaceId },
-                                            { file_path: loadedFile.path, content: nextContent },
-                                          );
-                                          if (res.status === 'applied') {
-                                            setLoadedFile((prev) => (prev ? { ...prev, content: nextContent } : prev));
-                                            setDraftFileContent(nextContent);
-                                            setEditingFile(false);
-                                            notify('good', summary);
-                                            void handleRunDiagnostics(loadedFile.workspaceId, { silent: true });
-                                          }
-                                          return res;
-                                        });
-                                      }}
-                                      onDispatchScopedEdit={(prompt) => {
-                                        setComposerText(prompt);
-                                        setShowChatPane(true);
-                                        void handleComposerSubmit(prompt);
-                                      }}
-                                      onClose={() => setInlineEditState(null)}
-                                    />
-                                  )}
-                                  <div onKeyDownCapture={handleCodeSurfaceKeyDown} onClick={handleCodeSurfaceClick}>
-                                    <CodeSurface
-                                      path={loadedFile?.path ?? 'server/worktree.ts'}
-                                      content={activeCodeText}
-                                      language={loadedFile?.language}
-                                      editable={editingFile}
-                                      onChange={setDraftFileContent}
-                                      annotations={activeFileAnnotations}
-                                      onAddToChat={handleAddToChat}
-                                    />
-                                  </div>
-                                </div>
-                              )}
-                            </>
-                          );
-                        })()}
+                                }
+                              }
+                            }}
+                            onJumpToDiff={(fp) => {
+                              setSelectedDiffFile(fp);
+                              setReviewPane('diff');
+                            }}
+                            onBackToDiffs={() => {
+                              setReviewPane('diff');
+                              setFileBrowserTab('changed');
+                            }}
+                            onChangeCodeViewMode={setCodeViewMode}
+                            onToggleBlame={() => void handleToggleBlame()}
+                            onCloseBlame={() => setBlameOpen(false)}
+                            onExplainFile={(fp) => {
+                              setComposerText(`Explain \`${fp}\` concisely — key responsibilities, invariants, and edge cases.`);
+                              setShowChatPane(true);
+                              notify('info', `Loaded Explain prompt for ${fp}.`);
+                            }}
+                            onRefactorFile={(fp) => {
+                              setComposerText(`Review and suggest clean, minimal refactors for \`${fp}\` without changing public behavior.`);
+                              setShowChatPane(true);
+                              notify('info', `Loaded Refactor prompt for ${fp}.`);
+                            }}
+                            onToggleInlineEdit={() => setInlineEditState((prev) => (prev ? null : { startLine: 1 }))}
+                            onSetInlineEditState={setInlineEditState}
+                            onToggleEditFile={(richKind) => {
+                              if (!loadedFile) return;
+                              const nextEditing = !editingFile;
+                              setDraftFileContent(loadedFile.content);
+                              setEditingFile(nextEditing);
+                              if (nextEditing && richKind && codeViewMode === 'preview') {
+                                setCodeViewMode('split');
+                              }
+                            }}
+                            onSaveEditedFile={() => {
+                              if (!loadedFile) return;
+                              void runAction(async () => {
+                                const res = await cmdSaveFile.run(
+                                  { id: loadedFile.workspaceId },
+                                  { file_path: loadedFile.path, content: draftFileContent },
+                                );
+                                if (res.status === 'applied') {
+                                  setLoadedFile((prev) => (prev ? { ...prev, content: draftFileContent } : prev));
+                                  setEditingFile(false);
+                                  setInlineCompletion(null);
+                                  void handleRunDiagnostics(loadedFile.workspaceId, { silent: true });
+                                }
+                                return res;
+                              });
+                            }}
+                            onChangeDraftContent={setDraftFileContent}
+                            onAddToChat={handleAddToChat}
+                            onCodeSurfaceKeyDown={handleCodeSurfaceKeyDown}
+                            onCodeSurfaceClick={handleCodeSurfaceClick}
+                            onInspectSymbol={(sym) => {
+                              setRenamePreview(null);
+                              void handleInspectSymbolDefinition(sym);
+                            }}
+                            onClearInspectedSymbol={() => {
+                              setInspectedSymbol(null);
+                              setRenamePreview(null);
+                            }}
+                            onJumpToDefinition={(path) => {
+                              if (!focusedWorkspace) return;
+                              setReviewPane('code');
+                              void loadWorkspaceFile(focusedWorkspace.id, path);
+                            }}
+                            onPreviewRename={(oldName, newName) => void handleSymbolRename(oldName, newName, false)}
+                            onApplyRename={(oldName, newName) => void handleSymbolRename(oldName, newName, true)}
+                            onToggleAutoInlineSuggest={() => setAutoInlineSuggest((v) => !v)}
+                            onRequestInlineComplete={() => void handleRequestInlineComplete()}
+                            onAcceptInlineComplete={(insertText) => {
+                              setDraftFileContent((prev) => `${prev}${insertText}`);
+                              setInlineCompletion(null);
+                            }}
+                            onDismissInlineComplete={() => setInlineCompletion(null)}
+                            onFixFileDiagnostics={
+                              loadedFile && activeFileDiagnostics.length > 0
+                                ? () => {
+                                    const summary = activeFileDiagnostics
+                                      .slice(0, 6)
+                                      .map((d) => `- ${loadedFile.path}:${d.line} [${d.severity}${d.code ? ` ${d.code}` : ''}] ${d.message}`)
+                                      .join('\n');
+                                    setComposerText(`Fix these diagnostics in \`${loadedFile.path}\`:\n${summary}`);
+                                    setShowChatPane(true);
+                                    notify('info', `Loaded ${activeFileDiagnostics.length} diagnostic(s) into composer.`);
+                                  }
+                                : undefined
+                            }
+                            onQuickFixDiagnostic={
+                              loadedFile
+                                ? (diag) => {
+                                    setInlineEditState({
+                                      startLine: Math.max(1, diag.line - 2),
+                                      endLine: diag.line + 3,
+                                      instruction: `Fix LSP ${diag.severity}${diag.code ? ` (${diag.code})` : ''} at line ${diag.line}: ${diag.message}`,
+                                    });
+                                  }
+                                : undefined
+                            }
+                            onFindReferences={(sym) => {
+                              setSearchQuery(sym);
+                              setMainTab('search');
+                              void handleSearchCode(sym, 'attached');
+                            }}
+                            onApplyInlineContent={(nextContent, summary) => {
+                              if (!loadedFile) return;
+                              void runAction(async () => {
+                                const res = await cmdSaveFile.run(
+                                  { id: loadedFile.workspaceId },
+                                  { file_path: loadedFile.path, content: nextContent },
+                                );
+                                if (res.status === 'applied') {
+                                  setLoadedFile((prev) => (prev ? { ...prev, content: nextContent } : prev));
+                                  setDraftFileContent(nextContent);
+                                  setEditingFile(false);
+                                  notify('good', summary);
+                                  void handleRunDiagnostics(loadedFile.workspaceId, { silent: true });
+                                }
+                                return res;
+                              });
+                            }}
+                            onDispatchScopedEdit={(prompt) => {
+                              setComposerText(prompt);
+                              setShowChatPane(true);
+                              void handleComposerSubmit(prompt);
+                            }}
+                          />
+                        )}
                       </div>
                     </div>
                   </section>
@@ -6443,659 +6234,224 @@ function TaksalIDE() {
                   />
                 )}
 
-                {/* CO-PRIMARY PANE B: CHAT / AGENT */}
+                {/* CO-PRIMARY PANE B: CHAT / AGENT (extracted & memoized Wave 79) */}
                 {showChatPane && (
-                  <section
-                    style={{
-                      flex: showDiffPane ? chatRatio : 1,
-                      order: chatPosition === 'center' ? 1 : 3,
-                      minWidth: 0,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      minHeight: 0,
-                      background: 'var(--surface)',
-                      overflow: 'hidden',
+                  <WorkspaceChatPane
+                    showDiffPane={showDiffPane}
+                    chatRatio={chatRatio}
+                    chatPosition={chatPosition}
+                    activeSession={activeSession ?? null}
+                    activeAttached={activeAttached}
+                    focusedRepoName={focusedRepo?.name}
+                    focusedWorkspace={focusedWorkspace}
+                    chatSubTab={chatSubTab}
+                    onChangeChatSubTab={setChatSubTab}
+                    chatMoreOpen={chatMoreOpen}
+                    onToggleChatMore={() => {
+                      setDiffMoreOpen(false);
+                      setChatMoreOpen((v) => !v);
                     }}
-                  >
-                    {/* Clean 40px Co-Primary Chat Header */}
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        padding: '0 14px',
-                        height: 40,
-                        borderBottom: '1px solid var(--line)',
-                        background: 'var(--surface)',
-                        flexShrink: 0,
-                        position: 'relative',
-                        zIndex: 2,
-                        overflow: 'visible',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
-                        <strong
-                          style={{
-                            fontSize: 12.5,
-                            fontWeight: 600,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                            minWidth: 0,
-                          }}
-                          title={activeSession?.title}
-                        >
-                          {activeSession?.title ?? 'Agent Chat'}
-                        </strong>
-                        <div className="tk-seg-track" style={{ flexShrink: 0 }}>
-                          {(
-                            [
-                              ['chat', 'Chat'],
-                              ['plan', planViewSteps.length > 0 ? `Plan ${planViewSteps.length}` : 'Plan'],
-                              ['tools', toolCallItems.length > 0 ? `Tools ${toolCallItems.length}` : 'Tools'],
-                            ] as const
-                          ).map(([id, label]) => (
-                            <button
-                              key={id}
-                              type="button"
-                              className="tk-seg tk-num"
-                              data-active={chatSubTab === id ? 'true' : undefined}
-                              onClick={() => setChatSubTab(id)}
-                            >
-                              {label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
-                        {activeSession && (
-                          <>
-                            <button
-                              type="button"
-                              className="tk-ghost tk-ghost-sm"
-                              onClick={() => {
-                                setChatMoreOpen(false);
-                                void handleOpenCheckpoints();
-                              }}
-                              title="Per-turn worktree checkpoints & 1-click rewind (/rewind)"
-                            >
-                              Rewind
-                            </button>
-                            <div className="tk-popover-wrap">
-                              <button
-                                type="button"
-                                className="tk-ghost tk-ghost-sm"
-                                style={{ padding: '4px 5px' }}
-                                data-active={chatMoreOpen ? 'true' : undefined}
-                                onClick={() => {
-                                  setDiffMoreOpen(false);
-                                  setChatMoreOpen((v) => !v);
-                                }}
-                                title="Session actions (Sub-agent, Rename, Fork, Swap sides)"
-                                aria-label="More session actions"
-                              >
-                                <UiIcon name="more" size={13} />
-                              </button>
-                              {chatMoreOpen && (
-                                <div className="tk-popover-menu">
-                                  <button
-                                    type="button"
-                                    className="tk-popover-item"
-                                    onClick={() => {
-                                      setChatMoreOpen(false);
-                                      setModal('subagent');
-                                    }}
-                                  >
-                                    <span>Spawn Sub-Agent…</span>
-                                    <UiIcon name="plus" size={11} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="tk-popover-item"
-                                    onClick={() => {
-                                      setChatMoreOpen(false);
-                                      openRenameModal(activeSession);
-                                    }}
-                                  >
-                                    <span>Rename Session…</span>
-                                    <UiIcon name="pencil" size={11} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="tk-popover-item"
-                                    onClick={() => {
-                                      setChatMoreOpen(false);
-                                      openForkModal(activeSession);
-                                    }}
-                                  >
-                                    <span>Fork Thread…</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="tk-popover-item"
-                                    onClick={() => {
-                                      setChatMoreOpen(false);
-                                      void handleHandoffSession();
-                                    }}
-                                  >
-                                    <span>Hand Off to Fresh Session</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="tk-popover-item"
-                                    onClick={() => {
-                                      setChatMoreOpen(false);
-                                      setShowInlineTools((v) => !v);
-                                    }}
-                                  >
-                                    <span>{showInlineTools ? 'Hide Inline Tool Steps' : 'Show Inline Tool Steps'}</span>
-                                    {showInlineTools && <UiIcon name="check" size={11} />}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="tk-popover-item"
-                                    onClick={() => {
-                                      setChatMoreOpen(false);
-                                      handleExportSessionMarkdown();
-                                    }}
-                                  >
-                                    <span>Export Session (.md)</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="tk-popover-item"
-                                    onClick={() => {
-                                      setChatMoreOpen(false);
-                                      void runAction(async () => {
-                                        const out = await cmdExportSessionReplay.run(
-                                          { id: activeSession.id },
-                                          { format: 'html' },
-                                        );
-                                        if (out.status === 'applied' && out.output) {
-                                          const blob = new Blob([out.output.content], { type: out.output.mime_type });
-                                          const url = URL.createObjectURL(blob);
-                                          const a = document.createElement('a');
-                                          a.href = url;
-                                          a.download = out.output.filename;
-                                          a.click();
-                                          URL.revokeObjectURL(url);
-                                          notify('good', out.output.summary);
-                                        }
-                                        return out;
-                                      });
-                                    }}
-                                  >
-                                    <span>Export Replay Report (.html)</span>
-                                  </button>
-                                  {showDiffPane && (
-                                    <>
-                                      <div className="tk-popover-sep" />
-                                      <button
-                                        type="button"
-                                        className="tk-popover-item"
-                                        onClick={() => {
-                                          setChatMoreOpen(false);
-                                          setChatPosition((p) => (p === 'center' ? 'right' : 'center'));
-                                        }}
-                                      >
-                                        <span>Swap Chat &amp; Diff Sides</span>
-                                        <UiIcon name="swap" size={11} />
-                                      </button>
-                                    </>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Chat / Plan / Tools Body (Front & Center, 820px editorial reading width when focused) */}
-                    {chatSubTab === 'chat' ? (
-                      <div
-                        style={{
-                          flex: '1 1 0%',
-                          minHeight: 0,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          overflow: 'hidden',
-                          ...(!showDiffPane ? { maxWidth: 820, margin: '0 auto', width: '100%' } : {}),
-                        }}
-                      >
-                        {!threadMessages.some((m) => m.role === 'user' || m.role === 'assistant') ? (
-                          <div
-                            style={{
-                              flex: 1,
-                              minHeight: 0,
-                              overflow: 'auto',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              justifyContent: 'center',
-                              padding: '24px 20px 12px',
-                              gap: 18,
-                            }}
-                          >
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                <span
-                                  style={{
-                                    fontFamily: 'var(--mono)',
-                                    fontSize: 11,
-                                    padding: '2px 8px',
-                                    borderRadius: 99,
-                                    background: 'var(--raised)',
-                                    border: '1px solid var(--line)',
-                                    color: 'var(--ink-muted)',
-                                  }}
-                                >
-                                  {focusedRepo?.name ?? 'workspace'} · {focusedWorkspace?.branch ?? 'main'}
-                                </span>
-                                <button
-                                  type="button"
-                                  className="tk-ghost tk-ghost-sm"
-                                  style={{
-                                    fontSize: 11,
-                                    color: doctorReport && !doctorReport.canRunLiveAi ? 'var(--status-warning)' : 'var(--status-good)',
-                                  }}
-                                  onClick={() => {
-                                    setDoctorOpen(true);
-                                    void handleRunDoctor();
-                                  }}
-                                  title="Inspect API keys, bundled ACP harnesses, and CLI login status"
-                                >
-                                  <span
-                                    className="tk-dot"
-                                    style={{
-                                      background: doctorReport && !doctorReport.canRunLiveAi ? 'var(--status-warning)' : 'var(--status-good)',
-                                    }}
-                                  />
-                                  <span>
-                                    {doctorReport
-                                      ? doctorReport.canRunLiveAi
-                                        ? `Live AI ready (${doctorReport.readyCount}/${doctorReport.totalCount})`
-                                        : 'Configure API Key or Sign In →'
-                                      : 'Env & Keys'}
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="tk-ghost tk-ghost-sm"
-                                  style={{ fontSize: 11 }}
-                                  onClick={() => {
-                                    setShowDiffPane(true);
-                                    setFileBrowserTab('all');
-                                    setReviewPane('code');
-                                    if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id);
-                                  }}
-                                >
-                                  Browse Code &amp; Diff →
-                                </button>
-                              </div>
-                              <h2 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--ink)' }}>
-                                What are we building in {focusedRepo?.name ?? 'this workspace'}?
-                              </h2>
-                              <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                                Isolated Git worktree ready. Ask the assistant to implement a feature, audit code, verify against <code>SPEC.md</code>, or triage GitHub PRs.
-                              </p>
-                            </div>
-
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-                              {[
-                                {
-                                  title: 'Map codebase architecture',
-                                  desc: 'Summarize entrypoints, data model, and hot files',
-                                  prompt: 'Map this repository architecture: summarize key entrypoints, schema, commands, and test coverage.',
-                                },
-                                {
-                                  title: 'Generate & verify SPEC.md',
-                                  desc: 'Draft verification checks and run the test suite',
-                                  prompt: 'Inspect the repo structure and draft a verification-ready SPEC.md with build, lint, and test checks.',
-                                },
-                                {
-                                  title: 'Review uncommitted changes',
-                                  desc: 'Inspect current worktree diff for bugs and regressions',
-                                  prompt: 'Inspect git diff across the current worktree and review all changes for edge cases, security issues, or missing tests.',
-                                },
-                                {
-                                  title: 'Triage GitHub PRs & CI',
-                                  desc: 'Sync open PRs, review threads, and failing workflows',
-                                  action: () => setMainTab('github'),
-                                },
-                              ].map((card) => (
-                                <button
-                                  key={card.title}
-                                  type="button"
-                                  className="tk-welcome-chip"
-                                  onClick={() => {
-                                    if (card.action) {
-                                      card.action();
-                                    } else if (card.prompt) {
-                                      setComposerText(card.prompt);
-                                    }
-                                  }}
-                                >
-                                  <strong style={{ fontSize: 12.5, fontWeight: 600 }}>{card.title}</strong>
-                                  <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{card.desc}</span>
-                                </button>
-                              ))}
-                            </div>
-
-                            {doctorReport && (
-                              <div
-                                style={{
-                                  border: doctorReport.canRunLiveAi
-                                    ? '1px solid var(--line)'
-                                    : '1px solid color-mix(in srgb, var(--status-warning) 35%, var(--line))',
-                                  borderRadius: 'var(--radius)',
-                                  background: doctorReport.canRunLiveAi
-                                    ? 'var(--raised)'
-                                    : 'color-mix(in srgb, var(--status-warning) 7%, var(--surface))',
-                                  padding: '10px 12px',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: 8,
-                                  fontSize: 12,
-                                }}
-                              >
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                                  <span style={{ color: 'var(--ink-muted)' }}>
-                                    {doctorReport.canRunLiveAi ? (
-                                      <>
-                                        <strong style={{ color: 'var(--ink)' }}>Quick-start ready:</strong>{' '}
-                                        {doctorReport.readyCount}/{doctorReport.totalCount} providers &amp; local tools detected.
-                                      </>
-                                    ) : (
-                                      <>
-                                        <strong style={{ color: 'var(--ink)' }}>10-second setup:</strong> Export an API key or sign in to a local CLI (Claude Code / Codex / Gemini) for live edits.
-                                      </>
-                                    )}
-                                  </span>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                    <button
-                                      type="button"
-                                      className="tk-ghost tk-ghost-xs"
-                                      onClick={() => openAttachRepoModal()}
-                                    >
-                                      + Attach Repo
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="tk-btn-secondary"
-                                      onClick={() => {
-                                        setDoctorOpen(true);
-                                        void handleRunDoctor();
-                                      }}
-                                    >
-                                      Env &amp; Keys
-                                    </button>
-                                  </div>
-                                </div>
-                                {doctorReport.items.length > 0 && (
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                    {doctorReport.items.slice(0, 6).map((chk) => (
-                                      <span
-                                        key={chk.id}
-                                        style={{
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          gap: 5,
-                                          fontSize: 11,
-                                          padding: '2px 7px',
-                                          borderRadius: 999,
-                                          border: '1px solid var(--line)',
-                                          background: 'var(--surface)',
-                                          color: chk.status === 'ready' ? 'var(--ink)' : 'var(--ink-muted)',
-                                        }}
-                                        title={chk.detail}
-                                      >
-                                        <span
-                                          className="tk-dot"
-                                          style={{
-                                            background:
-                                              chk.status === 'ready'
-                                                ? 'var(--status-good)'
-                                                : chk.status === 'warning'
-                                                  ? 'var(--status-warning)'
-                                                  : 'var(--ink-muted)',
-                                          }}
-                                        />
-                                        <span>{chk.name}</span>
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-
-                            {threadMessages.length > 0 && (
-                              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontFamily: 'var(--mono)' }}>
-                                {threadMessages[threadMessages.length - 1]?.content}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <ChatThreadView
-                            messages={threadMessages}
-                            themeMode={resolvedTheme}
-                            compactMeta={compactChatMeta}
-                            defaultExpandReasoning={expandReasoningByDefault}
-                            elapsedSec={turnElapsedSec}
-                            onAddToChat={handleAddToChat}
-                            onOpenFileRef={handleOpenThreadRawFileRef}
-                            onApprove={(approvalId) => {
-                              const numId = Number(approvalId);
-                              if (Number.isFinite(numId)) {
-                                void runAction(() => cmdApprove.run({ id: numId }, { decision_note: 'Approved from Chat' }));
-                              }
-                            }}
-                            onDeny={(approvalId) => {
-                              const numId = Number(approvalId);
-                              if (Number.isFinite(numId)) {
-                                void runAction(() => cmdDeny.run({ id: numId }, { decision_note: 'Denied from Chat' }));
-                              }
-                            }}
-                            onStop={() => void handleCancelActiveTurn()}
-                            onEditAndFork={handleEditAndForkMessage}
-                            turnDiffByMessageId={turnDiffByMessageId}
-                            onInspectTurnDiff={(cpId) => void handleOpenCheckpoints(cpId)}
-                            onApplyPatchBlock={
-                              focusedWorkspace
-                                ? (patchText) => {
-                                    void handleGitHunkOp(focusedWorkspace.id, 'apply_patch', patchText).then((out) => {
-                                      if (out?.ok) notify('good', `Applied patch from chat to ${focusedWorkspace.branch}.`);
-                                    });
-                                  }
-                                : undefined
-                            }
-                            emptyContext={{
-                              repoName: focusedRepo?.name,
-                              branch: focusedWorkspace?.branch,
-                              runtimeLabel: activeSession?.runtime_kind ? `Runtime: ${activeSession.runtime_kind}` : undefined,
-                              starters:
-                                promptTemplates.length > 0
-                                  ? promptTemplates.slice(0, 4).map((t) => ({
-                                      label: `/${t.slug} — ${t.name}`,
-                                      prompt: expandPromptTemplateClient(t.body, {
-                                        file: selectedDiffFile ? selectedDiffFile.split(':').slice(1).join(':') : loadedFile?.path ?? null,
-                                        branch: focusedWorkspace?.branch ?? null,
-                                        repo: focusedRepo?.name ?? null,
-                                      }),
-                                    }))
-                                  : [
-                                      { label: 'Review current diff', prompt: 'Review the current diff for bugs, regressions, and missing edge-case tests.' },
-                                      { label: 'Write unit tests', prompt: 'Write focused unit tests covering the recent changes and verify they pass.' },
-                                      { label: 'Explain architecture', prompt: 'Summarize the architecture and key entry points of this repository.' },
-                                    ],
-                            }}
-                            onPickStarter={(promptText) => setComposerText(promptText)}
-                          />
-                        )}
-                      </div>
-                    ) : (
-                      <div style={{ flex: '1 1 0%', minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
-                        <div style={!showDiffPane ? { maxWidth: 820, margin: '0 auto', width: '100%' } : undefined}>
-                          {chatSubTab === 'plan' && (
-                            <PlanView
-                              title={activeSession ? `Plan — ${activeSession.title}` : 'Plan'}
-                              steps={planViewSteps}
-                            />
-                          )}
-                          {chatSubTab === 'tools' && (
-                            <ToolCallInspector
-                              calls={toolCallItems}
-                              title="Agent Tool Telemetry"
-                              initialVisibleCount={50}
-                              loadMoreStep={50}
-                              maxOutputChars={8000}
-                            />
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Unified Clip-Proof Composer Dock (flexShrink: 0 guarantees it NEVER clips off-screen) */}
-                    <div
-                      style={{
-                        flexShrink: 0,
-                        ...(!showDiffPane ? { maxWidth: 820, margin: '0 auto', width: '100%' } : {}),
-                      }}
-                    >
-                      <ComposerDock
-                        activeSession={activeSession}
-                        activeAttached={activeAttached}
-                        activeSessionApprovals={activeSessionApprovals}
-                        modelOptions={modelOptions}
-                        reasoningEffort={reasoningEffort}
-                        isStreamingTurn={isStreamingTurn}
-                        composerText={composerText}
-                        attachments={attachments}
-                        imageAttachments={imageAttachments}
-                        mentionCandidates={composerMentionCandidates}
-                        busy={busy}
-                        onComposerTextChange={setComposerText}
-                        onSubmit={handleComposerSubmit}
-                        onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
-                        onAddImageAttachments={(imgs) => {
-                          setImageAttachments((prev) => [...prev, ...imgs].slice(-4));
-                          notify('good', `Attached ${imgs.length} image(s) to composer.`);
-                        }}
-                        onRemoveImageAttachment={(id) =>
-                          setImageAttachments((prev) => prev.filter((img) => img.id !== id))
+                    onCloseChatMore={() => setChatMoreOpen(false)}
+                    showInlineTools={showInlineTools}
+                    onToggleInlineTools={() => setShowInlineTools((v) => !v)}
+                    onSwapSides={() => setChatPosition((p) => (p === 'center' ? 'right' : 'center'))}
+                    onOpenCheckpoints={(cpId) => void handleOpenCheckpoints(cpId)}
+                    onOpenSubagentModal={() => setModal('subagent')}
+                    onOpenRenameModal={() => activeSession && openRenameModal(activeSession)}
+                    onOpenForkModal={() => openForkModal(activeSession)}
+                    onHandoffSession={() => void handleHandoffSession()}
+                    onExportSessionMarkdown={handleExportSessionMarkdown}
+                    onExportReplayHtml={() => {
+                      if (!activeSession) return;
+                      void runAction(async () => {
+                        const out = await cmdExportSessionReplay.run(
+                          { id: activeSession.id },
+                          { format: 'html' },
+                        );
+                        if (out.status === 'applied' && out.output) {
+                          const blob = new Blob([out.output.content], { type: out.output.mime_type });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = out.output.filename;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                          notify('good', out.output.summary);
                         }
-                        onImageError={(reason) => notify('bad', reason)}
-                        onPickMention={handlePickMention}
-                        onSwitchModel={(accountId) => {
-                          if (!activeSession) return;
-                          void runAction(() =>
-                            cmdSwitchModel.run({ id: activeSession.id }, { provider_account_id: accountId }),
-                          );
-                        }}
-                        onCycleReasoning={cycleReasoningEffort}
-                        onTogglePlan={togglePlanMode}
-                        onToggleFullAccess={toggleFullAccess}
-                        onStopSession={() => void handleCancelActiveTurn()}
-                        onApprove={(id, editedCommand) =>
-                          void runAction(() =>
-                            cmdApprove.run(
-                              { id },
-                              {
-                                decision_note: editedCommand
-                                  ? 'Approved with edited command from Chat composer'
-                                  : 'Approved from Chat composer',
-                                ...(editedCommand ? { edited_command: editedCommand } : {}),
-                              },
-                            ),
-                          )
-                        }
-                        onDeny={(id) =>
-                          void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied from Chat composer' }))
-                        }
-                        queuedPrompts={activeQueuedPrompts}
-                        onQueuePrompt={handleQueueFollowup}
-                        onRemoveQueuedPrompt={handleRemoveQueuedFollowup}
-                        onMoveQueuedPromptUp={handleMoveQueuedFollowupUp}
-                        onSteerQueuedPrompt={handleSteerQueuedFollowup}
-                        autoVerifyEnabled={activeAutoVerifyEnabled}
-                        autoVerifyRunning={autoVerifyRunning}
-                        onToggleAutoVerify={() => {
-                          if (!activeSession) return;
-                          const next = !activeAutoVerifyEnabled;
-                          setAutoVerifyBySession((prev) => ({ ...prev, [activeSession.id]: next }));
-                          autoVerifyAttemptsRef.current[activeSession.id] = 0;
-                          notify(
-                            'info',
-                            next
-                              ? 'Auto-Verify enabled: edits will be checked & self-healed automatically (max 2 passes).'
-                              : 'Auto-Verify disabled for this session.',
-                          );
-                        }}
-                        onPinTracebackFrames={handlePinTracebackFrames}
-                        promptTemplates={promptTemplates}
-                        activeDiffFile={selectedDiffFile ? selectedDiffFile.split(':').slice(1).join(':') : loadedFile?.path ?? null}
-                        activeBranch={focusedWorkspace?.branch ?? null}
-                        activeRepoName={focusedRepo?.name ?? null}
-                        onSavePromptTemplate={handleSavePromptTemplate}
-                        relatedImportFiles={relatedImportFiles}
-                        onPinRelatedFile={handlePinRelatedImport}
-                        presencePeerEditing={livePresence.peerEditing}
-                        presenceViewerCount={livePresence.peerCount}
-                        steeringNotes={steeringNotesState}
-                        onPostSteeringNote={(body) =>
-                          void handleLivingSpecSteering({ action: 'post_steering', steering_body: body, steering_kind: 'steer' })
-                        }
-                        onAckSteeringNote={(noteId) =>
-                          void handleLivingSpecSteering({ action: 'ack_steering', note_id: noteId }, { silent: true })
-                        }
-                        onForkSession={() => openForkModal(activeSession)}
-                        contextSummary={{
-                          utilizationPct: contextBudget.utilizationPct,
-                          pinnedCount: activePinnedCount,
-                          skillsCount: activeSkillsCount,
-                          status: contextBudget.status,
-                        }}
-                        onOpenContextSkills={(tab) => void handleOpenContextSkills(tab ?? 'context')}
-                        retryBanner={(() => {
-                          if (!activeSession) return null;
-                          const stepSnap = interruptedStepBySession[activeSession.id] ?? null;
-                          const lastUserMsg = [...messageList].reverse().find((m) => m.role === 'user');
-                          const lastMsg = messageList[messageList.length - 1];
-                          const isCancelledMsg =
-                            lastMsg?.role === 'assistant' &&
-                            /\b(?:cancelled|aborted|rate limit|timed out|budget cap)\b/i.test(lastMsg.content);
-                          const hasErr = activeSession.status === 'failed' || Boolean(activeSession.last_error);
-                          if (!stepSnap && !hasErr && !isCancelledMsg) return null;
-                          const lastPrompt = stepSnap?.prompt || lastUserMsg?.content || '';
-                          if (!lastPrompt) return null;
-                          const reason =
-                            activeSession.last_error ||
-                            (stepSnap ? `Stopped after step #${stepSnap.stepNumber} (${stepSnap.reason})` : 'Last turn was cancelled or interrupted');
-                          return {
-                            reason,
-                            lastPrompt,
-                            interruptedStep: stepSnap?.stepNumber,
-                          };
-                        })()}
-                        onRetryLastTurn={() => {
-                          if (!activeSession) return;
-                          const lastUserMsg = [...messageList].reverse().find((m) => m.role === 'user');
-                          const stepSnap = interruptedStepBySession[activeSession.id] ?? null;
-                          const promptToRun = stepSnap?.prompt || lastUserMsg?.content || '';
-                          if (promptToRun) void handleComposerSubmit(promptToRun);
-                        }}
-                        onResumeInterruptedTurn={() => {
-                          if (!activeSession) return;
-                          const stepSnap = interruptedStepBySession[activeSession.id];
-                          if (!stepSnap) return;
-                          setInterruptedStepBySession((prev) => ({ ...prev, [activeSession.id]: null }));
-                          const resumePrompt = `Resume the interrupted task from step #${stepSnap.stepNumber}${stepSnap.lastTool ? ` (last tool: ${stepSnap.lastTool})` : ''}. Original goal: ${stepSnap.prompt}`;
-                          void handleComposerSubmit(resumePrompt);
-                        }}
-                      />
-                    </div>
-                  </section>
+                        return out;
+                      });
+                    }}
+                    doctorReport={doctorReport}
+                    onOpenDoctor={() => {
+                      setDoctorOpen(true);
+                      void handleRunDoctor();
+                    }}
+                    onBrowseCodeAndDiff={() => {
+                      setShowDiffPane(true);
+                      setFileBrowserTab('all');
+                      setReviewPane('code');
+                      if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id);
+                    }}
+                    onOpenGithubTab={() => setMainTab('github')}
+                    onOpenAttachRepo={() => openAttachRepoModal()}
+                    threadMessages={threadMessages}
+                    sessionTurns={messageList.map((m) => ({
+                      id: m.id,
+                      role: m.role,
+                      model: m.model_used || activeSession?.model_override || null,
+                      contentLength: m.content.length,
+                      createdAt: m.created_at ? String(m.created_at) : null,
+                    }))}
+                    resolvedTheme={resolvedTheme}
+                    compactChatMeta={compactChatMeta}
+                    expandReasoningByDefault={expandReasoningByDefault}
+                    turnElapsedSec={turnElapsedSec}
+                    onAddToChat={handleAddToChat}
+                    onOpenThreadRawFileRef={handleOpenThreadRawFileRef}
+                    onApproveFromChat={(numId) =>
+                      void runAction(() => cmdApprove.run({ id: numId }, { decision_note: 'Approved from Chat' }))
+                    }
+                    onDenyFromChat={(numId) =>
+                      void runAction(() => cmdDeny.run({ id: numId }, { decision_note: 'Denied from Chat' }))
+                    }
+                    onCancelActiveTurn={() => void handleCancelActiveTurn()}
+                    onEditAndForkMessage={handleEditAndForkMessage}
+                    turnDiffByMessageId={turnDiffByMessageId}
+                    onApplyPatchBlock={
+                      focusedWorkspace
+                        ? (patchText) => {
+                            void handleGitHunkOp(focusedWorkspace.id, 'apply_patch', patchText).then((out) => {
+                              if (out?.ok) notify('good', `Applied patch from chat to ${focusedWorkspace.branch}.`);
+                            });
+                          }
+                        : undefined
+                    }
+                    promptTemplates={promptTemplates}
+                    activeDiffFile={selectedDiffFile ? selectedDiffFile.split(':').slice(1).join(':') : loadedFile?.path ?? null}
+                    planViewSteps={planViewSteps}
+                    toolCallItems={toolCallItems}
+                    activeSessionApprovals={activeSessionApprovals}
+                    modelOptions={modelOptions}
+                    reasoningEffort={reasoningEffort}
+                    isStreamingTurn={isStreamingTurn}
+                    composerText={composerText}
+                    onComposerTextChange={setComposerText}
+                    attachments={attachments}
+                    onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+                    imageAttachments={imageAttachments}
+                    onAddImageAttachments={(imgs) => {
+                      setImageAttachments((prev) => [...prev, ...imgs].slice(-4));
+                      notify('good', `Attached ${imgs.length} image(s) to composer.`);
+                    }}
+                    onRemoveImageAttachment={(id) =>
+                      setImageAttachments((prev) => prev.filter((img) => img.id !== id))
+                    }
+                    onImageError={(reason) => notify('bad', reason)}
+                    mentionCandidates={composerMentionCandidates}
+                    onPickMention={handlePickMention}
+                    busy={busy}
+                    onSubmitComposer={handleComposerSubmit}
+                    onSwitchModel={(accountId) => {
+                      if (!activeSession) return;
+                      void runAction(() =>
+                        cmdSwitchModel.run({ id: activeSession.id }, { provider_account_id: accountId }),
+                      );
+                    }}
+                    onCycleReasoning={cycleReasoningEffort}
+                    onTogglePlan={togglePlanMode}
+                    onToggleFullAccess={toggleFullAccess}
+                    onApproveFromComposer={(id, editedCommand) =>
+                      void runAction(() =>
+                        cmdApprove.run(
+                          { id },
+                          {
+                            decision_note: editedCommand
+                              ? 'Approved with edited command from Chat composer'
+                              : 'Approved from Chat composer',
+                            ...(editedCommand ? { edited_command: editedCommand } : {}),
+                          },
+                        ),
+                      )
+                    }
+                    onDenyFromComposer={(id) =>
+                      void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied from Chat composer' }))
+                    }
+                    queuedPrompts={activeQueuedPrompts}
+                    onQueuePrompt={handleQueueFollowup}
+                    onRemoveQueuedPrompt={handleRemoveQueuedFollowup}
+                    onMoveQueuedPromptUp={handleMoveQueuedFollowupUp}
+                    onSteerQueuedPrompt={handleSteerQueuedFollowup}
+                    autoVerifyEnabled={activeAutoVerifyEnabled}
+                    autoVerifyRunning={autoVerifyRunning}
+                    onToggleAutoVerify={() => {
+                      if (!activeSession) return;
+                      const next = !activeAutoVerifyEnabled;
+                      setAutoVerifyBySession((prev) => ({ ...prev, [activeSession.id]: next }));
+                      autoVerifyAttemptsRef.current[activeSession.id] = 0;
+                      notify(
+                        'info',
+                        next
+                          ? 'Auto-Verify enabled: edits will be checked & self-healed automatically (max 2 passes).'
+                          : 'Auto-Verify disabled for this session.',
+                      );
+                    }}
+                    onPinTracebackFrames={handlePinTracebackFrames}
+                    onSavePromptTemplate={handleSavePromptTemplate}
+                    relatedImportFiles={relatedImportFiles}
+                    onPinRelatedFile={handlePinRelatedImport}
+                    presencePeerEditing={livePresence.peerEditing}
+                    presenceViewerCount={livePresence.peerCount}
+                    steeringNotes={steeringNotesState}
+                    onPostSteeringNote={(body) =>
+                      void handleLivingSpecSteering({ action: 'post_steering', steering_body: body, steering_kind: 'steer' })
+                    }
+                    onAckSteeringNote={(noteId) =>
+                      void handleLivingSpecSteering({ action: 'ack_steering', note_id: noteId }, { silent: true })
+                    }
+                    contextSummary={{
+                      utilizationPct: contextBudget.utilizationPct,
+                      pinnedCount: activePinnedCount,
+                      skillsCount: activeSkillsCount,
+                      status: contextBudget.status,
+                    }}
+                    onOpenContextSkills={(tab) => void handleOpenContextSkills(tab ?? 'context')}
+                    retryBanner={(() => {
+                      if (!activeSession) return null;
+                      const stepSnap = interruptedStepBySession[activeSession.id] ?? null;
+                      const lastUserMsg = [...messageList].reverse().find((m) => m.role === 'user');
+                      const lastMsg = messageList[messageList.length - 1];
+                      const isCancelledMsg =
+                        lastMsg?.role === 'assistant' &&
+                        /\b(?:cancelled|aborted|rate limit|timed out|budget cap)\b/i.test(lastMsg.content);
+                      const hasErr = activeSession.status === 'failed' || Boolean(activeSession.last_error);
+                      if (!stepSnap && !hasErr && !isCancelledMsg) return null;
+                      const lastPrompt = stepSnap?.prompt || lastUserMsg?.content || '';
+                      if (!lastPrompt) return null;
+                      const reason =
+                        activeSession.last_error ||
+                        (stepSnap ? `Stopped after step #${stepSnap.stepNumber} (${stepSnap.reason})` : 'Last turn was cancelled or interrupted');
+                      return {
+                        reason,
+                        lastPrompt,
+                        interruptedStep: stepSnap?.stepNumber,
+                      };
+                    })()}
+                    onRetryLastTurn={() => {
+                      if (!activeSession) return;
+                      const lastUserMsg = [...messageList].reverse().find((m) => m.role === 'user');
+                      const stepSnap = interruptedStepBySession[activeSession.id] ?? null;
+                      const promptToRun = stepSnap?.prompt || lastUserMsg?.content || '';
+                      if (promptToRun) void handleComposerSubmit(promptToRun);
+                    }}
+                    onResumeInterruptedTurn={() => {
+                      if (!activeSession) return;
+                      const stepSnap = interruptedStepBySession[activeSession.id];
+                      if (!stepSnap) return;
+                      setInterruptedStepBySession((prev) => ({ ...prev, [activeSession.id]: null }));
+                      const resumePrompt = `Resume the interrupted task from step #${stepSnap.stepNumber}${stepSnap.lastTool ? ` (last tool: ${stepSnap.lastTool})` : ''}. Original goal: ${stepSnap.prompt}`;
+                      void handleComposerSubmit(resumePrompt);
+                    }}
+                  />
                 )}
               </div>
             )}

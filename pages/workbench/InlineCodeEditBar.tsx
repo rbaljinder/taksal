@@ -7,6 +7,7 @@
  *   and either Accept & Save directly to the worktree or dispatch as a scoped surgical turn.
  */
 import { useMemo, useState } from 'react';
+import { TextArea, TextField } from '@mistriwork/mistri/page';
 import { applyLineRangeReplacement, buildInlineEditUnifiedDiff } from './editorTabsHelpers.ts';
 import { UiIcon } from './uiPrimitives.tsx';
 
@@ -98,50 +99,32 @@ export function InlineCodeEditBar({
         <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 11.5 }}>
           <span style={{ fontFamily: 'var(--mono)', fontWeight: 600, color: 'var(--accent)' }}>⌘I Inline Edit</span>
           <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-muted)' }}>{path}</span>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--ink-muted)' }}>
-            L
-            <input
-              type="number"
-              min={1}
-              max={totalLines}
-              value={startLine}
-              onChange={(e) => {
-                const v = Math.max(1, Math.min(totalLines, Number(e.target.value) || 1));
-                setStartLine(v);
-                if (endLine < v) setEndLine(v);
-              }}
-              style={{
-                width: 48,
-                height: 22,
-                padding: '0 4px',
-                borderRadius: 5,
-                border: '1px solid var(--line)',
-                background: 'var(--raised)',
-                color: 'var(--ink)',
-                fontFamily: 'var(--mono)',
-                fontSize: 11,
-              }}
-            />
-            –
-            <input
-              type="number"
-              min={startLine}
-              max={totalLines}
-              value={endLine}
-              onChange={(e) => setEndLine(Math.max(startLine, Math.min(totalLines, Number(e.target.value) || startLine)))}
-              style={{
-                width: 48,
-                height: 22,
-                padding: '0 4px',
-                borderRadius: 5,
-                border: '1px solid var(--line)',
-                background: 'var(--raised)',
-                color: 'var(--ink)',
-                fontFamily: 'var(--mono)',
-                fontSize: 11,
-              }}
-            />
-          </label>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--ink-muted)' }}>
+            <span>L</span>
+            <div className="tk-compact-field" style={{ width: 54 }}>
+              <TextField
+                label="Inline edit start line"
+                labelHidden
+                value={String(startLine)}
+                onValueChange={(val) => {
+                  const v = Math.max(1, Math.min(totalLines, Number(val) || 1));
+                  setStartLine(v);
+                  if (endLine < v) setEndLine(v);
+                }}
+              />
+            </div>
+            <span>–</span>
+            <div className="tk-compact-field" style={{ width: 54 }}>
+              <TextField
+                label="Inline edit end line"
+                labelHidden
+                value={String(endLine)}
+                onValueChange={(val) =>
+                  setEndLine(Math.max(startLine, Math.min(totalLines, Number(val) || startLine)))
+                }
+              />
+            </div>
+          </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button
@@ -162,10 +145,9 @@ export function InlineCodeEditBar({
 
       {!directMode ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <input
-            type="text"
-            value={instruction}
-            onChange={(e) => setInstruction(e.target.value)}
+          <div
+            className="tk-compact-field"
+            style={{ flex: 1, minWidth: 0 }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
@@ -175,20 +157,15 @@ export function InlineCodeEditBar({
                 onClose();
               }
             }}
-            placeholder="Describe surgical edit for this range (e.g. convert callbacks to async/await, add null guard)…"
-            aria-label="Inline edit instruction"
-            style={{
-              flex: 1,
-              minWidth: 0,
-              height: 28,
-              padding: '0 9px',
-              borderRadius: 7,
-              border: '1px solid var(--line-strong)',
-              background: 'var(--raised)',
-              color: 'var(--ink)',
-              fontSize: 12,
-            }}
-          />
+          >
+            <TextField
+              label="Inline edit instruction"
+              labelHidden
+              value={instruction}
+              onValueChange={setInstruction}
+              placeholder="Describe surgical edit for this range (e.g. convert callbacks to async/await, add null guard)…"
+            />
+          </div>
           <button
             type="button"
             className="tk-primary-cta"
@@ -201,22 +178,12 @@ export function InlineCodeEditBar({
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <textarea
+          <TextArea
+            label="Replacement code slice"
+            labelHidden
             value={replacementText}
-            onChange={(e) => setReplacementText(e.target.value)}
+            onValueChange={setReplacementText}
             rows={5}
-            aria-label="Replacement code slice"
-            style={{
-              width: '100%',
-              padding: '7px 9px',
-              borderRadius: 7,
-              border: '1px solid var(--line-strong)',
-              background: 'var(--raised)',
-              color: 'var(--ink)',
-              fontFamily: 'var(--mono)',
-              fontSize: 11.5,
-              resize: 'vertical',
-            }}
           />
           {preview && (
             <pre

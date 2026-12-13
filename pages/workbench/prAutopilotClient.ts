@@ -17,8 +17,8 @@ export interface ClientStackPrItem {
   readonly head_branch: string;
   readonly base_branch: string;
   readonly ci_status: string;
-  readonly review_status: string;
-  readonly unresolved_comments: number;
+  readonly review_status?: string | null;
+  readonly unresolved_comments: number | null;
   readonly state: string;
 }
 

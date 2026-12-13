@@ -149,7 +149,7 @@ export function discoverWorktreeDatabases(
 
   const walk = (dir: string, depth: number) => {
     if (depth > maxDepth || results.length >= 24) return;
-    let entries: ReturnType<typeof readdirSync>;
+    let entries: readonly { readonly name: string; isSymbolicLink(): boolean; isDirectory(): boolean; isFile(): boolean }[];
     try {
       entries = readdirSync(dir, { withFileTypes: true });
     } catch {

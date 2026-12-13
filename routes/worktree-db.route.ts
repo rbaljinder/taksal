@@ -5,6 +5,7 @@
  * Supports read-only discovery (`discover`), schema inspection (`inspect`),
  * and capped read-only SQL querying (`query`) strictly contained inside the workspace worktree.
  */
+import { existsSync } from 'node:fs';
 import { defineRoute } from '@mistriwork/mistri/commands';
 import {
   discoverWorktreeDatabases,
@@ -43,16 +44,26 @@ export default defineRoute({
       return ctx.notFound('Workspace not found');
     }
 
-    const repo = ws.repository_id ? await ctx.db.repository.get(ws.repository_id) : null;
-    const worktreeRoot = ws.worktree_path || repo?.local_path || process.cwd();
+    const repoId = typeof ws.repository_id === 'number' || typeof ws.repository_id === 'string' ? ws.repository_id : null;
+    const repo = repoId != null ? await ctx.db.repository.get(repoId) : null;
+    const wsPath = typeof ws.worktree_path === 'string' && ws.worktree_path.trim() ? ws.worktree_path : '';
+    const repoPath = repo && typeof repo.local_path === 'string' && repo.local_path.trim() ? repo.local_path : '';
+    const worktreeRoot =
+      (wsPath && existsSync(wsPath) ? wsPath : '') ||
+      (repoPath && existsSync(repoPath) ? repoPath : '') ||
+      process.cwd();
     const action = body.action ?? 'discover';
 
     if (action === 'discover') {
       const databases = discoverWorktreeDatabases(worktreeRoot);
+      const label =
+        (typeof ws.branch === 'string' && ws.branch) ||
+        (typeof ws.name === 'string' && ws.name) ||
+        `ws-${workspaceId}`;
       return ctx.json({
         ok: true,
         workspaceId,
-        worktreeRootLabel: ws.branch || ws.name,
+        worktreeRootLabel: label,
         databases,
       });
     }

@@ -188,17 +188,45 @@ try {
     .first()
     .isVisible()
     .catch(() => false);
+  assertions.drawerDataTabVisible = await page
+    .locator('[role="tab"], button')
+    .filter({ hasText: /^Data$/i })
+    .first()
+    .isVisible()
+    .catch(() => false);
   await maybeShot(page, '03-hunks-review-terminal-dark.png');
   await page.keyboard.press('Control+j');
   await page.waitForTimeout(200);
 
-  // Wave 28 + Wave 72: Code view + CodeOutlineStrip + Auto-Tab check
+  // Wave 79: Chat Tools sub-tab + Turn & Tool Latency Waterfall
+  const toolsSubTab = page.locator('button.tk-seg').filter({ hasText: /^Tools/i }).first();
+  if (await toolsSubTab.isVisible().catch(() => false)) {
+    await toolsSubTab.click();
+    await page.waitForTimeout(300);
+    assertions.toolsWaterfallVisible = await page
+      .getByText(/Turn & Tool Latency Waterfall/i)
+      .first()
+      .isVisible()
+      .catch(() => false);
+    const chatSubTabBtn = page.locator('button.tk-seg').filter({ hasText: /^Chat$/i }).first();
+    if (await chatSubTabBtn.isVisible().catch(() => false)) {
+      await chatSubTabBtn.click();
+      await page.waitForTimeout(150);
+    }
+  }
+
+  // Wave 28 + Wave 72 + Wave 78: Code view + CodeOutlineStrip + Auto-Tab + Inline Edit
   const codeTabBtn = page.getByRole('button', { name: 'Code', exact: true }).first();
   if (await codeTabBtn.isVisible().catch(() => false)) {
     await codeTabBtn.click();
     await page.waitForTimeout(600);
     assertions.editorAutoTabVisible = await page
       .getByRole('button', { name: /Auto-Tab/i })
+      .first()
+      .isVisible()
+      .catch(() => false);
+    assertions.inlineEditButtonVisible = await page
+      .getByRole('button', { name: /^Inline Edit$/i })
       .first()
       .isVisible()
       .catch(() => false);

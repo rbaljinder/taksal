@@ -8,6 +8,7 @@
  *   1-click "Attach Schema -> Agent" and "Attach Rows -> Agent".
  */
 import { useCallback, useEffect, useState } from 'react';
+import { TextField } from '@mistriwork/mistri/page';
 import { UiIcon } from './uiPrimitives.tsx';
 
 interface DiscoveredDbItem {
@@ -66,6 +67,13 @@ function dialectColor(dialect: string): string {
   }
 }
 
+function resolveAppRoute(path: string): string {
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/taksal/')) {
+    return `/taksal${path}`;
+  }
+  return path;
+}
+
 export function DataExplorerPanel({ workspaceId, branchLabel, onSendToAgent }: DataExplorerPanelProps) {
   const [databases, setDatabases] = useState<readonly DiscoveredDbItem[]>([]);
   const [loadingDiscover, setLoadingDiscover] = useState(false);
@@ -91,7 +99,7 @@ export function DataExplorerPanel({ workspaceId, branchLabel, onSendToAgent }: D
         return;
       }
       try {
-        const res = await fetch('/taksal/worktree-db', {
+        const res = await fetch(resolveAppRoute('/worktree-db'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ action: 'inspect', workspaceId, dbPath: dbItem.location }),
@@ -112,8 +120,20 @@ export function DataExplorerPanel({ workspaceId, branchLabel, onSendToAgent }: D
         setSchemaMarkdown(data.schemaMarkdown ?? '');
         if (nextTables.length > 0) {
           const first = nextTables[0]!;
+          const initialSql = `SELECT * FROM "${first.name.replace(/"/g, '""')}" LIMIT 25;`;
           setSelectedTable(first.name);
-          setSql(`SELECT * FROM "${first.name.replace(/"/g, '""')}" LIMIT 25;`);
+          setSql(initialSql);
+          try {
+            const qRes = await fetch(resolveAppRoute('/worktree-db'), {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ action: 'query', workspaceId, dbPath: dbItem.location, sql: initialSql, maxRows: 25 }),
+            });
+            const qData = (await qRes.json()) as QueryResultState;
+            setQueryResult(qData);
+          } catch {
+            // ignore auto-preview error
+          }
         }
       } catch (err) {
         setInspectError(err instanceof Error ? err.message : String(err));
@@ -127,7 +147,7 @@ export function DataExplorerPanel({ workspaceId, branchLabel, onSendToAgent }: D
     setLoadingDiscover(true);
     setInspectError(null);
     try {
-      const res = await fetch('/taksal/worktree-db', {
+      const res = await fetch(resolveAppRoute('/worktree-db'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'discover', workspaceId }),
@@ -160,7 +180,7 @@ export function DataExplorerPanel({ workspaceId, branchLabel, onSendToAgent }: D
     if (!q) return;
     setRunningQuery(true);
     try {
-      const res = await fetch('/taksal/worktree-db', {
+      const res = await fetch(resolveAppRoute('/worktree-db'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'query', workspaceId, dbPath: selectedDb.location, sql: q, maxRows: 100 }),
@@ -394,31 +414,24 @@ export function DataExplorerPanel({ workspaceId, branchLabel, onSendToAgent }: D
             )}
 
             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input
-                type="text"
-                value={sql}
-                onChange={(e) => setSql(e.target.value)}
+              <div
+                className="tk-compact-field"
+                style={{ flex: 1, minWidth: 0 }}
                 onKeyDown={(e) => {
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                     e.preventDefault();
                     void runQuery();
                   }
                 }}
-                placeholder="Read-only SQL (SELECT / WITH / EXPLAIN / PRAGMA)…"
-                aria-label="Read-only SQL query"
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: 28,
-                  padding: '0 9px',
-                  borderRadius: 7,
-                  border: '1px solid var(--line-strong)',
-                  background: 'var(--surface)',
-                  color: 'var(--ink)',
-                  fontFamily: 'var(--mono)',
-                  fontSize: 11.5,
-                }}
-              />
+              >
+                <TextField
+                  label="Read-only SQL query"
+                  labelHidden
+                  value={sql}
+                  onValueChange={setSql}
+                  placeholder="Read-only SQL (SELECT / WITH / EXPLAIN / PRAGMA)…"
+                />
+              </div>
               <button
                 type="button"
                 className="tk-primary-cta"
