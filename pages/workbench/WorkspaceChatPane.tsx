@@ -306,19 +306,22 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
-          <strong
-            style={{
-              fontSize: 12.5,
-              fontWeight: 600,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              minWidth: 0,
-            }}
-            title={`${activeSession?.title ?? 'Agent Chat'} · ${checkout} · ${location ?? 'path unavailable'}`}
-          >
-            {activeSession?.title ?? 'Agent Chat'}
-          </strong>
+          <div className="tk-task-heading">
+            <strong
+              style={{
+                fontSize: 12.5,
+                fontWeight: 600,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                minWidth: 0,
+              }}
+              title={`${activeSession?.title ?? 'Agent Chat'} · ${checkout} · ${location ?? 'path unavailable'}`}
+            >
+              {activeSession?.title ?? 'Agent Chat'}
+            </strong>
+            {location && <small title={location}><bdi dir="ltr">{location.split(/[\\/]/).filter(Boolean).slice(-2).join('/')}</bdi></small>}
+          </div>
           <div className="tk-seg-track" style={{ flexShrink: 0 }}>
             {(
               [

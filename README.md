@@ -62,6 +62,14 @@ Choose **Open folder** in the Sessions sidebar for a different local project. Br
 
 Choose the checkout root for a Git project. Taksal works directly in the selected folder and leaves your previous session and draft available in the sidebar. To use multiple repositories in the same conversation, choose **Attach repo** instead.
 
+### Return to an older task
+
+Use **Search all tasks** in the sidebar to find a title, folder or phrase from a conversation. From the command palette, type the phrase and press **Ctrl+Enter** (**⌘+Enter** on Mac). Check the path to distinguish projects with the same name. Press **↑** or **↓** to select a result, **Enter** to open it or **Esc** to go back. Archived tasks open for reading. Choose **Restore task** to reply.
+
+New conversations open at the latest reply. **Load earlier messages** keeps your place while fetching older history. **Jump to latest** returns to the newest reply. To download the full conversation, open **More session actions** and choose **Export Session (.md)**.
+
+Taksal remembers your last task, reading position, reply markers and unfinished text in this browser. After an interruption, review the conversation before resending a draft. Recovered follow-ups stay paused until you review them. Select any attachments again.
+
 ### Connecting Agents & Credentials
 
 Taksal bundles the three major coding-agent CLI adapters so your existing logins work immediately with zero API keys:

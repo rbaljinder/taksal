@@ -1047,7 +1047,7 @@ export const TAKSAL_CSS = `
   .tk-destination .tk-seg { flex:1; height:100%; font-size:12px; }
   .tk-folder-group { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; }
   .tk-task-activity { flex-shrink:0; max-height:min(22vh,166px); overflow:auto; padding:5px 7px; border-bottom:1px solid var(--line); }
-  .tk-task-activity button { display:grid; grid-template-columns:auto minmax(0,1fr); width:100%; align-items:center;
+  .tk-task-activity button { display:grid; grid-template-columns:84px minmax(0,1fr); width:100%; align-items:center;
     text-align:left; gap:2px 8px; padding:7px 9px; border:0; border-radius:7px; background:none; color:var(--ink); cursor:pointer; }
   .tk-task-activity button:hover, .tk-task-activity button:focus-visible { background:var(--raised); }
   .tk-task-activity span { display:flex; align-items:center; gap:5px; font-size:11px; font-weight:600; color:var(--accent); }
@@ -1608,6 +1608,8 @@ export const TAKSAL_CSS = `
   }
 
   /* Editorial Streaming Chat Thread (zero nested boxes for reasoning/tools) */
+  .tk-task-heading { display:grid; min-width:0; gap:1px; line-height:1.2; }
+  .tk-task-heading small { font-size:11px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; direction:rtl; text-align:left; color:var(--ink-muted); }
   .tk-all-tasks { width:100%; display:flex; justify-content:space-between; padding:7px 7px 0; border:0; color:var(--ink-muted); background:transparent; font-size:11.5px; cursor:pointer; }
   .tk-all-tasks:hover { color:var(--accent); }
   .tk-task-finder { width:min(740px,91%); max-height:85%; display:flex; flex-direction:column; background:var(--surface); overflow:hidden; border-radius:14px; border:1px solid var(--line); box-shadow:0 18px 65px #1112; }
