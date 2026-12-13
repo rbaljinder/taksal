@@ -129,6 +129,9 @@ test('Wave 61.3: Sequential Merge Queue probes conflicts via git merge-tree, mer
   const dir = mkdtempSync(join(tmpdir(), 'taksal-w61-mq-'));
   try {
     git(dir, ['init', '-b', 'main']);
+    // The queue runs Git itself, outside the setup helper's author environment.
+    git(dir, ['config', '--local', 'user.name', 'Taksal Test']);
+    git(dir, ['config', '--local', 'user.email', 'test@taksal.dev']);
     writeFileSync(join(dir, 'shared.txt'), 'line 1\n', 'utf8');
     git(dir, ['add', 'shared.txt']);
     git(dir, ['commit', '-m', 'init']);
