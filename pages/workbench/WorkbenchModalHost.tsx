@@ -1,3 +1,4 @@
+import type { FolderSessionActions } from './LocalFolderPicker.tsx';
 /**
  * Memoized Workbench Modal Host (`pages/workbench/WorkbenchModalHost.tsx`).
  *
@@ -99,6 +100,7 @@ export interface ModalHostSessionRow {
 }
 
 export interface ModalHostWorkspaceRow {
+  readonly worktree_path?: string | null;
   readonly id: number;
   readonly name: string;
   readonly branch: string;
@@ -332,6 +334,7 @@ export interface WorkbenchModalHostProps {
   readonly setPrDraft: (v: boolean) => void;
   readonly setPrAutoCommit: (v: boolean) => void;
   readonly sessTitle: string;
+  readonly folderSession?: FolderSessionActions;
   readonly sessWsId: string;
   readonly sessExtraRepoIds: readonly number[];
   readonly sessRole: string;
@@ -756,7 +759,11 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
       repoItems: repoList.map((r) => ({ id: r.id, name: r.name })),
       workspaceOptions: workspaceList
         .filter((w) => w.status !== 'archived')
-        .map((w) => ({ value: String(w.id), label: w.name.endsWith(`(${w.branch})`) ? w.name : `${w.name} [${w.branch}]` })),
+        .map(w => ({
+          value: String(w.id), path: w.worktree_path,
+          label: w.worktree_path && workspaceList.some(other => other.name === w.name && other.id !== w.id)
+            ? w.worktree_path : w.name.endsWith(`(${w.branch})`) ? w.name : `${w.name} [${w.branch}]`,
+        })),
       unattachedWorkspaceOptions: workspaceList
         .filter((w) => w.status !== 'archived' && !activeAttached.some((a) => a.workspaceId === w.id))
         .map((w) => ({ value: String(w.id), label: w.name.endsWith(`(${w.branch})`) ? w.name : `${w.name} [${w.branch}]` })),
@@ -1286,6 +1293,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
           });
         }}
         sessTitle={sessTitle}
+        folderSession={props.folderSession}
         sessWsId={sessWsId}
         sessExtraRepoIds={sessExtraRepoIds}
         sessRole={sessRole}
@@ -1293,7 +1301,10 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
         sessRuntime={sessRuntime}
         sessProviderId={sessProviderId}
         onSessTitleChange={setSessTitle}
-        onSessWsIdChange={setSessWsId}
+        onSessWsIdChange={id => {
+          setSessWsId(id);
+          setSessExtraRepoIds([]);
+        }}
         onToggleSessExtraRepo={(repoId, checked) =>
           setSessExtraRepoIds((prev) => (checked ? [...prev, repoId] : prev.filter((id) => id !== repoId)))
         }

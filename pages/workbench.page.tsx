@@ -282,6 +282,8 @@ const page = definePage({
     'addDiffComment',
     'sendCommentToAgent',
     'startSession',
+    'browseLocalFolders',
+    'startFolderSession',
     'readWorktreeFile',
     'saveWorktreeFile',
     'runTerminalCommand',
@@ -805,14 +807,13 @@ function TaksalIDE() {
   const [attachAlias, setAttachAlias] = useState('');
 
   // Live-synced Mistri rows.
-  const repos = page.useRows('repository', { limit: 30 });
+  const repos = page.useRows('repository', { sort: 'id desc', limit: 100 });
   const workspaces = page.useRows('workspace', { sort: 'created_at desc', limit: 80 });
   const sessionWorkspaces = page.useRows('session_workspace', { limit: 240 });
   const providers = page.useRows('provider_account', { sort: 'priority asc', limit: 30 });
   const pendingApprovals = page.useRows('approval', { query: 'status = pending', sort: 'created_at desc', limit: 80 });
   const diffComments = page.useRows('diff_comment', { sort: 'created_at desc', limit: 100 });
 
-  const workspaceList = workspaces.data ?? [];
   const swList = sessionWorkspaces.data ?? [];
   const providerList = providers.data ?? [];
   const repoList = repos.data ?? [];
@@ -820,6 +821,11 @@ function TaksalIDE() {
   const diffCommentList = diffComments.data ?? [];
 
   const repoById = useMemo(() => new Map(repoList.map((r) => [r.id, r])), [repoList]);
+  // The database branch key may have a uniqueness suffix for a second checkout of the same branch.
+  const workspaceList = useMemo(() => (workspaces.data ?? []).map(w =>
+    w.worktree_path === repoById.get(w.repository_id)?.local_path
+      ? { ...w, branch: w.base_branch || 'Local folder' } : w
+  ), [workspaces.data, repoById]);
   const workspaceById = useMemo(() => new Map(workspaceList.map((w) => [w.id, w])), [workspaceList]);
 
   // Build attached workspaces list for any session via `session_workspace` + primary fallback.
@@ -1130,6 +1136,9 @@ function TaksalIDE() {
   const cmdAddDiffComment = page.useCommand('addDiffComment');
   const cmdSendComment = page.useCommand('sendCommentToAgent');
   const cmdStartSession = page.useCommand('startSession');
+  const cmdBrowseFolders = page.useCommand('browseLocalFolders');
+  const cmdFolderSession = page.useCommand('startFolderSession');
+  const canOpenFolder = cmdFolderSession.granted && cmdBrowseFolders.granted;
   const cmdReadFile = page.useCommand('readWorktreeFile');
   const cmdSaveFile = page.useCommand('saveWorktreeFile');
   const cmdRunTerminal = page.useCommand('runTerminalCommand');
@@ -1948,8 +1957,20 @@ function TaksalIDE() {
     onToggleObserveTab: () => setMainTab((t) => (t === 'observe' ? 'workspace' : 'observe')),
   });
 
-  function openNewSession() {
-    if (focusedWorkspace) setSessWsId(String(focusedWorkspace.id));
+  function showCreatedSession(id: number) {
+    setSidebarQuery('');
+    setDeepSearchHits(null);
+    setSelectedProjectId('all');
+    focusSession(id);
+  }
+
+  function openNewSession(destination?: 'folder') {
+    const selected = selectedProjectId === 'all' ? focusedWorkspace
+      : workspaceList.find(w => w.repository_id === selectedProjectId && w.status !== 'archived');
+    setSessWsId(destination === 'folder' ? 'folder' : String(selected?.id ?? focusedWorkspace?.id ?? ''));
+    setSessTitle('');
+    setSessRole('lead');
+    setSessExtraRepoIds([]);
     setSessProviderId('');
     setSessMode('ask');
     setModal('session');
@@ -5064,6 +5085,7 @@ function TaksalIDE() {
       togglePlanMode,
       toggleFullAccess,
       openNewSession,
+      openFolder: canOpenFolder ? () => openNewSession('folder') : undefined,
       openShortcuts: () => setShortcutsOpen(true),
       openRenameSession: () => {
         if (activeSession) openRenameModal(activeSession);
@@ -5690,7 +5712,7 @@ function TaksalIDE() {
             onDeepSearchSubmit={() => void handleDeepSessionSearch()}
             onSelectSession={(id) => setSessionParam(id)}
             onToggleTreeNode={toggleTreeNode}
-            onNewSession={openNewSession}
+            onNewSession={() => openNewSession()}
             onNewSubagent={() => setModal('subagent')}
             onOpenRaceCompare={() => setMainTab('race')}
             onToggleWatch={toggleWatchSession}
@@ -5737,7 +5759,8 @@ function TaksalIDE() {
             onBulkArchiveSelected={() => void handleBulkArchiveSessions()}
             projects={repoList.map((r) => ({
               id: r.id,
-              label: r.name || r.slug.split('/').pop() || r.slug,
+              label: repoList.some(other => other.name === r.name && other.id !== r.id)
+                ? r.local_path : r.name || r.slug.split('/').pop() || r.slug,
               slug: r.slug,
             }))}
             selectedProjectId={selectedProjectId}
@@ -5749,10 +5772,7 @@ function TaksalIDE() {
                 if (matchingWs) setSessWsId(String(matchingWs.id));
               }
             }}
-            onAddProject={() => {
-              setMainTab('github');
-              notify('info', 'Register or discover repositories in GitHub Cockpit, or attach a worktree from any session.');
-            }}
+            onAddProject={canOpenFolder ? () => openNewSession('folder') : undefined}
             draftSessionIds={draftSessionIds}
           />
 
@@ -6955,7 +6975,26 @@ function TaksalIDE() {
             spendBudget={spendBudget}
             notify={notify}
             runAction={runAction}
-            setSessionParam={focusSession}
+            setSessionParam={showCreatedSession}
+            folderSession={canOpenFolder ? {
+              browse: async path => {
+                const result = await cmdBrowseFolders.run({}, { path });
+                if (result.status === 'applied' && result.output) return result.output;
+                throw new Error(result.status === 'refused' ? result.message : 'Could not read this folder.');
+              },
+              start: async path => {
+                const result = await cmdFolderSession.run({}, {
+                  path, title: sessTitle.trim() || undefined, agent_role: sessRole, permission_mode: sessMode,
+                  runtime_kind: runtimeForProvider(providerList.find(p => String(p.id) === sessProviderId)?.provider),
+                  provider_account_id: Number(sessProviderId),
+                });
+                if (result.status !== 'applied' || !result.output?.session_id) {
+                  throw new Error(result.status === 'refused' ? result.message : 'Check the session list before retrying.');
+                }
+                showCreatedSession(result.output.session_id);
+                setModal(null);
+              },
+            } : undefined}
             setMainTab={setMainTab}
             setShowChatPane={setShowChatPane}
             setComposerText={setComposerText}

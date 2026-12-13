@@ -17,6 +17,7 @@ export type Commands = {
   archiveWorkspace: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["archiveWorkspace"]> };
   attachWorkspaceToSession: { target: "session"; targets: "one"; input: "repository_id" | "workspace_id" | "branch" | "alias" | "added_by"; output: CommandOutput<CommandModule["attachWorkspaceToSession"]> };
   blameWorkspaceFile: { target: "workspace"; targets: "one"; input: "path"; output: CommandOutput<CommandModule["blameWorkspaceFile"]> };
+  browseLocalFolders: { target: "repository"; targets: "none"; input: "path"; output: CommandOutput<CommandModule["browseLocalFolders"]> };
   cancelActiveSessionTurn: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["cancelActiveSessionTurn"]> };
   cancelGithubActionRun: { target: "repository"; targets: "one"; input: "repo_slug" | "run_id"; output: CommandOutput<CommandModule["cancelGithubActionRun"]> };
   cancelTerminalCommand: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["cancelTerminalCommand"]> };
@@ -120,7 +121,8 @@ export type Commands = {
   sendConnectorTestAlert: { target: "connector"; targets: "one"; input: "event_kind" | "title" | "body"; output: CommandOutput<CommandModule["sendConnectorTestAlert"]> };
   sendPrompt: { target: "session"; targets: "one"; input: "prompt"; output: CommandOutput<CommandModule["sendPrompt"]> };
   spawnSubagent: { target: "session"; targets: "one"; input: "title" | "agent_role" | "prompt"; output: CommandOutput<CommandModule["spawnSubagent"]> };
-  startSession: { target: "workspace"; targets: "one"; input: "title" | "agent_role" | "runtime_kind" | "permission_mode" | "full_access" | "provider_account_id" | "extra_repository_ids"; output: CommandOutput<CommandModule["startSession"]> };
+  startFolderSession: { target: "repository"; targets: "none"; input: "path" | "title" | "agent_role" | "runtime_kind" | "permission_mode" | "provider_account_id"; output: CommandOutput<CommandModule["startFolderSession"]> };
+  startSession: { target: "workspace"; targets: "one"; input: "title" | "agent_role" | "runtime_kind" | "permission_mode" | "provider_account_id" | "full_access" | "extra_repository_ids"; output: CommandOutput<CommandModule["startSession"]> };
   startSessionFromExternalItem: { target: "external_item"; targets: "one"; input: "repository_id"; output: CommandOutput<CommandModule["startSessionFromExternalItem"]> };
   startSessionService: { target: "session"; targets: "one"; input: "workspace_id" | "name" | "command" | "port" | "process_id"; output: CommandOutput<CommandModule["startSessionService"]> };
   steerSession: { target: "session"; targets: "one"; input: "directive"; output: CommandOutput<CommandModule["steerSession"]> };

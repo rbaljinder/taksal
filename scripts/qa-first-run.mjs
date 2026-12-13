@@ -1,7 +1,8 @@
 // Exercise the CLI's real empty-database path without inheriting provider credentials.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -63,6 +64,52 @@ try {
   await composer.fill('Second draft');
   const select = title => page.locator('aside').getByText(title, { exact: true }).first().click();
   const waitDraft = text => page.waitForFunction(t => document.querySelector('.tk-composer-card textarea')?.value === t, text);
+  // Switch projects without restarting, even if the folder and branch names coincide.
+  const sibling = join(root, 'other', 'atlas-dashboard');
+  mkdirSync(sibling, { recursive: true });
+  execFileSync('git', ['init', '-q', '-b', 'feature/activity'], { cwd: sibling, env });
+  const plain = join(root, 'Release notes');
+  mkdirSync(plain);
+  const folderPath = modal.getByPlaceholder('~/Projects/my-app');
+  const start = async (title, path) => {
+    await modal.getByRole('button', { name: 'Start Session' }).click();
+    await modal.waitFor({ state: 'hidden' });
+    await page.locator('.tk-start-footer code').filter({ hasText: path }).waitFor();
+    await waitDraft('');
+    const db = new DatabaseSync(env.TAKSAL_DB, { readOnly: true });
+    try {
+      const links = db.prepare(`SELECT s.parent_session_id, s.permission_mode, sw.role, w.worktree_path
+        FROM session s JOIN session_workspace sw ON s.id = sw.session_id
+        JOIN workspace w ON sw.workspace_id = w.id WHERE s.title = ?`).all(title);
+      assert.deepEqual(links.map(row => ({ ...row })), [
+        { parent_session_id: null, permission_mode: 'ask', role: 'primary', worktree_path: path },
+      ]);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM workspace WHERE worktree_path = ?').get(path).n, 1);
+    } finally { db.close(); }
+  };
+  await button('Open folder').click();
+  await folderPath.fill(join(root, 'missing'));
+  await modal.getByPlaceholder('What will this session work on?').fill('Independent task');
+  await button('Start Session').click();
+  await modal.getByRole('alert').filter({ hasText: 'Cannot open this folder' }).waitFor();
+  await folderPath.fill('~/other');
+  await modal.getByRole('button', { name: 'Browse', exact: true }).click();
+  await modal.getByRole('button', { name: 'atlas-dashboard', exact: true }).click();
+  await page.waitForFunction(path => document.querySelector('dialog input[placeholder="~/Projects/my-app"]')?.value === path, sibling);
+  await start('Independent task', sibling);
+  await button('New coding session').click();
+  await modal.getByRole('button', { name: 'Open folder' }).click();
+  await folderPath.fill(plain);
+  await start('Work on Release notes', plain);
+  assert.ok(!existsSync(join(plain, '.git')));
+  const alias = join(root, 'alias');
+  symlinkSync(sibling, alias, 'dir');
+  await page.keyboard.press('Control+k');
+  await page.getByPlaceholder(/Jump to file, session, or command/).fill('Open folder');
+  await page.getByText('Open folder in a new session', { exact: true }).first().click();
+  await folderPath.fill(alias);
+  await modal.getByPlaceholder('What will this session work on?').fill('Another task');
+  await start('Another task', sibling);
   await select('Work on atlas-dashboard');
   await waitDraft(original);
   await select('Check activity feed');
@@ -119,7 +166,7 @@ try {
   assert.notEqual(await other.evaluate(() => sessionStorage.getItem('taksal:presence-tab')), tabId);
   await other.close();
   assert.deepEqual(errors, []);
-  console.log('PASS fresh checkout, setup, mentions, sessions, drafts, review, layout, queue capacity and recovery');
+  console.log('PASS fresh checkout, setup, mentions, independent folder sessions, drafts, review, layout, queue capacity and recovery');
 } catch (err) {
   console.error((await page?.locator('body').innerText())?.slice(-1800));
   throw err;

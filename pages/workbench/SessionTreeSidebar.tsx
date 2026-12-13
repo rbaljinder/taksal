@@ -1,3 +1,4 @@
+import { FolderIcon } from './LocalFolderPicker.tsx';
 import { shortcut } from './desktopLayout.ts';
 import { resizeKeys } from './desktopControls.tsx';
 /**
@@ -138,12 +139,13 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
 }: SessionTreeSidebarProps<T>) {
   if (mode === 'hidden') return null;
 
-  const initials = new Map<string, number>();
+  const labelFor = (title: string) => mode === 'thin' ? sessionMonogram(title) : title;
+  const counts = new Map<string, number>();
   for (const session of allNonArchivedSessions) {
-    const key = sessionMonogram(session.title);
-    initials.set(key, (initials.get(key) ?? 0) + 1);
+    const key = labelFor(session.title);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
   }
-  const ambiguous = (title: string) => (initials.get(sessionMonogram(title)) ?? 0) > 1;
+  const ambiguous = (title: string) => (counts.get(labelFor(title)) ?? 0) > 1;
   if (mode === 'thin') {
     return (
       <aside
@@ -707,15 +709,9 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
               />
             </div>
             {onAddProject && (
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-xs"
-                style={{ height: 26, padding: '0 6px', flexShrink: 0 }}
-                onClick={onAddProject}
-                title="Register or open a local Git repository"
-                aria-label="Add project repository"
-              >
-                <UiIcon name="plus" size={11} />
+              <button type="button" className="tk-ghost tk-ghost-sm" onClick={onAddProject}
+                title="Start a new session in another repository or folder">
+                <FolderIcon/> Open folder
               </button>
             )}
           </div>

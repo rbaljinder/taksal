@@ -1036,6 +1036,22 @@ export const TAKSAL_CSS = `
   .tk-start-agent { border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line)); border-radius:12px; padding:16px; background:linear-gradient(110deg,color-mix(in srgb,var(--accent) 8%,var(--surface)),var(--surface)); margin-bottom:26px; }
   .tk-start-agent .tk-dot { background:var(--status-warning); }
   .tk-start-agent[data-ready=true] .tk-dot { background:var(--status-good); }
+  .tk-destination.tk-seg-track { height:34px; flex-shrink:0; padding:3px; }
+  .tk-destination .tk-seg { flex:1; height:100%; font-size:12px; }
+  .tk-session-path { overflow-wrap:anywhere; color:var(--ink-muted); font-size:12px; margin-top:-6px; }
+  .tk-folder-picker { display:grid; gap:8px; grid-template-columns:minmax(0,1fr); }
+  .tk-folder-input { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:8px; }
+  .tk-folder-input input { font-family:var(--mono); }
+  .tk-folder-picker [role=alert] { font-size:13px; overflow-wrap:anywhere; border-left:3px solid #d97706; padding:4px 10px; }
+  .tk-folder-list { max-height:clamp(108px,19vh,200px); overflow:auto; border:1px solid var(--line); border-radius:8px; padding:4px; }
+  .tk-folder-list button, .tk-folder-list p {
+    display:flex; width:100%; align-items:center; gap:8px; margin:0; padding:7px 9px; font:inherit;
+    color:var(--ink-muted); font-size:13px; background:none; border:0; border-radius:5px; text-align:left;
+  }
+  .tk-folder-list button { cursor:pointer; color:var(--ink); }
+  .tk-folder-list svg { flex:none; color:var(--accent); }
+  .tk-folder-list span { overflow-wrap:anywhere; }
+  .tk-folder-list button:hover, .tk-folder-list button:focus-visible { background:var(--raised); }
   .tk-start-agent p, .tk-session-hint { margin:4px 0 0; font-size:13px; line-height:1.5; color:var(--ink-muted); }
   .tk-start-agent button { min-height:32px; }
   .tk-starters { display:grid; gap:10px; grid-template-columns:repeat(2,minmax(0,1fr)); margin:10px 0 18px; }

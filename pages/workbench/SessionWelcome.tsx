@@ -25,6 +25,7 @@ interface WelcomeProps {
 
 export function SessionWelcome(p: WelcomeProps) {
   const git = p.status;
+  const localFolder = p.checkout === 'Local folder' && !git;
   const dirty = !!git?.changed;
   const ready = p.model?.tier === 'ready';
   const starters: { title: string; detail: string; icon: UiIconName; prompt?: string }[] = [
@@ -52,7 +53,7 @@ export function SessionWelcome(p: WelcomeProps) {
         </div>
         <button type="button" className="tk-ghost" onClick={p.onBrowse}>Browse files →</button>
       </div>
-      <div className="tk-start-git">
+      {!localFolder && <div className="tk-start-git">
         <code title={p.path ?? undefined}>{git?.branch || p.branch}</code>
         <span role="status">{git === undefined ? 'Checking Git…' : !git ? 'Git status unavailable' :
           dirty ? `${git.changed} changed file${git.changed === 1 ? '' : 's'}` : 'Working tree clean'}</span>
@@ -61,7 +62,7 @@ export function SessionWelcome(p: WelcomeProps) {
           <UiIcon name="refresh" size={14}/>
         </button>
         {git && dirty && <span className="tk-start-counts">{git.staged} staged · {git.modified} unstaged · {git.untracked} untracked</span>}
-      </div>
+      </div>}
       <div className="tk-start-agent" data-ready={ready}>
         <span className="tk-dot" />
         <div style={{ flex: 1 }}>
@@ -86,7 +87,7 @@ export function SessionWelcome(p: WelcomeProps) {
       </div>
       <div className="tk-start-footer">
         <code title={p.path ?? undefined}>{p.path ?? 'Workspace path unavailable'}</code>
-        <button type="button" className="tk-ghost tk-ghost-sm" onClick={p.onWorktree}>Create worktree</button>
+        {!localFolder && <button type="button" className="tk-ghost tk-ghost-sm" onClick={p.onWorktree}>Create worktree</button>}
         <button type="button" className="tk-ghost tk-ghost-sm" onClick={p.onAttach}>Attach repo</button>
       </div>
     </div>

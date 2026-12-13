@@ -9,6 +9,7 @@
  * - `gitHistoryCommands.ts` (Hunks, Commits, Blame, Stash/Branch, Prompt Templates, Handoff, Multi-Repo Sync)
  * - `intelligenceCommands.ts` (Workflow DAGs, Memory, Personas, Conflicts, Visual Baselines, Analytics, Diagnostics)
  */
+import { inspectLocalFolder, listLocalFolders } from './server/localFolders.ts';
 import { runtimeForProvider } from './shared/providerRuntime.ts';
 import { existsSync } from 'node:fs';
 import {
@@ -753,12 +754,131 @@ export const archiveWorkspace = defineCommand({
     }
 
     const repo = await sources.taksal.repository.get(record.repository_id);
+    if (repo.local_path === record.worktree_path) refuse('Archive individual sessions to keep the original folder intact.');
     await removeWorktree(repo.local_path, record.worktree_path);
     return { removed: true };
   },
   async handle({ db, record }) {
     await db.workspace.update(record, { status: 'archived' });
     return { message: `Archived workspace "${record.name}" and cleaned up worktree.` };
+  },
+});
+
+const sessionSettings = {
+  agent_role: field.choice(['lead', 'coder', 'researcher', 'reviewer', 'cli_worker'] as const, {
+    optional: true,
+  }),
+  runtime_kind: field.choice(['native', 'acp_claude', 'acp_codex', 'acp_gemini', 'acp_custom'] as const, {
+    optional: true,
+  }),
+  permission_mode: field.choice(['plan', 'ask', 'auto'] as const, {
+    optional: true,
+  }),
+  provider_account_id: field.choice({
+    from: 'provider_account',
+    labelColumn: 'name',
+    label: 'Provider account',
+    optional: true,
+  }),
+};
+
+function sessionValues(workspaceId: number, input: {
+  title: string;
+  agent_role?: string;
+  runtime_kind?: string;
+  permission_mode?: string;
+  full_access?: boolean;
+}, providerAccountId: number | null, stamp: string) {
+  return {
+    workspace_id: workspaceId,
+    parent_session_id: null,
+    title: input.title.trim(),
+    agent_role: (input.agent_role as AgentRoleKind | undefined) ?? 'lead',
+    runtime_kind: (input.runtime_kind as RuntimeKind | undefined) ?? 'native',
+    permission_mode: (input.permission_mode as PermissionMode | undefined) ?? 'auto',
+    provider_account_id: providerAccountId,
+    model_override: null,
+    race_group: null,
+    acp_session_id: null,
+    checkpoint_json: null,
+    status: 'idle',
+    turns_count: 0,
+    tokens_used: 0,
+    last_error: null,
+    pinned: false,
+    archived: false,
+    full_access: Boolean(input.full_access && input.permission_mode !== 'plan'),
+    created_at: stamp,
+    updated_at: stamp,
+  } as const;
+}
+
+export const browseLocalFolders = defineCommand({
+  source: home,
+  target: 'repository',
+  targets: 'none',
+  input: { path: field.text({ max: 4096 }) },
+  output: shape({
+    path: text({ max: 4096 }), parent: text({ max: 4096 }),
+    folders: list(text({ max: 255 }), { max: 200 }), truncated: bool(),
+  }),
+  async prepare(_, input) { return listLocalFolders(input.path); },
+  async handle({ prepared }) { return prepared; },
+});
+
+// Register the folder and open the independent session in one transaction.
+export const startFolderSession = defineCommand({
+  source: home,
+  target: 'repository',
+  targets: 'none',
+  read: ['provider_account', 'workspace'],
+  write: ['repository', 'workspace', 'session', 'session_workspace'],
+  input: {
+    path: field.text({ max: 4096 }),
+    title: field.text({ optional: true, max: 140 }),
+    ...sessionSettings,
+  },
+  output: shape({ session_id: int() }),
+  async prepare(_, input) { return inspectLocalFolder(input.path); },
+  async handle({ db, prepared: folder, now }, input) {
+    if (!input.provider_account_id) refuse('Choose an agent and model.');
+    const account = await db.provider_account.get(Number(input.provider_account_id));
+    if (account.status === 'disabled') refuse('Selected provider account is disabled.');
+    const stamp = isoNow(now);
+    let workspace = await db.workspace.where({ worktree_path: folder.path }).first();
+    if (workspace?.status === 'archived') refuse('This workspace is archived.');
+    let repo = workspace ? await db.repository.get(workspace.repository_id)
+      : await db.repository.where({ local_path: folder.path }).first();
+    if (repo && !repo.active) refuse('This project is inactive.');
+    // Both slug and branch are globally unique in the current schema. Neither identifies a checkout.
+    if (!repo) {
+      let slug = folder.slug;
+      for (let i = 2; await db.repository.where({ slug }).first(); i++) slug = `${folder.slug}-${i}`;
+      repo = await db.repository.insert({
+        name: folder.name, slug, local_path: folder.path, default_branch: folder.branch,
+        setup_script: null, remote_url: null, active: true, watched: false,
+      });
+    }
+    if (!workspace) {
+      const base = folder.branch || 'local';
+      let branch = base;
+      for (let i = 2; await db.workspace.where({ branch }).first(); i++) branch = `${base}-${i}`;
+      workspace = await db.workspace.insert({
+        repository_id: repo.id, name: `${folder.name} (${folder.branch || 'Local folder'})`,
+        branch, base_branch: folder.branch, worktree_path: folder.path, status: 'ready',
+        files_changed: 0, insertions: 0, deletions: 0, diff_summary: null,
+        pr_url: null, is_race_winner: false, created_at: stamp,
+      });
+    }
+    const session = await db.session.insert(sessionValues(workspace.id, {
+      ...input, permission_mode: input.permission_mode ?? 'ask',
+      title: input.title?.trim() || `Work on ${folder.name}`.slice(0, 140),
+    }, account.id, stamp));
+    await db.session_workspace.insert({
+      session_id: session.id, workspace_id: workspace.id, role: 'primary',
+      alias: repo.slug, added_by: 'auto', created_at: stamp,
+    });
+    return { session_id: session.id };
   },
 });
 
@@ -772,22 +892,8 @@ export const startSession = defineCommand({
   write: ['session', 'session_workspace', 'workspace'],
   input: {
     title: field.text({ label: 'Session title', min: 2, max: 140, placeholder: 'Implement JWT refresh flow' }),
-    agent_role: field.choice(['lead', 'coder', 'researcher', 'reviewer', 'cli_worker'] as const, {
-      optional: true,
-    }),
-    runtime_kind: field.choice(['native', 'acp_claude', 'acp_codex', 'acp_gemini', 'acp_custom'] as const, {
-      optional: true,
-    }),
-    permission_mode: field.choice(['plan', 'ask', 'auto'] as const, {
-      optional: true,
-    }),
+    ...sessionSettings,
     full_access: field.bool({ optional: true }),
-    provider_account_id: field.choice({
-      from: 'provider_account',
-      labelColumn: 'name',
-      label: 'Provider account',
-      optional: true,
-    }),
     extra_repository_ids: field.text({
       optional: true,
       max: 200,
@@ -888,28 +994,7 @@ export const startSession = defineCommand({
     }
 
     const stamp = isoNow(now);
-    const created = await db.session.insert({
-      workspace_id: record.id,
-      parent_session_id: null,
-      title: input.title.trim(),
-      agent_role: (input.agent_role as AgentRoleKind | undefined) ?? 'lead',
-      runtime_kind: (input.runtime_kind as RuntimeKind | undefined) ?? 'native',
-      permission_mode: (input.permission_mode as PermissionMode | undefined) ?? 'auto',
-      provider_account_id: providerAccountId,
-      model_override: null,
-      race_group: null,
-      acp_session_id: null,
-      checkpoint_json: null,
-      status: 'idle',
-      turns_count: 0,
-      tokens_used: 0,
-      last_error: null,
-      pinned: false,
-      archived: false,
-      full_access: Boolean(input.full_access && input.permission_mode !== 'plan'),
-      created_at: stamp,
-      updated_at: stamp,
-    });
+    const created = await db.session.insert(sessionValues(record.id, input, providerAccountId, stamp));
 
     await db.session_workspace.insert({
       session_id: created.id,
@@ -2949,6 +3034,8 @@ export default defineCommands({
   commitWorkspace,
   archiveWorkspace,
   startSession,
+  browseLocalFolders,
+  startFolderSession,
   sendPrompt,
   steerSession,
   switchModel,

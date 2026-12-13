@@ -85,6 +85,7 @@ export interface UseWorkbenchCommandPaletteOptions {
     readonly togglePlanMode: () => void;
     readonly toggleFullAccess: () => void;
     readonly openNewSession: () => void;
+    readonly openFolder?: () => void;
     readonly openShortcuts: () => void;
     readonly openRenameSession: () => void;
     readonly openAttachRepo: () => void;
@@ -169,6 +170,7 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
       },
       { id: 'open-shortcuts', label: 'Keyboard Shortcuts Cheat Sheet', shortcut: '?', group: 'Help' },
       { id: 'new-session', label: 'New Coding Session (Single or Multi-Repo)', group: 'Sessions' },
+      ...(actions.openFolder ? [{ id: 'open-folder', label: 'Open folder in a new session', group: 'Sessions' }] : []),
       ...(activeSession
         ? [
             {
@@ -269,6 +271,7 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
     ];
     return rankPaletteItems(raw, paletteFrecency);
   }, [
+    !!actions.openFolder,
     activeSession,
     focusedWorkspace,
     isMultiRepoSession,
@@ -412,6 +415,9 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
           break;
         case 'toggle-full-access':
           actions.toggleFullAccess();
+          break;
+        case 'open-folder':
+          actions.openFolder?.();
           break;
         case 'new-session':
           actions.openNewSession();

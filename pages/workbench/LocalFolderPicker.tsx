@@ -1,0 +1,72 @@
+import { useState } from 'react';
+import { TextField } from '@mistriwork/mistri/page';
+
+interface Directory {
+  path: string;
+  parent: string;
+  folders: readonly string[];
+  truncated: boolean;
+}
+
+export interface FolderSessionActions {
+  browse: (path: string) => Promise<Directory>;
+  start: (path: string) => Promise<void>;
+}
+
+export function FolderIcon() {
+  return <svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5">
+    <path d="M2 5a1.5 1.5 0 0 1 1.5-1.5H8l2 2h6.5A1.5 1.5 0 0 1 18 7v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 15Z"/>
+  </svg>;
+}
+
+export function LocalFolderPicker({ path, onChange, browse, busy, onBusy, error, onError }: {
+  path: string;
+  onChange: (path: string) => void;
+  browse: FolderSessionActions['browse'];
+  busy: boolean;
+  onBusy: (busy: boolean) => void;
+  error: string;
+  onError: (message: string) => void;
+}) {
+  const [directory, setDirectory] = useState<Directory>();
+  const open = async (target: string) => {
+    if (busy) return;
+    onBusy(true);
+    onError('');
+    try {
+      const next = await browse(target);
+      setDirectory(next);
+      onChange(next.path);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : 'Could not read this folder.');
+    } finally {
+      onBusy(false);
+    }
+  };
+  return <div className="tk-folder-picker">
+    <div className="tk-folder-input">
+      <div onKeyDown={e => {
+        if (e.key === 'Enter') { e.preventDefault(); void open(path || '~'); }
+      }}>
+        <TextField label="Folder path" placeholder="~/Projects/my-app" value={path} disabled={busy}
+          onValueChange={value => { onChange(value); onError(''); setDirectory(undefined); }}/>
+      </div>
+      <button type="button" className="tk-btn-secondary" disabled={busy} onClick={() => void open(path || '~')}>
+        Browse
+      </button>
+    </div>
+    {error && <div role="alert">{error}</div>}
+    {directory && <div className="tk-folder-list" key={directory.path} aria-label="Folders" role="group">
+      {directory.parent !== directory.path && <button type="button" disabled={busy} onClick={() => void open(directory.parent)}>
+        ↑ Up one level
+      </button>}
+      {directory.folders.map(name => <button type="button" key={name} disabled={busy}
+        onClick={() => void open(directory.path + (/[\\/]$/.test(directory.path) ? '' : '/') + name)}>
+        <FolderIcon/><span>{name}</span>
+      </button>)}
+      {!directory.folders.length && <p>No visible subfolders</p>}
+      {directory.truncated && <p>Showing the first 200 folders. Paste a full path to open another.</p>}
+    </div>}
+    <p className="tk-session-hint">Choose a repository or folder on the computer running Taksal. This session starts with only that folder.</p>
+  </div>;
+}

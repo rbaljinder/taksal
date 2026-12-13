@@ -274,6 +274,7 @@ export async function commitWorktree(
 export async function removeWorktree(repoPath: string, worktreePath: string): Promise<void> {
   const repoDir = resolve(repoPath);
   const wtDir = resolve(worktreePath);
+  if (repoDir === wtDir) throw new Error('Cannot remove the original project folder.');
   if (existsSync(repoDir)) {
     const repoSandbox = createWorkspaceSandbox({ rootDir: repoDir });
     const res = await repoSandbox.exec(`git worktree remove --force ${shellQuote(wtDir)}`);

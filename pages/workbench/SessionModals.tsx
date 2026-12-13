@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { LocalFolderPicker, type FolderSessionActions } from './LocalFolderPicker.tsx';
 /**
  * Session, Worktree, Multi-Repo Attach & GitHub PR Modals (`pages/workbench/SessionModals.tsx`).
  */
@@ -5,6 +7,7 @@ import { Checkbox, Select, TextArea, TextField } from '@mistriwork/mistri/page';
 import { ModalFooter, ModalShell } from './ModalPrimitives.tsx';
 
 export interface SelectOptionItem {
+  readonly path?: string | null;
   readonly value: string;
   readonly label: string;
 }
@@ -213,6 +216,7 @@ export function OpenPrModal({
 }
 
 export function NewSessionModal({
+  folderSession,
   title,
   wsId,
   extraRepoIds,
@@ -234,6 +238,7 @@ export function NewSessionModal({
   onClose,
   onConfirm,
 }: {
+  readonly folderSession?: FolderSessionActions;
   readonly title: string;
   readonly wsId: string;
   readonly extraRepoIds: readonly number[];
@@ -255,37 +260,65 @@ export function NewSessionModal({
   readonly onClose: () => void;
   readonly onConfirm: () => void;
 }) {
+  const [path, setPath] = useState('');
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const [previous, setPrevious] = useState(wsId === 'folder' ? workspaceOptions[0]?.value : wsId);
+  const local = wsId === 'folder' && folderSession;
+  const selected = workspaceOptions.find(option => option.value === wsId);
+  const start = async () => {
+    if (!local) return onConfirm();
+    setError('');
+    setPending(true);
+    try { await local.start(path); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not start a session.'); }
+    finally { setPending(false); }
+  };
   return (
-    <ModalShell title="New coding session" onClose={onClose}>
+    <ModalShell title="New coding session" onClose={() => { if (!pending) onClose(); }}>
+      {folderSession && <div className="tk-seg-track tk-destination" role="group" aria-label="Session location">
+        <button type="button" className="tk-seg" data-active={!local} aria-pressed={!local}
+          disabled={pending || !previous} onClick={() => { if (local && previous) onWsIdChange(previous); }}>
+          Existing workspace
+        </button>
+        <button type="button" className="tk-seg" data-active={!!local} aria-pressed={!!local} disabled={pending}
+          onClick={() => { if (!local) { setPrevious(wsId); onWsIdChange('folder'); } }}>
+          Open folder
+        </button>
+      </div>}
+      {local ? <LocalFolderPicker path={path} onChange={setPath} browse={local.browse}
+        error={error} onError={setError} busy={pending} onBusy={setPending}/> : <>
+        <Select
+          label="Workspace and branch"
+          value={wsId}
+          onValueChange={onWsIdChange}
+          options={[...workspaceOptions]}
+        />
+        {selected?.path && <code className="tk-session-path">{selected.path}</code>}
+        <button type="button" className="tk-ghost tk-ghost-sm" style={{ alignSelf: 'flex-start', color: 'var(--accent)' }}
+          onClick={onProvisionWorkspace}>+ Create isolated worktree</button>
+        {repoItems.length > 1 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span style={{ fontSize: 12, fontWeight: 600 }}>Attach additional repositories upfront (optional)</span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+              {repoItems.map((r) => (
+                <Checkbox
+                  key={r.id}
+                  label={r.name}
+                  checked={extraRepoIds.includes(r.id)}
+                  onCheckedChange={(next) => onToggleExtraRepo(r.id, next)}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+      </>}
       <TextField
-        label="Session title"
+        label={local ? 'Session title (optional)' : 'Session title'}
         value={title}
         onValueChange={onTitleChange}
         placeholder="What will this session work on?"
       />
-      <Select
-        label="Workspace and branch"
-        value={wsId}
-        onValueChange={onWsIdChange}
-        options={[...workspaceOptions]}
-      />
-      <button type="button" className="tk-ghost tk-ghost-sm" style={{ alignSelf: 'flex-start', color: 'var(--accent)' }}
-        onClick={onProvisionWorkspace}>+ Create isolated worktree</button>
-      {repoItems.length > 1 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={{ fontSize: 12, fontWeight: 600 }}>Attach additional repositories upfront (optional)</span>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-            {repoItems.map((r) => (
-              <Checkbox
-                key={r.id}
-                label={r.name}
-                checked={extraRepoIds.includes(r.id)}
-                onCheckedChange={(next) => onToggleExtraRepo(r.id, next)}
-              />
-            ))}
-          </div>
-        </div>
-      )}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
         <Select
           label="Agent role"
@@ -315,11 +348,11 @@ export function NewSessionModal({
       <Select label="Agent and model" value={providerId} onValueChange={onProviderIdChange} options={[...providerOptions]} />
       <p className="tk-session-hint">{runtime === 'native' ? 'Direct API' : 'Local CLI'} · You can switch models from the composer.</p>
       <ModalFooter
-        busy={busy}
+        busy={busy || pending}
         confirmLabel="Start Session"
-        disabled={title.trim().length < 2 || title.trim().length > 140 || !wsId || !providerId}
-        onCancel={onClose}
-        onConfirm={onConfirm}
+        disabled={(local ? !path.trim() : !selected || title.trim().length < 2) || title.trim().length > 140 || !providerId}
+        onCancel={() => { if (!pending) onClose(); }}
+        onConfirm={() => void start()}
       />
     </ModalShell>
   );

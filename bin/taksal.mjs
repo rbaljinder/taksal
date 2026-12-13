@@ -23,7 +23,7 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -380,18 +380,22 @@ function bootstrapFirstRun({ targetDir, demo }) {
     const primaryRuntime = initialPick.runtime;
     const primaryModelOverride = String(initialPick.row?.model_id ?? 'claude-sonnet-4-6');
 
-    const gitTop = tryGit(effectiveTarget, ['rev-parse', '--show-toplevel']) || effectiveTarget;
+    const checkoutRoot = tryGit(effectiveTarget, ['rev-parse', '--show-toplevel']);
+    const gitTop = realpathSync(checkoutRoot || effectiveTarget);
     const remoteUrl = tryGit(gitTop, ['remote', 'get-url', 'origin']) || null;
-    const headBranch = tryGit(gitTop, ['symbolic-ref', '--short', 'HEAD']) || 'main';
+    const headBranch = checkoutRoot ? tryGit(gitTop, ['symbolic-ref', '--short', 'HEAD']) || 'HEAD' : '';
     const ghSlug = parseGithubRemoteSlug(remoteUrl);
     const folderName = basename(gitTop) || 'workspace';
-    const repoSlug = ghSlug || folderName.toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
+    const baseSlug = ghSlug || folderName.toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
 
     let repoRow = bootDb
-      .prepare('SELECT id, name, slug, default_branch FROM repository WHERE local_path = ? OR slug = ? LIMIT 1')
-      .get(gitTop, repoSlug);
+      .prepare('SELECT id, name, slug, default_branch FROM repository WHERE local_path = ? LIMIT 1')
+      .get(gitTop);
 
     if (!repoRow) {
+      let repoSlug = baseSlug;
+      const taken = bootDb.prepare('SELECT id FROM repository WHERE slug = ?');
+      for (let i = 2; taken.get(repoSlug); i++) repoSlug = `${baseSlug}-${i}`;
       const insRepo = bootDb.prepare(`
         INSERT INTO repository (name, slug, local_path, default_branch, setup_script, remote_url, active, watched)
         VALUES (?, ?, ?, ?, NULL, ?, 1, 1)
@@ -412,17 +416,17 @@ function bootstrapFirstRun({ targetDir, demo }) {
 
     const wsCount = Number(bootDb.prepare('SELECT COUNT(*) AS n FROM workspace WHERE repository_id = ?').get(repoRow.id)?.n ?? 0);
     if (wsCount === 0) {
-      const wsBranch = `${headBranch}`;
-      const uniqueBranch = bootDb.prepare('SELECT id FROM workspace WHERE branch = ?').get(wsBranch)
-        ? `${wsBranch}-${repoRow.id}`
-        : wsBranch;
+      const wsBranch = headBranch || 'local';
+      let uniqueBranch = wsBranch;
+      const taken = bootDb.prepare('SELECT id FROM workspace WHERE branch = ?');
+      for (let i = 2; taken.get(uniqueBranch); i++) uniqueBranch = `${wsBranch}-${i}`;
       const wsId = Number(
         bootDb
           .prepare(`
             INSERT INTO workspace (repository_id, name, branch, base_branch, worktree_path, status, files_changed, insertions, deletions, diff_summary, pr_url, is_race_winner, created_at)
             VALUES (?, ?, ?, ?, ?, 'ready', 0, 0, 0, ?, NULL, 0, ?)
           `)
-          .run(repoRow.id, `${repoRow.name} (${headBranch})`, uniqueBranch, headBranch, gitTop, `Ready on ${repoRow.slug} (${headBranch})`, nowIso)
+          .run(repoRow.id, `${repoRow.name} (${headBranch || 'Local folder'})`, uniqueBranch, headBranch, gitTop, `Ready on ${repoRow.slug} (${headBranch || 'Local folder'})`, nowIso)
           .lastInsertRowid,
       );
       const sessId = Number(
