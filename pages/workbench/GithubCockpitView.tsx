@@ -1,3 +1,4 @@
+import { checkedHead, mergeBlocker } from '../../shared/prReadiness.ts';
 /**
  * Taksal GitHub Cockpit ("Never leave Taksal for GitHub").
  *
@@ -183,7 +184,7 @@ export interface GithubCockpitViewProps {
   readonly onInspectPr?: (prId: number) => void;
   readonly onOpenDoctor?: () => void;
   readonly onSubmitPrReview: (prId: number, event: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT', body: string) => void;
-  readonly onMergePr: (prId: number, method: 'squash' | 'merge' | 'rebase') => void;
+  readonly onMergePr: (prId: number, method: 'squash' | 'merge' | 'rebase', head: string) => void;
   readonly onRerunChecks: (prId: number) => void;
   readonly onTogglePrDraft?: (prId: number) => void;
   readonly onReplyPrThread?: (prId: number, body: string, file?: string, line?: number) => void;
@@ -208,7 +209,7 @@ export interface GithubCockpitViewProps {
     ref: string,
     inputs: Record<string, string>,
   ) => void;
-  readonly onMergePrTrain?: (repoId: number, prIds: readonly number[]) => void;
+  readonly onMergePrTrain?: (repoId: number, prIds: readonly number[], heads: string) => void;
   readonly onCascadeRebasePrStack?: (repoId: number, prIds: readonly number[], dryRun: boolean) => void;
   readonly onSyncPrProof?: (prId: number) => void;
   readonly onSendCiLogToAgent?: (summary: string) => void;
@@ -511,13 +512,7 @@ export function GithubCockpitView({
             const openList = activePrList.filter((p) => p.state !== 'merged' && p.state !== 'closed');
             if (openList.length < 2) return null;
             const byHead = new Map(openList.map((p) => [`${p.repo_slug}::${p.head_branch}`, p]));
-            const readyList = openList.filter(
-              (p) =>
-                (p.ci_status === 'passing' || p.ci_status === 'none') &&
-                (p.review_decision === 'approved' || p.review_decision === 'none') &&
-                (p.unresolved_comments ?? 0) === 0 &&
-                p.state !== 'draft',
-            );
+            const readyList = openList.filter(p => !mergeBlocker(p, latestVerifyStatus));
             return (
               <div
                 style={{
@@ -577,8 +572,14 @@ export function GithubCockpitView({
                       type="button"
                       className="tk-btn-secondary"
                       style={{ fontSize: 11, padding: '3px 9px' }}
-                      disabled={busy || readyList.length === 0}
-                      onClick={() => onMergePrTrain(defaultRepoId, openList.map((p) => p.id))}
+                      disabled={busy || readyList.length !== openList.length}
+                      onClick={() => {
+                        const names = readyList.map(p => `${p.repo_slug} #${p.pr_number} → ${p.base_branch}`).join('\n');
+                        if (window.confirm(`Squash and merge this train after live GitHub checks?\n${names}`)) {
+                          onMergePrTrain(defaultRepoId, readyList.map(p => p.id),
+                            JSON.stringify(Object.fromEntries(readyList.map(p => [p.id, checkedHead(p)]))));
+                        }
+                      }}
                       title="Merge ready PRs in topological dependency order"
                     >
                       Merge Train ({readyList.length}/{openList.length} ready)
@@ -693,6 +694,7 @@ export function GithubCockpitView({
               const isThreadsOpen = threadsPrId === pr.id;
               const mergeMethod = mergeMethodByPr[pr.id] ?? 'squash';
               const isMerged = pr.state === 'merged';
+              const blocker = mergeBlocker(pr, latestVerifyStatus);
               const unresolved = pr.unresolved_comments ?? threads.length;
               const isCiFailing = ['failing', 'failure', 'error', 'timed_out'].includes(
                 String(pr.ci_status || '').toLowerCase(),
@@ -701,6 +703,7 @@ export function GithubCockpitView({
               return (
                 <div
                   key={pr.id}
+                  className={inspectedPrId === pr.id ? 'tk-pr-inspecting' : undefined}
                   style={{
                     border: '1px solid var(--line)',
                     borderRadius: 'var(--radius)',
@@ -847,16 +850,25 @@ export function GithubCockpitView({
                             {isReviewOpen ? 'Close Review' : 'Review'}
                           </button>
 
-                          <button
-                            type="button"
-                            className="tk-ghost tk-ghost-sm"
-                            style={{ color: 'var(--status-good)', fontWeight: 600 }}
-                            disabled={busy}
-                            onClick={() => onMergePr(pr.id, mergeMethod)}
-                            title={`Merge PR #${pr.pr_number} via ${mergeMethod}`}
-                          >
-                            Merge
-                          </button>
+                          {blocker ? (
+                            <button type="button" className="tk-btn-secondary" disabled={busy}
+                              onClick={() => {
+                                if (unresolved && threads.length) setThreadsPrId(isThreadsOpen ? null : pr.id);
+                                else if (isCiFailing && onInspectPr) {
+                                  setInspectedPrId(pr.id);
+                                  setInspectorSubTab('overview');
+                                  onInspectPr(pr.id);
+                                } else onSyncCockpit();
+                              }}>{blocker}{!unresolved && !isCiFailing ? ' · Sync' : ''}</button>
+                          ) : (
+                            <button type="button" className="tk-primary-cta" disabled={busy}
+                              onClick={() => {
+                                const head = checkedHead(pr);
+                                if (window.confirm(`${mergeMethod} ${pr.repo_slug} #${pr.pr_number} from ${pr.head_branch} (${head.slice(0, 8)}) into ${pr.base_branch}? GitHub checks will run again before submission.`)) {
+                                  onMergePr(pr.id, mergeMethod, head);
+                                }
+                              }}>Merge…</button>
+                          )}
                         </>
                       )}
 
@@ -1097,20 +1109,20 @@ export function GithubCockpitView({
 
                   {/* Pre-Merge Gate Strip (GitHub CI + Review Decision + Unresolved Threads + Taksal SPEC Verify) */}
                   {!isMerged && (() => {
-                    const ciOk = pr.ci_status === 'passing' || pr.ci_status === 'none';
-                    const revOk = pr.review_decision === 'approved' || pr.review_decision === 'none';
-                    const thOk = (pr.unresolved_comments ?? 0) === 0;
-                    const readyOk = pr.state !== 'draft';
+                    const ciOk = pr.ci_status === 'passing';
+                    const revOk = pr.review_decision === 'approved';
+                    const thOk = pr.unresolved_comments === 0;
+                    const readyOk = pr.state === 'open';
                     const gateItems = [
                       { label: 'CI', ok: ciOk, detail: pr.ci_status || 'none' },
                       { label: 'Review', ok: revOk, detail: pr.review_decision.replace(/_/g, ' ') },
-                      { label: 'Threads', ok: thOk, detail: thOk ? '0 open' : `${pr.unresolved_comments} open` },
-                      { label: 'Ready', ok: readyOk, detail: readyOk ? 'ready' : 'draft' },
+                      { label: 'Threads', ok: thOk, detail: thOk ? '0 open' : pr.unresolved_comments == null ? 'unknown' : `${pr.unresolved_comments} open` },
+                      { label: 'Head', ok: readyOk && !!checkedHead(pr), detail: readyOk ? checkedHead(pr).slice(0, 8) || 'sync required' : pr.state },
                       ...(latestVerifyStatus
                         ? [{ label: 'Taksal Verify', ok: latestVerifyStatus === 'passed', detail: latestVerifyStatus }]
                         : []),
                     ];
-                    const allGreen = gateItems.every((g) => g.ok);
+                    const allGreen = !blocker;
                     return (
                       <div
                         className="tk-gh-gate"
@@ -1154,7 +1166,7 @@ export function GithubCockpitView({
                   {inspectedPrId === pr.id && (() => {
                     const detail = prDetailById[pr.id];
                     return (
-                      <div
+                      <div className="tk-pr-inspector"
                         style={{
                           borderTop: '1px solid var(--line)',
                           paddingTop: 10,

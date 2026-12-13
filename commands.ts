@@ -341,7 +341,7 @@ export const createWorkspace = defineCommand({
     branch: field.text({ label: 'Git branch', min: 2, max: 80, placeholder: 'feat/rate-limiter' }),
     base_branch: field.text({ optional: true, max: 80, placeholder: 'main' }),
   },
-  output: shape({ message: text({ max: 240 }) }),
+  output: shape({ workspace_id: int(), message: text({ max: 240 }) }),
   async prepare({ record, sources }, input) {
     if (!record.active) refuse('Repository is inactive.');
 
@@ -376,7 +376,7 @@ export const createWorkspace = defineCommand({
   async handle({ db, record, prepared, now }, input) {
     if (!record.active) refuse('Repository is inactive.');
 
-    await db.workspace.insert({
+    const created = await db.workspace.insert({
       repository_id: record.id,
       name: input.name.trim(),
       branch: prepared.branch,
@@ -395,7 +395,8 @@ export const createWorkspace = defineCommand({
     });
 
     return {
-      message: `Provisioned isolated worktree "${prepared.branch}" (${prepared.mode}) at ${prepared.worktreePath}.`,
+      workspace_id: created.id,
+      message: `Provisioned workspace "${prepared.branch}" (${prepared.mode}) at ${prepared.worktreePath}.`,
     };
   },
 });
@@ -1698,7 +1699,7 @@ export const switchModel = defineCommand({
     } else if (input.full_access === true && !input.permission_mode) {
       nextMode = 'auto';
     }
-    const modeDisplay = nextMode === 'plan' ? 'Plan (read-only)' : nextFullAccess ? 'Full Access' : 'Sandbox';
+    const modeDisplay = nextMode === 'plan' ? 'Plan (read-only)' : nextFullAccess ? 'Full Access' : nextMode === 'ask' ? 'Ask' : 'Auto';
     const stamp = isoNow(now);
 
     await db.session.update(record, {
@@ -2193,7 +2194,7 @@ export const approveRequest = defineCommand({
     const remainingPending = await db.approval.where({ session_id: sess.id, status: 'pending' });
     await db.session.update(sess, {
       status: remainingPending.length > 0 ? 'awaiting_approval' : 'idle',
-      ...(input.always_allow ? { permission_mode: 'auto' as const } : {}),
+      ...(input.always_allow ? { permission_mode: 'auto' as const, full_access: false } : {}),
       checkpoint_json: prepared.nextCheckpointJson,
       tokens_used: (sess.tokens_used ?? 0) + prepared.totalTokens,
       updated_at: stamp,
@@ -2203,7 +2204,7 @@ export const approveRequest = defineCommand({
       await db.message.insert({
         session_id: sess.id,
         role: 'system',
-        content: `Enabled Always Allow for "${record.tool_name}" → switched session to auto mode (destructive commands still gated).`,
+        content: `Approved "${record.tool_name}" and switched this session to Auto. Select Ask to restore prompts.`,
         reasoning: null,
         tool_name: 'approveRequest',
         model_used: prepared.modelId,

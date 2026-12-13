@@ -1,3 +1,4 @@
+import { DialogLayer } from './DialogLayer.tsx';
 /**
  * Per-Turn Worktree Checkpoints, Turn Diff Inspector & 1-Click Undo Modal (`pages/workbench/CheckpointsModal.tsx`).
  *
@@ -74,8 +75,7 @@ export function CheckpointsModal({
   const showDiffPane = Boolean(selectedCheckpointId || checkpointDiff || loadingDiff);
 
   return (
-    <div
-      className="tk-modal-backdrop"
+    <DialogLayer title="Checkpoints" onDismiss={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -85,9 +85,6 @@ export function CheckpointsModal({
         alignItems: 'center',
         justifyContent: 'center',
         padding: 16,
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
@@ -371,6 +368,6 @@ export function CheckpointsModal({
           )}
         </div>
       </section>
-    </div>
+    </DialogLayer>
   );
 }

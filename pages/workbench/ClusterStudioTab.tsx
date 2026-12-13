@@ -13,6 +13,7 @@ import {
   type MeshMailboxUiItem,
 } from './ClusterMeshPanel.tsx';
 import {
+  detectFleetFileOverlaps,
   FleetClusterView,
   type FleetClusterMode,
   type FleetSessionNode,
@@ -177,6 +178,71 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
   readonly onToggleSpecCheck?: (itemId: string, done: boolean) => void;
 }) {
   const activeSessions = sessionList.filter((s) => !s.archived);
+  const count = (status: string) => activeSessions.filter(s => s.status === status).length;
+  const waiting = activeSessions.filter(s => pendingApprovalList.some(a => a.session_id === s.id) || s.status === 'waiting' || s.status === 'awaiting_approval');
+  const fleet = activeSessions.map((s): FleetSessionNode => {
+    const att = attachedBySession.get(s.id) ?? [];
+    const primary = att[0];
+    const msgs = messagesBySession.get(s.id) ?? [];
+    const lastMsg = msgs[msgs.length - 1];
+    const modifiedFiles = att.flatMap((a) => {
+      const raw = extractPatchFromDiffSummary(a.diffSummary);
+      const sliced = splitUnifiedPatchByFile(raw);
+      return sliced.map((fp) => ({
+        repoId: a.repositoryId,
+        repoLabel: a.shortLabel,
+        workspaceId: a.workspaceId,
+        path: fp.path,
+      }));
+    });
+    return {
+      id: s.id,
+      parent_session_id: s.parent_session_id,
+      title: s.title,
+      agent_role: s.agent_role,
+      model_override: s.model_override,
+      status: s.status,
+      tokens_used: s.tokens_used,
+      estimated_cost_usd: s.estimated_cost_usd,
+      branch: primary?.branch ?? 'main',
+      repos: att.map((a) => a.shortLabel),
+      filesChanged: att.reduce((acc, a) => acc + a.filesChanged, 0),
+      insertions: att.reduce((acc, a) => acc + a.insertions, 0),
+      deletions: att.reduce((acc, a) => acc + a.deletions, 0),
+      modifiedFiles,
+      stream: observedStreamsMap[String(s.id)] ?? EMPTY_LIVE_STREAM_SNAPSHOT,
+      tools: (toolsBySession.get(s.id) ?? []).map((t) => ({
+        id: t.id,
+        session_id: t.session_id,
+        tool_name: t.tool_name,
+        label: t.label,
+        status: t.status,
+        duration_ms: t.duration_ms,
+        created_at: String(t.created_at),
+      })),
+      pendingApprovals: pendingApprovalList
+        .filter((a) => a.session_id === s.id)
+        .map((a) => ({
+          id: a.id,
+          session_id: a.session_id,
+          tool_name: a.tool_name,
+          command_preview: a.command_preview,
+          risk_level: a.risk_level,
+        })),
+      processes: (processesBySession.get(s.id) ?? []).map((p) => ({
+        id: p.id,
+        session_id: p.session_id,
+        kind: p.kind,
+        name: p.name,
+        port: p.port,
+        status: p.status,
+      })),
+      lastMessagePreview: lastMsg
+        ? `${lastMsg.role}: ${lastMsg.content.replace(/\s+/g, ' ').slice(0, 120)}`
+        : null,
+    };
+  });
+  const overlaps = detectFleetFileOverlaps(fleet);
   const failedCount = activeSessions.filter((s) => s.status === 'failed').length;
   const totalTokens = activeSessions.reduce((acc, s) => acc + (s.tokens_used ?? 0), 0);
   const totalCostUsd = activeSessions.reduce((acc, s) => acc + (s.estimated_cost_usd ?? 0), 0);
@@ -230,7 +296,7 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <span className="tk-num" style={{ fontSize: 11.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-            {activeSessions.length} active · {failedCount} failed · {observedStreamsStatus}
+            {count('running') + count('busy')} running · {waiting.length} waiting · {failedCount} failed · {count('completed')} completed · {observedStreamsStatus}
           </span>
           <span
             className="tk-num"
@@ -285,78 +351,34 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
           onToggleSpecCheck={onToggleSpecCheck}
         />
       ) : observeViewMode !== 'cards' ? (
+        <div className="tk-cluster-stage">
         <FleetClusterView
           mode={observeViewMode as FleetClusterMode}
           themeMode={themeMode}
           busy={busy}
-          sessions={activeSessions.map((s): FleetSessionNode => {
-            const att = attachedBySession.get(s.id) ?? [];
-            const primary = att[0];
-            const msgs = messagesBySession.get(s.id) ?? [];
-            const lastMsg = msgs[msgs.length - 1];
-            const modifiedFiles = att.flatMap((a) => {
-              const raw = extractPatchFromDiffSummary(a.diffSummary);
-              const sliced = splitUnifiedPatchByFile(raw);
-              return sliced.map((fp) => ({
-                repoId: a.repositoryId,
-                repoLabel: a.shortLabel,
-                workspaceId: a.workspaceId,
-                path: fp.path,
-              }));
-            });
-            return {
-              id: s.id,
-              parent_session_id: s.parent_session_id,
-              title: s.title,
-              agent_role: s.agent_role,
-              model_override: s.model_override,
-              status: s.status,
-              tokens_used: s.tokens_used,
-              estimated_cost_usd: s.estimated_cost_usd,
-              branch: primary?.branch ?? 'main',
-              repos: att.map((a) => a.shortLabel),
-              filesChanged: att.reduce((acc, a) => acc + a.filesChanged, 0),
-              insertions: att.reduce((acc, a) => acc + a.insertions, 0),
-              deletions: att.reduce((acc, a) => acc + a.deletions, 0),
-              modifiedFiles,
-              stream: observedStreamsMap[String(s.id)] ?? EMPTY_LIVE_STREAM_SNAPSHOT,
-              tools: (toolsBySession.get(s.id) ?? []).map((t) => ({
-                id: t.id,
-                session_id: t.session_id,
-                tool_name: t.tool_name,
-                label: t.label,
-                status: t.status,
-                duration_ms: t.duration_ms,
-                created_at: String(t.created_at),
-              })),
-              pendingApprovals: pendingApprovalList
-                .filter((a) => a.session_id === s.id)
-                .map((a) => ({
-                  id: a.id,
-                  session_id: a.session_id,
-                  tool_name: a.tool_name,
-                  command_preview: a.command_preview,
-                  risk_level: a.risk_level,
-                })),
-              processes: (processesBySession.get(s.id) ?? []).map((p) => ({
-                id: p.id,
-                session_id: p.session_id,
-                kind: p.kind,
-                name: p.name,
-                port: p.port,
-                status: p.status,
-              })),
-              lastMessagePreview: lastMsg
-                ? `${lastMsg.role}: ${lastMsg.content.replace(/\s+/g, ' ').slice(0, 120)}`
-                : null,
-            };
-          })}
+          sessions={fleet}
           onApprove={(id) => onApprove(id, 'Approved in Cluster Studio')}
           onDeny={(id) => onDeny(id, 'Denied in Cluster Studio')}
           onSteer={(sessionId, directive) => void onSteer(sessionId, directive)}
           onOpenDiff={onOpenDiff}
           onOpenChat={onOpenChat}
         />
+        <aside className="tk-attention" aria-label="Needs you">
+          <strong>Needs you</strong>
+          {waiting.map(session => <button key={session.id} className="tk-ghost" type="button"
+            onClick={() => onOpenChat(session.id)}>Review request · {session.title}</button>)}
+          {activeSessions.filter(s => s.status === 'failed').map(session => <button type="button" key={session.id}
+            className="tk-ghost" onClick={() => onOpenChat(session.id)}>Failed · {session.title}</button>)}
+          {overlaps.map(overlap => <div key={overlap.key}>
+            <strong>Conflict · {overlap.files.join(', ')}</strong>
+            {activeSessions.filter(s => s.id === overlap.sessionAId || s.id === overlap.sessionBId).map(session =>
+              <button type="button" className="tk-ghost" key={session.id} onClick={() => onOpenDiff(session.id)}>
+                Review #{session.id} · {session.title}
+              </button>)}
+          </div>)}
+          {!waiting.length && !failedCount && !overlaps.length && <span>No requests or conflicts</span>}
+        </aside>
+        </div>
       ) : (
         <div
           style={{

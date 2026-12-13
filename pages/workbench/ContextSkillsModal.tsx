@@ -1,3 +1,4 @@
+import { DialogLayer } from './DialogLayer.tsx';
 /**
  * Unified Skills, Plugins & Context Management Modal.
  *
@@ -306,8 +307,7 @@ export function ContextSkillsModal({
     `${Math.max(tokens > 0 ? 1.5 : 0, Math.min(100, (tokens / Math.max(1, budget.limitTokens)) * 100))}%`;
 
   return (
-    <div
-      className="tk-modal-backdrop"
+    <DialogLayer title="Context and skills" onDismiss={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -317,9 +317,6 @@ export function ContextSkillsModal({
         alignItems: 'center',
         justifyContent: 'center',
         padding: 16,
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
@@ -1425,6 +1422,6 @@ export function ContextSkillsModal({
           )}
         </div>
       </section>
-    </div>
+    </DialogLayer>
   );
 }

@@ -1,3 +1,4 @@
+import { DialogLayer } from './DialogLayer.tsx';
 /**
  * Quick-Open File & Symbol Modal (`⌘P`) extracted from `pages/workbench.page.tsx`.
  */
@@ -53,8 +54,7 @@ export function QuickOpenModal({
   }, [onClose]);
 
   return (
-    <div
-      className="tk-modal-backdrop"
+    <DialogLayer title="Quick open file or symbol" onDismiss={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -64,9 +64,6 @@ export function QuickOpenModal({
         alignItems: 'center',
         justifyContent: 'center',
         padding: 16,
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
@@ -249,6 +246,6 @@ export function QuickOpenModal({
         </div>
       </div>
       </section>
-    </div>
+    </DialogLayer>
   );
 }

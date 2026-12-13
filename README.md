@@ -23,7 +23,7 @@ Working with coding agents across terminals and branches quickly gets messy: bra
 
 Taksal brings the entire coding loop into one workbench running directly against your repositories:
 
-- **Every session gets its own Git worktree** — run parallel tasks, sub-agents, or side-by-side model races without ever disturbing your working checkout.
+- **Choose where each session works.** The first session uses your current checkout. Create a separate Git worktree for parallel tasks, sub-agents or model comparisons.
 - **Review code where the agent works** — inspect unified or split diffs, leave line-level review comments that go straight back to the agent, stage or revert individual hunks, resolve merge conflicts, and rewind to any turn checkpoint.
 - **Use the agents you already have** — works out of the box with your existing **Claude Code**, **OpenAI Codex**, and **Gemini CLI** logins, or with direct Anthropic / OpenAI / Gemini API keys.
 - **Built for real repos, not toy demos** — attach multiple repositories to a single session, track GitHub PRs and CI logs, connect Jira / Confluence / Slack / Teams, preview local web apps, and automate recurring routines.
@@ -73,6 +73,11 @@ Optional environment variables (checked live via **Env & Keys** in the sidebar o
 ## Key Features
 
 ### 1. Split Workbench, Inline Diff Review & Reversible Checkpoints
+
+Use the layout picker or press **Ctrl+1** for Build, **Ctrl+2** for Review, or **Ctrl+3** for Chat. On macOS use Command in place of Ctrl. Focus a divider and use the arrow keys to resize it, Shift+arrow for larger steps, Home or End for the limits, and Enter to reset it. The workbench remembers your preferred split and temporarily fits it to narrower windows.
+
+**Approve once** applies to one request. To change future requests, choose the permission mode in the composer. Switching to Full access requires confirmation.
+
 - **Assistant + Code/Diff side by side:** Switch cleanly between unified diffs, split diffs, an in-place code editor with symbol outline, and a live app preview.
 - **Line-level feedback loop:** Click any diff line to attach a review comment and send it straight into the active agent thread.
 - **Granular Git controls:** Stage, unstage, or revert individual hunks; browse commit history, cherry-pick, squash, and inspect inline git blame; resolve merge conflicts block by block.
@@ -105,6 +110,9 @@ Track token usage, prompt-cache hit rates, and estimated spend per model, and de
 - **Context packs & live prompt inspector:** Reuse `.taksal/packs/*.json`, auto-load `AGENTS.md` / `CLAUDE.md` / `.cursorrules` / `.taksal/skills/`, and inspect exact token and cacheable-prefix breakdowns.
 
 ### 5. GitHub PR Cockpit & Team Connectors
+
+Sync GitHub before merging. Taksal requires an open, approved PR with passing checks, a known commit and zero unresolved review threads. A merge train requires every member to qualify. After confirmation, Taksal checks the live head, base, reviews, checks and threads again. If GitHub cannot confirm a merge, check the remote PR and queue before retrying.
+
 - Track **My PRs**, **Review Queue**, and **Stacked PR** trains (with cascade rebase and merge-gate checks).
 - Queue batched inline PR comments with GitHub suggestion blocks, resolve review threads, inspect Actions job logs with clickable `file:line` annotations, and check out any PR into an isolated worktree.
 - Sync tickets, specs, and alerts with **Jira, Confluence, Slack, and Microsoft Teams** — start a worktree branch directly from any ticket.

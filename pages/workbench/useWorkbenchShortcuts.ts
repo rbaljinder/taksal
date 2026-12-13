@@ -2,7 +2,7 @@
  * Global Workbench Keyboard Shortcuts Hook (`pages/workbench/useWorkbenchShortcuts.ts`).
  *
  * Wave 47.1 extraction out of `pages/workbench.page.tsx`:
- * Handles Escape overlay dismissal, `?` shortcuts sheet, `Shift+Tab` Plan Mode toggle,
+ * Handles Escape overlay dismissal, `?` shortcuts sheet,
  * `⌘,` Settings, `⌘K` Command Palette, `⌘P` Quick-Open, `⌘I` Inbox, `⌘1/2/3` Layout Presets,
  * `⌘B` / `⌘⇧B` Sidebar / Branch & Stash Drawer, `⌘E` / `⌘⇧E` Diff / File Tree, `⌘L` Chat,
  * `⌘J` Bottom Drawer, `⌘⇧F` Search, and `⌘⇧O` Live Cluster Observer.
@@ -17,7 +17,6 @@ export interface WorkbenchShortcutsHandlers {
   readonly inboxOpen: boolean;
   readonly paletteOpen: boolean;
   readonly hasModal: boolean;
-  readonly hasActiveSession: boolean;
   readonly onCloseSettings: () => void;
   readonly onCloseShortcuts: () => void;
   readonly onCloseDoctor: () => void;
@@ -25,7 +24,6 @@ export interface WorkbenchShortcutsHandlers {
   readonly onCloseInbox: () => void;
   readonly onCloseModal: () => void;
   readonly onToggleShortcuts: () => void;
-  readonly onTogglePlanMode: () => void;
   readonly onToggleSettings: () => void;
   readonly onTogglePalette: () => void;
   readonly onToggleQuickOpen: () => void;
@@ -47,7 +45,17 @@ export function useWorkbenchShortcuts(handlers: WorkbenchShortcutsHandlers): voi
 
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.isComposing || ev.altKey) return;
       const h = latestRef.current;
+      if (h.paletteOpen || document.querySelector('dialog[open].tk-modal-backdrop')) {
+        // Leave text editing and native dialog dismissal to the focused control.
+        if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          if (h.paletteOpen) h.onTogglePalette();
+        }
+        return;
+      }
       if (ev.key === 'Escape' && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
         if (h.settingsOpen) {
           ev.preventDefault();
@@ -97,21 +105,16 @@ export function useWorkbenchShortcuts(handlers: WorkbenchShortcutsHandlers): voi
           return;
         }
       }
-      if (ev.key === 'Tab' && ev.shiftKey && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
-        if (!h.paletteOpen && !h.hasModal && !h.doctorOpen && !h.quickOpenOpen && !h.shortcutsOpen && !h.settingsOpen && h.hasActiveSession) {
-          ev.preventDefault();
-          h.onTogglePlanMode();
-        }
-        return;
-      }
       const mod = ev.metaKey || ev.ctrlKey;
-      if (!mod) return;
+      if (!mod || h.hasModal || h.inboxOpen) return;
+      if (ev.shiftKey && !['b', 'e', 'f', 'o'].includes(ev.key.toLowerCase())) return;
       const k = ev.key.toLowerCase();
       if (k === ',') {
         ev.preventDefault();
         h.onToggleSettings();
       } else if (k === 'k') {
         ev.preventDefault();
+        ev.stopImmediatePropagation();
         h.onTogglePalette();
       } else if (k === 'p') {
         ev.preventDefault();

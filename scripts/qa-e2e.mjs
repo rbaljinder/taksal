@@ -12,6 +12,7 @@
  *   + `j`/`k` keyboard navigation, Terminal `26px` compact input + Clear/Restore, Rewind Checkpoints modal,
  *   Context & Eval modal, Environment Doctor modal, Unified Search, Cluster Studio, GitHub Cockpit, Connectors, Routines
  */
+import { runDesktopChecks } from './qa-desktop.mjs';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -66,10 +67,10 @@ async function maybeShot(page, name) {
   await page.screenshot({ path: join(SHOTS_DIR, name) });
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.TAKSAL_CHROMIUM });
 try {
   const errors = [];
-  const assertions = {};
+  const assertions = { desktop: await runDesktopChecks(browser, BASE_URL, SHOTS_DIR) };
 
   // === DARK 1440x860 ===
   const ctxDark = await browser.newContext({ viewport: { width: 1440, height: 860 }, colorScheme: 'dark' });
@@ -79,7 +80,7 @@ try {
     if (m.type() === 'error') errors.push(`dark-console: ${m.text()}`);
   });
   await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(2200);
+  await page.locator('.tk-file-ref-btn[data-tk-file-ref]').first().waitFor();
 
   assertions.darkOverflow = await page.evaluate(() => ({
     topbar: (document.querySelector('.tk-topbar')?.scrollWidth ?? 0) - (document.querySelector('.tk-topbar')?.clientWidth ?? 0),
@@ -393,7 +394,7 @@ try {
     if (m.type() === 'error') errors.push(`light-console: ${m.text()}`);
   });
   await pageLight.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
-  await pageLight.waitForTimeout(2200);
+  await pageLight.locator('.tk-shell').waitFor();
   assertions.lightOverflow = await pageLight.evaluate(() => ({
     topbar: (document.querySelector('.tk-topbar')?.scrollWidth ?? 0) - (document.querySelector('.tk-topbar')?.clientWidth ?? 0),
     docX: document.documentElement.scrollWidth - window.innerWidth,
@@ -425,7 +426,7 @@ try {
     if (m.type() === 'error') errors.push(`compact-console: ${m.text()}`);
   });
   await pageCompact.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
-  await pageCompact.waitForTimeout(2000);
+  await pageCompact.locator('.tk-composer-card').waitFor();
   assertions.compactOverflow = await pageCompact.evaluate(() => ({
     topbar: (document.querySelector('.tk-topbar')?.scrollWidth ?? 0) - (document.querySelector('.tk-topbar')?.clientWidth ?? 0),
     docX: document.documentElement.scrollWidth - window.innerWidth,

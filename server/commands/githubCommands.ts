@@ -1,3 +1,4 @@
+import { checkedHead, mergeBlocker } from '../../shared/prReadiness.ts';
 /**
  * Modular GitHub PR, Cockpit, Actions & Merge-Train Commands (`server/commands/githubCommands.ts`).
  * Extracted in Wave 47.2 from `commands.ts`.
@@ -613,7 +614,9 @@ export const syncGithubCockpit = defineCommand({
           state: pr.state,
           review_decision: pr.reviewDecision,
           ci_status: pr.ciStatus,
-          ...(checksJson ? { checks_json: checksJson } : {}),
+          checks_json: checksJson,
+          head_branch: pr.headBranch,
+          base_branch: pr.baseBranch,
           unresolved_comments: pr.unresolvedComments,
           additions: pr.additions,
           deletions: pr.deletions,
@@ -649,7 +652,7 @@ export const syncGithubCockpit = defineCommand({
     if (prepared.githubConnector) {
       await db.connector.update(prepared.githubConnector, {
         status: prepared.synced.ok ? 'connected' : 'configured',
-        last_sync_at: stamp,
+        ...(prepared.synced.ok ? { last_sync_at: stamp } : {}),
       });
     } else if (prepared.synced.notifications.length > 0) {
       const created = await db.connector.insert({
@@ -1043,15 +1046,22 @@ export const mergeGithubPullRequest = defineCommand({
   sources: { taksal: ['connector'] } as const,
   write: ['github_pr'],
   input: {
+    expected_head: field.text({ max: 40 }),
     method: field.choice(['squash', 'merge', 'rebase'] as const, { optional: true }),
   },
   output: shape({ message: text({ max: 240 }) }),
   async prepare({ record, sources }, input) {
+    const blocker = mergeBlocker(record);
+    if (blocker) refuse(blocker);
+    if (checkedHead(record) !== input.expected_head) refuse('PR changed. Sync and review again.');
     const res = await mergeGithubPr({
+      expectedHead: input.expected_head,
+      baseBranch: record.base_branch,
       repoSlug: record.repo_slug,
       prNumber: record.pr_number,
       method: input.method ?? 'squash',
     });
+    if (!res.ok) refuse(res.summary);
     const connectors = await sources.taksal.connector.where({ enabled: true });
     for (const conn of connectors) {
       if ((conn.provider === 'slack' || conn.provider === 'teams') && Boolean(conn.notify_prs)) {
@@ -1160,7 +1170,7 @@ export const inspectGithubPr = defineCommand({
   async handle({ db, record, prepared, now }) {
     const { detail } = prepared;
     await db.github_pr.update(record, {
-      ...(detail.checks.length > 0 ? { checks_json: JSON.stringify(detail.checks) } : {}),
+      // Sync owns check results and the corresponding head commit. Inspection is read-only for checks.
       ...(detail.threads.length > 0 ? { threads_json: JSON.stringify(detail.threads) } : {}),
       updated_at: isoNow(now),
     });
@@ -1573,6 +1583,7 @@ export const mergePrTrain = defineCommand({
   input: {
     strategy: field.text({ optional: true, max: 16 }),
     pr_ids_csv: field.text({ optional: true, max: 400 }),
+    expected_heads: field.text({ max: 8000 }),
   },
   output: shape({
     merged_count: int(),
@@ -1596,6 +1607,11 @@ export const mergePrTrain = defineCommand({
     const candidates = allPrs.filter(
       (p) => p.state !== 'merged' && p.state !== 'closed' && (!allowedIds || allowedIds.has(p.id)),
     );
+    const heads = JSON.parse(input.expected_heads) as Record<string, string>;
+    if (!allowedIds || allowedIds.size !== candidates.length) refuse('Train changed. Sync and review again.');
+    for (const pr of candidates) {
+      if (mergeBlocker(pr) || checkedHead(pr) !== heads[pr.id]) refuse(`PR #${pr.pr_number} changed or blocked. Sync and review again.`);
+    }
     const dag = buildPrDependencyGraph(candidates);
 
     const mergedIds: number[] = [];
@@ -1623,6 +1639,8 @@ export const mergePrTrain = defineCommand({
         continue;
       }
       const res = await mergeGithubPr({
+        expectedHead: heads[node.id],
+        baseBranch: candidates.find(p => p.id === node.id)!.base_branch,
         repoSlug: node.repoSlug,
         prNumber: node.prNumber,
         method: strategy,

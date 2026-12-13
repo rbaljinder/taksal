@@ -276,6 +276,7 @@ export interface WorkbenchModalHostProps {
 
   // Context & Skills modal
   readonly modal: WorkbenchCrudModalKind;
+  readonly onCreatedWorktree: (id: number) => void;
   readonly onCloseModal: () => void;
   readonly activeFilePath: string;
   readonly contextBudget: ContextBudgetView;
@@ -461,7 +462,7 @@ export interface WorkbenchModalHostProps {
       },
       { readonly session_id?: number }
     >;
-    readonly cmdCreateWorkspace: CommandRunner<{ id: number }, { name: string; branch: string }>;
+    readonly cmdCreateWorkspace: CommandRunner<{ id: number }, { name: string; branch: string }, { workspace_id: number }>;
     readonly cmdSpawnSubagent: CommandRunner<
       { id: number },
       { title: string; agent_role: 'researcher' | 'reviewer' | 'coder' | 'cli_worker'; prompt: string }
@@ -618,6 +619,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
     onOpenCheckpoints,
     onRewindCheckpoint,
     modal,
+    onCreatedWorktree,
     onCloseModal,
     activeFilePath,
     contextBudget,
@@ -1334,7 +1336,8 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
             if (res.status === 'applied') {
               setWtName('');
               setWtBranch('');
-              onCloseModal();
+              if (res.output?.workspace_id) onCreatedWorktree(res.output.workspace_id);
+              else onCloseModal();
             }
             return res;
           });

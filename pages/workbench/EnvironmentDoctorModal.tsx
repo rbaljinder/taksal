@@ -1,3 +1,4 @@
+import { DialogLayer } from './DialogLayer.tsx';
 /**
  * Environment & Provider Doctor Modal (`pages/workbench/EnvironmentDoctorModal.tsx`).
  *
@@ -144,8 +145,7 @@ export function EnvironmentDoctorModal({
     status === 'ready' ? 'Ready' : status === 'warning' ? 'Optional / Action' : 'Not Configured';
 
   return (
-    <div
-      className="tk-modal-backdrop"
+    <DialogLayer title="Environment and keys" onDismiss={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -156,9 +156,6 @@ export function EnvironmentDoctorModal({
         alignItems: 'center',
         justifyContent: 'center',
         padding: 16,
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
@@ -518,6 +515,6 @@ export function EnvironmentDoctorModal({
           )}
         </div>
       </section>
-    </div>
+    </DialogLayer>
   );
 }

@@ -162,7 +162,10 @@ export function PtyTerminalCanvas({
       });
     };
 
+    let connected = false;
+    let failures = 0;
     const dataDisposable = term.onData((chunk) => {
+      if (!connected) return;
       pendingInput += chunk;
       if (flushTimer === null) {
         flushTimer = window.setTimeout(flushInput, 8);
@@ -183,6 +186,11 @@ export function PtyTerminalCanvas({
     let reconnectTimer: number | null = null;
     let firstConnect = true;
 
+    const unavailable = (error: string) => {
+      if (disposed) return;
+      setStatusError(error);
+      onStatusChange?.({ connected: false, pid: null, exitCode: null, error });
+    };
     const connectStream = () => {
       if (disposed || typeof EventSource === 'undefined') return;
       es = new EventSource(`${resolveAppRoute('/pty-stream')}?${params.toString()}`);
@@ -196,6 +204,8 @@ export function PtyTerminalCanvas({
           };
           activePid = typeof parsed.pid === 'number' ? parsed.pid : activePid;
           activeExitCode = null;
+          connected = true;
+          failures = 0;
           setStatusError(null);
           onStatusChange?.({
             connected: true,
@@ -227,6 +237,8 @@ export function PtyTerminalCanvas({
       });
 
       es.addEventListener('exit', (ev) => {
+        connected = false;
+        pendingInput = '';
         if (disposed) return;
         try {
           const parsed = JSON.parse((ev as MessageEvent).data) as { exitCode?: number };
@@ -242,7 +254,10 @@ export function PtyTerminalCanvas({
         if (disposed) return;
         es?.close();
         es = null;
+        connected = false;
+        pendingInput = '';
         if (activeExitCode !== null) return;
+        if (++failures > 3) return unavailable('Shell disconnected. Retry or use Command Log.');
         onStatusChange?.({
           connected: false,
           pid: activePid,
@@ -252,11 +267,16 @@ export function PtyTerminalCanvas({
         // Route SSE timeout (30s) or transient drop: reconnect smoothly; server keeps PTY alive.
         reconnectTimer = window.setTimeout(() => {
           if (!disposed) connectStream();
-        }, 650);
+        }, 650 * 2 ** (failures - 1));
       };
     };
 
-    connectStream();
+    onStatusChange?.({ connected: false, pid: null, exitCode: null, error: null });
+    void fetch(`${resolveAppRoute('/pty-stream')}?capability=1`, { signal: AbortSignal.timeout(5000) })
+      .then(response => response.json())
+      .then(({ available }) => available && typeof EventSource !== 'undefined'
+        ? connectStream() : unavailable('Interactive shell unavailable. Use Command Log.'))
+      .catch(() => unavailable('Cannot reach the shell. Retry or use Command Log.'));
 
     let resizeDebounce: number | null = null;
     const ro =

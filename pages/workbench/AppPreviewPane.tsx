@@ -1,3 +1,4 @@
+import { isWebService, preferredPreview } from './previewServices.ts';
 /**
  * Built-In Browser Preview Pane for session-scoped test apps, dev servers, and Docker web services.
  *
@@ -9,7 +10,7 @@
  *   browser `console.error`, `pageerror`, and 4xx/5xx failed network requests — with one-click
  *   `Send Errors to Agent` feedback!
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { layoutPoint, TextField } from '@mistriwork/mistri/page';
 import {
   buildPickedElementPrompt,
@@ -137,11 +138,17 @@ export function AppPreviewPane({
   const [pickElementMode, setPickElementMode] = useState(false);
   const [pickedElement, setPickedElement] = useState<PickedDomElement | null>(null);
 
-  const webCandidates = processes.filter((p) => Boolean(p.preview_url || p.port));
-  const activeProc =
-    webCandidates.find((p) => p.id === selectedProcessId) ??
-    webCandidates.find((p) => p.status === 'healthy' || p.status === 'running') ??
-    webCandidates[0];
+  const webCandidates = processes.filter(isWebService);
+  const activeProc = preferredPreview(webCandidates, selectedProcessId);
+  const canvas = useRef<HTMLDivElement>(null);
+  const [canvasWidth, setCanvasWidth] = useState(0);
+  useEffect(() => {
+    if (!canvas.current) return;
+    const observer = new ResizeObserver(([entry]) => setCanvasWidth(Math.floor(entry.contentRect.width)));
+    observer.observe(canvas.current);
+    return () => observer.disconnect();
+  }, []);
+  const requestedWidth = viewport === 'full' ? canvasWidth : parseInt(VIEWPORT_WIDTHS[viewport], 10);
 
   useEffect(() => {
     if (!snapshot?.html) {
@@ -173,7 +180,7 @@ export function AppPreviewPane({
   const filteredGallery = visualSnapshots.filter((s) => galleryFilter === 'all' || s.viewport === galleryFilter);
 
   const triggerVerify = (mode: 'html' | 'screenshot' = renderMode === 'screenshot' ? 'screenshot' : 'html') => {
-    const vpW = viewport === 'mobile' ? 390 : viewport === 'tablet' ? 768 : 1120;
+    const vpW = Math.min(1440, Math.max(360, requestedWidth || 1280));
     onRefreshPreview({ captureScreenshot: mode === 'screenshot', viewportWidth: vpW });
   };
 
@@ -193,15 +200,17 @@ export function AppPreviewPane({
           flexWrap: 'wrap',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 100%', minWidth: 0, flexWrap: 'wrap' }}>
           <button type="button" className="tk-ghost tk-ghost-sm" onClick={onBackToDiffs}>
             <UiIcon name="arrow-left" size={12} />
             <span>Diffs</span>
           </button>
 
+          {activeProc && <span className="tk-num" role="status">{activeProc.status} · {Math.min(requestedWidth, canvasWidth)}px
+            {requestedWidth > canvasWidth ? ` of ${requestedWidth}px` : ''}</span>}
           {webCandidates.length > 0 && (
-            <div className="tk-seg-track">
-              {webCandidates.slice(0, 4).map((proc) => (
+            <div className="tk-seg-track" style={{ flexWrap: 'wrap', maxWidth: '100%' }}>
+              {webCandidates.map((proc) => (
                 <button
                   key={proc.id}
                   type="button"
@@ -263,7 +272,7 @@ export function AppPreviewPane({
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, maxWidth: '100%', flexWrap: 'wrap' }}>
           <div className="tk-seg-track">
             <button
               type="button"
@@ -515,6 +524,7 @@ export function AppPreviewPane({
 
       {/* Main Browser Canvas */}
       <div
+        ref={canvas}
         className="tk-canvas"
         style={{
           flex: 1,
@@ -914,7 +924,7 @@ export function AppPreviewPane({
                       className="tk-ghost tk-ghost-sm"
                       disabled={busy || loading}
                       onClick={() => {
-                        const vpW = viewport === 'mobile' ? 390 : viewport === 'tablet' ? 768 : 1120;
+                        const vpW = Math.min(1440, Math.max(360, requestedWidth || 1280));
                         onInteractPreview({ action: 'scroll', y: 360, viewportWidth: vpW });
                       }}
                     >
@@ -947,7 +957,7 @@ export function AppPreviewPane({
                   if (!onInteractPreview || busy || loading) return;
                   const pt = layoutPoint(ev, ev.currentTarget);
                   if (!pt) return;
-                  const vpW = viewport === 'mobile' ? 390 : viewport === 'tablet' ? 768 : 1120;
+                  const vpW = Math.min(1440, Math.max(360, requestedWidth || 1280));
                   const vpH = 700;
                   const imgW = Math.max(1, ev.currentTarget.clientWidth);
                   const imgH = Math.max(1, ev.currentTarget.clientHeight);

@@ -1061,7 +1061,7 @@ export const syncConnector = defineCommand({
     }
     await db.connector.update(record, {
       status: prepared.synced.status,
-      last_sync_at: stamp,
+      ...(prepared.synced.status === 'connected' ? { last_sync_at: stamp } : {}),
     });
     return {
       synced_count: prepared.synced.items.length,

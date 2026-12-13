@@ -1,3 +1,4 @@
+import { DialogLayer } from './DialogLayer.tsx';
 /**
  * Shared Studio Modal Shell & Footer Primitives (`pages/workbench/ModalPrimitives.tsx`).
  */
@@ -14,8 +15,7 @@ export function ModalShell({
   readonly children: ReactNode;
 }) {
   return (
-    <div
-      className="tk-modal-backdrop"
+    <DialogLayer title={title} onDismiss={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -26,7 +26,6 @@ export function ModalShell({
         padding: 16,
         zIndex: 80,
       }}
-      onClick={onClose}
     >
       <div
         className="tk-modal-card"
@@ -58,7 +57,7 @@ export function ModalShell({
         </div>
         {children}
       </div>
-    </div>
+    </DialogLayer>
   );
 }
 

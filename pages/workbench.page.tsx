@@ -1,3 +1,6 @@
+import { preferredPreview } from './workbench/previewServices.ts';
+import { fitDesktop, BUILD_RATIO, clamp } from './workbench/desktopLayout.ts';
+import { resizeKeys, useWindowSize } from './workbench/desktopControls.tsx';
 /**
  * Taksal — Focused Code/Diff, GitHub PR & Multi-Repo Multi-Agent Coding IDE (`pages/workbench.page.tsx`).
  *
@@ -493,6 +496,7 @@ function TaksalIDE() {
   };
 
   // Auto-thin sidebar on narrower screens (< 1360px) when no saved preference exists.
+  const viewport = useWindowSize();
   const defaultSidebarMode: SidebarMode =
     savedLayout?.sidebarMode ??
     (typeof window !== 'undefined' && window.innerWidth < 1360 ? 'thin' : 'wide');
@@ -512,14 +516,33 @@ function TaksalIDE() {
     setRawViewParam(resolved);
   };
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>(defaultSidebarMode);
-  const [sidebarWidth, setSidebarWidth] = useState(savedLayout?.sidebarWidth ?? 232);
+  const [sidebarWidth, setSidebarWidth] = useState(savedLayout?.sidebarWidth ?? clamp(Math.round(viewport.width * 0.14), 232, 292));
   const [showChatPane, setShowChatPane] = useState(savedLayout?.showChatPane ?? true);
   const [showDiffPane, setShowDiffPane] = useState(savedLayout?.showDiffPane ?? false);
   const autoDiffInitializedRef = useRef(savedLayout?.showDiffPane !== undefined);
-  const [chatRatio, setChatRatio] = useState(savedLayout?.chatRatio ?? 0.48);
+  const [chatRatio, setChatRatio] = useState(savedLayout?.chatRatio ?? BUILD_RATIO);
   const [chatPosition, setChatPosition] = useState<'center' | 'right'>(savedLayout?.chatPosition ?? 'center');
   const [filesRailOpen, setFilesRailOpen] = useState(savedLayout?.filesRailOpen ?? true);
-  const [filesRailWidth, setFilesRailWidth] = useState(savedLayout?.filesRailWidth ?? 196);
+  const [filesRailWidth, setFilesRailWidth] = useState(savedLayout?.filesRailWidth ?? clamp(Math.round(viewport.width * 0.11), 196, 288));
+  const fit = fitDesktop(viewport.width, sidebarMode, sidebarWidth, filesRailWidth, filesRailOpen,
+    mainTab === 'workspace' && showChatPane && showDiffPane, chatRatio);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const floatingTree = !fit.dockable && pickerOpen;
+  useEffect(() => {
+    if (!floatingTree) return;
+    const dismiss = (e: PointerEvent) => {
+      if (!(e.target as Element).closest('.tk-file-picker, [aria-label="Toggle File Tree Browser"]')) setPickerOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPickerOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [floatingTree]);
   const [fileBrowserTab, setFileBrowserTab] = useState<FileBrowserTab>('changed');
   const [collapsedReviewDirs, setCollapsedReviewDirs] = useState<Record<string, boolean>>({});
   const [rawPaneParam, setRawPaneParam] = usePersistedParam('pane', {
@@ -531,6 +554,7 @@ function TaksalIDE() {
   const reviewPane: ReviewPane = VALID_REVIEW_PANES.includes(rawPaneParam as ReviewPane)
     ? (rawPaneParam as ReviewPane)
     : 'diff';
+  const treeVisible = reviewPane !== 'preview' && (fit.tree || floatingTree);
   const setReviewPane = (next: ReviewPane | ((prev: ReviewPane) => ReviewPane)) => {
     const resolved = typeof next === 'function' ? next(reviewPane) : next;
     setRawPaneParam(resolved);
@@ -542,6 +566,27 @@ function TaksalIDE() {
   const [draggingPane, setDraggingPane] = useState<'sidebar' | 'files' | 'split' | 'bottom' | null>(null);
   const workspaceStageRef = useRef<HTMLDivElement | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => {
+    if (!paletteOpen) return;
+    const origin = document.activeElement;
+    const palette = document.querySelector<HTMLElement>('.aui-palette');
+    const input = palette?.querySelector('input');
+    input?.focus();
+    function wrap(event: KeyboardEvent) {
+      if (event.key !== 'Tab' || !palette || !input) return;
+      const items = palette.querySelectorAll<HTMLButtonElement>('button:enabled');
+      const last = items[items.length - 1] ?? input;
+      if (document.activeElement === (event.shiftKey ? input : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : input).focus();
+      }
+    }
+    palette?.addEventListener('keydown', wrap);
+    return () => {
+      palette?.removeEventListener('keydown', wrap);
+      if (document.activeElement === document.body && origin instanceof HTMLElement) origin.focus();
+    };
+  }, [paletteOpen]);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [modal, setModal] = useState<ModalKind>(null);
 
@@ -1028,11 +1073,11 @@ function TaksalIDE() {
       createPierreSurfaces({
         diffs: pierreDiffs,
         createEditor: createPierreEditor,
-        themeMode: look.mode === 'dark' ? 'dark' : 'light',
+        themeMode: resolvedTheme,
         diffStyle: 'unified',
         unsafeCSS: '[data-diffs-header] { display: none !important; }',
       }),
-    [look.mode],
+    [resolvedTheme],
   );
 
   // Typed Mistri command handles.
@@ -1692,27 +1737,22 @@ function TaksalIDE() {
       setFilesRailOpen(true);
       return;
     }
-    setFilesRailOpen((v) => !v);
+    if (reviewPane === 'preview') { setReviewPane('diff'); setFilesRailOpen(true); return; }
+    if (!fit.dockable) setPickerOpen((v) => !v);
+    else setFilesRailOpen((v) => !v);
   };
 
-  const togglePlanMode = () => {
+  const setSessionAccess = (mode: 'plan' | 'ask' | 'auto' | 'full') => {
     if (!activeSession || busy) return;
-    const isPlan = activeSession.permission_mode === 'plan';
-    void runAction(() =>
-      cmdSwitchModel.run(
-        { id: activeSession.id },
-        isPlan ? { permission_mode: 'auto', full_access: false } : { permission_mode: 'plan', full_access: false },
-      ),
-    );
+    if (mode === 'full' && !window.confirm(`Enable Full Access for “${activeSession.title}”? The agent can execute without approval pauses.`)) return;
+    void runAction(() => cmdSwitchModel.run({ id: activeSession.id }, {
+      permission_mode: mode === 'full' ? 'auto' : mode,
+      full_access: mode === 'full',
+    }));
+    return true;
   };
-
-  const toggleFullAccess = () => {
-    if (!activeSession || busy) return;
-    const nextFull = !(activeSession.permission_mode !== 'plan' && Boolean(activeSession.full_access));
-    void runAction(() =>
-      cmdSwitchModel.run({ id: activeSession.id }, { permission_mode: 'auto', full_access: nextFull }),
-    );
-  };
+  const togglePlanMode = () => setSessionAccess(activeSession?.permission_mode === 'plan' ? 'ask' : 'plan');
+  const toggleFullAccess = () => setSessionAccess(activeSession?.full_access ? 'ask' : 'full');
 
   // Pointer-captured drag resizers for Sidebar, File Tree Browser, Code/Diff <-> Chat split, and Bottom Drawer.
   const startResizeDrag =
@@ -1729,11 +1769,11 @@ function TaksalIDE() {
       setDraggingPane(which);
       const startX = ev.clientX;
       const startY = ev.clientY;
-      const startSidebarW = sidebarWidth;
+      const startSidebarW = fit.sidebarWidth;
       const startFilesW = filesRailWidth;
       const startBottomH = bottomHeight;
       const startStageW = workspaceStageRef.current?.offsetWidth ?? 0;
-      const startChatR = chatRatio;
+      const startChatR = fit.ratio;
 
       const onMove = (moveEv: PointerEvent) => {
         if (moveEv.pointerId !== pointerId) return;
@@ -1746,10 +1786,10 @@ function TaksalIDE() {
         } else if (which === 'split' && startStageW > 300) {
           const deltaRatio = (moveEv.clientX - startX) / startStageW;
           const raw = chatPosition === 'center' ? startChatR + deltaRatio : startChatR - deltaRatio;
-          const nextRatio = Math.min(0.72, Math.max(0.24, raw));
+          const nextRatio = clamp(raw, fit.min / fit.available, fit.max / fit.available);
           setChatRatio(Number(nextRatio.toFixed(3)));
         } else if (which === 'bottom') {
-          const nextH = Math.min(480, Math.max(140, startBottomH + (startY - moveEv.clientY)));
+          const nextH = clamp(startBottomH + startY - moveEv.clientY, 140, 520);
           setBottomHeight(Math.round(nextH));
         }
       };
@@ -1778,7 +1818,7 @@ function TaksalIDE() {
     if (activeAttached.length === 0) return;
     autoDiffInitializedRef.current = true;
     const totalChanged = activeAttached.reduce((sum, a) => sum + (a.filesChanged ?? 0), 0);
-    if (totalChanged > 0) {
+    if (totalChanged > 0 && window.innerWidth > 900) {
       setShowDiffPane(true);
     }
   }, [activeAttached]);
@@ -1808,13 +1848,18 @@ function TaksalIDE() {
 
   const applyLayoutPreset = (preset: 'build' | 'review' | 'chat') => {
     setMainTab('workspace');
+    setPickerOpen(false);
+    if (preset !== 'chat') {
+      setReviewPane('diff');
+      setFileBrowserTab('changed');
+    }
     if (preset === 'build') {
       setSidebarMode('wide');
       setFilesRailOpen(true);
       setShowDiffPane(true);
       setShowChatPane(true);
       setDiffStyle('unified');
-      setChatRatio(0.38);
+      // The preset changes pane visibility. Keep the saved divider position.
     } else if (preset === 'review') {
       setSidebarMode('thin');
       setFilesRailOpen(true);
@@ -1837,7 +1882,6 @@ function TaksalIDE() {
     inboxOpen,
     paletteOpen,
     hasModal: Boolean(modal),
-    hasActiveSession: Boolean(activeSession),
     onCloseSettings: () => setSettingsOpen(false),
     onCloseShortcuts: () => setShortcutsOpen(false),
     onCloseDoctor: () => setDoctorOpen(false),
@@ -1845,7 +1889,6 @@ function TaksalIDE() {
     onCloseInbox: () => setInboxOpen(false),
     onCloseModal: () => setModal(null),
     onToggleShortcuts: () => setShortcutsOpen((v) => !v),
-    onTogglePlanMode: togglePlanMode,
     onToggleSettings: () => setSettingsOpen((v) => !v),
     onTogglePalette: () => setPaletteOpen((v) => !v),
     onToggleQuickOpen: () =>
@@ -2155,8 +2198,9 @@ function TaksalIDE() {
         tool: a.tool_name,
         summary: parsed.summary,
         risk: a.risk_level as 'low' | 'medium' | 'high',
-        sessionTitle: s?.title,
-        input: parsed.input,
+        sessionId: String(a.session_id),
+        agentLabel: [s?.title, workspaces.data?.find(w => w.id === a.workspace_id)?.branch].filter(Boolean).join(' · '),
+        input: parsed.input ?? { preview: a.command_preview },
         createdAt: String(a.created_at),
       };
     });
@@ -2166,7 +2210,7 @@ function TaksalIDE() {
     });
     const seen = new Set(fromDb.map((x) => x.id));
     return [...fromDb, ...fromStream.filter((x) => !seen.has(x.id))];
-  }, [pendingApprovalList, sessionList, stream, activeSession?.id, activeSession?.title]);
+  }, [pendingApprovalList, sessionList, workspaces.data, stream, activeSession?.id, activeSession?.title]);
 
   const activeSessionApprovals = useMemo(
     () =>
@@ -2176,6 +2220,7 @@ function TaksalIDE() {
           id: String(a.id),
           tool: a.tool_name,
           summary: summarizeApprovalPreview(a.tool_name, a.command_preview).summary,
+          input: summarizeApprovalPreview(a.tool_name, a.command_preview).input ?? a.command_preview,
           risk: a.risk_level as 'low' | 'medium' | 'high',
           status: a.status as 'pending' | 'approved' | 'denied',
         })),
@@ -2272,7 +2317,12 @@ function TaksalIDE() {
     ];
   }, [persistedThreadMessages, optimisticTurn, stream, activeSession?.id, activeSession?.status, activeSession?.model_override]);
 
+  const [messageOrigin, setMessageOrigin] = useState<HTMLElement | null>(null);
+  const [lineTarget, setLineTarget] = useState<{ key: string; line: number }>();
+  useEffect(() => { setMessageOrigin(null); setLineTarget(undefined); }, [activeSession?.id]);
+
   function handleOpenThreadRawFileRef(rawRef: string) {
+    setMessageOrigin(document.activeElement instanceof HTMLElement ? document.activeElement : null);
     const parsed = extractFileRefFromCodeSpan(rawRef);
     if (parsed) {
       handleOpenThreadFileRef(parsed.path, parsed.line);
@@ -2281,14 +2331,23 @@ function TaksalIDE() {
     handleOpenThreadFileRef(rawRef);
   }
 
-  function handleOpenThreadFileRef(filePath: string, line?: number) {
+  function handleOpenThreadFileRef(filePath: string, line?: number, workspaceId?: number) {
     const normalized = filePath.replace(/^\.\//, '');
-    const matchedPatch = multiRepoFilePatches.find(
-      (p) => p.path === normalized || p.path.endsWith(`/${normalized}`),
-    );
+    const matches = multiRepoFilePatches.filter(p =>
+      (!workspaceId || workspaceId === p.workspaceId) && (p.path === normalized || p.path.endsWith(`/${normalized}`)));
+    if (matches.length > 1) {
+      notify('info', 'Multiple matches. Choose the repository and file in Changed files.');
+      setShowDiffPane(true);
+      setReviewPane('diff');
+      setFilesRailOpen(true);
+      return;
+    }
+    const matchedPatch = matches[0];
     setMainTab('workspace');
     setShowDiffPane(true);
-    if (matchedPatch && !line) {
+    if (matchedPatch) {
+      setCollapsedDiffFiles(prev => ({ ...prev, [matchedPatch.key]: false }));
+      setLineTarget({ key: matchedPatch.key, line: line ?? 0 });
       setScopedWorkspaceId(matchedPatch.workspaceId);
       setReviewPane('diff');
       setSelectedDiffFile(matchedPatch.key);
@@ -2296,8 +2355,8 @@ function TaksalIDE() {
       notify('info', `Focused ${matchedPatch.path} in Diff`);
       return;
     }
-    const targetWsId = matchedPatch?.workspaceId ?? focusedWorkspace?.id;
-    const resolvedPath = matchedPatch?.path ?? normalized;
+    const targetWsId = workspaceId ?? focusedWorkspace?.id;
+    const resolvedPath = normalized;
     if (targetWsId) {
       setScopedWorkspaceId(targetWsId);
       setFileBrowserTab('all');
@@ -2372,7 +2431,7 @@ function TaksalIDE() {
       return {
         id: String(p.id),
         label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
-        badge: readiness,
+        tier: readiness,
         disabled: p.status === 'disabled',
       };
     });
@@ -2969,9 +3028,7 @@ function TaksalIDE() {
     viewportWidth?: number;
   }) {
     if (!activeSession) return;
-    const activeProc =
-      sessionProcessList.find((p) => p.id === selectedProcessId) ??
-      sessionProcessList.find((p) => (p.status === 'healthy' || p.status === 'running') && Boolean(p.preview_url || p.port));
+    const activeProc = preferredPreview(sessionProcessList, selectedProcessId);
     const url = activeProc?.preview_url || (activeProc?.port ? `http://127.0.0.1:${activeProc.port}` : undefined);
     setPreviewLoading(true);
     try {
@@ -3071,8 +3128,7 @@ function TaksalIDE() {
       return;
     }
     if (text === '/full-access' || text.startsWith('/full-access ')) {
-      setComposerText('');
-      await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, { permission_mode: 'auto', full_access: true }));
+      if (setSessionAccess('full')) setComposerText('');
       return;
     }
     if (text === '/ask' || text.startsWith('/ask ')) {
@@ -4680,10 +4736,7 @@ function TaksalIDE() {
 
   async function handleCaptureViewports() {
     if (!activeSession) return;
-    const match =
-      sessionProcessList.find((p) => p.id === selectedProcessId) ??
-      sessionProcessList.find((p) => (p.status === 'healthy' || p.status === 'running') && Boolean(p.preview_url || p.port)) ??
-      sessionProcessList.find((p) => Boolean(p.preview_url || p.port));
+    const match = preferredPreview(sessionProcessList, selectedProcessId);
     const resolvedUrl = match?.preview_url || (match?.port ? `http://127.0.0.1:${match.port}` : '');
     await runAction(() =>
       cmdCaptureViewports.run(
@@ -5177,7 +5230,7 @@ function TaksalIDE() {
   // Single-row sleek 40px Review Bar (extracted & memoized Wave 57).
   const renderMultiRepoAndGithubBar = () => (
     <DiffReviewHeaderBar
-      filesRailOpen={filesRailOpen}
+      filesRailOpen={treeVisible}
       viewedFileCount={viewedFileCount}
       totalFilePatchCount={multiRepoFilePatches.length}
       reviewProgress={reviewProgress}
@@ -5202,7 +5255,7 @@ function TaksalIDE() {
       commitHistoryOpen={commitHistoryOpen}
       diffMoreOpen={diffMoreOpen}
       autoWatchDiff={autoWatchDiff}
-      onOpenFilesRail={() => setFilesRailOpen(true)}
+      onOpenFilesRail={toggleFileTreeBrowser}
       onSelectScopeWorkspace={setScopedWorkspaceId}
       onDetachWorkspace={(workspaceId) => {
         if (!activeSession) return;
@@ -5219,10 +5272,8 @@ function TaksalIDE() {
           setReviewPane('diff');
         } else {
           setReviewPane('preview');
-          const runningWeb =
-            sessionProcessList.find((p) => p.id === selectedProcessId && (p.preview_url || p.port)) ??
-            sessionProcessList.find((p) => (p.status === 'healthy' || p.status === 'running') && (p.preview_url || p.port));
-          if (runningWeb) {
+          const runningWeb = preferredPreview(sessionProcessList, selectedProcessId);
+          if (runningWeb && ['healthy', 'running'].includes(runningWeb.status)) {
             setSelectedProcessId(runningWeb.id);
             void handleInspectPreview(runningWeb.preview_url || `http://127.0.0.1:${runningWeb.port}`);
           }
@@ -5301,6 +5352,13 @@ function TaksalIDE() {
       diffStyle={diffStyle}
       diffCommentList={diffCommentList}
       scopedComments={scopedComments}
+      lineTarget={lineTarget}
+      onRevealComment={c => handleOpenThreadFileRef(c.file_path, c.line_number, c.workspace_id)}
+      onBackToMessage={messageOrigin ? () => {
+        messageOrigin.focus({ preventScroll: true });
+        messageOrigin.scrollIntoView({ block: 'center' });
+        setMessageOrigin(null);
+      } : undefined}
       annotationsForPatchFile={annotationsForPatchFile}
       onOpenBranchDrawer={() => void handleOpenBranchDrawer()}
       onRebaseBase={() => void handleRunBranchStashOp('rebase_base')}
@@ -5454,6 +5512,7 @@ function TaksalIDE() {
       <div
         className="tk-shell"
         data-theme={resolvedTheme}
+        data-density={densityPref}
         data-tk-accent={accentPalette !== 'cobalt' ? accentPalette : undefined}
         style={{
           position: 'fixed',
@@ -5478,10 +5537,12 @@ function TaksalIDE() {
           flaggedRoutineCount={flaggedRoutineCount}
           backgroundWatchedCount={backgroundWatchedSessions.length}
           observerDrawerOpen={observerDrawerOpen}
-          sidebarMode={sidebarMode}
+          sidebarMode={fit.mode}
+          layout={showDiffPane ? showChatPane ? 'build' : 'review' : 'chat'}
+          onLayout={applyLayoutPreset}
           showDiffPane={showDiffPane}
           showChatPane={showChatPane}
-          filesRailOpen={filesRailOpen}
+          filesRailOpen={treeVisible}
           bottomCollapsed={bottomCollapsed}
           themeMode={resolvedTheme}
           presencePeerCount={livePresence.peerCount}
@@ -5518,13 +5579,10 @@ function TaksalIDE() {
               onDeny={(id) =>
                 void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied from Unified Inbox' }))
               }
-              onApproveAll={(ids) => {
-                void runAction(async () => {
-                  for (const id of ids) {
-                    await cmdApprove.run({ id }, { decision_note: 'Batch approved from Unified Inbox' });
-                  }
-                  return { message: `Approved all ${ids.length} pending request(s).` };
-                });
+              onApproveAll={() => {
+                setInboxOpen(false);
+                setBottomTab('approvals');
+                setBottomCollapsed(false);
               }}
               onJumpToSession={(id) => {
                 setSessionParam(id);
@@ -5552,8 +5610,9 @@ function TaksalIDE() {
         {/* === MIDDLE WORKSPACE BODY (Sidebar + Drag Resizer + Main Stage) === */}
         <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
           <SessionTreeSidebar
-            mode={sidebarMode}
-            width={sidebarWidth}
+            mode={fit.mode}
+            width={fit.sidebarWidth}
+            onResizeWidth={setSidebarWidth}
             dragging={draggingPane === 'sidebar'}
             activeSessionId={activeSession?.id}
             hasActiveSession={Boolean(activeSession)}
@@ -5586,7 +5645,7 @@ function TaksalIDE() {
             onTogglePin={(id) => void runAction(() => cmdTogglePin.run({ id }, {}))}
             onToggleArchive={(id) => void runAction(() => cmdArchiveSession.run({ id }, {}))}
             onStartResize={startResizeDrag('sidebar')}
-            onResetWidth={() => setSidebarWidth(236)}
+            onResetWidth={() => setSidebarWidth(232)}
             doctorStatus={
               doctorReport
                 ? {
@@ -5761,7 +5820,7 @@ function TaksalIDE() {
                 {showDiffPane && (
                   <section
                     style={{
-                      flex: showChatPane ? 1 - chatRatio : 1,
+                      flex: showChatPane ? 1 - fit.ratio : 1,
                       order: chatPosition === 'center' ? 3 : 1,
                       minWidth: 0,
                       display: 'flex',
@@ -5772,10 +5831,15 @@ function TaksalIDE() {
                   >
                     {renderMultiRepoAndGithubBar()}
 
-                    <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
-                      {filesRailOpen && (
+                    <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden', position: 'relative' }}>
+                      {treeVisible && (
+                        <div className={floatingTree ? 'tk-file-picker' : 'tk-docked-tree'}
+                          onClick={(e) => {
+                            if (floatingTree && !bulkFileMode && (e.target as Element).closest('.tk-file-row')) setPickerOpen(false);
+                          }}>
                         <ReviewFileTree
-                          width={filesRailWidth}
+                          width={fit.fileWidth}
+                          onResizeWidth={setFilesRailWidth}
                           dragging={draggingPane === 'files'}
                           fileBrowserTab={fileBrowserTab}
                           reviewPane={reviewPane}
@@ -5856,12 +5920,13 @@ function TaksalIDE() {
                           onBulkStageSelected={() => void handleBulkGitStageOp('stage')}
                           onBulkUnstageSelected={() => void handleBulkGitStageOp('unstage')}
                         />
+                        </div>
                       )}
 
                       {/* Pierre Diff / Built-In Preview / Code Editor Surface */}
                       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
                         {reviewPane === 'diff' ? (
-                          <div className="tk-canvas" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
+                          <div className="tk-canvas tk-diff-scroll" data-style={diffStyle} style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
                             {commitHistoryOpen && focusedWorkspace && (
                               <CommitHistoryPanel
                                 branch={focusedWorkspace.branch}
@@ -6005,9 +6070,7 @@ function TaksalIDE() {
                             }}
                             onPreviewPathChange={setPreviewPath}
                             onRefreshPreview={({ captureScreenshot, viewportWidth }) => {
-                              const match =
-                                sessionProcessList.find((p) => p.id === selectedProcessId) ??
-                                sessionProcessList.find((p) => Boolean(p.preview_url || p.port));
+                              const match = preferredPreview(sessionProcessList, selectedProcessId);
                               if (match && (match.preview_url || match.port)) {
                                 void handleInspectPreview(match.preview_url || `http://127.0.0.1:${match.port}`, {
                                   path: previewPath,
@@ -6057,7 +6120,7 @@ function TaksalIDE() {
                             editingFile={editingFile}
                             draftFileContent={draftFileContent}
                             codeViewMode={codeViewMode}
-                            themeMode={look.mode === 'dark' ? 'dark' : 'light'}
+                            themeMode={resolvedTheme}
                             busy={busy}
                             blameOpen={blameOpen}
                             blameLoading={blameLoading}
@@ -6226,10 +6289,12 @@ function TaksalIDE() {
                 {showDiffPane && showChatPane && (
                   <div
                     className="tk-resizer-v"
+                    {...resizeKeys('Assistant width', fit.chat, fit.min, fit.max,
+                      (w) => setChatRatio(w / fit.available), () => setChatRatio(BUILD_RATIO), chatPosition === 'right')}
                     style={{ order: 2 }}
                     data-dragging={draggingPane === 'split' ? 'true' : undefined}
                     onPointerDown={startResizeDrag('split')}
-                    onDoubleClick={() => setChatRatio(0.42)}
+                    onDoubleClick={() => setChatRatio(BUILD_RATIO)}
                     title="Drag to adjust Code/Diff & Chat width · Double-click to reset"
                   />
                 )}
@@ -6238,11 +6303,16 @@ function TaksalIDE() {
                 {showChatPane && (
                   <WorkspaceChatPane
                     showDiffPane={showDiffPane}
-                    chatRatio={chatRatio}
+                    chatRatio={fit.ratio}
                     chatPosition={chatPosition}
                     activeSession={activeSession ?? null}
                     activeAttached={activeAttached}
                     focusedRepoName={focusedRepo?.name}
+                    repoPath={focusedRepo?.local_path}
+                    onCreateWorktree={() => {
+                      if (focusedRepo) setWtRepoId(String(focusedRepo.id));
+                      setModal('worktree');
+                    }}
                     focusedWorkspace={focusedWorkspace}
                     chatSubTab={chatSubTab}
                     onChangeChatSubTab={setChatSubTab}
@@ -6330,7 +6400,7 @@ function TaksalIDE() {
                     activeDiffFile={selectedDiffFile ? selectedDiffFile.split(':').slice(1).join(':') : loadedFile?.path ?? null}
                     planViewSteps={planViewSteps}
                     toolCallItems={toolCallItems}
-                    activeSessionApprovals={activeSessionApprovals}
+                    activeSessionApprovals={(!bottomCollapsed && bottomTab === 'approvals') || inboxOpen ? [] : activeSessionApprovals}
                     modelOptions={modelOptions}
                     reasoningEffort={reasoningEffort}
                     isStreamingTurn={isStreamingTurn}
@@ -6358,8 +6428,7 @@ function TaksalIDE() {
                       );
                     }}
                     onCycleReasoning={cycleReasoningEffort}
-                    onTogglePlan={togglePlanMode}
-                    onToggleFullAccess={toggleFullAccess}
+                    onChangeAccess={setSessionAccess}
                     onApproveFromComposer={(id, editedCommand) =>
                       void runAction(() =>
                         cmdApprove.run(
@@ -6460,7 +6529,7 @@ function TaksalIDE() {
             {mainTab !== 'workspace' && (
               <WorkbenchSecondaryViews
                 mainTab={mainTab}
-                themeMode={look.mode === 'dark' ? 'dark' : 'light'}
+                themeMode={resolvedTheme}
                 busy={busy}
                 activeSessionId={activeSession?.id}
                 focusedWorkspace={focusedWorkspace}
@@ -6536,6 +6605,10 @@ function TaksalIDE() {
                 searchScope={searchScope}
                 searchLoading={searchLoading}
                 searchMeta={searchMeta}
+                readPreview={async hit => {
+                  const result = await cmdReadFile.run({ id: hit.workspaceId }, { file_path: hit.path });
+                  if (result.status === 'applied' && result.output?.path === hit.path) return result.output.content;
+                }}
                 searchHits={searchHits}
                 historyHits={historyHits}
                 semanticHits={semanticHits}
@@ -6622,6 +6695,7 @@ function TaksalIDE() {
         <WorkbenchBottomDrawer
           open={!bottomCollapsed}
           height={bottomHeight}
+          onResizeHeight={setBottomHeight}
           dragging={draggingPane === 'bottom'}
           activeTab={bottomTab}
           busy={busy}
@@ -6697,36 +6771,17 @@ function TaksalIDE() {
             void navigator.clipboard?.writeText(md);
             notify('good', 'Copied Verification Proof Markdown table for your GitHub PR!');
           }}
-          onBatchApproveHeader={(ids) => {
-            void runAction(async () => {
-              for (const id of ids) {
-                await cmdApprove.run({ id }, { decision_note: 'Batch approved in Needs You queue' });
-              }
-              return { message: `Approved all ${ids.length} pending request(s).` };
-            });
-          }}
           onApproveOne={(id) =>
             void runAction(() => cmdApprove.run({ id }, { decision_note: 'Approved in Needs You queue' }))
           }
           onDenyOne={(id) =>
             void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied in Needs You queue' }))
           }
-          onAlwaysAllow={(approval) =>
-            void runAction(() =>
-              cmdApprove.run(
-                { id: Number(approval.id) },
-                { decision_note: `Always Allow enabled for ${approval.tool}`, always_allow: true },
-              ),
-            )
-          }
-          onApproveAllLowRisk={(ids) => {
-            void runAction(async () => {
-              const summary = await bulkApproveRequest.run(
-                ids.map((id) => ({ id: Number(id) })),
-                () => ({ decision_note: 'Batch approved (low risk)' }),
-              );
-              return { message: `Approved ${summary.succeeded}/${summary.total} low-risk request(s).` };
-            });
+          onAlwaysAllow={(approval) => {
+            if (!window.confirm(`Approve this request and switch “${approval.agentLabel ?? 'this session'}” to Auto for future tools? This applies to the entire session. Return to Ask in the composer.`)) return;
+            void runAction(() => cmdApprove.run({ id: Number(approval.id) }, {
+              decision_note: 'Approved and switched this session to Auto', always_allow: true,
+            }));
           }}
           onApproveAll={(ids) => {
             void runAction(async () => {
@@ -6804,12 +6859,12 @@ function TaksalIDE() {
           onRunTerminal={(cmd) => void handleRunTerminal(cmd)}
         />
 
-        <CommandPalette
-          open={paletteOpen}
+        {paletteOpen && <CommandPalette
+          open bindHotkey={false}
           onOpenChange={setPaletteOpen}
           items={paletteItems}
           onSelect={handlePaletteSelect}
-        />
+        />}
 
         {/* === LAZILY-MOUNTED WORKBENCH MODAL HOST (10 modals, extracted Wave 75) === */}
         {(quickOpenOpen ||
@@ -6953,6 +7008,7 @@ function TaksalIDE() {
             onRewindCheckpoint={handleRewindCheckpoint}
             modal={modal}
             onCloseModal={() => setModal(null)}
+            onCreatedWorktree={(id) => { setSessWsId(String(id)); setSessMode('ask'); setModal('session'); }}
             activeFilePath={loadedFile?.path ?? selectedDiffFile ?? 'SPEC.md'}
             contextBudget={contextBudget}
             sessionContextList={sessionContextList}

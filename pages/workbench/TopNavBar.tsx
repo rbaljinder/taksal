@@ -1,3 +1,5 @@
+import { Select } from '@mistriwork/mistri/page';
+import { shortcut } from './desktopLayout.ts';
 /**
  * Top Studio Navigation Bar (`pages/workbench/TopNavBar.tsx`).
  *
@@ -10,6 +12,8 @@ import type { ReactNode } from 'react';
 import { PaneIcon, UiIcon, type MainTab, type SidebarMode } from './uiPrimitives.tsx';
 
 export interface TopNavBarProps {
+  readonly layout: 'build' | 'review' | 'chat';
+  readonly onLayout: (layout: 'build' | 'review' | 'chat') => void;
   readonly mainTab: MainTab;
   readonly activeContextLabel: string;
   readonly runningCount: number;
@@ -44,6 +48,8 @@ export interface TopNavBarProps {
 
 export function TopNavBar({
   mainTab,
+  layout,
+  onLayout,
   activeContextLabel,
   runningCount,
   inboundOpenReviewCount,
@@ -186,7 +192,7 @@ export function TopNavBar({
           className="tk-nav-tab tk-num"
           data-active={mainTab === 'observe' ? 'true' : undefined}
           onClick={() => onToggleTab('observe')}
-          title="Open Live Cluster Studio: Isometric Taksal Forge + Multi-Track Execution Stream (⌘⇧O / /cluster)"
+          title={shortcut("Open Live Cluster Studio: Isometric Taksal Forge + Multi-Track Execution Stream (⌘⇧O / /cluster)")}
         >
           <span>Cluster</span>
           {runningCount > 0 && (
@@ -227,6 +233,12 @@ export function TopNavBar({
 
       {/* Right Zone: Clean Panel Toggles, Inbox & Palette */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 3, flex: '1 1 0', flexShrink: 0 }}>
+        <div className="tk-layout tk-topbar-desktop-only">
+          <Select label="Workspace layout" labelHidden value={mainTab === 'workspace' ? layout : ''}
+            options={[{ value: '', label: 'Layout', disabled: true }, { value: 'build', label: 'Build' },
+              { value: 'review', label: 'Review' }, { value: 'chat', label: 'Chat' }]}
+            onValueChange={value => { if (value === 'build' || value === 'review' || value === 'chat') onLayout(value); }} />
+        </div>
         {backgroundWatchedCount > 0 && mainTab !== 'observe' && (
           <button
             type="button"
@@ -243,7 +255,7 @@ export function TopNavBar({
           className="tk-pane-btn tk-topbar-desktop-only"
           data-active={sidebarMode !== 'hidden' ? 'true' : undefined}
           onClick={onCycleSidebar}
-          title={`Sidebar: ${sidebarMode} — click or press ⌘B`}
+          title={`Sidebar: ${sidebarMode} — click or press ${shortcut('⌘B')}`}
         >
           <PaneIcon kind="sidebar" />
         </button>
@@ -252,7 +264,7 @@ export function TopNavBar({
           className="tk-pane-btn tk-topbar-desktop-only"
           data-active={mainTab === 'workspace' && showDiffPane && filesRailOpen ? 'true' : undefined}
           onClick={onToggleFileTree}
-          title="Toggle File Tree Browser (⌘⇧E)"
+          title={shortcut("Toggle File Tree Browser (⌘⇧E)")}
           aria-label="Toggle File Tree Browser"
         >
           <PaneIcon kind="tree" />
@@ -262,7 +274,7 @@ export function TopNavBar({
           className="tk-pane-btn tk-topbar-desktop-only"
           data-active={mainTab === 'workspace' && showDiffPane ? 'true' : undefined}
           onClick={onToggleDiffPane}
-          title="Toggle Code & Diff Inspector (⌘E)"
+          title={shortcut("Toggle Code & Diff Inspector (⌘E)")}
         >
           <PaneIcon kind="diff" />
           <span>Diff</span>
@@ -272,7 +284,7 @@ export function TopNavBar({
             type="button"
             className="tk-pane-btn tk-topbar-desktop-only"
             onClick={onToggleChatPane}
-            title="Show Assistant Chat (⌘L)"
+            title={shortcut("Show Assistant Chat (⌘L)")}
           >
             <PaneIcon kind="chat" />
             <span>Chat</span>
@@ -283,7 +295,7 @@ export function TopNavBar({
           className="tk-pane-btn tk-topbar-desktop-only"
           data-active={!bottomCollapsed ? 'true' : undefined}
           onClick={onToggleBottomDrawer}
-          title="Toggle Needs You, Processes, Verify & Terminal drawer (⌘J)"
+          title={shortcut("Toggle Needs You, Processes, Verify & Terminal drawer (⌘J)")}
         >
           <PaneIcon kind="drawer" />
         </button>
@@ -295,7 +307,7 @@ export function TopNavBar({
           className="tk-pane-btn"
           data-active={mainTab === 'search' ? 'true' : undefined}
           onClick={() => onToggleTab('search')}
-          title="Search across attached repositories & history (⌘⇧F)"
+          title={shortcut("Search across attached repositories & history (⌘⇧F)")}
           aria-label="Search code"
         >
           <PaneIcon kind="search" />
@@ -314,7 +326,7 @@ export function TopNavBar({
           type="button"
           className="tk-pane-btn"
           onClick={onOpenSettings}
-          title="Settings & Appearance (⌘,)"
+          title={shortcut("Settings & Appearance (⌘,)")}
           aria-label="Settings and Appearance"
         >
           <UiIcon name="settings" size={13.5} />
@@ -324,9 +336,9 @@ export function TopNavBar({
           className="tk-btn-secondary"
           style={{ fontFamily: 'var(--mono)', fontSize: 11, height: 26, padding: '0 8px', color: 'var(--ink-muted)' }}
           onClick={onOpenPalette}
-          title="Command Palette (⌘K) · Quick Open File (⌘P)"
+          title={shortcut("Command Palette (⌘K) · Quick Open File (⌘P)")}
         >
-          ⌘K
+          {shortcut('⌘K')}
         </button>
       </div>
     </header>

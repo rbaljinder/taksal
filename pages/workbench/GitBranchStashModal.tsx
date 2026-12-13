@@ -1,3 +1,4 @@
+import { DialogLayer } from './DialogLayer.tsx';
 /**
  * Interactive Stash & Branch Switcher Drawer Modal (`pages/workbench/GitBranchStashModal.tsx`).
  *
@@ -103,8 +104,7 @@ export function GitBranchStashModal({
   if (!open) return null;
 
   return (
-    <div
-      className="tk-modal-backdrop"
+    <DialogLayer title="Branches and stashes" onDismiss={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -114,9 +114,6 @@ export function GitBranchStashModal({
         alignItems: 'center',
         justifyContent: 'center',
         padding: 16,
-      }}
-      onClick={(ev) => {
-        if (ev.target === ev.currentTarget) onClose();
       }}
     >
       <section
@@ -505,6 +502,6 @@ export function GitBranchStashModal({
           )}
         </div>
       </section>
-    </div>
+    </DialogLayer>
   );
 }

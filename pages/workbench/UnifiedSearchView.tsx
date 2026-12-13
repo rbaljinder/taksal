@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react';
+import { shortcut } from './desktopLayout.ts';
 /**
  * Unified Cross-Repo Ripgrep & Session History Search View (`pages/workbench/UnifiedSearchView.tsx`).
  *
@@ -48,6 +50,7 @@ export interface UnifiedSearchViewProps {
   readonly searchScope: SearchScopeMode;
   readonly searchLoading: boolean;
   readonly searchMeta: { readonly total: number; readonly label: string; readonly truncated: boolean } | null;
+  readonly readPreview: (hit: SearchHit) => Promise<string | undefined>;
   readonly searchHits: readonly SearchHit[];
   readonly historyHits: readonly UnifiedHistoryHit[];
   readonly semanticHits?: readonly SemanticHitUi[];
@@ -82,6 +85,7 @@ export function UnifiedSearchView({
   searchScope,
   searchLoading,
   searchMeta,
+  readPreview,
   searchHits,
   historyHits,
   semanticHits = [],
@@ -107,6 +111,23 @@ export function UnifiedSearchView({
   onPinSemanticHit,
   onAddSemanticHitToChat,
 }: UnifiedSearchViewProps) {
+  const [selection, setSelection] = useState<SearchHit>();
+  const selected = searchScope === 'attached' || searchScope === 'all_registered'
+    ? (selection && searchHits.includes(selection) ? selection : searchHits[0]) : undefined;
+  const [preview, setPreview] = useState<{ hit: SearchHit; lines?: string[] }>();
+  const reader = useRef(readPreview);
+  reader.current = readPreview;
+  useEffect(() => {
+    if (!selected || !selected.workspaceId || selected.attached === false) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const text = await reader.current(selected).catch(() => undefined);
+      if (!cancelled) setPreview({ hit: selected, lines: text?.split(/\r?\n/) });
+    }, 120);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [selected]);
+  const firstLine = Math.max(1, (selected?.line ?? 1) - 10);
+  const lines = preview?.hit === selected ? preview?.lines : undefined;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, padding: '16px 20px', gap: 12 }}>
       <form
@@ -115,6 +136,7 @@ export function UnifiedSearchView({
           alignItems: 'center',
           gap: 8,
           flexWrap: 'wrap',
+          maxWidth: 1150,
           padding: '9px 11px',
           borderRadius: 10,
           border: '1px solid var(--line)',
@@ -135,10 +157,10 @@ export function UnifiedSearchView({
               searchScope === 'semantic'
                 ? '@codebase conceptual query (BM25 + symbols + import graph)…'
                 : searchScope === 'all_registered'
-                  ? `Ripgrep across all ${repoCount} registered repos… (⌘⇧F)`
+                  ? `Ripgrep across all ${repoCount} registered repos… (${shortcut('⌘⇧F')})`
                   : isMultiRepoAllScope
-                    ? `Ripgrep across all ${attachedCount} attached repos… (⌘⇧F)`
-                    : `Ripgrep across ${focusedBranch || 'worktree'}… (⌘⇧F)`
+                    ? `Ripgrep across all ${attachedCount} attached repos… (${shortcut('⌘⇧F')})`
+                    : `Ripgrep across ${focusedBranch || 'worktree'}… (${shortcut('⌘⇧F')})`
             }
           />
         </div>
@@ -245,7 +267,8 @@ export function UnifiedSearchView({
         </div>
       </div>
 
-      <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div className="tk-search-results">
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
         {!searchMeta && searchHits.length === 0 && historyHits.length === 0 && semanticHits.length === 0 ? (
           <div
             style={{
@@ -293,8 +316,8 @@ export function UnifiedSearchView({
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 11, color: 'var(--ink-muted)', paddingTop: 4, borderTop: '1px solid var(--line)' }}>
               <span><span className="tk-kbd">↵</span> Run search</span>
-              <span><span className="tk-kbd">⌘P</span> Quick-open file</span>
-              <span><span className="tk-kbd">⌘⇧F</span> Toggle code search</span>
+              <span><span className="tk-kbd">{shortcut('⌘P')}</span> Quick-open file</span>
+              <span><span className="tk-kbd">{shortcut('⌘⇧F')}</span> Toggle code search</span>
             </div>
           </div>
         ) : searchScope === 'semantic'
@@ -480,8 +503,10 @@ export function UnifiedSearchView({
                 )}
               </div>
             ))
+          : !searchHits.length ? <p role="status">{searchLoading ? 'Searching…' : 'No matching lines. Try a different scope or file pattern.'}</p>
           : searchHits.map((hit, idx) => (
               <div
+                className={hit === selected ? "tk-current-hit" : undefined}
                 key={`${hit.workspaceId}:${hit.path}:${hit.line}:${idx}`}
                 style={{
                   display: 'flex',
@@ -508,7 +533,17 @@ export function UnifiedSearchView({
                     flexDirection: 'column',
                     gap: 2,
                   }}
-                  onClick={() => onOpenCodeHit(hit)}
+                  data-search-result={idx}
+                  aria-pressed={hit === selected}
+                  onFocus={() => setSelection(hit)}
+                  onClick={() => setSelection(hit)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') { e.preventDefault(); onOpenCodeHit(hit); return; }
+                    if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+                    e.preventDefault();
+                    const next = idx + (e.key === 'ArrowDown' ? 1 : -1);
+                    document.querySelector<HTMLElement>(`[data-search-result="${next}"]`)?.focus();
+                  }}
                 >
                   <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 600, color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: 6 }}>
                     <span>[{hit.repoAlias}] {hit.path}:{hit.line}</span>
@@ -555,6 +590,15 @@ export function UnifiedSearchView({
                 </div>
               </div>
             ))}
+      </div>
+      {selected && <aside className="tk-code-preview" aria-label="Search preview">
+        <strong>{selected.repoAlias} · {selected.path}:{selected.line}</strong>
+        <p>{selected.attached === false ? 'Attach this repository for full context.' : preview?.hit !== selected && selected.workspaceId
+          ? 'Loading source…' : lines?.[selected.line - 1] === undefined ? 'Source unavailable. Showing the matching excerpt.' : '↑ ↓ Select a result · Enter opens the file'}</p>
+        <pre>{lines?.[selected.line - 1] === undefined ? selected.preview :
+          lines.slice(firstLine - 1, selected.line + 10).map((line, i) =>
+            <span key={i} data-current={i + firstLine === selected.line}>{String(i + firstLine).padStart(5)}   {line}{'\n'}</span>)}</pre>
+      </aside>}
       </div>
     </div>
   );

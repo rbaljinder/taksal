@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+
+const sizes = [[1366, 768], [1440, 900], [1536, 864], [1920, 1080], [2560, 1440], [3440, 1440]];
+
+export async function runDesktopChecks(browser, url, shots) {
+  const measurements = [];
+  for (const [width, height] of sizes) {
+    const page = await browser.newPage({
+      viewport: { width, height }, reducedMotion: 'reduce', colorScheme: width % 3 ? 'light' : 'dark',
+    });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const shot = async name => {
+      if (shots) await page.screenshot({ path: join(shots, `desktop-${width}-${name}.png`), animations: 'disabled' });
+    };
+    const key = combo => page.keyboard.press(combo);
+    const assistant = page.getByRole('separator', { name: 'Assistant width' });
+    const patch = page.locator('[id^="tk-diff-file-"]').first();
+    const composer = page.locator('.tk-composer-card');
+    async function measure() {
+      await patch.waitFor();
+      const data = await page.evaluate(() => {
+        const box = selector => document.querySelector(selector).getBoundingClientRect();
+        return {
+          width: innerWidth,
+          overflow: document.documentElement.scrollWidth - innerWidth,
+          patch: Math.round(box('[id^="tk-diff-file-"]').width),
+          chat: Math.round(document.querySelector('.tk-composer-card').closest('section').getBoundingClientRect().width),
+          paragraph: Math.max(0, ...[...document.querySelectorAll('.tk-md p')].map(p => p.clientWidth)),
+        };
+      });
+      assert.ok(data.overflow <= 1 && data.patch >= 480 && data.chat >= 380 && data.chat <= 820 && data.paragraph <= 780,
+        JSON.stringify(data));
+      return data;
+    }
+    try {
+      await page.route('**/pty-stream?capability=1', route => route.fulfill({ json: { available: false } }));
+      await page.clock.setFixedTime(new Date('2026-05-20T12:00:00Z'));
+      await page.goto(url);
+      await composer.waitFor();
+      await key('Control+1');
+      await assistant.waitFor();
+      await page.locator('.tk-file-ref-btn').first().waitFor();
+      await page.locator('diffs-container [data-line]').first().waitFor();
+      measurements.push(await measure());
+      await shot('build');
+      const inbox = page.getByRole('button', { name: /^Inbox/ }).first();
+      await inbox.focus();
+      await key('Enter');
+      const close = page.getByRole('button', { name: 'Close inbox' });
+      await close.click({ trial: true });
+      await shot('inbox');
+      await key('Escape');
+      await close.waitFor({ state: 'hidden' });
+      assert.ok(await inbox.evaluate(el => el === document.activeElement));
+      if (width === 1920) {
+        const settings = page.getByRole('button', { name: 'Settings and Appearance' });
+        await settings.click();
+        const modal = page.locator('dialog[open]');
+        await modal.waitFor();
+        for (const direction of ['Shift+Tab', 'Tab']) {
+          await key(direction);
+          assert.ok(await modal.evaluate(el => el.contains(document.activeElement)));
+        }
+        await key('Escape');
+        await modal.waitFor({ state: 'hidden' });
+        assert.ok(await settings.evaluate(el => el === document.activeElement));
+        const editor = composer.locator('textarea,[contenteditable=true]').first();
+        await editor.fill('Desktop draft');
+        await key('Shift+Tab');
+        assert.ok(await editor.evaluate(el => document.activeElement !== el));
+        for (const trigger of ['Control+k', 'Meta+k', 'button']) {
+          await editor.focus();
+          if (trigger === 'button') await page.locator('button[title^="Command Palette"]').first().click();
+          else await key(trigger);
+          const input = page.getByPlaceholder(/Jump to file, session, or command/);
+          await input.first().waitFor();
+          assert.equal(await input.count(), 1);
+          await page.waitForFunction(() => document.activeElement?.placeholder?.startsWith('Jump to file'), null, { timeout: 3000 });
+          assert.ok(await input.evaluate(el => document.activeElement === el));
+          await key('Escape');
+          await input.waitFor({ state: 'hidden' });
+          assert.equal(await editor.evaluate(el => el.value ?? el.textContent), 'Desktop draft');
+        }
+        const grip = await assistant.boundingBox();
+        await page.mouse.move(grip.x + 2, grip.y + 90);
+        await page.mouse.down();
+        await page.mouse.move(grip.x + 500, grip.y + 90, { steps: 6 });
+        await page.mouse.up();
+        const saved = await measure();
+        await page.setViewportSize({ width: 1366, height: 768 });
+        await page.reload();
+        await composer.waitFor();
+        await measure();
+        await page.setViewportSize({ width, height });
+        await page.waitForFunction(w => document.querySelector('.tk-composer-card').closest('section').clientWidth >= w - 2, saved.chat);
+        await assistant.press('Enter');
+        await page.getByRole('button', { name: 'Preview', exact: true }).first().click();
+        await page.getByText(/web-preview/).first().waitFor();
+        await shot('preview');
+      }
+      if (width === 1366) {
+        await assistant.press('End');
+        await measure();
+        await assistant.press('Home');
+        await measure();
+        await page.locator('aside button').filter({ hasText: /Terminal/ }).first().click();
+        await page.locator('[title="Expand drawer for terminal & test output"]').first().click();
+        const thread = await composer.evaluate(el => el.closest('section').children[1].getBoundingClientRect().height);
+        assert.ok(thread >= 200, `Thread only ${thread}px`);
+        await page.getByRole('button', { name: 'Retry', exact: true }).first().waitFor();
+        await shot('terminal-unavailable');
+        await page.getByRole('button', { name: /Command Log/ }).first().click();
+        await key('Control+j');
+      }
+      await key('Control+2');
+      await page.locator('.tk-diff-scroll[data-style=split]').waitFor();
+      await composer.waitFor({ state: 'hidden' });
+      await shot('review');
+      await key('Control+3');
+      await composer.waitFor();
+      await patch.waitFor({ state: 'hidden' });
+      await shot('chat');
+      if (width === 2560) {
+        const nav = page.getByRole('navigation', { name: 'Primary views' });
+        await nav.getByText('Cluster').click();
+        await page.locator('.tk-attention').getByText(/Conflict/).first().waitFor();
+        await shot('cluster');
+        await nav.getByText('Connectors').click();
+        await page.getByText('4 configured', { exact: true }).first().waitFor();
+        await shot('connectors');
+        await nav.getByText('Routines').click();
+        await page.getByRole('button', { name: 'Review 1 flagged' }).click();
+        await page.getByText(/Playwright timeout/i).first().waitFor();
+        await shot('flagged');
+        await page.getByRole('button', { name: 'All runs' }).click();
+      }
+      assert.deepEqual(errors, []);
+    } catch (error) {
+      await shot('failure');
+      throw new Error(`Desktop ${width}×${height}: ${error.message}`, { cause: error });
+    } finally {
+      await page.close();
+    }
+  }
+  return measurements;
+}

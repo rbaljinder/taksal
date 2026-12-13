@@ -114,6 +114,7 @@ export function ConnectorsView({
   onPinItemToSession,
   onJumpToSession,
 }: ConnectorsViewProps) {
+  const [selectedConnector, setSelectedConnector] = useState<number>();
   const [providerFilter, setProviderFilter] = useState<ProviderFilter>('all');
   const [expandedItemId, setExpandedItemId] = useState<number | null>(null);
   const [targetRepoId, setTargetRepoId] = useState<string>(String(repositories[0]?.id ?? 1));
@@ -134,11 +135,13 @@ export function ConnectorsView({
     [externalItems],
   );
   const filteredItems = useMemo(
-    () => (providerFilter === 'all' ? nonGithubItems : nonGithubItems.filter((i) => i.provider === providerFilter)),
-    [nonGithubItems, providerFilter],
+    () => nonGithubItems.filter(item => selectedConnector !== undefined
+      ? item.connector_id === selectedConnector : providerFilter === 'all' || item.provider === providerFilter),
+    [nonGithubItems, providerFilter, selectedConnector],
   );
 
-  const connectedCount = connectors.filter((c) => Boolean(c.enabled) && (c.status === 'connected' || c.status === 'configured')).length;
+  const connectedCount = connectors.filter((c) => Boolean(c.enabled) && c.status === 'connected').length;
+  const configured = connectors.filter(c => c.enabled && c.status === 'configured').length;
   const docCount = nonGithubItems.filter((i) => i.kind === 'doc').length;
   const alertRouteCount = connectors.filter((c) => Boolean(c.enabled) && (c.provider === 'slack' || c.provider === 'teams')).length;
 
@@ -183,7 +186,7 @@ export function ConnectorsView({
       {/* Compact Architectural Metrics Strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
         {[
-          { label: 'Active Connectors', value: `${connectedCount} / ${connectors.length}`, sub: 'env-auth', subTone: 'var(--status-good)' },
+          { label: 'Connected', value: `${connectedCount} / ${connectors.length}`, sub: `${configured} configured`, subTone: 'var(--status-good)' },
           { label: 'Tickets & Threads', value: String(nonGithubItems.length - docCount), sub: 'synced', subTone: 'var(--ink-muted)' },
           { label: 'Confluence RFCs', value: String(docCount), sub: 'specs', subTone: 'var(--ink-muted)' },
           { label: 'Slack / Teams Routes', value: String(alertRouteCount), sub: 'active', subTone: 'var(--ink-muted)' },
@@ -270,6 +273,7 @@ export function ConnectorsView({
         </form>
       )}
 
+      <div className="tk-work-pair">
       {/* Connectors Card Grid */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(215px, 1fr))', gap: 9, alignItems: 'stretch' }}>
         {connectors.map((conn) => {
@@ -338,12 +342,12 @@ export function ConnectorsView({
                     gap: 5,
                     fontSize: 10.5,
                     fontFamily: 'var(--mono)',
-                    color: statusTone(conn.status),
+                    color: conn.enabled ? statusTone(conn.status) : 'var(--ink-muted)',
                     flexShrink: 0,
                   }}
                 >
                   <span className="tk-dot" style={{ background: statusTone(conn.status) }} />
-                  {conn.status}
+                  {conn.enabled ? conn.status : 'disabled'}
                 </span>
               </div>
 
@@ -352,7 +356,11 @@ export function ConnectorsView({
               </strong>
 
               <div style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <span>env: {conn.credential_env}</span>
+                <span>{conn.last_sync_at ? `Last successful sync · ${new Date(conn.last_sync_at).toLocaleString()}` : 'No sync recorded'}</span>
+                <details><summary>Setup</summary>{conn.credential_env}</details>
+                {conn.provider !== 'github' && <button type="button" className="tk-ghost tk-ghost-sm"
+                  aria-pressed={selectedConnector === conn.id}
+                  onClick={() => { setSelectedConnector(conn.id); setProviderFilter(conn.provider as ProviderFilter); }}>View {providerLabel(conn.provider)} feed</button>}
                 {conn.channel_or_project && <span>target: {conn.channel_or_project}</span>}
               </div>
 
@@ -383,14 +391,18 @@ export function ConnectorsView({
                   onClick={() => onSyncConnector(conn.id)}
                 >
                   <UiIcon name="refresh" size={11} />
-                  <span>Sync</span>
+                  <span>{conn.status === 'error' ? 'Retry sync' : 'Sync'}</span>
                 </button>
                 {isAlertProvider && (
                   <button
                     type="button"
                     className="tk-ghost tk-ghost-sm"
                     disabled={busy}
-                    onClick={() => onSendTestAlert(conn.id, conn.provider)}
+                    onClick={() => {
+                      if (window.confirm(`Send a test alert to ${conn.name} (${conn.channel_or_project || conn.provider})?`)) {
+                        onSendTestAlert(conn.id, conn.provider);
+                      }
+                    }}
                   >
                     Send Test Alert
                   </button>
@@ -401,6 +413,7 @@ export function ConnectorsView({
         })}
       </div>
 
+      <div className="tk-work-history">
       {/* Unified External Feed (Jira / Confluence / Slack / Teams) */}
       <div
         style={{
@@ -428,7 +441,7 @@ export function ConnectorsView({
               type="button"
               className="tk-underline-tab tk-num"
               data-active={providerFilter === id ? 'true' : undefined}
-              onClick={() => setProviderFilter(id)}
+              onClick={() => { setSelectedConnector(undefined); setProviderFilter(id); }}
             >
               {label}
             </button>
@@ -574,6 +587,8 @@ export function ConnectorsView({
             );
           })
         )}
+      </div>
+      </div>
       </div>
     </div>
   );

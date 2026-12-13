@@ -5,8 +5,8 @@
  * - Wraps `BottomDrawerShell` with tab badges, contextual header actions, and
  *   body panels for `Needs You` (Approvals), `Processes`, `Verify`, `Tests`, and `Terminal`.
  */
-import type { PointerEvent as ReactPointerEvent } from 'react';
-import { ApprovalQueue, type ApprovalQueueItem } from '@mistriwork/agent-ui';
+import { useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { type ApprovalQueueItem } from '@mistriwork/agent-ui';
 import { shortRepoLabel } from '../workbenchHelpers.ts';
 import { BottomDrawerShell } from './BottomDrawerShell.tsx';
 import { DataExplorerPanel } from './DataExplorerPanel.tsx';
@@ -75,6 +75,7 @@ export interface WorkbenchBottomDrawerProps {
   readonly termCommand: string;
   readonly terminalRunning: boolean;
   readonly onStartResize: (e: ReactPointerEvent<HTMLDivElement>) => void;
+  readonly onResizeHeight: (height: number) => void;
   readonly onResetHeight: () => void;
   readonly onSelectTab: (tab: BottomTab) => void;
   readonly onHide: () => void;
@@ -88,10 +89,8 @@ export interface WorkbenchBottomDrawerProps {
   readonly onApproveOne: (id: number) => void;
   readonly onDenyOne: (id: number) => void;
   readonly onAlwaysAllow: (approval: ApprovalQueueItem) => void;
-  readonly onApproveAllLowRisk: (ids: readonly string[]) => void;
   readonly onApproveAll: (ids: readonly string[]) => void;
   readonly onDenyAll: (ids: readonly string[]) => void;
-  readonly onBatchApproveHeader: (ids: readonly number[]) => void;
   readonly onOpenCodeFile: (filePath: string, line?: number) => void;
   readonly onServiceNameChange: (val: string) => void;
   readonly onServiceCmdChange: (val: string) => void;
@@ -158,6 +157,7 @@ export function WorkbenchBottomDrawer(props: WorkbenchBottomDrawerProps) {
       activeTab={activeTab}
       onStartResize={props.onStartResize}
       onResetHeight={props.onResetHeight}
+      onResizeHeight={props.onResizeHeight}
       onSelectTab={(id) => props.onSelectTab(id as BottomTab)}
       onHide={props.onHide}
       tabs={[
@@ -202,19 +202,6 @@ export function WorkbenchBottomDrawer(props: WorkbenchBottomDrawerProps) {
       ]}
       headerActions={
         <>
-          {activeTab === 'approvals' && approvalItems.length >= 2 && (
-            <button
-              type="button"
-              className="tk-primary-cta"
-              disabled={busy}
-              onClick={() => {
-                const ids = approvalItems.map((a) => Number(a.id)).filter(Number.isFinite);
-                props.onBatchApproveHeader(ids);
-              }}
-            >
-              Approve All ({approvalItems.length})
-            </button>
-          )}
           {activeTab === 'processes' && Boolean(activeSessionId) && (
             <>
               <div className="tk-seg-track">
@@ -358,15 +345,7 @@ export function WorkbenchBottomDrawer(props: WorkbenchBottomDrawerProps) {
       }
     >
       {activeTab === 'approvals' ? (
-        <ApprovalQueue
-          approvals={approvalItems}
-          onApprove={(id) => props.onApproveOne(Number(id))}
-          onDeny={(id) => props.onDenyOne(Number(id))}
-          onAlwaysAllow={props.onAlwaysAllow}
-          onApproveAllLowRisk={props.onApproveAllLowRisk}
-          onApproveAll={props.onApproveAll}
-          onDenyAll={props.onDenyAll}
-        />
+        <DecisionList {...props} />
       ) : activeTab === 'verify' ? (
         <VerifyDrawerPanel
           visualDiffStatus={visualDiffStatus}
@@ -467,5 +446,54 @@ export function WorkbenchBottomDrawer(props: WorkbenchBottomDrawerProps) {
         />
       )}
     </BottomDrawerShell>
+  );
+}
+
+// Keep session-wide changes distinct from individual decisions. Only persisted
+// numeric request IDs may be submitted to a command (stream items can be provisional).
+function DecisionList(props: WorkbenchBottomDrawerProps) {
+  const { approvalItems: items, busy } = props;
+  const [selected, setSelected] = useState<string[]>([]);
+  if (!items.length) return <span>No pending requests.</span>;
+  const chosen = items.filter(a => selected.includes(a.id));
+  const apply = (approve: boolean) => {
+    const summary = chosen.map(a => `${a.agentLabel ?? a.tool} · ${a.risk} · ${a.summary}`).join('\n');
+    if (!window.confirm(`${approve ? 'Approve once' : 'Deny'} for ${chosen.length} selected requests?\n\n${summary}`)) return;
+    (approve ? props.onApproveAll : props.onDenyAll)(chosen.map(a => a.id));
+    setSelected([]);
+  };
+  return (
+    <div className="tk-decisions">
+      {items.length > 1 && <div className="tk-decision-actions">
+        <button type="button" className="tk-btn-secondary" disabled={busy}
+          onClick={() => setSelected(items.filter(a => a.risk === 'low' && /^\d+$/.test(a.id)).map(a => a.id))}>
+          Select low risk
+        </button>
+        <button type="button" className="tk-btn-secondary" disabled={busy || !chosen.length} onClick={() => apply(false)}>Deny selected</button>
+        <button type="button" className="tk-primary-cta" disabled={busy || !chosen.length} onClick={() => apply(true)}>Approve selected ({chosen.length})</button>
+      </div>}
+      {items.map(a => {
+        const id = Number(a.id);
+        const disabled = busy || !Number.isSafeInteger(id) || id <= 0;
+        return <section key={a.id} className="tk-decision">
+          <div>
+            <div className="tk-decision-actions">
+              {items.length > 1 && <button type="button" className="tk-btn-secondary" disabled={disabled}
+                aria-pressed={selected.includes(a.id)} onClick={() => setSelected(prev => prev.includes(a.id)
+                  ? prev.filter(x => x !== a.id) : [...prev, a.id])}>{selected.includes(a.id) ? 'Selected' : 'Select'}</button>}
+              <strong>{a.agentLabel || 'Pending session'}</strong>
+              <span>{a.tool} · {a.risk} risk</span>
+            </div>
+            <code>{a.summary}</code>
+            {a.input != null && <details><summary>All arguments</summary><pre>{JSON.stringify(a.input, null, 2)}</pre></details>}
+          </div>
+          <div className="tk-decision-actions">
+            <button type="button" className="tk-btn-secondary" disabled={disabled} onClick={() => props.onDenyOne(id)}>Deny</button>
+            <button type="button" className="tk-primary-cta" disabled={disabled} onClick={() => props.onApproveOne(id)}>Approve once</button>
+            <button type="button" className="tk-ghost" disabled={disabled} onClick={() => props.onAlwaysAllow(a)}>Approve and switch session to Auto…</button>
+          </div>
+        </section>;
+      })}
+    </div>
   );
 }

@@ -72,6 +72,7 @@ export default defineRoute({
   reads: ['workspace', 'repository'],
   timeout: 30_000,
   async handle(ctx) {
+    if (ctx.query.get('capability') === '1') return ctx.json({ available: isPtyAvailable() });
     if (!isPtyAvailable()) {
       return ctx.json({ ok: false, error: 'Interactive PTY (node-pty) is not available on this host.' }, 503);
     }
