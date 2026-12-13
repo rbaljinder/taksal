@@ -101,7 +101,7 @@ try {
     await page.locator('.tk-start-footer code').filter({ hasText: path }).waitFor();
     await waitDraft('');
     await waitComposer();
-    const db = new DatabaseSync(env.TAKSAL_DB, { readOnly: true });
+    const db = new DatabaseSync(env.TAKSAL_DB, { readOnly: true, timeout: 5000 });
     try {
       const links = db.prepare(`SELECT s.parent_session_id, s.permission_mode, sw.role, w.worktree_path
         FROM session s JOIN session_workspace sw ON s.id = sw.session_id
@@ -242,7 +242,7 @@ try {
   await composer.press('Enter');
   await page.getByText(/Offline demo mode/i).first().waitFor({ timeout: 30000 });
   await project(repo).getByText('List files in this project', { exact: true }).waitFor();
-  const db = new DatabaseSync(env.TAKSAL_DB, { readOnly: true });
+  const db = new DatabaseSync(env.TAKSAL_DB, { readOnly: true, timeout: 5000 });
   try {
     const demo = db.prepare(`SELECT m.model_used, m.content, s.estimated_cost_usd, p.requests_used
       FROM message m JOIN session s ON s.id = m.session_id
