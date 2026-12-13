@@ -82,7 +82,7 @@ export interface SessionCrudModalsProps {
   readonly onToggleSessExtraRepo: (repoId: number, checked: boolean) => void;
   readonly onSessRoleChange: (v: string) => void;
   readonly onSessModeChange: (v: string) => void;
-  readonly onSessRuntimeChange: (v: string) => void;
+  readonly onProvisionWorkspace: () => void;
   readonly onSessProviderIdChange: (v: string) => void;
   readonly onConfirmNewSession: () => void;
   // New Worktree
@@ -224,7 +224,7 @@ export const SessionCrudModals = memo(function SessionCrudModals(p: SessionCrudM
         onToggleExtraRepo={p.onToggleSessExtraRepo}
         onRoleChange={p.onSessRoleChange}
         onModeChange={p.onSessModeChange}
-        onRuntimeChange={p.onSessRuntimeChange}
+        onProvisionWorkspace={p.onProvisionWorkspace}
         onProviderIdChange={p.onSessProviderIdChange}
         onClose={p.onClose}
         onConfirm={p.onConfirmNewSession}

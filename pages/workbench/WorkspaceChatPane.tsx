@@ -18,6 +18,8 @@ import {
   type PlanStep,
   type ToolCallRecord,
 } from '@mistriwork/agent-ui';
+import type { CheckoutStatus } from '../../shared/checkout.ts';
+import { SessionWelcome } from './SessionWelcome.tsx';
 import { ChatThreadView } from './ChatThreadView.tsx';
 import {
   ComposerDock,
@@ -38,6 +40,11 @@ import {
 import { UiIcon, type ChatSubTab, type ReasoningEffort } from './uiPrimitives.tsx';
 
 export interface WorkspaceChatPaneProps {
+  readonly checkoutStatus?: CheckoutStatus | null;
+  readonly onRefreshCheckout: () => void;
+  readonly onReviewCheckout: () => void;
+  readonly threadPositions: Map<number, number>;
+  readonly doctorLoading: boolean;
   readonly showDiffPane: boolean;
   readonly chatRatio: number;
   readonly chatPosition: 'center' | 'right';
@@ -247,7 +254,6 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
 
   const selectedModel = activeSession?.provider_account_id
     ? modelOptions.find(m => m.id === String(activeSession.provider_account_id)) : modelOptions[0];
-  const modelReady = doctorReport && selectedModel?.tier === 'ready' && !selectedModel.disabled;
   const location = focusedWorkspace?.worktree_path;
   const checkout = !location || !repoPath ? 'Workspace' : location === repoPath ? 'Current checkout' : 'Separate workspace';
   const insertStarter = (prompt: string) => {
@@ -465,122 +471,14 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
           }}
         >
           {!threadMessages.some((m) => m.role === 'user' || m.role === 'assistant') ? (
-            <div
-              style={{
-                flex: 1,
-                minHeight: 0,
-                overflow: 'auto',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'safe center',
-                padding: '24px 20px 12px',
-                gap: 18,
-              }}
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <span
-                    style={{
-                      fontFamily: 'var(--mono)',
-                      fontSize: 11,
-                      padding: '2px 8px',
-                      borderRadius: 99,
-                      background: 'var(--raised)',
-                      border: '1px solid var(--line)',
-                      color: 'var(--ink-muted)',
-                    }}
-                  >
-                    {checkout} · {focusedRepoName ?? 'workspace'} · {focusedWorkspace?.branch ?? 'Unknown branch'}
-                  </span>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    style={{
-                      fontSize: 11,
-                      color: doctorReport && !modelReady ? 'var(--status-warning)' : 'var(--status-good)',
-                    }}
-                    onClick={onOpenDoctor}
-                    title="Inspect API keys, bundled ACP harnesses, and CLI login status"
-                  >
-                    <span
-                      className="tk-dot"
-                      style={{
-                        background: doctorReport && !modelReady ? 'var(--status-warning)' : 'var(--status-good)',
-                      }}
-                    />
-                    <span>
-                      {!doctorReport ? 'Check provider' : modelReady
-                        ? `${selectedModel?.label} · Ready`
-                        : `Set up ${selectedModel?.label ?? 'a provider'}`}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    style={{ fontSize: 11 }}
-                    onClick={onBrowseCodeAndDiff}
-                  >
-                    Browse Code &amp; Diff →
-                  </button>
-                </div>
-                <h2 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--ink)' }}>
-                  What are we building in {focusedRepoName ?? 'this workspace'}?
-                </h2>
-                <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                  {modelReady ? 'Choose a starter to add to your draft, or describe a task below.'
-                    : 'Check your provider before sending. You can still draft a task or browse the code.'}
-                </p>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-                {[
-                  {
-                    title: 'Map codebase architecture',
-                    desc: 'Summarize entrypoints, data model, and hot files',
-                    prompt: 'Map this repository architecture: summarize key entrypoints, schema, commands, and test coverage.',
-                  },
-                  {
-                    title: 'Generate & verify SPEC.md',
-                    desc: 'Draft verification checks and run the test suite',
-                    prompt: 'Inspect the repo structure and draft a verification-ready SPEC.md with build, lint, and test checks.',
-                  },
-                  {
-                    title: 'Review uncommitted changes',
-                    desc: 'Inspect current worktree diff for bugs and regressions',
-                    prompt: 'Inspect git diff across the current worktree and review all changes for edge cases, security issues, or missing tests.',
-                  },
-                  {
-                    title: 'Triage GitHub PRs & CI',
-                    desc: 'Sync open PRs, review threads, and failing workflows',
-                    action: onOpenGithubTab,
-                  },
-                ].map((card) => (
-                  <button
-                    key={card.title}
-                    type="button"
-                    className="tk-welcome-chip"
-                    onClick={() => {
-                      if (card.action) {
-                        card.action();
-                      } else if (card.prompt) {
-                        insertStarter(card.prompt);
-                      }
-                    }}
-                  >
-                    <strong style={{ fontSize: 12.5, fontWeight: 600 }}>{card.title}{card.action ? ' →' : ' · Insert'}</strong>
-                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{card.desc}</span>
-                  </button>
-                ))}
-              </div>
-
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                <code style={{ overflowWrap: 'anywhere', color: 'var(--ink-muted)', fontSize: 12 }}>
-                  {location ?? 'Workspace path unavailable'}
-                </code>
-                <button type="button" className="tk-btn-secondary" onClick={onCreateWorktree}>Create worktree</button>
-                <button type="button" className="tk-ghost tk-ghost-sm" onClick={onOpenAttachRepo}>Attach repo</button>
-              </div>
-
+            <div className="tk-start-scroll">
+              <SessionWelcome repo={focusedRepoName ?? 'Workspace'} branch={focusedWorkspace?.branch ?? 'Unknown branch'}
+                path={location} checkout={checkout} status={props.checkoutStatus} model={selectedModel}
+                alternative={modelOptions.find(m => m.tier === 'ready' && !m.disabled)}
+                checking={props.doctorLoading && !doctorReport} busy={busy}
+                onRefresh={props.onRefreshCheckout} onSetup={onOpenDoctor} onSwitch={onSwitchModel}
+                onReview={props.onReviewCheckout} onBrowse={onBrowseCodeAndDiff}
+                onWorktree={onCreateWorktree} onAttach={onOpenAttachRepo} onGithub={onOpenGithubTab} onInsert={insertStarter}/>
               {threadMessages.length > 0 && (
                 <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontFamily: 'var(--mono)' }}>
                   {threadMessages[threadMessages.length - 1]?.content}
@@ -588,12 +486,13 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
               )}
             </div>
           ) : (
-            <ChatThreadView
+            <ChatThreadView key={activeSession?.id}
+              positions={props.threadPositions}
+              sessionId={activeSession?.id ?? 0}
               messages={threadMessages}
               themeMode={resolvedTheme}
               compactMeta={compactChatMeta}
               defaultExpandReasoning={expandReasoningByDefault}
-              elapsedSec={turnElapsedSec ?? undefined}
               onAddToChat={onAddToChat}
               onOpenFileRef={onOpenThreadRawFileRef}
               onApprove={(approvalId) => {
@@ -604,7 +503,6 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
                 const numId = Number(approvalId);
                 if (Number.isFinite(numId)) onDenyFromChat(numId);
               }}
-              onStop={onCancelActiveTurn}
               onEditAndFork={onEditAndForkMessage}
               turnDiffByMessageId={turnDiffByMessageId}
               onInspectTurnDiff={(cpId) => onOpenCheckpoints(cpId)}
@@ -636,13 +534,15 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
       ) : (
         <div style={{ flex: '1 1 0%', minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
           <div style={{ maxWidth: 820, margin: '0 auto', width: '100%' }}>
-            {chatSubTab === 'plan' && (
+            {chatSubTab === 'plan' && !planViewSteps.length && <p className="tk-session-hint">No plan yet. Choose Plan in the composer and describe the change to outline it before editing.</p>}
+            {chatSubTab === 'tools' && !toolCallItems.length && <p className="tk-session-hint">Tool activity will appear here as the agent reads files, makes changes or runs checks.</p>}
+            {chatSubTab === 'plan' && planViewSteps.length > 0 && (
               <PlanView
                 title={activeSession ? `Plan — ${activeSession.title}` : 'Plan'}
                 steps={planViewSteps}
               />
             )}
-            {chatSubTab === 'tools' && (
+            {chatSubTab === 'tools' && toolCallItems.length > 0 && (
               <>
                 <TraceWaterfallPanel
                   title="Turn & Tool Latency Waterfall"
@@ -668,7 +568,14 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
           maxWidth: 820, margin: '0 auto', width: '100%',
         }}
       >
-        <ComposerDock
+        {(isStreamingTurn || activeSession?.status === 'running') && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '6px 10px', fontSize: 12 }}>
+            <span role="status">{toolCallItems.find(t => t.status === 'running')?.name || 'Working…'}</span>
+            {!!turnElapsedSec && <span style={{ color: 'var(--ink-muted)', fontVariantNumeric: 'tabular-nums' }}>{Math.floor(turnElapsedSec)}s</span>}
+            <button type="button" style={{ marginLeft: 'auto' }} className="tk-ghost tk-ghost-sm" onClick={onCancelActiveTurn}>Stop turn</button>
+          </div>
+        )}
+        <ComposerDock key={activeSession?.id}
           activeSession={activeSession ?? undefined}
           activeAttached={activeAttached}
           activeSessionApprovals={activeSessionApprovals}

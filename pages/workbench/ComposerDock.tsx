@@ -381,6 +381,11 @@ export function ComposerDock({
   const safeMentionIdx =
     filteredMentions.length > 0 ? Math.min(activeMentionIdx, filteredMentions.length - 1) : 0;
 
+  const shell = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    shell.current?.querySelector('.tk-mention-row[data-active]')?.scrollIntoView({ block: 'nearest' });
+  }, [safeMentionIdx, filteredMentions.length]);
+
   const handleSelectMention = (cand: ComposerMentionCandidate) => {
     const replaced = composerText.replace(/(^|\s)@[A-Za-z0-9_./:-]*$/, `$1${cand.token} `);
     setDismissedMentionText(null);
@@ -399,7 +404,7 @@ export function ComposerDock({
           : 'Think: High';
 
   return (
-    <div className="tk-composer-shell">
+    <div ref={shell} className="tk-composer-shell">
       {filteredMentions.length > 0 && (
         <div
           aria-label="Attach repository context"
@@ -450,10 +455,8 @@ export function ComposerDock({
                   className="tk-mention-row"
                   data-active={isSelected ? 'true' : undefined}
                   onMouseEnter={() => setActiveMentionIdx(idx)}
-                  onMouseDown={(ev) => {
-                    ev.preventDefault();
-                    handleSelectMention(cand);
-                  }}
+                  onMouseDown={ev => ev.preventDefault()}
+                  onClick={() => handleSelectMention(cand)}
                 >
                   <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                     <span
@@ -776,6 +779,7 @@ export function ComposerDock({
 
       {imageAttachments.length > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: '0 2px' }}>
+          <small>Only file names, types and sizes are sent.</small>
           {imageAttachments.map((img) => {
             const isPdf = img.mimeType === 'application/pdf';
             return (
@@ -844,6 +848,7 @@ export function ComposerDock({
       {queuedPrompts.length > 0 && (
         <div
           style={{
+            maxHeight: '18vh', overflowY: 'auto',
             display: 'flex',
             flexDirection: 'column',
             gap: 4,
@@ -856,7 +861,7 @@ export function ComposerDock({
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Queued Follow-Ups ({queuedPrompts.length}) — auto-runs when current turn settles
+              Follow-ups ({queuedPrompts.length}/8) · {isActiveRunning ? 'Run after success' : 'Paused'}
             </span>
           </div>
           {queuedPrompts.map((item, idx) => (
@@ -900,15 +905,16 @@ export function ComposerDock({
                     ↑
                   </button>
                 )}
-                {isActiveRunning && onSteerQueuedPrompt && (
+                {onSteerQueuedPrompt && (
                   <button
                     type="button"
                     className="tk-ghost tk-ghost-xs"
                     style={{ color: 'var(--accent)', fontWeight: 600 }}
-                    title="Inject immediately as a mid-flight steer directive"
+                    disabled={!isActiveRunning && (busy || activeSession?.status !== 'idle')}
+                    title={isActiveRunning ? 'Steer this turn' : 'Send this follow-up'}
                     onClick={() => onSteerQueuedPrompt(item.id)}
                   >
-                    Steer Now
+                    {isActiveRunning ? 'Steer now' : 'Send'}
                   </button>
                 )}
                 {onRemoveQueuedPrompt && (
@@ -1120,6 +1126,7 @@ export function ComposerDock({
           }
         }}
         onKeyDownCapture={(ev) => {
+          if (!(ev.target instanceof HTMLTextAreaElement)) return;
           if (filteredMentions.length > 0 && !ev.nativeEvent.isComposing) {
             if (ev.key === 'ArrowDown') {
               ev.preventDefault();
@@ -1166,12 +1173,13 @@ export function ComposerDock({
           ) {
             if (isActiveRunning && onQueuePrompt && !ev.metaKey && !ev.ctrlKey && trimmed.length > 0) {
               ev.preventDefault();
+              ev.stopPropagation();
               onQueuePrompt(trimmed);
-              onComposerTextChange('');
               return;
             }
-            if (!busy && (!ev.metaKey && !ev.ctrlKey || isActiveRunning)) {
+            if (!busy || isActiveRunning) {
               ev.preventDefault();
+              ev.stopPropagation();
               void onSubmit(composerText);
             }
           }
@@ -1183,7 +1191,6 @@ export function ComposerDock({
           onSubmit={async (text) => {
             if (isActiveRunning && onQueuePrompt && text.trim()) {
               onQueuePrompt(text.trim());
-              onComposerTextChange('');
               return;
             }
             await onSubmit(text);
@@ -1209,6 +1216,16 @@ export function ComposerDock({
             activeSession ? (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 5, width: '100%', flexWrap: 'wrap', minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 3, minWidth: 0, flexWrap: 'wrap' }}>
+                  {mentionCandidates.length > 0 && (
+                    <button type="button" className="tk-ghost tk-ghost-sm" aria-label="Add repository context"
+                      title="Add repository context (@)" onClick={() => {
+                        setDismissedMentionText(null);
+                        if (!/(^|\s)@$/.test(composerText)) {
+                          onComposerTextChange(composerText + (/\S$/.test(composerText) ? ' @' : '@'));
+                        }
+                        shell.current?.querySelector('textarea')?.focus();
+                      }}>@</button>
+                  )}
                   {modelOptions.length > 0 && (
                     <div style={{ minWidth: 125, maxWidth: 174, flexShrink: 1 }}>
                       <ModelPicker

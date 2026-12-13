@@ -10,7 +10,7 @@
  *   tool steps (`▸ Thought process · 3 steps` / `● Thinking…`), zero boxes inside boxes.
  * - Sticky auto-scroll that respects manual user scroll-up.
  */
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Checkbox, TextArea } from '@mistriwork/mistri/page';
 import { marked, type Token, type Tokens } from 'marked';
 import {
@@ -734,6 +734,7 @@ const THREAD_WINDOW_THRESHOLD = 36;
 const THREAD_WINDOW_STEP = 30;
 
 export function ChatThreadView({
+  sessionId, positions,
   messages,
   themeMode,
   compactMeta,
@@ -751,6 +752,8 @@ export function ChatThreadView({
   emptyContext,
   onPickStarter,
 }: {
+  readonly sessionId: number;
+  readonly positions: Map<number, number>;
   readonly messages: readonly AgentThreadMessage[];
   readonly themeMode: 'dark' | 'light';
   readonly compactMeta?: boolean;
@@ -793,14 +796,25 @@ export function ChatThreadView({
   const hiddenCount = isWindowed ? messages.length - visibleTailCount : 0;
   const renderedMessages = isWindowed ? messages.slice(messages.length - visibleTailCount) : messages;
 
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const top = positions.get(sessionId);
+    if (!el || top === undefined) return;
+    pinnedToBottomRef.current = false;
+    el.scrollTop = top;
+    setShowJumpBtn(true);
+  }, [positions, sessionId]);
+
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distance < 72;
     pinnedToBottomRef.current = nearBottom;
+    if (nearBottom) positions.delete(sessionId);
+    else positions.set(sessionId, el.scrollTop);
     setShowJumpBtn(!nearBottom);
-  }, []);
+  }, [positions, sessionId]);
 
   const lastMsg = messages[messages.length - 1];
   const scrollSignal = `${messages.length}:${lastMsg?.content?.length ?? 0}:${lastMsg?.reasoning?.length ?? 0}:${lastMsg?.toolCalls?.length ?? 0}`;

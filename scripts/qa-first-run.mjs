@@ -1,0 +1,122 @@
+// Exercise the CLI's real empty-database path without inheriting provider credentials.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { chromium } from 'playwright';
+
+const root = mkdtempSync(join(tmpdir(), 'taksal-fresh-'));
+const repo = join(root, 'atlas-dashboard');
+const port = process.env.TAKSAL_FIRST_RUN_PORT || '4196';
+const url = 'http://127.0.0.1:' + port;
+const env = { PATH: process.env.PATH, HOME: root, TAKSAL_DB: join(root, 'taksal.db') };
+const git = (...args) => execFileSync('git', args, { cwd: repo, env });
+let server, browser, page;
+try {
+  mkdirSync(repo);
+  git('init', '-q', '-b', 'feature/activity');
+  writeFileSync(join(repo, 'README.md'), 'Dashboard\n');
+  writeFileSync(join(repo, 'nav.ts'), 'export const page = 1;\n');
+  git('add', '.');
+  git('-c', 'user.name=Taksal QA', '-c', 'user.email=qa@example.org', 'commit', '-qm', 'Initial');
+  server = spawn(process.execPath, ['bin/taksal.mjs', 'start', repo, '--port', port, '--no-open'],
+    { env, detached: true, stdio: 'inherit' });
+  for (let attempt = 0; attempt < 150; attempt++) {
+    if (server.exitCode !== null) throw Error('CLI exited before startup');
+    if ((await fetch(url).catch(() => null))?.ok) break;
+    await wait(500);
+  }
+  browser = await chromium.launch({ executablePath: process.env.TAKSAL_CHROMIUM || undefined });
+  page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(15000);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const button = name => page.getByRole('button', { name });
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+  const modal = page.locator('dialog[open]');
+  await page.goto(url);
+  await page.getByText('Working tree clean', { exact: true }).waitFor();
+  assert.equal(await button(/Review my changes/).count(), 0);
+  await button('Set up agent').click();
+  await modal.waitFor();
+  await page.keyboard.press('Escape');
+  await modal.waitFor({ state: 'hidden' });
+  await button(/Explore the codebase/).click();
+  assert.match(await composer.inputValue(), /Map this repository/);
+  await button('Add repository context').click();
+  await page.locator('.tk-mention-row').first().waitFor();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.locator('.tk-mention-row').first().waitFor({ state: 'hidden' });
+  const original = await composer.inputValue();
+  assert.match(original, /@\S+/);
+  await button('New coding session').click();
+  await modal.getByText('Supervised (ask)', { exact: true }).first().waitFor();
+  await modal.getByPlaceholder('What will this session work on?').fill('Check activity feed');
+  await button('Start Session').click();
+  await modal.waitFor({ state: 'hidden' });
+  await page.locator('aside').getByText('Check activity feed', { exact: true }).first().waitFor();
+  await page.waitForFunction(() => document.querySelector('.tk-composer-card textarea')?.value === '');
+  await composer.fill('Second draft');
+  const select = title => page.locator('aside').getByText(title, { exact: true }).first().click();
+  const waitDraft = text => page.waitForFunction(t => document.querySelector('.tk-composer-card textarea')?.value === t, text);
+  await select('Work on atlas-dashboard');
+  await waitDraft(original);
+  await select('Check activity feed');
+  await waitDraft('Second draft');
+  await page.reload();
+  await waitDraft('Second draft');
+  writeFileSync(join(repo, 'README.md'), 'New dashboard\n');
+  git('add', 'README.md');
+  writeFileSync(join(repo, 'nav.ts'), 'export const page = 2;\n');
+  writeFileSync(join(repo, 'reports.ts'), 'export const reports = [];\n');
+  await button('Refresh Git status').click();
+  await page.getByText('1 staged · 1 unstaged · 1 untracked').waitFor();
+  await button(/View changes/).click();
+  await page.waitForFunction(() => document.querySelectorAll('[id^="tk-diff-file-"]').length === 3);
+  await select('Work on atlas-dashboard');
+  await waitDraft(original);
+  assert.equal(await page.locator('[id^="tk-diff-file-"]').count(), 0);
+  await select('Check activity feed');
+  await waitDraft('Second draft');
+  await page.locator('[id^="tk-diff-file-"]').first().waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+  // Hold a command in the browser. No provider is invoked, even on a configured machine.
+  const pending = [];
+  await page.route('**/api/commands/execute*', async route => {
+    const body = route.request().postData() ?? '';
+    if (!body.includes('sendPrompt')) return route.continue();
+    pending.push(route);
+  });
+  await composer.fill('Audit the navigation');
+  await composer.press('Enter');
+  await button('Stop turn').waitFor();
+  for (let i = 1; i <= 8; i++) {
+    await composer.fill('Follow-up ' + i);
+    await composer.press('Enter');
+    await waitDraft('');
+  }
+  await composer.fill('Keep this ninth message');
+  await composer.press('Enter');
+  assert.equal(await composer.inputValue(), 'Keep this ninth message');
+  assert.equal(await button('Remove queued follow-up').count(), 8);
+  assert.equal(pending.length, 1);
+  await pending[0].abort('failed');
+  await waitDraft('Audit the navigation\nKeep this ninth message');
+  await page.getByText(/Follow-ups \(8\/8\) · Paused/i).waitFor();
+  assert.equal(pending.length, 1);
+  assert.deepEqual(errors, []);
+  console.log('PASS fresh checkout, setup, mentions, sessions, drafts, review, layout, queue capacity and recovery');
+} catch (err) {
+  console.error((await page?.locator('body').innerText())?.slice(-1800));
+  throw err;
+} finally {
+  await browser?.close();
+  if (server?.pid && server.exitCode === null) {
+    process.kill(-server.pid, 'SIGTERM');
+    await Promise.race([new Promise(resolve => server.once('exit', resolve)), wait(1500)]);
+  }
+  rmSync(root, { recursive: true, force: true });
+}
