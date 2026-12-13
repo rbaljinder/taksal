@@ -11,6 +11,12 @@
  */
 import { useMemo, useState } from 'react';
 import { Select, TextArea, TextField } from '@mistriwork/mistri/page';
+import {
+  buildAutopilotHealingPrompt,
+  buildClientStackedPrGraph,
+  loadAutopilotPrMap,
+  saveAutopilotPrMap,
+} from './prAutopilotClient.ts';
 import { ciToneColor, UiIcon } from './uiPrimitives.tsx';
 
 export interface GithubPrRow {
@@ -348,6 +354,18 @@ export function GithubCockpitView({
   const [discoverOwner, setDiscoverOwner] = useState('');
   const [manualSlug, setManualSlug] = useState('');
   const [manualBranch, setManualBranch] = useState('main');
+  // Wave 76: Per-PR Self-Healing Autopilot & Stacked PR Graph
+  const [autopilotByPr, setAutopilotByPr] = useState<Record<string, boolean>>(() => loadAutopilotPrMap());
+  const [showStackGraph, setShowStackGraph] = useState(false);
+
+  const togglePrAutopilot = (repoSlug: string, prNumber: number) => {
+    const key = `${repoSlug}#${prNumber}`;
+    setAutopilotByPr((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      saveAutopilotPrMap(next);
+      return next;
+    });
+  };
 
   const watchedRepos = useMemo(() => repositories.filter((r) => Boolean(r.watched)), [repositories]);
   const repoById = useMemo(() => new Map(repositories.map((r) => [String(r.id), r])), [repositories]);
@@ -535,6 +553,14 @@ export function GithubCockpitView({
                   })}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    onClick={() => setShowStackGraph((v) => !v)}
+                    title="Inspect parent -> child stacked PR dependency graph"
+                  >
+                    {showStackGraph ? 'Hide Stack Graph' : 'Stack Graph'}
+                  </button>
                   {onCascadeRebasePrStack && (
                     <button
                       type="button"
@@ -559,6 +585,59 @@ export function GithubCockpitView({
                     </button>
                   )}
                 </div>
+                {showStackGraph && (
+                  <div
+                    style={{
+                      width: '100%',
+                      borderTop: '1px solid var(--line)',
+                      paddingTop: 8,
+                      marginTop: 4,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 5,
+                    }}
+                  >
+                    {buildClientStackedPrGraph(openList).map((node) => (
+                      <div
+                        key={node.pr.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '5px 8px',
+                          paddingLeft: 8 + node.depth * 18,
+                          borderRadius: 7,
+                          border: '1px solid var(--line)',
+                          background: 'var(--surface)',
+                          fontSize: 11,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                          <span
+                            className="tk-dot"
+                            style={{ background: node.ready ? 'var(--status-good)' : 'var(--status-warning)' }}
+                          />
+                          <span style={{ fontFamily: 'var(--mono)', fontWeight: 600 }}>
+                            {node.parentPrNumber ? `↳ #${node.pr.pr_number}` : `#${node.pr.pr_number}`}
+                          </span>
+                          <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                            {node.pr.base_branch} ← {node.pr.head_branch}
+                          </span>
+                        </div>
+                        <span
+                          style={{
+                            fontFamily: 'var(--mono)',
+                            fontSize: 10,
+                            color: node.ready ? 'var(--status-good)' : 'var(--status-warning)',
+                          }}
+                        >
+                          {node.ready ? 'READY' : `GATED · ${node.blockedReason ?? 'Pending'}`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })()}
@@ -943,6 +1022,43 @@ export function GithubCockpitView({
                               Bugbot Plan
                             </button>
                           )}
+                          {(() => {
+                            const apKey = `${pr.repo_slug}#${pr.pr_number}`;
+                            const apOn = Boolean(autopilotByPr[apKey]);
+                            const needsHeal = pr.ci_status === 'failing' || (pr.unresolved_comments ?? 0) > 0;
+                            return (
+                              <>
+                                <button
+                                  type="button"
+                                  className="tk-ghost tk-ghost-sm"
+                                  style={{
+                                    height: 22,
+                                    padding: '0 8px',
+                                    fontSize: 10.5,
+                                    color: apOn ? 'var(--status-good)' : 'var(--ink-muted)',
+                                    borderColor: apOn ? 'color-mix(in srgb, var(--status-good) 45%, var(--line))' : undefined,
+                                    fontWeight: apOn ? 600 : 500,
+                                  }}
+                                  onClick={() => togglePrAutopilot(pr.repo_slug, pr.pr_number)}
+                                  title="Toggle Self-Healing PR Autopilot (watches CI failures & unresolved review comments)"
+                                >
+                                  {apOn ? '● Autopilot: On' : 'Autopilot'}
+                                </button>
+                                {apOn && needsHeal && onSendCiLogToAgent && (
+                                  <button
+                                    type="button"
+                                    className="tk-subtle-accent-btn"
+                                    style={{ height: 22, padding: '0 8px', fontSize: 10.5 }}
+                                    disabled={busy}
+                                    onClick={() => onSendCiLogToAgent(buildAutopilotHealingPrompt(pr))}
+                                    title="Load self-healing CI + review fix prompt into active session composer"
+                                  >
+                                    Heal Now →
+                                  </button>
+                                )}
+                              </>
+                            );
+                          })()}
                           {onTogglePrDraft && (
                             <button
                               type="button"

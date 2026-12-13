@@ -5932,6 +5932,15 @@ function TaksalIDE() {
                               <PrePrReviewCard
                                 branch={focusedWorkspace.branch}
                                 report={aiReviewByWs[focusedWorkspace.id]!}
+                                changedFiles={multiRepoFilePatches.map((f) => ({
+                                  path: f.path,
+                                  insertions: f.insertions,
+                                  deletions: f.deletions,
+                                }))}
+                                onCopyWalkthrough={(md) => {
+                                  void navigator.clipboard?.writeText(md);
+                                  notify('good', 'Copied structured PR Walkthrough Markdown to clipboard.');
+                                }}
                                 onFixAll={(prompt) => {
                                   setComposerText(prompt);
                                   setShowChatPane(true);
