@@ -2,6 +2,7 @@
  * Taksal Git worktree & sandbox helpers built directly on `@mistriwork/acp`
  * (`createWorktreeSandbox`, `createWorkspaceSandbox`).
  */
+import { parseCheckoutStatus } from '../shared/checkout.ts';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
@@ -175,7 +176,9 @@ export async function inspectWorktreeDiff(worktreePath: string): Promise<Worktre
     .map((line: string) => line.replace(/\r$/, ''))
     .filter((line: string) => line.length >= 4);
 
-  const numstatRes = await sandbox.exec('git diff --numstat');
+  // Include indexed edits, even on an unborn branch where HEAD is unavailable.
+  const base = branchRes.exitCode === 0 ? 'HEAD' : '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+  const numstatRes = await sandbox.exec(`git diff --numstat ${base}`);
   const statMap = new Map<string, { additions: number; deletions: number }>();
   for (const line of numstatRes.stdout.split('\n')) {
     const parts = line.split('\t');
@@ -186,7 +189,7 @@ export async function inspectWorktreeDiff(worktreePath: string): Promise<Worktre
     }
   }
 
-  const trackedDiff = (await sandbox.exec('git diff --no-color')).stdout;
+  const trackedDiff = (await sandbox.exec(`git diff --no-color ${base}`)).stdout;
   const untrackedPatches: string[] = [];
   const files: DiffFileStat[] = [];
 
@@ -758,6 +761,13 @@ export async function mergeWorktreeBranch(
     summary: (mergeRes.stdout || `Merged ${branch} into ${targetBranch}.`).trim().slice(0, 400),
     conflicts: [],
   };
+}
+
+// First-run discovery needs counts only. Avoid reading file contents into the
+// command journal or persisting a patch until the user explicitly opens it.
+export async function inspectCheckout(root: string) {
+  const status = await execGit(root, ['--no-optional-locks', 'status', '--porcelain=v1', '--branch', '-z', '-uall']);
+  return status.exitCode === 0 ? parseCheckoutStatus(status.stdout) : null;
 }
 
 export interface WorktreeGitState {

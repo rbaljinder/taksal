@@ -23,6 +23,7 @@ import {
   commitWorktree,
   defaultWorktreePath,
   indexWorktreeSymbols,
+  inspectCheckout,
   inspectWorktreeDiff,
   listWorktreeFiles,
   mergeWorktreeBranch,
@@ -895,6 +896,7 @@ export const runGitWorktreeOp = defineCommand({
   output: shape({
     ok: bool(),
     op: text({ max: 32 }),
+    checkout_json: text({ max: 2048 }),
     staged_json: text({ max: 8000 }),
     stash_count: int(),
     head_sha: text({ max: 32 }),
@@ -902,6 +904,7 @@ export const runGitWorktreeOp = defineCommand({
     message: text({ max: 320 }),
   }),
   async prepare({ record }, input) {
+    if (input.op === 'inspect' && !existsSync(record.worktree_path)) refuse('Workspace unavailable on disk.');
     const res = await runWorktreeGitOp(record.worktree_path, {
       op: input.op,
       filePath: input.file_path?.trim() || undefined,
@@ -909,7 +912,8 @@ export const runGitWorktreeOp = defineCommand({
       baseBranch: input.base_branch?.trim() || record.base_branch || 'main',
     });
     const diff = input.op === 'inspect' ? null : await inspectWorktreeDiff(record.worktree_path);
-    return { res, diff };
+    const checkout = input.op === 'inspect' ? await inspectCheckout(record.worktree_path) : null;
+    return { res, diff, checkout };
   },
   async handle({ db, record, prepared }) {
     if (prepared.diff) {
@@ -923,6 +927,7 @@ export const runGitWorktreeOp = defineCommand({
     return {
       ok: prepared.res.ok,
       op: prepared.res.op,
+      checkout_json: JSON.stringify(prepared.checkout),
       staged_json: JSON.stringify(prepared.res.state.stagedFiles).slice(0, 8000),
       stash_count: prepared.res.state.stashCount,
       head_sha: prepared.res.state.headShortSha.slice(0, 32),

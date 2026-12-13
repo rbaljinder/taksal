@@ -670,7 +670,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                 {bulkMode ? 'Done' : <UiIcon name="checklist" size={12} />}
               </button>
             )}
-            <button type="button" className="tk-ghost tk-ghost-sm" onClick={onNewSession}>
+            <button type="button" className="tk-ghost tk-ghost-sm" aria-label="New coding session" onClick={onNewSession}>
               <UiIcon name="plus" size={11} />
               <span>New</span>
             </button>

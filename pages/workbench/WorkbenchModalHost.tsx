@@ -115,6 +115,7 @@ export interface ModalHostRepoRow {
 }
 
 export interface ModalHostProviderRow {
+  readonly tier?: string;
   readonly id: number;
   readonly name: string;
 }
@@ -342,7 +343,7 @@ export interface WorkbenchModalHostProps {
   readonly setSessExtraRepoIds: Dispatch<SetStateAction<number[]>>;
   readonly setSessRole: (v: string) => void;
   readonly setSessMode: (v: string) => void;
-  readonly setSessRuntime: (v: string) => void;
+  readonly onProvisionWorkspace: () => void;
   readonly setSessProviderId: (v: string) => void;
   readonly wtRepoId: string;
   readonly wtName: string;
@@ -683,7 +684,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
     setSessExtraRepoIds,
     setSessRole,
     setSessMode,
-    setSessRuntime,
+    onProvisionWorkspace,
     setSessProviderId,
     wtRepoId,
     wtName,
@@ -755,13 +756,14 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
       repoItems: repoList.map((r) => ({ id: r.id, name: r.name })),
       workspaceOptions: workspaceList
         .filter((w) => w.status !== 'archived')
-        .map((w) => ({ value: String(w.id), label: `${w.name} [${w.branch}]` })),
+        .map((w) => ({ value: String(w.id), label: w.name.endsWith(`(${w.branch})`) ? w.name : `${w.name} [${w.branch}]` })),
       unattachedWorkspaceOptions: workspaceList
         .filter((w) => w.status !== 'archived' && !activeAttached.some((a) => a.workspaceId === w.id))
-        .map((w) => ({ value: String(w.id), label: `${w.name} [${w.branch}]` })),
+        .map((w) => ({ value: String(w.id), label: w.name.endsWith(`(${w.branch})`) ? w.name : `${w.name} [${w.branch}]` })),
       providerOptions: providerList.map((p) => ({
         value: String(p.id),
-        label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
+        label: [p.name, p.tier].filter(Boolean).join(' · '),
+        disabled: p.tier === 'disabled',
       })),
     };
   }, [modal, repoList, workspaceList, activeAttached, providerList]);
@@ -1297,7 +1299,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
         }
         onSessRoleChange={setSessRole}
         onSessModeChange={setSessMode}
-        onSessRuntimeChange={setSessRuntime}
+        onProvisionWorkspace={onProvisionWorkspace}
         onSessProviderIdChange={setSessProviderId}
         onConfirmNewSession={() => {
           void runAction(async () => {

@@ -42,16 +42,29 @@ interface ServerPresenceViewer {
   readonly mode?: string;
 }
 
+// Reload can beat the previous document's leave request. Reuse that tab's
+// heartbeat identity only on reload, since opening a new tab can copy storage.
+function presenceTabId() {
+  const id = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  try {
+    const key = 'taksal:presence-tab';
+    const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+    const previous = sessionStorage.getItem(key);
+    if (navigation?.type === 'reload' && previous) return previous;
+    sessionStorage.setItem(key, id);
+  } catch {
+    // Storage can be disabled in private sessions.
+  }
+  return id;
+}
+
 export function useLiveSessionPresence(options: {
   readonly sessionId?: number | null;
   readonly isEditing?: boolean;
 }): LivePresenceState {
   const sessionId = options.sessionId ?? null;
   const mode: 'viewing' | 'editing' = options.isEditing ? 'editing' : 'viewing';
-  const tabId = useMemo(
-    () => `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-    [],
-  );
+  const [tabId] = useState(presenceTabId);
   const [localPeers, setLocalPeers] = useState<
     Record<string, { readonly mode: 'viewing' | 'editing'; readonly ts: number }>
   >({});

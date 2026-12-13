@@ -9,6 +9,7 @@
  * - `gitHistoryCommands.ts` (Hunks, Commits, Blame, Stash/Branch, Prompt Templates, Handoff, Multi-Repo Sync)
  * - `intelligenceCommands.ts` (Workflow DAGs, Memory, Personas, Conflicts, Visual Baselines, Analytics, Diagnostics)
  */
+import { runtimeForProvider } from './shared/providerRuntime.ts';
 import { existsSync } from 'node:fs';
 import {
   bool,
@@ -994,7 +995,7 @@ export const sendPrompt = defineCommand({
       placeholder: 'Inspect the worktree and create src/limiter.ts with unit tests...',
     }),
   },
-  output: shape({ message: text({ max: 240 }) }),
+  output: shape({ message: text({ max: 240 }), awaiting_approval: bool() }),
   async prepare({ record, sources, actor, now }, input) {
     if (record.status === 'stopped') refuse('Session is stopped.');
     if (record.status === 'awaiting_approval') {
@@ -1595,6 +1596,7 @@ export const sendPrompt = defineCommand({
     }
 
     return {
+      awaiting_approval: nextStatus === 'awaiting_approval',
       message:
         prepared.pendingToolCalls.length > 0
           ? `Turn paused with checkpoint: ${prepared.pendingToolCalls.length} tool call(s) queued in Needs You (${prepared.modelId}).`
@@ -1684,12 +1686,7 @@ export const switchModel = defineCommand({
       }
       nextAccountId = account.id;
       if (!input.model_override?.trim()) nextModelLabel = account.model_id;
-      if (!input.runtime_kind) {
-        if (account.provider === 'acp_claude' || account.provider === 'cli_claude') nextRuntime = 'acp_claude';
-        else if (account.provider === 'acp_codex' || account.provider === 'cli_codex') nextRuntime = 'acp_codex';
-        else if (account.provider === 'acp_gemini') nextRuntime = 'acp_gemini';
-        else nextRuntime = 'native';
-      }
+      if (!input.runtime_kind) nextRuntime = runtimeForProvider(account.provider);
     }
 
     let nextMode = (input.permission_mode as PermissionMode | undefined) ?? (record.permission_mode as PermissionMode);

@@ -229,7 +229,7 @@ export function NewSessionModal({
   onToggleExtraRepo,
   onRoleChange,
   onModeChange,
-  onRuntimeChange,
+  onProvisionWorkspace,
   onProviderIdChange,
   onClose,
   onConfirm,
@@ -250,25 +250,27 @@ export function NewSessionModal({
   readonly onToggleExtraRepo: (repoId: number, checked: boolean) => void;
   readonly onRoleChange: (v: string) => void;
   readonly onModeChange: (v: string) => void;
-  readonly onRuntimeChange: (v: string) => void;
+  readonly onProvisionWorkspace: () => void;
   readonly onProviderIdChange: (v: string) => void;
   readonly onClose: () => void;
   readonly onConfirm: () => void;
 }) {
   return (
-    <ModalShell title="Start New Coding Session" onClose={onClose}>
+    <ModalShell title="New coding session" onClose={onClose}>
       <TextField
         label="Session title"
         value={title}
         onValueChange={onTitleChange}
-        placeholder="Implement OAuth refresh across API + Web"
+        placeholder="What will this session work on?"
       />
       <Select
-        label="Primary workspace"
+        label="Workspace and branch"
         value={wsId}
         onValueChange={onWsIdChange}
         options={[...workspaceOptions]}
       />
+      <button type="button" className="tk-ghost tk-ghost-sm" style={{ alignSelf: 'flex-start', color: 'var(--accent)' }}
+        onClick={onProvisionWorkspace}>+ Create isolated worktree</button>
       {repoItems.length > 1 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <span style={{ fontSize: 12, fontWeight: 600 }}>Attach additional repositories upfront (optional)</span>
@@ -307,29 +309,15 @@ export function NewSessionModal({
           ]}
         />
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-        <Select
-          label="Runtime"
-          value={runtime}
-          onValueChange={onRuntimeChange}
-          options={[
-            { value: 'native', label: 'Native Mistri' },
-            { value: 'acp_claude', label: 'ACP Claude CLI' },
-            { value: 'acp_codex', label: 'ACP Codex CLI' },
-            { value: 'acp_gemini', label: 'ACP Gemini CLI' },
-          ]}
-        />
-        <Select
-          label="Provider account"
-          value={providerId}
-          onValueChange={onProviderIdChange}
-          options={[...providerOptions]}
-        />
-      </div>
+      <p className="tk-session-hint">{mode === 'plan' ? 'Read files and propose a plan without editing.' :
+        mode === 'ask' ? 'Ask for approval before running actions that need permission.' :
+        'Run permitted actions automatically within sandbox limits.'}</p>
+      <Select label="Agent and model" value={providerId} onValueChange={onProviderIdChange} options={[...providerOptions]} />
+      <p className="tk-session-hint">{runtime === 'native' ? 'Direct API' : 'Local CLI'} · You can switch models from the composer.</p>
       <ModalFooter
         busy={busy}
         confirmLabel="Start Session"
-        disabled={!title.trim() || !wsId}
+        disabled={title.trim().length < 2 || title.trim().length > 140 || !wsId || !providerId}
         onCancel={onClose}
         onConfirm={onConfirm}
       />
