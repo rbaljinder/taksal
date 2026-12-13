@@ -54,6 +54,11 @@ import {
 import { buildCompactRepoMap, discoverRepoRules, discoverRepoSkills } from './skills.ts';
 import { buildMemoryPromptBlock } from './memory.ts';
 import {
+  discoverWorktreeDatabases,
+  inspectWorktreeSqliteDb,
+  queryWorktreeSqliteDb,
+} from './worktreeDbExplorer.ts';
+import {
   captureViewportMatrix,
   runVerificationContract,
   type ViewportCaptureResult,
@@ -1102,6 +1107,47 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
     },
   });
 
+  const inspectWorktreeDbTool = defineTool({
+    name: 'inspect_worktree_db',
+    description:
+      'Discover local worktree databases (SQLite/DuckDB/Parquet/redacted .env), inspect table schemas/indexes, or run strictly read-only SELECT queries (row-capped, zero secret leaks).',
+    authority: 'readOnly',
+    input: {
+      action: { type: 'string', description: 'discover | inspect | query (default discover)' },
+      db_path: { type: 'string', description: 'Relative worktree path to a local SQLite database file (for inspect/query)' },
+      sql: { type: 'string', description: 'Strictly read-only SELECT / WITH / EXPLAIN / PRAGMA query (for query)' },
+      max_rows: { type: 'number', description: 'Max rows to return (default 50, max 200)' },
+    },
+    async run(input: Record<string, unknown>) {
+      const action = String(input.action ?? 'discover').trim().toLowerCase();
+      if (action === 'discover') {
+        const dbs = discoverWorktreeDatabases(ctx.worktreePath);
+        return {
+          label: `Discovered ${dbs.length} worktree database(s)`,
+          summary: { ok: true, databases: dbs },
+        };
+      }
+      const dbPath = String(input.db_path ?? '').trim();
+      if (!dbPath) {
+        return { label: 'Missing db_path', summary: { ok: false, error: 'db_path is required for inspect/query' } };
+      }
+      if (action === 'inspect') {
+        const res = inspectWorktreeSqliteDb(ctx.worktreePath, dbPath);
+        return {
+          label: res.ok ? `Inspected ${dbPath} (${res.tables.length} tables)` : `DB inspect failed`,
+          summary: res,
+        };
+      }
+      const sql = String(input.sql ?? '');
+      const maxRows = typeof input.max_rows === 'number' ? input.max_rows : 50;
+      const res = queryWorktreeSqliteDb(ctx.worktreePath, dbPath, sql, maxRows);
+      return {
+        label: res.ok ? `Query ${dbPath} (${res.rowCount} rows)` : `Read-only query rejected`,
+        summary: res,
+      };
+    },
+  });
+
   return {
     readOnly: [
       listFilesTool,
@@ -1112,6 +1158,7 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       resolveSymbolDefinitionTool,
       previewSymbolRenameTool,
       updateLivingSpecTool,
+      inspectWorktreeDbTool,
       gitDiffTool,
       listAvailableReposTool,
       updatePlanTool,
@@ -1133,6 +1180,7 @@ function buildWorktreeTools(ctx: CodingAgentRunContext) {
       resolveSymbolDefinitionTool,
       previewSymbolRenameTool,
       updateLivingSpecTool,
+      inspectWorktreeDbTool,
       gitDiffTool,
       listAvailableReposTool,
       attachRepositoryTool,

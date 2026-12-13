@@ -11,7 +11,7 @@ export type ReviewPane = 'diff' | 'code' | 'preview';
 export type FileBrowserTab = 'changed' | 'all';
 export type ChatSubTab = 'chat' | 'plan' | 'tools';
 export type DiffStyleMode = 'unified' | 'split';
-export type BottomTab = 'approvals' | 'processes' | 'verify' | 'tests' | 'terminal';
+export type BottomTab = 'approvals' | 'processes' | 'verify' | 'tests' | 'terminal' | 'data';
 export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high';
 export type ModalKind =
   | null

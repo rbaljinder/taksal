@@ -9,6 +9,7 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import { ApprovalQueue, type ApprovalQueueItem } from '@mistriwork/agent-ui';
 import { shortRepoLabel } from '../workbenchHelpers.ts';
 import { BottomDrawerShell } from './BottomDrawerShell.tsx';
+import { DataExplorerPanel } from './DataExplorerPanel.tsx';
 import {
   ProcessesDrawerPanel,
   type DiscoveredDbHookView,
@@ -197,6 +198,7 @@ export function WorkbenchBottomDrawer(props: WorkbenchBottomDrawerProps) {
           tone: testRunReport ? (testRunReport.ok ? 'good' : 'critical') : undefined,
         },
         { id: 'terminal', label: 'Terminal', badge: String(terminalLogList.length) },
+        { id: 'data', label: 'Data' },
       ]}
       headerActions={
         <>
@@ -421,6 +423,12 @@ export function WorkbenchBottomDrawer(props: WorkbenchBottomDrawerProps) {
               true,
             )
           }
+        />
+      ) : activeTab === 'data' ? (
+        <DataExplorerPanel
+          workspaceId={focusedWorkspace?.id}
+          branchLabel={focusedWorkspace?.branch ?? 'worktree'}
+          onSendToAgent={(prompt, toastMessage) => props.onSendPromptToAgent(prompt, toastMessage, true)}
         />
       ) : (
         <TerminalPanel
