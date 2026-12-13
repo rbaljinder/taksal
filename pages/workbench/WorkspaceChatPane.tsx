@@ -78,7 +78,10 @@ export interface WorkspaceChatPaneProps {
   readonly onExportSessionMarkdown: () => void;
   readonly onExportReplayHtml: () => void;
   readonly doctorReport: EnvironmentDoctorViewReport | null;
+  readonly interrupted?: { draft: string; reattach: boolean };
+  readonly onDismissInterrupted: () => void;
   readonly onRestoreTask: () => void;
+  readonly needsSetup: boolean;
   readonly demoMode: boolean;
   readonly onOpenDoctor: () => void;
   readonly onBrowseCodeAndDiff: () => void;
@@ -578,6 +581,18 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
             <button type="button" style={{ marginLeft: 'auto' }} className="tk-ghost tk-ghost-sm" onClick={onCancelActiveTurn}>Stop turn</button>
           </div>
         )}
+        {props.interrupted && !props.archived && !props.taskLoading && <div role="status" className="tk-history-state">
+          Delivery unconfirmed. Check the thread before resending. {props.interrupted.reattach && 'Select attachments again.'}
+          <button type="button" className="tk-btn-secondary" onClick={() => {
+            const draft = props.interrupted?.draft;
+            if (draft && draft !== composerText) onComposerTextChange([draft, composerText].filter(Boolean).join('\n'));
+            props.onDismissInterrupted();
+          }}>Review draft</button>
+          <button type="button" className="tk-ghost" onClick={props.onDismissInterrupted}>Dismiss</button>
+        </div>}
+        {props.needsSetup && <div role="status" className="tk-history-state">
+          The selected agent needs setup. Your draft is saved. <button type="button" className="tk-btn-secondary" onClick={onOpenDoctor}>Set up agent</button>
+        </div>}
         {props.archived || props.taskLoading ? (
           <div role="status" className="tk-history-state">{props.archived ? <>Archived task · Restore this session to reply. <button className="tk-btn-secondary" type="button" disabled={busy} onClick={props.onRestoreTask}>Restore task</button></> : 'Opening workspace…'}</div>
         ) : <ComposerDock key={activeSession?.id}

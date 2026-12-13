@@ -1,5 +1,5 @@
 import { TaskFinder } from './workbench/TaskFinder.tsx';
-import { readLocal, saveLocal, mergeById } from './workbench/continuity.ts';
+import { readLocal, saveLocal, mergeById, useTaskUpdates, useSavedQueues, useInterruptedPrompts } from './workbench/continuity.ts';
 import type { TaskActivity } from './workbench/SessionActivity.tsx';
 import { providerCheck, runtimeForProvider } from '../shared/providerRuntime.ts';
 import type { CheckoutStatus } from '../shared/checkout.ts';
@@ -1381,7 +1381,9 @@ function TaksalIDE() {
   const [prDraftSummary, setPrDraftSummary] = useState('');
   const [submittingPrDraft, setSubmittingPrDraft] = useState(false);
   const [spendCapPolicy, setSpendCapPolicy] = useState<SpendCapPolicyClient>(() => loadSpendCapPolicy());
-  const [queuedPromptsBySession, setQueuedPromptsBySession] = useState<Record<number, QueuedFollowupItem[]>>({});
+  const [queuedPromptsBySession, setQueuedPromptsBySession] = useSavedQueues(scope);
+  const [interrupted, dismissInterrupted] = useInterruptedPrompts(scope);
+  const [needsSetup, setNeedsSetup] = useSessionValue(sid, false);
   const [autoVerifyBySession, setAutoVerifyBySession] = useState<Record<number, boolean>>({});
   const [autoVerifyRunning, setAutoVerifyRunning] = useState(false);
   const autoVerifyAttemptsRef = useRef<Record<number, number>>({});
@@ -1634,17 +1636,26 @@ function TaksalIDE() {
   // another view must not silently acknowledge a background completion.
   const visibleChatId = mainTab === 'workspace' && showChatPane && chatSubTab === 'chat' ? sid : 0;
   const visibleChat = useRef(visibleChatId);
-  const [updates, setUpdates] = useState<Record<number, 'Ready' | 'Check draft'>>({});
+  const [updates, markUpdate] = useTaskUpdates(scope);
+  useEffect(() => { visibleChat.current = visibleChatId; }, [visibleChatId]);
   useEffect(() => {
-    visibleChat.current = visibleChatId;
-    if (!visibleChatId) return;
-    setUpdates(prev => {
-      if (!prev[visibleChatId]) return prev;
-      const next = { ...prev };
-      delete next[visibleChatId];
-      return next;
-    });
-  }, [visibleChatId]);
+    const status = updates[visibleChatId];
+    if (!visibleChatId || !status || taskLoading || messages.isPending || messages.isFetching) return;
+    const thread = document.querySelector('.tk-thread-scroll');
+    const acknowledge = () => {
+      if (document.hidden) return;
+      if (status === 'Ready' && (!thread || thread.scrollHeight - thread.scrollTop - thread.clientHeight >= 72)) return;
+      markUpdate(visibleChatId);
+    };
+    const frame = requestAnimationFrame(acknowledge);
+    thread?.addEventListener('scroll', acknowledge);
+    document.addEventListener('visibilitychange', acknowledge);
+    return () => {
+      cancelAnimationFrame(frame);
+      thread?.removeEventListener('scroll', acknowledge);
+      document.removeEventListener('visibilitychange', acknowledge);
+    };
+  }, [visibleChatId, updates, taskLoading, messages.isPending, messages.isFetching, messageList, markUpdate]);
   const [turnElapsedSec, setTurnElapsedSec] = useSessionValue(sid, 0);
   const [stagedFilesByWs, setStagedFilesByWs] = useState<Record<number, readonly string[]>>({});
   const [stashCountByWs, setStashCountByWs] = useState<Record<number, number>>({});
@@ -3436,7 +3447,7 @@ function TaksalIDE() {
     const error = promptError(fullText, isRunning);
     if (error) return notify('bad', error);
     if (fromComposer) clearComposer();
-    const accepted = await dispatchPrompt(fullText);
+    const accepted = await dispatchPrompt(fullText, fromComposer ? raw : undefined, !!(attachments.length || imageAttachments.length));
     if (!accepted && fromComposer) {
       // A later draft may already be in progress while the request was pending.
       setComposerText(next => [raw, next].filter(Boolean).join('\n'));
@@ -3445,13 +3456,16 @@ function TaksalIDE() {
     }
   }
 
-  async function dispatchPrompt(fullText: string): Promise<boolean> {
+  async function dispatchPrompt(fullText: string, draft?: string, reattach = false): Promise<boolean> {
     if (!activeSession) return false;
     const id = activeSession.id;
     if (isRunning) {
       return Boolean(await runAction(() => cmdSteerSession.run({ id }, { directive: fullText })));
     }
     queuePaused.current.delete(id);
+    setNeedsSetup(false);
+    const pendingKey = scope + 'pending.' + id;
+    if (draft !== undefined) saveLocal(pendingKey, JSON.stringify({ draft, reattach }));
     setOptimisticTurn({
       sessionId: id,
       prompt: fullText,
@@ -3461,16 +3475,20 @@ function TaksalIDE() {
     });
     setTurnElapsedSec(0);
     try {
-      const result = await runAction(() => cmdSendPrompt.run({ id }, { prompt: fullText }, { quiet: true }), undefined, id);
+      const result = await runAction(async () => {
+        const response = await cmdSendPrompt.run({ id }, { prompt: fullText }, { quiet: true });
+        if (response.status === 'refused' && /needs sign-in|is unavailable/.test(response.message)) setNeedsSetup(true);
+        return response;
+      }, undefined, id);
       // A lost response cannot authorize sending the next message.
       const confirmed = result?.status === 'applied' && typeof result.output?.awaiting_approval === 'boolean';
-      if (!confirmed || result.output.awaiting_approval) queuePaused.current.add(id);
-      if (visibleChat.current !== id && (!confirmed || !result.output.awaiting_approval)) {
-        setUpdates(prev => ({ ...prev, [id]: confirmed ? 'Ready' : 'Check draft' }));
-      }
+      if (!confirmed || result.output.awaiting_approval || result.output.cancelled) queuePaused.current.add(id);
+      if (!confirmed) markUpdate(id, 'Check draft');
+      else if (!result.output.awaiting_approval && !result.output.cancelled) markUpdate(id, 'Ready');
       if (result && !confirmed) notify('info', 'No turn result received. Check the conversation before resending.');
       return confirmed;
     } finally {
+      if (draft !== undefined) saveLocal(pendingKey, null);
       setOptimisticTurn(null);
       setTurnElapsedSec(0);
     }
@@ -4085,6 +4103,8 @@ function TaksalIDE() {
     const item: QueuedFollowupItem = {
       id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       text: prompt,
+      draft: text,
+      reattach: !!(attachments.length || imageAttachments.length),
     };
     setQueuedPromptsBySession((prev) => ({
       ...prev,
@@ -4116,11 +4136,17 @@ function TaksalIDE() {
 
   const runQueuedFollowup = async (id: string) => {
     const target = activeQueuedPrompts.find(q => q.id === id);
-    if (!activeSession || !target) return;
+    if (!activeSession || !target || taskLoading || activeSession.archived) return;
+    if (target.review) {
+      setComposerText(text => [text, target.text].filter(Boolean).join('\n'));
+      handleRemoveQueuedFollowup(id);
+      if (target.reattach) notify('info', 'Select your attachments again before sending.');
+      return;
+    }
     const error = promptError(target.text, isRunning);
     if (error) return notify('bad', error);
     handleRemoveQueuedFollowup(id);
-    if (!await dispatchPrompt(target.text)) {
+    if (!await dispatchPrompt(target.text, target.draft, target.reattach)) {
       setQueuedPromptsBySession(prev => ({
         ...prev, [sid]: [target, ...(prev[sid] ?? [])],
       }));
@@ -4155,6 +4181,7 @@ function TaksalIDE() {
 
     if (activeSession.status !== 'idle' || activeSession.last_error || queuePaused.current.has(sid)) return;
     const nextItem = queuedPromptsBySession[sid]?.[0];
+    if (nextItem?.review) return;
     if (nextItem) {
       autoVerifyAttemptsRef.current[sid] = 0;
       void runQueuedFollowup(nextItem.id);
@@ -5705,7 +5732,7 @@ function TaksalIDE() {
   const activity = allNonArchivedSessions.flatMap<TaskActivity>(s => {
     if (visibleChatId === s.id) return [];
     const status = pendingCountBySession.has(s.id) || s.status === 'awaiting_approval' ? 'Review'
-      : submittedTurns[s.id] || s.status === 'running' ? 'Running' : updates[s.id];
+      : submittedTurns[s.id] || s.status === 'running' ? 'Running' : interrupted[s.id] ? 'Check draft' : updates[s.id];
     if (!status) return [];
     const workspace = attachedBySession.get(s.id)?.find(a => a.role === 'primary');
     return [{ id: s.id, status, title: sessionLabel(s), folder: workspace?.folderName ?? workspace?.shortLabel ?? '',
@@ -6559,7 +6586,10 @@ function TaksalIDE() {
                     onExportSessionMarkdown={() => handleExportSession('md')}
                     onExportReplayHtml={() => handleExportSession('html')}
                     doctorReport={doctorReport}
+                    interrupted={interrupted[sid]}
+                    onDismissInterrupted={() => dismissInterrupted(sid)}
                     onRestoreTask={() => { if (activeSession) void runAction(() => cmdArchiveSession.run({ id: activeSession.id }, { archived: false })); }}
+                    needsSetup={needsSetup}
                     demoMode={doctorReport?.canRunLiveAi === false && activeSession?.runtime_kind === 'native'
                       && modelOptions.some(m => m.id === String(activeSession.provider_account_id) && m.tier === 'setup needed')}
                     onOpenDoctor={() => {

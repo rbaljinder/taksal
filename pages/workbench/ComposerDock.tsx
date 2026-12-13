@@ -29,6 +29,9 @@ import {
 } from './uiPrimitives.tsx';
 
 export interface QueuedFollowupItem {
+  readonly draft?: string;
+  readonly review?: boolean;
+  readonly reattach?: boolean;
   readonly id: string;
   readonly text: string;
 }
@@ -884,7 +887,7 @@ export function ComposerDock({
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Follow-ups ({queuedPrompts.length}/8) · {isActiveRunning ? 'Run after success' : 'Paused'}
+              Follow-ups ({queuedPrompts.length}/8) · {isActiveRunning && !queuedPrompts[0]?.review ? 'Run after success' : 'Paused'}
             </span>
           </div>
           {queuedPrompts.map((item, idx) => (
@@ -915,7 +918,7 @@ export function ComposerDock({
                 <span className="tk-num" style={{ color: 'var(--ink-muted)', fontFamily: 'var(--mono)', marginRight: 5 }}>
                   #{idx + 1}
                 </span>
-                {item.text}
+                {item.review && item.reattach && <strong>Reattach files · </strong>}{item.text}
               </span>
               <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
                 {idx > 0 && onMoveQueuedPromptUp && (
@@ -934,10 +937,10 @@ export function ComposerDock({
                     className="tk-ghost tk-ghost-xs"
                     style={{ color: 'var(--accent)', fontWeight: 600 }}
                     disabled={!isActiveRunning && (busy || activeSession?.status !== 'idle')}
-                    title={isActiveRunning ? 'Steer this turn' : 'Send this follow-up'}
+                    title={item.review ? 'Review recovered follow-up' : isActiveRunning ? 'Steer this turn' : 'Send this follow-up'}
                     onClick={() => onSteerQueuedPrompt(item.id)}
                   >
-                    {isActiveRunning ? 'Steer now' : 'Send'}
+                    {item.review ? 'Review' : isActiveRunning ? 'Steer now' : 'Send'}
                   </button>
                 )}
                 {onRemoveQueuedPrompt && (
