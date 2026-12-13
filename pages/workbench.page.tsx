@@ -87,6 +87,13 @@ import {
   mergeDiagnosticsIntoAnnotations,
 } from './workbench/editorIntelHelpers.ts';
 import {
+  closeOpenEditorTab,
+  upsertOpenEditorTab,
+  type OpenEditorTab,
+} from './workbench/editorTabsHelpers.ts';
+import { EditorTabsStrip } from './workbench/EditorTabsStrip.tsx';
+import { InlineCodeEditBar } from './workbench/InlineCodeEditBar.tsx';
+import {
   ComposerDock,
   type ComposerImageAttachment,
   type ComposerMentionCandidate,
@@ -609,6 +616,12 @@ function TaksalIDE() {
   const [pendingComment, setPendingComment] = useState<PendingLineComment | null>(null);
   const [commentBody, setCommentBody] = useState('');
   const [loadedFile, setLoadedFile] = useState<LoadedFileState | null>(null);
+  const [openEditorTabs, setOpenEditorTabs] = useState<readonly OpenEditorTab[]>([]);
+  const [inlineEditState, setInlineEditState] = useState<{
+    readonly startLine: number;
+    readonly endLine?: number;
+    readonly instruction?: string;
+  } | null>(null);
   const [workspaceFilesCache, setWorkspaceFilesCache] = useState<Record<number, readonly string[]>>({});
   const [fileLoading, setFileLoading] = useState(false);
   const [editingFile, setEditingFile] = useState(false);
@@ -2781,7 +2794,26 @@ function TaksalIDE() {
     return () => window.clearTimeout(timer);
   }, [editingFile, autoInlineSuggest, draftFileContent, loadedFile?.path]);
 
+  // Wave 78: Keep multi-tab open file strip synced with active loadedFile & dirty state
+  useEffect(() => {
+    if (!loadedFile) return;
+    const isDirty = editingFile && draftFileContent !== loadedFile.content;
+    setOpenEditorTabs((prev) =>
+      upsertOpenEditorTab(prev, {
+        workspaceId: loadedFile.workspaceId,
+        path: loadedFile.path,
+        dirty: isDirty,
+      }),
+    );
+  }, [loadedFile, editingFile, draftFileContent]);
+
   function handleCodeSurfaceKeyDown(ev: ReactKeyboardEvent<HTMLDivElement>) {
+    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'i') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setInlineEditState((prev) => (prev ? null : { startLine: 1 }));
+      return;
+    }
     if (!editingFile) return;
     if (ev.key === 'Tab' && inlineCompletion?.insertText && !ev.shiftKey && !ev.metaKey && !ev.ctrlKey) {
       ev.preventDefault();
@@ -6034,6 +6066,35 @@ function TaksalIDE() {
                           const themeMode = look.mode === 'dark' ? 'dark' : 'light';
                           return (
                             <>
+                              <EditorTabsStrip
+                                tabs={openEditorTabs}
+                                activeWorkspaceId={loadedFile?.workspaceId}
+                                activePath={loadedFile?.path}
+                                onSelectTab={(tab) => {
+                                  setScopedWorkspaceId(tab.workspaceId);
+                                  void loadWorkspaceFile(tab.workspaceId, tab.path);
+                                }}
+                                onCloseTab={(tab) => {
+                                  const { nextTabs, nextActive } = closeOpenEditorTab(
+                                    openEditorTabs,
+                                    tab.workspaceId,
+                                    tab.path,
+                                  );
+                                  setOpenEditorTabs(nextTabs);
+                                  if (loadedFile && loadedFile.workspaceId === tab.workspaceId && loadedFile.path === tab.path) {
+                                    if (nextActive) {
+                                      void loadWorkspaceFile(nextActive.workspaceId, nextActive.path);
+                                    } else {
+                                      setLoadedFile(null);
+                                      setReviewPane('diff');
+                                    }
+                                  }
+                                }}
+                                onJumpToDiff={(fp) => {
+                                  setSelectedDiffFile(fp);
+                                  setReviewPane('diff');
+                                }}
+                              />
                               <div
                                 style={{
                                   display: 'flex',
@@ -6124,6 +6185,15 @@ function TaksalIDE() {
                                       title="Ask assistant to refactor this file"
                                     >
                                       Refactor
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="tk-ghost tk-ghost-sm"
+                                      data-active={inlineEditState ? 'true' : undefined}
+                                      onClick={() => setInlineEditState((prev) => (prev ? null : { startLine: 1 }))}
+                                      title="Open floating ⌘I Inline Edit bar to patch a line range or dispatch a surgical edit"
+                                    >
+                                      Inline Edit
                                     </button>
                                     <button
                                       type="button"
@@ -6289,6 +6359,17 @@ function TaksalIDE() {
                                             }
                                           : undefined
                                       }
+                                      onQuickFixDiagnostic={
+                                        loadedFile
+                                          ? (diag) => {
+                                              setInlineEditState({
+                                                startLine: Math.max(1, diag.line - 2),
+                                                endLine: diag.line + 3,
+                                                instruction: `Fix LSP ${diag.severity}${diag.code ? ` (${diag.code})` : ''} at line ${diag.line}: ${diag.message}`,
+                                              });
+                                            }
+                                          : undefined
+                                      }
                                       onFindReferences={(sym) => {
                                         setSearchQuery(sym);
                                         setMainTab('search');
@@ -6296,6 +6377,39 @@ function TaksalIDE() {
                                       }}
                                     />
                                   </div>
+                                  {loadedFile && inlineEditState && (
+                                    <InlineCodeEditBar
+                                      key={`${loadedFile.path}:${inlineEditState.startLine}:${inlineEditState.instruction ?? ''}`}
+                                      path={loadedFile.path}
+                                      content={activeCodeText}
+                                      initialStartLine={inlineEditState.startLine}
+                                      initialEndLine={inlineEditState.endLine}
+                                      initialInstruction={inlineEditState.instruction}
+                                      busy={busy}
+                                      onApplyInlineContent={(nextContent, summary) => {
+                                        void runAction(async () => {
+                                          const res = await cmdSaveFile.run(
+                                            { id: loadedFile.workspaceId },
+                                            { file_path: loadedFile.path, content: nextContent },
+                                          );
+                                          if (res.status === 'applied') {
+                                            setLoadedFile((prev) => (prev ? { ...prev, content: nextContent } : prev));
+                                            setDraftFileContent(nextContent);
+                                            setEditingFile(false);
+                                            notify('good', summary);
+                                            void handleRunDiagnostics(loadedFile.workspaceId, { silent: true });
+                                          }
+                                          return res;
+                                        });
+                                      }}
+                                      onDispatchScopedEdit={(prompt) => {
+                                        setComposerText(prompt);
+                                        setShowChatPane(true);
+                                        void handleComposerSubmit(prompt);
+                                      }}
+                                      onClose={() => setInlineEditState(null)}
+                                    />
+                                  )}
                                   <div onKeyDownCapture={handleCodeSurfaceKeyDown} onClick={handleCodeSurfaceClick}>
                                     <CodeSurface
                                       path={loadedFile?.path ?? 'server/worktree.ts'}

@@ -10,6 +10,7 @@ import { TextField } from '@mistriwork/mistri/page';
 import { extractCodeOutlineSymbols } from '../workbenchHelpers.ts';
 
 import type { DiagnosticItemView } from './DiagnosticsStrip.tsx';
+import { stepDiagnosticCursor } from './editorTabsHelpers.ts';
 
 export interface SymbolDefinitionUi {
   readonly name: string;
@@ -58,6 +59,7 @@ export function CodeOutlineStrip({
   onDismissInlineComplete,
   fileDiagnostics = [],
   onFixFileDiagnostics,
+  onQuickFixDiagnostic,
 }: {
   readonly content: string;
   readonly onFindReferences: (symbolName: string) => void;
@@ -78,12 +80,15 @@ export function CodeOutlineStrip({
   readonly onDismissInlineComplete?: () => void;
   readonly fileDiagnostics?: readonly DiagnosticItemView[];
   readonly onFixFileDiagnostics?: () => void;
+  readonly onQuickFixDiagnostic?: (diag: DiagnosticItemView) => void;
 }) {
   const symbols = useMemo(() => extractCodeOutlineSymbols(content, 20), [content]);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
+  const [diagIdx, setDiagIdx] = useState(0);
   const diagErrors = useMemo(() => fileDiagnostics.filter((d) => d.severity === 'error').length, [fileDiagnostics]);
   const diagWarnings = useMemo(() => fileDiagnostics.filter((d) => d.severity !== 'error').length, [fileDiagnostics]);
+  const activeDiag = fileDiagnostics.length > 0 ? fileDiagnostics[Math.min(diagIdx, fileDiagnostics.length - 1)] : null;
   if (symbols.length === 0 && !editing && fileDiagnostics.length === 0) return null;
 
   return (
@@ -203,9 +208,33 @@ export function CodeOutlineStrip({
             >
               LSP · {diagErrors} err · {diagWarnings} warn
             </span>
-            {fileDiagnostics.slice(0, 2).map((d, idx) => (
+            {fileDiagnostics.length > 1 && (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  style={{ height: 20, padding: '0 5px', fontSize: 10 }}
+                  onClick={() => setDiagIdx((i) => stepDiagnosticCursor(fileDiagnostics.length, i, 'prev'))}
+                  title="Previous diagnostic"
+                >
+                  ↑
+                </button>
+                <span style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--ink-muted)' }}>
+                  {Math.min(diagIdx, fileDiagnostics.length - 1) + 1}/{fileDiagnostics.length}
+                </span>
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  style={{ height: 20, padding: '0 5px', fontSize: 10 }}
+                  onClick={() => setDiagIdx((i) => stepDiagnosticCursor(fileDiagnostics.length, i, 'next'))}
+                  title="Next diagnostic"
+                >
+                  ↓
+                </button>
+              </div>
+            )}
+            {activeDiag && (
               <span
-                key={`${d.line}-${idx}-${d.code ?? ''}`}
                 style={{
                   fontFamily: 'var(--mono)',
                   fontSize: 10.5,
@@ -213,27 +242,40 @@ export function CodeOutlineStrip({
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
-                  maxWidth: 360,
+                  maxWidth: 420,
                 }}
-                title={`Line ${d.line}: ${d.message}`}
+                title={`Line ${activeDiag.line}: ${activeDiag.message}`}
               >
-                <strong style={{ color: d.severity === 'error' ? 'var(--status-critical)' : 'var(--status-warning)' }}>
-                  L{d.line}
+                <strong style={{ color: activeDiag.severity === 'error' ? 'var(--status-critical)' : 'var(--status-warning)' }}>
+                  L{activeDiag.line}
                 </strong>{' '}
-                {d.message}
+                {activeDiag.message}
               </span>
-            ))}
+            )}
           </div>
-          {onFixFileDiagnostics && (
-            <button
-              type="button"
-              className="tk-btn-secondary"
-              style={{ fontSize: 10.5, height: 22, padding: '0 8px', flexShrink: 0 }}
-              onClick={onFixFileDiagnostics}
-            >
-              Fix with Agent →
-            </button>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+            {activeDiag && onQuickFixDiagnostic && (
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                style={{ fontSize: 10.5, height: 22, padding: '0 8px', color: 'var(--accent)', fontWeight: 600 }}
+                onClick={() => onQuickFixDiagnostic(activeDiag)}
+                title="Open ⌘I Inline Edit pre-seeded with this diagnostic"
+              >
+                Quick Fix (⌘I)
+              </button>
+            )}
+            {onFixFileDiagnostics && (
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                style={{ fontSize: 10.5, height: 22, padding: '0 8px', flexShrink: 0 }}
+                onClick={onFixFileDiagnostics}
+              >
+                Fix with Agent →
+              </button>
+            )}
+          </div>
         </div>
       )}
       {editing && inlineCompletion && inlineCompletion.insertText && (
