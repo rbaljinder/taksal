@@ -29,7 +29,8 @@ try {
     await wait(500);
   }
   browser = await chromium.launch({ executablePath: process.env.TAKSAL_CHROMIUM || undefined });
-  page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+  page = await context.newPage();
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -66,8 +67,12 @@ try {
   await waitDraft(original);
   await select('Check activity feed');
   await waitDraft('Second draft');
+  const tabId = await page.evaluate(() => sessionStorage.getItem('taksal:presence-tab'));
+  assert.ok(tabId);
   await page.reload();
   await waitDraft('Second draft');
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('taksal:presence-tab')), tabId);
+  assert.equal(await page.getByText(/Another window/).count(), 0);
   writeFileSync(join(repo, 'README.md'), 'New dashboard\n');
   git('add', 'README.md');
   writeFileSync(join(repo, 'nav.ts'), 'export const page = 2;\n');
@@ -107,6 +112,12 @@ try {
   await waitDraft('Audit the navigation\nKeep this ninth message');
   await page.getByText(/Follow-ups \(8\/8\) · Paused/i).waitFor();
   assert.equal(pending.length, 1);
+  // A genuine second tab must still appear, even with a shared draft.
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await other.getByText(/Another window/).first().waitFor({ timeout: 15000 });
+  assert.notEqual(await other.evaluate(() => sessionStorage.getItem('taksal:presence-tab')), tabId);
+  await other.close();
   assert.deepEqual(errors, []);
   console.log('PASS fresh checkout, setup, mentions, sessions, drafts, review, layout, queue capacity and recovery');
 } catch (err) {
