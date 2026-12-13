@@ -1,3 +1,4 @@
+import { TaskFinder } from './workbench/TaskFinder.tsx';
 import { readLocal, saveLocal, mergeById } from './workbench/continuity.ts';
 import type { TaskActivity } from './workbench/SessionActivity.tsx';
 import { providerCheck, runtimeForProvider } from '../shared/providerRuntime.ts';
@@ -223,7 +224,6 @@ import {
   type AttachedWorkspaceItem,
   type BottomTab,
   type ChatSubTab,
-  type DeepSessionSearchHit,
   type DiffStyleMode,
   type FileBrowserTab,
   type GithubPrUiState,
@@ -627,6 +627,15 @@ function TaksalIDE() {
     const palette = document.querySelector<HTMLElement>('.aui-palette');
     const input = palette?.querySelector('input');
     input?.focus();
+    function searchHistory(event: KeyboardEvent) {
+      if (event.key !== 'Enter' || event.isComposing || event.target !== input || !input) return;
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setPaletteOpen(false);
+      setTaskQuery(input.value.trim());
+    }
+    input?.addEventListener('keydown', searchHistory, true);
     function wrap(event: KeyboardEvent) {
       if (event.key !== 'Tab' || !palette || !input) return;
       const items = palette.querySelectorAll<HTMLButtonElement>('button:enabled');
@@ -639,6 +648,7 @@ function TaksalIDE() {
     palette?.addEventListener('keydown', wrap);
     return () => {
       palette?.removeEventListener('keydown', wrap);
+      input?.removeEventListener('keydown', searchHistory, true);
       if (document.activeElement === document.body && origin instanceof HTMLElement) origin.focus();
     };
   }, [paletteOpen]);
@@ -658,8 +668,6 @@ function TaksalIDE() {
   }, [sid, activeSession?.workspace_id]);
   const [inlineRenameId, setInlineRenameId] = useState<number | null>(null);
   const [inlineRenameText, setInlineRenameText] = useState('');
-  const [deepSearchHits, setDeepSearchHits] = useState<readonly DeepSessionSearchHit[] | null>(null);
-  const [deepSearching, setDeepSearching] = useState(false);
   const [watchedSessionIds, setWatchedSessionIds] = useState<number[]>([]);
   const [observerDrawerOpen, setObserverDrawerOpen] = useState(false);
 
@@ -2006,7 +2014,7 @@ function TaksalIDE() {
     quickOpenOpen,
     inboxOpen,
     paletteOpen,
-    hasModal: Boolean(modal),
+    hasModal: Boolean(modal) || taskQuery !== undefined,
     onCloseSettings: () => setSettingsOpen(false),
     onCloseShortcuts: () => setShortcutsOpen(false),
     onCloseDoctor: () => setDoctorOpen(false),
@@ -2037,7 +2045,6 @@ function TaksalIDE() {
 
   function resumeSession(id: number, fresh = false) {
     setSidebarQuery('');
-    setDeepSearchHits(null);
     setSelectedProjectId('all');
     setCollapsedTreeNodes(prev => ({ ...prev, 'section:sessions': false }));
     focusSession(id, fresh ? { openChat: true, compose: true } : {});
@@ -2679,7 +2686,6 @@ function TaksalIDE() {
   // Single unified sidebar session tree (no filter tabs — search filters live across the whole tree).
   const matchedSessions = useMemo(() => {
     const q = sidebarQuery.trim().toLowerCase();
-    const deepIds = deepSearchHits ? new Set(deepSearchHits.map((h) => h.session_id)) : null;
 
     const matches = (s: (typeof sessionList)[number]): boolean => {
       if (selectedProjectId !== 'all') {
@@ -2691,7 +2697,6 @@ function TaksalIDE() {
         if (!matchesRepo) return false;
       }
       if (!q) return true;
-      if (deepIds?.has(s.id)) return true;
       const attached = attachedBySession.get(s.id) ?? [];
       const repoText = attached.map((a) => `${a.alias} ${a.branch}`).join(' ').toLowerCase();
       return (
@@ -2722,7 +2727,7 @@ function TaksalIDE() {
         if (sDiff !== 0) return sDiff;
         return String(b.updated_at).localeCompare(String(a.updated_at));
       });
-  }, [sessionList, sidebarQuery, deepSearchHits, attachedBySession, selectedProjectId, workspaceById, draftsBySession, submittedTurns]);
+  }, [sessionList, sidebarQuery, attachedBySession, selectedProjectId, workspaceById, draftsBySession, submittedTurns]);
 
   const sidebarTree = useMemo(() => {
     const visibleIds = new Set(matchedSessions.map((s) => s.id));
@@ -2951,28 +2956,12 @@ function TaksalIDE() {
     }
   }
 
-  async function handleDeepSessionSearch() {
-    if (!activeSession) return;
-    setDeepSearching(true);
-    try {
-      const outcome = await cmdSearchSessions.run(
-        { id: activeSession.id },
-        {
-          ...(sidebarQuery.trim() ? { query: sidebarQuery.trim() } : {}),
-          status: 'all',
-          include_archived: true,
-        },
-      );
-      if (outcome.status === 'applied' && outcome.output) {
-        setDeepSearchHits(outcome.output.hits);
-        if (outcome.output.hits.some((h) => h.archived)) {
-          setCollapsedTreeNodes((prev) => ({ ...prev, 'section:archived': false }));
-        }
-        notify('info', `Searched all sessions & transcripts: ${outcome.output.total} match(es).`);
-      }
-    } finally {
-      setDeepSearching(false);
-    }
+  async function searchTasks(query: string, offset: number) {
+    if (!activeSession) throw Error('No session available.');
+    const result = await cmdSearchSessions.run({ id: activeSession.id },
+      { query: query || undefined, offset, status: 'all', include_archived: true }, { quiet: true });
+    if (result.status !== 'applied' || !result.output) throw Error('Search failed.');
+    return result.output;
   }
 
   function handleAddToChat(snippet: CodeSelectionSnippet) {
@@ -5843,14 +5832,12 @@ function TaksalIDE() {
             watchedSessionIds={watchedSessionIds}
             collapsedTreeNodes={collapsedTreeNodes}
             sidebarQuery={sidebarQuery}
-            deepSearching={deepSearching}
             inlineRenameId={inlineRenameId}
             inlineRenameText={inlineRenameText}
             onSidebarQueryChange={(v) => {
               setSidebarQuery(v);
-              if (!v.trim()) setDeepSearchHits(null);
             }}
-            onDeepSearchSubmit={() => void handleDeepSessionSearch()}
+            onDeepSearchSubmit={() => setTaskQuery(sidebarQuery)}
             onSelectSession={id => focusSession(id, activity.some(a => a.id === id) ? { openChat: true, compose: true } : {})}
             onToggleTreeNode={toggleTreeNode}
             onNewSession={() => openNewSession()}
@@ -7076,11 +7063,21 @@ function TaksalIDE() {
           onRunTerminal={(cmd) => void handleRunTerminal(cmd)}
         />
 
+        {taskQuery !== undefined && <TaskFinder initial={taskQuery} search={searchTasks}
+          close={() => setTaskQuery(undefined)} open={id => {
+            setTaskQuery(undefined);
+            resumeSession(id, true);
+          }}/>}
         {paletteOpen && <CommandPalette
           open bindHotkey={false}
           onOpenChange={setPaletteOpen}
-          items={paletteItems}
-          onSelect={handlePaletteSelect}
+          emptyTitle="No quick match. Press Ctrl/⌘ + Enter to search all tasks."
+          items={[...paletteItems, { id: 'history:all', label: 'Search all tasks and transcripts', shortcut: 'Ctrl/⌘ ↵', group: 'History' }]}
+          onSelect={item => {
+            if (item.id !== 'history:all') return handlePaletteSelect(item);
+            setPaletteOpen(false);
+            setTaskQuery('');
+          }}
         />}
 
         {/* === LAZILY-MOUNTED WORKBENCH MODAL HOST (10 modals, extracted Wave 75) === */}

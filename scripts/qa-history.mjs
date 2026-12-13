@@ -48,8 +48,10 @@ try {
     for (let i = 1; i <= 300; i++) message.run(launch.id, 'Timeline entry ' + i + (i <= 110 ? ' · ' + 'context '.repeat(700) : ''), '2025-12-01T00:00:00.000Z');
     for (let i = 1; i < 100; i++) {
       const path = join(root, 'project-' + i, 'atlas-dashboard');
-      mkdirSync(path, { recursive: true });
-      writeFileSync(join(path, 'README.md'), 'Workspace ' + i);
+      if (i !== 4) {
+        mkdirSync(path, { recursive: true });
+        writeFileSync(join(path, 'README.md'), 'Workspace ' + i);
+      }
       const repoId = db.prepare("INSERT INTO repository (name,slug,local_path) VALUES ('atlas-dashboard',?,?)").run('atlas-' + i, path).lastInsertRowid;
       db.prepare("INSERT INTO workspace (repository_id,name,branch,base_branch,worktree_path,created_at) VALUES (?,?,?,'',?,?)")
         .run(repoId, 'Project ' + i, 'local-' + i, path, new Date(1700000000000 + i * 1000).toISOString());
@@ -133,6 +135,12 @@ try {
   await page.keyboard.press('Escape');
   await modal.waitFor({ state: 'hidden' });
   assert.ok(await search.evaluate(el => document.activeElement === el));
+  await find('Historical task 4');
+  const missing = modal.getByRole('button', { name: /^Historical task 4 Folder unavailable/ });
+  await missing.waitFor();
+  assert.ok(await missing.isDisabled());
+  await page.keyboard.press('Escape');
+  await waitDraft('Draft for the old project');
   await find('Historical task 3');
   await modal.getByText('Subagent', { exact: true }).click();
   await composer.waitFor();

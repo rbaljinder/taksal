@@ -11,7 +11,7 @@
  */
 import { inspectLocalFolder, listLocalFolders } from './server/localFolders.ts';
 import { runtimeForProvider } from './shared/providerRuntime.ts';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import {
   bool,
   defineCommand,
@@ -1101,6 +1101,7 @@ export const sendPrompt = defineCommand({
 
     const ws = await sources.taksal.workspace.get(record.workspace_id);
     if (ws.status === 'archived') refuse('Cannot run prompts on an archived workspace.');
+    if (!folderAvailable(ws.worktree_path)) refuse('The task folder is unavailable. Check its location before retrying.');
 
     const allRepos = await sources.taksal.repository.where({ active: true });
     const repoById = new Map(allRepos.map((r) => [r.id, r]));
@@ -2911,6 +2912,11 @@ export const archiveSession = defineCommand({
   },
 });
 
+function folderAvailable(path: string) {
+  try { return statSync(path).isDirectory(); }
+  catch { return false; }
+}
+
 /** 31. Cross-Session Search: search across all sessions, subagents, repos, branches, and message transcripts. */
 export const searchSessions = defineCommand({
   source: home,
@@ -2938,6 +2944,7 @@ export const searchSessions = defineCommand({
         archived: bool(),
         repos: text({ max: 240 }),
         folder: text({ max: 4096 }),
+        available: bool(),
         branch: text({ max: 120 }),
         match_source: text({ max: 40 }),
         snippet: text({ max: 220 }),
@@ -3057,7 +3064,8 @@ export const searchSessions = defineCommand({
     hits.sort((a, b) => Number(b.pinned) - Number(a.pinned));
     return {
       total: hits.length,
-      hits: hits.slice(input.offset ?? 0, (input.offset ?? 0) + 40),
+      hits: hits.slice(input.offset ?? 0, (input.offset ?? 0) + 40)
+        .map(hit => ({ ...hit, available: folderAvailable(hit.folder) })),
     };
   },
   async handle({ prepared }) {
