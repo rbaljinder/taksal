@@ -1431,7 +1431,10 @@ export const sendPrompt = defineCommand({
       turn.totalTokens > 0
         ? turn.totalTokens
         : split.inputTokens + split.cachedTokens + split.outputTokens;
-    const turnCostUsd = estimateSplitTokenCost({
+    // The resolver keeps the requested model for routing. A native demo turn
+    // must not be attributed or billed to that account. ACP runs independently.
+    const localDemo = (record.runtime_kind ?? 'native') === 'native' && chain.isOfflineFallback;
+    const turnCostUsd = localDemo ? 0 : estimateSplitTokenCost({
       inputTokens: split.inputTokens,
       cachedTokens: split.cachedTokens,
       outputTokens: split.outputTokens,
@@ -1440,8 +1443,9 @@ export const sendPrompt = defineCommand({
 
     return {
       userStamp: stamp,
-      modelId: chain.modelId,
-      accountId: chain.accountId,
+      defaultTitle: primaryRepo ? `Work on ${primaryRepo.name}`.slice(0, 140) : null,
+      modelId: localDemo ? 'taksal-local' : chain.modelId,
+      accountId: localDemo ? null : chain.accountId,
       failedModels,
       turnText,
       reasoning: joinReasoning(turn.reasoning),
@@ -1637,7 +1641,8 @@ export const sendPrompt = defineCommand({
     });
 
     const nextStatus = prepared.pendingToolCalls.length > 0 ? 'awaiting_approval' : 'idle';
-    const shouldAutoTitle = (record.turns_count ?? 0) === 0 && isGenericSessionTitle(record.title);
+    const shouldAutoTitle = (record.turns_count ?? 0) === 0 &&
+      (isGenericSessionTitle(record.title) || record.title === prepared.defaultTitle);
     await db.session.update(record, {
       ...(shouldAutoTitle ? { title: deriveSmartSessionTitle(input.prompt) } : {}),
       status: nextStatus,
@@ -1685,7 +1690,9 @@ export const sendPrompt = defineCommand({
       message:
         prepared.pendingToolCalls.length > 0
           ? `Turn paused with checkpoint: ${prepared.pendingToolCalls.length} tool call(s) queued in Needs You (${prepared.modelId}).`
-          : `Turn complete via ${prepared.modelId} (${prepared.stepCount} tool step(s), ${prepared.totalTokens} tokens).`,
+          : prepared.modelId === 'taksal-local'
+            ? 'Local demo complete. No live provider was used.'
+            : `Turn complete via ${prepared.modelId} (${prepared.stepCount} tool step(s), ${prepared.totalTokens} tokens).`,
     };
   },
 });

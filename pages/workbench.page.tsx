@@ -648,6 +648,12 @@ function TaksalIDE() {
   const [collapsedTreeNodes, setCollapsedTreeNodes] = useState<Record<string, boolean>>({
     'section:archived': true,
   });
+  // Switching via the palette or back button should reveal a previously folded folder.
+  useEffect(() => {
+    if (!activeSession) return;
+    const key = `folder:${activeSession.workspace_id}`;
+    setCollapsedTreeNodes(prev => prev[key] ? { ...prev, [key]: false } : prev);
+  }, [sid, activeSession?.workspace_id]);
   const [inlineRenameId, setInlineRenameId] = useState<number | null>(null);
   const [inlineRenameText, setInlineRenameText] = useState('');
   const [deepSearchHits, setDeepSearchHits] = useState<readonly DeepSessionSearchHit[] | null>(null);
@@ -861,6 +867,8 @@ function TaksalIDE() {
           role: 'primary',
           addedBy: primaryBinding?.added_by ?? 'auto',
           name: primaryWs.name,
+          folderName: primaryRepo?.name ?? primaryWs.name,
+          path: primaryWs.worktree_path,
           branch: primaryWs.branch,
           baseBranch: primaryWs.base_branch,
           status: primaryWs.status,
@@ -1803,14 +1811,14 @@ function TaksalIDE() {
     else setFilesRailOpen((v) => !v);
   };
 
-  const setSessionAccess = (mode: 'plan' | 'ask' | 'auto' | 'full') => {
+  const setSessionAccess = async (mode: 'plan' | 'ask' | 'auto' | 'full') => {
     if (!activeSession || busy) return;
     if (mode === 'full' && !window.confirm(`Enable Full Access for “${activeSession.title}”? The agent can execute without approval pauses.`)) return;
-    void runAction(() => cmdSwitchModel.run({ id: activeSession.id }, {
+    const result = await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, {
       permission_mode: mode === 'full' ? 'auto' : mode,
       full_access: mode === 'full',
     }));
-    return true;
+    return result?.status === 'applied';
   };
   const togglePlanMode = () => setSessionAccess(activeSession?.permission_mode === 'plan' ? 'ask' : 'plan');
   const toggleFullAccess = () => setSessionAccess(activeSession?.full_access ? 'ask' : 'full');
@@ -1994,14 +2002,19 @@ function TaksalIDE() {
     : workspaceList.find(w => w.repository_id === selectedProjectId && w.status !== 'archived');
 
   const [starting, setStarting] = useState(false);
-  async function startHere() {
+  async function startHere(workspaceId?: number) {
+    const target = workspaceId == null ? sessionWorkspace : workspaceById.get(workspaceId);
     const provider = defaultProvider();
     if (starting) return;
-    if (!provider || !sessionWorkspace || sessionWorkspace.status === 'archived' ||
-        sessionWorkspace.id !== focusedWorkspace?.id) return openNewSession();
+    if (!target || target.status === 'archived' || !provider ||
+        (workspaceId == null && target.id !== focusedWorkspace?.id)) {
+      openNewSession();
+      if (workspaceId != null) setSessWsId(target?.status === 'archived' ? '' : String(workspaceId));
+      return;
+    }
     setStarting(true);
     try {
-      const result = await runAction(() => cmdStartSession.run({ id: sessionWorkspace.id }, {
+      const result = await runAction(() => cmdStartSession.run({ id: target.id }, {
         title: 'New session', agent_role: 'lead', permission_mode: 'ask',
         runtime_kind: runtimeForProvider(providerList.find(p => String(p.id) === provider.id)?.provider),
         provider_account_id: Number(provider.id),
@@ -2620,6 +2633,7 @@ function TaksalIDE() {
       const repoText = attached.map((a) => `${a.alias} ${a.branch}`).join(' ').toLowerCase();
       return (
         sessionLabel(s).toLowerCase().includes(q) ||
+        workspaceById.get(s.workspace_id)?.worktree_path?.toLowerCase().includes(q) ||
         s.agent_role.toLowerCase().includes(q) ||
         (s.race_group ?? '').toLowerCase().includes(q) ||
         (s.model_override ?? '').toLowerCase().includes(q) ||
@@ -3248,23 +3262,14 @@ function TaksalIDE() {
     const text = raw.trim();
     if (!text && !attachments.length) return;
 
-    if (text === '/plan' || text.startsWith('/plan ')) {
-      setComposerText('');
-      await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, { permission_mode: 'plan', full_access: false }));
-      return;
-    }
-    if (text === '/sandbox' || text.startsWith('/sandbox ') || text === '/auto' || text.startsWith('/auto ')) {
-      setComposerText('');
-      await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, { permission_mode: 'auto', full_access: false }));
-      return;
-    }
-    if (text === '/full-access' || text.startsWith('/full-access ')) {
-      if (setSessionAccess('full')) setComposerText('');
-      return;
-    }
-    if (text === '/ask' || text.startsWith('/ask ')) {
-      setComposerText('');
-      await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, { permission_mode: 'ask', full_access: false }));
+    // Mode commands change the session. Keep the rest of the prompt as an editable
+    // draft and never send it implicitly, especially after a permission change.
+    const access = /^\/(plan|ask|sandbox|auto|full-access)(?:\s+|$)/.exec(text);
+    if (access) {
+      const mode = access[1] === 'full-access' ? 'full' : access[1] === 'plan' ? 'plan' : access[1] === 'ask' ? 'ask' : 'auto';
+      if (await setSessionAccess(mode)) {
+        setComposerText(current => current.trim() === text ? text.slice(access[0].length) : current);
+      }
       return;
     }
     if (text.startsWith('/steer ')) {
@@ -5761,7 +5766,7 @@ function TaksalIDE() {
             onSelectSession={id => focusSession(id, {})}
             onToggleTreeNode={toggleTreeNode}
             onNewSession={() => openNewSession()}
-            onStartHere={() => void startHere()}
+            onStartHere={workspaceId => void startHere(workspaceId)}
             startLabel={sessionWorkspace?.id === focusedWorkspace?.id ? sessionWorkspace?.name : undefined}
             starting={starting}
             sessionLabel={sessionLabel}
@@ -6495,15 +6500,19 @@ function TaksalIDE() {
                       });
                     }}
                     doctorReport={doctorReport}
+                    demoMode={doctorReport?.canRunLiveAi === false && activeSession?.runtime_kind === 'native'
+                      && modelOptions.some(m => m.id === String(activeSession.provider_account_id) && m.tier === 'setup needed')}
                     onOpenDoctor={() => {
                       setDoctorOpen(true);
                       void handleRunDoctor();
                     }}
                     onBrowseCodeAndDiff={() => {
                       setShowDiffPane(true);
+                      // The file-loading effect opens the workspace when necessary.
+                      // Keep the edited file and its unsaved draft if it is already open.
+                      setFilesRailOpen(true);
                       setFileBrowserTab('all');
                       setReviewPane('code');
-                      if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id);
                     }}
                     onOpenGithubTab={() => setMainTab('github')}
                     onOpenAttachRepo={() => openAttachRepoModal()}
@@ -7031,7 +7040,7 @@ function TaksalIDE() {
             setSessionParam={showCreatedSession}
             folderSession={canOpenFolder ? {
               browse: async path => {
-                const result = await cmdBrowseFolders.run({}, { path });
+                const result = await cmdBrowseFolders.run({}, { path }, { quiet: true });
                 if (result.status === 'applied' && result.output) return result.output;
                 throw new Error(result.status === 'refused' ? result.message : 'Could not read this folder.');
               },
@@ -7040,7 +7049,7 @@ function TaksalIDE() {
                   path, title: sessTitle.trim() || undefined, agent_role: sessRole, permission_mode: sessMode,
                   runtime_kind: runtimeForProvider(providerList.find(p => String(p.id) === sessProviderId)?.provider),
                   provider_account_id: Number(sessProviderId),
-                });
+                }, { quiet: true });
                 if (result.status !== 'applied' || !result.output?.session_id) {
                   throw new Error(result.status === 'refused' ? result.message : 'Check the session list before retrying.');
                 }
@@ -7070,6 +7079,14 @@ function TaksalIDE() {
             onOpenQuickOpen={handleOpenQuickOpen}
             doctorOpen={doctorOpen}
             setDoctorOpen={setDoctorOpen}
+            onUseAgent={async accountId => {
+              if (!activeSession || busy) return;
+              const result = await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, { provider_account_id: accountId }));
+              if (result?.status === 'applied') {
+                setDoctorOpen(false);
+                focusSession(activeSession.id, { openChat: true, compose: true });
+              }
+            }}
             doctorReport={doctorReport}
             doctorLoading={doctorLoading}
             signingInTarget={signingInTarget}

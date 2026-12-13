@@ -173,6 +173,7 @@ export interface WorkbenchModalHostProps {
   readonly doctorOpen: boolean;
   readonly setDoctorOpen: Dispatch<SetStateAction<boolean>>;
   readonly doctorReport: EnvironmentDoctorViewReport | null;
+  readonly onUseAgent: (accountId: number) => Promise<void>;
   readonly doctorLoading: boolean;
   readonly signingInTarget: string | null;
   readonly onRunDoctor: (silent?: boolean) => Promise<void>;
@@ -848,6 +849,8 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
       {doctorOpen && (
         <EnvironmentDoctorModal
           report={doctorReport}
+          readyAgents={providerList.filter(p => p.tier === 'ready')}
+          onUseAgent={activeSession && activeSession.status !== 'stopped' && !props.busy ? props.onUseAgent : undefined}
           loading={doctorLoading}
           signingInTarget={signingInTarget}
           onClose={() => setDoctorOpen(false)}

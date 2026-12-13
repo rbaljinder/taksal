@@ -250,7 +250,7 @@ export const DiffReviewHeaderBar = memo(function DiffReviewHeaderBar(p: DiffRevi
               type="button"
               className="tk-overlap-pill tk-num"
               onClick={p.onOpenConflicts}
-              title={`${p.overlapCount} file(s) are also being edited by another active session — click to inspect or resolve overlaps`}
+              title={`${p.overlapCount} file(s) also changed in another workspace. Inspect overlapping changes.`}
             >
               <span>⚡{p.overlapCount}</span>
             </button>

@@ -73,6 +73,7 @@ export interface ComposerDockProps {
   readonly activeSessionApprovals: readonly ComposerApprovalBannerItem[];
   readonly modelOptions: readonly ModelOption[];
   readonly reasoningEffort: ReasoningEffort;
+  readonly demoMode?: boolean;
   readonly isStreamingTurn: boolean;
   readonly composerText: string;
   readonly attachments: readonly ComposerAttachment[];
@@ -145,6 +146,7 @@ export function ComposerDock({
   modelOptions,
   reasoningEffort,
   isStreamingTurn,
+  demoMode = false,
   composerText,
   attachments,
   imageAttachments = [],
@@ -1195,7 +1197,7 @@ export function ComposerDock({
             }
             await onSubmit(text);
           }}
-          submitLabel={isActiveRunning ? 'Queue ↵' : 'Send ↵'}
+          submitLabel={isActiveRunning ? 'Queue ↵' : demoMode && !composerText.trimStart().startsWith('/') ? 'Run demo ↵' : 'Send ↵'}
           busy={busy && !isActiveRunning}
           rows={2}
           disabled={!activeSession || activeSession.status === 'stopped'}
@@ -1261,12 +1263,13 @@ export function ComposerDock({
                       type="button"
                       className="tk-ghost tk-ghost-sm tk-composer-think-prefix"
                       style={{ padding: '2px 6px', fontSize: 11, flexShrink: 0 }}
+                      aria-pressed={autoVerifyEnabled}
                       data-active={autoVerifyEnabled ? 'true' : undefined}
                       onClick={onToggleAutoVerify}
                       title={
                         autoVerifyEnabled
-                          ? 'Auto-Verify ON: runs checks after edits and self-heals failures (up to 2 passes)'
-                          : 'Auto-Verify OFF: click to automatically verify edits & self-heal errors after each turn'
+                          ? 'Auto-verify is on. Checks run after edits with up to two repair attempts.'
+                          : 'Turn on checks and automatic repairs after edits. Use /verify to run checks once.'
                       }
                     >
                       <span
@@ -1279,7 +1282,7 @@ export function ComposerDock({
                               : 'var(--line-strong)',
                         }}
                       />
-                      {autoVerifyRunning ? 'Verifying…' : 'Verify'}
+                      {autoVerifyRunning ? 'Verifying…' : 'Auto-verify'}
                     </button>
                   )}
                   {promptTemplates.length > 0 && (

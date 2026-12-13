@@ -1029,6 +1029,7 @@ export const TAKSAL_CSS = `
   .tk-start h2 { margin:3px 0 0; letter-spacing:-.035em; font-size:clamp(21px,4cqi,31px); line-height:1.12; font-weight:620; }
   .tk-start-label { color:var(--ink-muted); font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.09em; }
   .tk-start code { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font:12px var(--mono); }
+  .tk-start-head + .tk-start-agent { margin-top:18px; }
   .tk-start-git { margin:14px 0 18px; gap:6px 10px; font-size:13px; color:var(--ink-muted); }
   .tk-start-git code { color:var(--ink); background:var(--raised); border:1px solid var(--line); border-radius:6px; padding:4px 8px; }
   .tk-start-git button:first-of-type:not(:last-of-type) { color:var(--accent); }
@@ -1036,11 +1037,37 @@ export const TAKSAL_CSS = `
   .tk-start-agent { border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line)); border-radius:12px; padding:16px; background:linear-gradient(110deg,color-mix(in srgb,var(--accent) 8%,var(--surface)),var(--surface)); margin-bottom:26px; }
   .tk-start-agent .tk-dot { background:var(--status-warning); }
   .tk-start-agent[data-ready=true] .tk-dot { background:var(--status-good); }
+  .tk-agent-status { padding:14px; border-radius:9px; font-size:13px; border:1px solid var(--line); background:var(--raised); }
+  .tk-agent-status[data-ready=true] { border-color:color-mix(in srgb,var(--status-good) 40%,var(--line)); }
+  .tk-agent-status p { margin:4px 0 0; color:var(--ink-muted); line-height:1.5; }
+  .tk-agent-choices { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .tk-agent-content { min-height:0; overflow:auto; display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
+  .tk-agent-content button { min-height:30px; }
   .tk-destination.tk-seg-track { height:34px; flex-shrink:0; padding:3px; }
   .tk-destination .tk-seg { flex:1; height:100%; font-size:12px; }
+  .tk-folder-group { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; }
+  .tk-folder-heading { display:flex; align-items:center; gap:3px; }
+  .tk-folder-heading > button:first-child { flex:1; display:flex; min-width:0; align-items:center; gap:6px;
+    background:none; border:0; text-align:left; padding:5px 4px; cursor:pointer; font:inherit; border-radius:6px; color:var(--ink-muted); }
+  .tk-folder-heading > button:first-child:hover { background:var(--raised); }
+  .tk-folder-heading > button:disabled { cursor:default; }
+  .tk-folder-heading > button:last-child { width:26px; padding:0; }
+  .tk-folder-heading svg { flex-shrink:0; }
+  .tk-folder-heading span { min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:2px; }
+  .tk-folder-heading strong, .tk-folder-heading small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tk-folder-heading strong { font-size:13px; font-weight:600; color:var(--ink); }
+  .tk-folder-heading small { font-size:11px; direction:rtl; text-align:left; }
+  .tk-folder-group[data-active=true] .tk-folder-heading svg:not(.tk-chevron) { color:var(--accent); }
+  .tk-folder-group .tk-session-row[data-selected=true] { background:color-mix(in srgb,var(--accent) 10%,var(--surface)); box-shadow:inset 2px 0 var(--accent); }
+  .tk-folder-group .tk-session-row[data-compact=true] { padding:3px 5px !important; gap:0 !important; }
+  .tk-folder-group .tk-session-row[data-compact=true] button[aria-current],
+  .tk-folder-group .tk-session-row[data-compact=true] button[title] { min-height:26px; }
+  .tk-session-more.tk-ghost { width:23px; padding:0; height:24px; }
+  .tk-folder-actions { margin-left:auto; }
+  .tk-draft-tag { padding:1px 4px; font-size:10px; font-weight:500; color:var(--accent); }
   .tk-session-actions { display:flex; flex-wrap:wrap; padding:10px 8px 2px; gap:6px; }
   .tk-session-actions > * { flex:1 0 auto; }
-  .tk-session-actions button { height:32px; padding-inline:7px; font-size:12px; }
+  .tk-session-actions button { height:32px; padding-inline:5px; font-size:12px; }
   .tk-new-session { display:flex; }
   .tk-new-session button:first-child { flex:1; border-radius:7px 0 0 7px; border-right:none; }
   .tk-new-session button + button { padding:0 6px; border-radius:0 7px 7px 0; border-left:1px solid #ffffff55; }

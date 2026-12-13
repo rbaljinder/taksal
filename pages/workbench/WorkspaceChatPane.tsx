@@ -76,6 +76,7 @@ export interface WorkspaceChatPaneProps {
   readonly onExportSessionMarkdown: () => void;
   readonly onExportReplayHtml: () => void;
   readonly doctorReport: EnvironmentDoctorViewReport | null;
+  readonly demoMode: boolean;
   readonly onOpenDoctor: () => void;
   readonly onBrowseCodeAndDiff: () => void;
   readonly onOpenGithubTab: () => void;
@@ -576,6 +577,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
           </div>
         )}
         <ComposerDock key={activeSession?.id}
+          demoMode={props.demoMode}
           activeSession={activeSession ?? undefined}
           activeAttached={activeAttached}
           activeSessionApprovals={activeSessionApprovals}

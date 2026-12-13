@@ -191,11 +191,8 @@ export function createLocalCodingModel(label = 'taksal-local'): AssistantModel {
         );
       } else {
         summaryParts.push(
-          `Offline Demo Mode (taksal-local) — No live API key was found for ${request.model || label}, so Taksal ran its local workspace demo runner for: "${userPrompt.trim()}".`,
-          '',
-          'To run live AI turns:',
-          '• No API key needed: Switch the model picker below to Claude Code (ACP v1), OpenAI Codex (ACP v1), or Gemini CLI (ACP v1) — all 3 harnesses are bundled with Taksal and use your CLI login.',
-          '• Direct API: Export ANTHROPIC_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY and restart Taksal (or type /doctor to check setup).',
+          '**Offline demo mode** · Taksal ran local tools without a live AI provider.',
+          'Open **Setup AI / CLI** to sign in or configure an API key.',
         );
       }
 
@@ -204,7 +201,9 @@ export function createLocalCodingModel(label = 'taksal-local'): AssistantModel {
           try {
             const parsed = JSON.parse(raw) as Record<string, unknown>;
             if (Array.isArray(parsed.files) && typeof parsed.count === 'number') {
-              return `Indexed ${parsed.count} files in ${String(parsed.repo ?? 'workspace')}`;
+              const files = parsed.files.slice(0, 8).map(file => '`' + String(file).replace(/[`\r\n]/g, ' ').slice(0, 120) + '`');
+              if (parsed.files.length > files.length) files.push(`and ${parsed.files.length - files.length} more`);
+              return [`Indexed ${parsed.count} files in ${String(parsed.repo ?? 'workspace')}`, ...files].join(' · ');
             }
             if (typeof parsed.filesChanged === 'number') {
               return `Checked git diff on ${String(parsed.branch ?? 'worktree')}: ${parsed.filesChanged} file(s) (+${Number(parsed.insertions ?? 0)} / -${Number(parsed.deletions ?? 0)})`;
@@ -222,9 +221,9 @@ export function createLocalCodingModel(label = 'taksal-local'): AssistantModel {
         };
         const snippet = lastToolResults
           .slice(0, 4)
-          .map((item) => `• ${formatObservation(item)}`)
+          .map((item) => `- ${formatObservation(item)}`)
           .join('\n');
-        summaryParts.push('', 'Workspace snapshot:', snippet);
+        summaryParts.push('', '**Workspace snapshot**', '', snippet);
       }
 
       const finalText = summaryParts.join('\n');

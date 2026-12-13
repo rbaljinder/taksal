@@ -42,9 +42,15 @@ try {
   await page.getByText('Working tree clean', { exact: true }).waitFor();
   assert.equal(await button(/Review my changes/).count(), 0);
   await button('Set up agent').click();
-  await modal.waitFor();
+  await modal.getByText('Sign in with one coding agent').waitFor();
+  await modal.getByRole('button', { name: 'API keys' }).click();
+  await modal.getByText('Use an API key').waitFor();
+  await modal.getByRole('button', { name: 'Tool checks' }).click();
+  await modal.getByText('Developer tools').waitFor();
+  await modal.getByRole('button', { name: 'CLI sign-in' }).click();
   await page.keyboard.press('Escape');
   await modal.waitFor({ state: 'hidden' });
+  await button(/Run demo/).waitFor();
   await button(/Explore the codebase/).click();
   assert.match(await composer.inputValue(), /Map this repository/);
   await button('Add repository context').click();
@@ -70,7 +76,9 @@ try {
   await waitDraft('');
   await waitComposer();
   assert.equal(await modal.count(), 0);
-  await page.keyboard.type('Review export flow');
+  await composer.fill('/plan Review export flow');
+  await composer.press('Enter');
+  await waitDraft('Review export flow');
   await page.locator('aside').getByText('Review export flow', { exact: true }).waitFor();
   await page.keyboard.press('Control+;');
   await waitDraft('Second draft');
@@ -117,11 +125,14 @@ try {
   await modal.getByRole('button', { name: 'atlas-dashboard', exact: true }).click();
   await page.waitForFunction(path => document.querySelector('dialog input[placeholder="~/Projects/my-app"]')?.value === path, sibling);
   await start('Independent task', sibling);
+  assert.equal(await page.getByText(/Cannot open this folder/).count(), 0);
   await button('Session options').click();
   await modal.getByRole('button', { name: 'Open folder' }).click();
   await modal.getByRole('button', { name: 'Release notes', exact: true }).click();
   await start('Work on Release notes', plain);
   assert.ok(!existsSync(join(plain, '.git')));
+  await button(/Explore this folder/).waitFor();
+  assert.equal(await button(/GitHub reviews/).count(), 0);
   const alias = join(root, 'alias');
   symlinkSync(sibling, alias, 'dir');
   await page.keyboard.press('Control+k');
@@ -136,6 +147,26 @@ try {
   await recent.getByRole('button').filter({ hasText: plain }).click();
   await modal.getByPlaceholder('What will this session work on?').fill('Prepare release');
   await start('Prepare release', plain);
+  // Create directly in a different, collapsed project with the same basename as the launch checkout.
+  const project = path => page.getByRole('region', { name: path, exact: true });
+  await project(sibling).getByText('Independent task', { exact: true }).waitFor();
+  await project(repo).getByText('Review export flow', { exact: true }).waitFor();
+  await project(sibling).getByRole('button', { expanded: true }).first().click();
+  await project(sibling).getByText('Independent task', { exact: true }).waitFor({ state: 'hidden' });
+  await composer.fill('Finish release notes');
+  await project(sibling).getByRole('button', { name: 'New session in ' + sibling, exact: true }).click();
+  await page.locator('.tk-start-footer code').filter({ hasText: sibling }).waitFor();
+  await waitDraft('');
+  await waitComposer();
+  await page.keyboard.type('Triage a regression');
+  await project(sibling).getByText('Triage a regression', { exact: true }).waitFor();
+  await project(sibling).getByRole('button', { name: 'Actions for Triage a regression' }).click();
+  await project(sibling).getByRole('button', { name: 'Rename session', exact: true }).click();
+  await modal.waitFor();
+  await page.keyboard.press('Escape');
+  await modal.waitFor({ state: 'hidden' });
+  await button('Previous session').click();
+  await waitDraft('Finish release notes');
   await page.keyboard.press('Control+k');
   await page.getByPlaceholder(/Jump to file, session, or command/).fill('Review export flow');
   await page.keyboard.press('Enter');
@@ -155,10 +186,15 @@ try {
   git('add', 'README.md');
   writeFileSync(join(repo, 'nav.ts'), 'export const page = 2;\n');
   writeFileSync(join(repo, 'reports.ts'), 'export const reports = [];\n');
+  await button(/Browse files/).click();
+  await page.getByText('nav.ts', { exact: true }).first().waitFor();
+  await page.getByText(/export const page = 2;/).first().waitFor();
+  await waitDraft('Second draft');
   await button('Refresh Git status').click();
   await page.getByText('1 staged · 1 unstaged · 1 untracked').waitFor();
   await button(/View changes/).click();
   await page.waitForFunction(() => document.querySelectorAll('[id^="tk-diff-file-"]').length === 3);
+  assert.equal(await page.getByTitle(/also changed in another workspace/).count(), 0);
   await select('Work on atlas-dashboard');
   await waitDraft(original);
   assert.equal(await page.locator('[id^="tk-diff-file-"]').count(), 0);
@@ -196,8 +232,29 @@ try {
   await other.getByText(/Another window/).first().waitFor({ timeout: 15000 });
   assert.notEqual(await other.evaluate(() => sessionStorage.getItem('taksal:presence-tab')), tabId);
   await other.close();
+  // Return to the untouched launch session and complete a real local turn.
+  // The CLI above has a fresh HOME and no inherited provider keys.
+  await page.unroute('**/api/commands/execute*');
+  await select('Work on atlas-dashboard');
+  await waitDraft(original);
+  await button(/Run demo/).waitFor();
+  await composer.fill('List files in this project');
+  await composer.press('Enter');
+  await page.getByText(/Offline demo mode/i).first().waitFor({ timeout: 30000 });
+  await project(repo).getByText('List files in this project', { exact: true }).waitFor();
+  const db = new DatabaseSync(env.TAKSAL_DB, { readOnly: true });
+  try {
+    const demo = db.prepare(`SELECT m.model_used, m.content, s.estimated_cost_usd, p.requests_used
+      FROM message m JOIN session s ON s.id = m.session_id
+      JOIN provider_account p ON p.id = s.provider_account_id
+      WHERE m.role = 'assistant' AND s.title = ?`).get('List files in this project');
+    assert.equal(demo.model_used, 'taksal-local');
+    assert.match(demo.content, /nav\.ts/);
+    assert.equal(demo.estimated_cost_usd, 0);
+    assert.equal(demo.requests_used, 0);
+  } finally { db.close(); }
   assert.deepEqual(errors, []);
-  console.log('PASS fresh checkout, setup, mentions, independent folder sessions, drafts, review, layout, queue capacity and recovery');
+  console.log('PASS fresh checkout, setup, mentions, independent folder sessions, drafts, review, layout, queue recovery and local demo');
 } catch (err) {
   console.error((await page?.locator('body').innerText())?.slice(-1800));
   throw err;
