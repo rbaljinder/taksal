@@ -20,7 +20,7 @@ import {
 } from '@mistriwork/agent-ui';
 import type { CheckoutStatus } from '../../shared/checkout.ts';
 import { SessionWelcome } from './SessionWelcome.tsx';
-import { ChatThreadView } from './ChatThreadView.tsx';
+import { ChatThreadView, type HistoryPage } from './ChatThreadView.tsx';
 import {
   ComposerDock,
   type ComposerDockProps,
@@ -43,7 +43,9 @@ export interface WorkspaceChatPaneProps {
   readonly checkoutStatus?: CheckoutStatus | null;
   readonly onRefreshCheckout: () => void;
   readonly onReviewCheckout: () => void;
-  readonly threadPositions: Map<number, number>;
+  readonly history: HistoryPage;
+  readonly archived: boolean;
+  readonly taskLoading: boolean;
   readonly doctorLoading: boolean;
   readonly showDiffPane: boolean;
   readonly chatRatio: number;
@@ -76,6 +78,7 @@ export interface WorkspaceChatPaneProps {
   readonly onExportSessionMarkdown: () => void;
   readonly onExportReplayHtml: () => void;
   readonly doctorReport: EnvironmentDoctorViewReport | null;
+  readonly onRestoreTask: () => void;
   readonly demoMode: boolean;
   readonly onOpenDoctor: () => void;
   readonly onBrowseCodeAndDiff: () => void;
@@ -488,8 +491,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
             </div>
           ) : (
             <ChatThreadView key={activeSession?.id}
-              positions={props.threadPositions}
-              sessionId={activeSession?.id ?? 0}
+              history={props.history}
               messages={threadMessages}
               themeMode={resolvedTheme}
               compactMeta={compactChatMeta}
@@ -576,7 +578,9 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
             <button type="button" style={{ marginLeft: 'auto' }} className="tk-ghost tk-ghost-sm" onClick={onCancelActiveTurn}>Stop turn</button>
           </div>
         )}
-        <ComposerDock key={activeSession?.id}
+        {props.archived || props.taskLoading ? (
+          <div role="status" className="tk-history-state">{props.archived ? <>Archived task · Restore this session to reply. <button className="tk-btn-secondary" type="button" disabled={busy} onClick={props.onRestoreTask}>Restore task</button></> : 'Opening workspace…'}</div>
+        ) : <ComposerDock key={activeSession?.id}
           demoMode={props.demoMode}
           activeSession={activeSession ?? undefined}
           activeAttached={activeAttached}
@@ -629,7 +633,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
           retryBanner={retryBanner}
           onRetryLastTurn={onRetryLastTurn}
           onResumeInterruptedTurn={onResumeInterruptedTurn}
-        />
+        />}
       </div>
     </section>
   );

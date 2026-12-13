@@ -1608,7 +1608,11 @@ export const TAKSAL_CSS = `
   }
 
   /* Editorial Streaming Chat Thread (zero nested boxes for reasoning/tools) */
+  .tk-history-more { display:flex; justify-content:center; padding:5px 0; }
+  .tk-history-state { padding:14px 18px; color:var(--ink-muted); text-align:center; font-size:13px; }
   .tk-chat-list {
+    position:relative;
+    overflow-anchor:none;
     display: flex;
     flex-direction: column;
     gap: 16px;
@@ -1618,6 +1622,7 @@ export const TAKSAL_CSS = `
     min-height: 0;
   }
   .tk-chat-row {
+    flex-shrink:0;
     display: flex;
     flex-direction: column;
     gap: 5px;
