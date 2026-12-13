@@ -1,3 +1,4 @@
+import { checkedHead, mergeBlocker } from '../../shared/prReadiness.ts';
 /**
  * Modular GitHub PR, Cockpit, Actions & Merge-Train Commands (`server/commands/githubCommands.ts`).
  * Extracted in Wave 47.2 from `commands.ts`.
@@ -613,7 +614,10 @@ export const syncGithubCockpit = defineCommand({
           state: pr.state,
           review_decision: pr.reviewDecision,
           ci_status: pr.ciStatus,
-          ...(checksJson ? { checks_json: checksJson } : {}),
+          head_sha: pr.headSha,
+          checks_json: checksJson,
+          head_branch: pr.headBranch,
+          base_branch: pr.baseBranch,
           unresolved_comments: pr.unresolvedComments,
           additions: pr.additions,
           deletions: pr.deletions,
@@ -638,6 +642,7 @@ export const syncGithubCockpit = defineCommand({
           deletions: pr.deletions,
           changed_files: pr.changedFiles,
           pr_url: pr.prUrl,
+          head_sha: pr.headSha,
           checks_json: checksJson,
           threads_json: null,
           updated_at: stamp,
@@ -649,7 +654,7 @@ export const syncGithubCockpit = defineCommand({
     if (prepared.githubConnector) {
       await db.connector.update(prepared.githubConnector, {
         status: prepared.synced.ok ? 'connected' : 'configured',
-        last_sync_at: stamp,
+        ...(prepared.synced.ok ? { last_sync_at: stamp } : {}),
       });
     } else if (prepared.synced.notifications.length > 0) {
       const created = await db.connector.insert({
@@ -1043,15 +1048,22 @@ export const mergeGithubPullRequest = defineCommand({
   sources: { taksal: ['connector'] } as const,
   write: ['github_pr'],
   input: {
+    expected_head: field.text({ max: 40 }),
     method: field.choice(['squash', 'merge', 'rebase'] as const, { optional: true }),
   },
   output: shape({ message: text({ max: 240 }) }),
   async prepare({ record, sources }, input) {
+    const blocker = mergeBlocker(record);
+    if (blocker) refuse(blocker);
+    if (checkedHead(record) !== input.expected_head) refuse('PR changed. Sync and review again.');
     const res = await mergeGithubPr({
+      expectedHead: input.expected_head,
+      baseBranch: record.base_branch,
       repoSlug: record.repo_slug,
       prNumber: record.pr_number,
       method: input.method ?? 'squash',
     });
+    if (!res.ok) refuse(res.summary);
     const connectors = await sources.taksal.connector.where({ enabled: true });
     for (const conn of connectors) {
       if ((conn.provider === 'slack' || conn.provider === 'teams') && Boolean(conn.notify_prs)) {
@@ -1160,7 +1172,13 @@ export const inspectGithubPr = defineCommand({
   async handle({ db, record, prepared, now }) {
     const { detail } = prepared;
     await db.github_pr.update(record, {
-      ...(detail.checks.length > 0 ? { checks_json: JSON.stringify(detail.checks) } : {}),
+      // Only a full sync verifies approval and thread counts for a new head.
+      ...(detail.source === 'live' ? {
+        checks_json: JSON.stringify(detail.checks),
+        ci_status: detail.ciStatus,
+        ...(detail.headSha && detail.headSha === record.head_sha && detail.baseBranch === record.base_branch
+          ? {} : { head_sha: null }),
+      } : {}),
       ...(detail.threads.length > 0 ? { threads_json: JSON.stringify(detail.threads) } : {}),
       updated_at: isoNow(now),
     });
@@ -1573,6 +1591,7 @@ export const mergePrTrain = defineCommand({
   input: {
     strategy: field.text({ optional: true, max: 16 }),
     pr_ids_csv: field.text({ optional: true, max: 400 }),
+    expected_heads: field.text({ max: 8000 }),
   },
   output: shape({
     merged_count: int(),
@@ -1596,14 +1615,28 @@ export const mergePrTrain = defineCommand({
     const candidates = allPrs.filter(
       (p) => p.state !== 'merged' && p.state !== 'closed' && (!allowedIds || allowedIds.has(p.id)),
     );
+    let heads: unknown;
+    try {
+      heads = JSON.parse(input.expected_heads);
+    } catch {
+      refuse('Invalid train heads. Sync and review again.');
+    }
+    if (!heads || typeof heads !== 'object' || Array.isArray(heads)) refuse('Invalid train heads. Sync and review again.');
+    if (!allowedIds || allowedIds.size !== candidates.length) refuse('Train changed. Sync and review again.');
+    const expected = new Map<number, string>();
+    for (const pr of candidates) {
+      const head = checkedHead(pr);
+      if (mergeBlocker(pr) || head !== (heads as Record<string, unknown>)[pr.id]) refuse(`PR #${pr.pr_number} changed or blocked. Sync and review again.`);
+      expected.set(pr.id, head);
+    }
     const dag = buildPrDependencyGraph(candidates);
 
     const mergedIds: number[] = [];
     const results: Array<{ key: string; wave: number; status: 'merged' | 'blocked' | 'failed'; detail: string }> = [];
-    const mergedKeys = new Set<string>();
+    const mergedBases = new Map<string, string>();
 
     for (const node of dag.mergeOrder) {
-      const blockedByDep = node.dependsOn.filter((dep) => !mergedKeys.has(dep));
+      const blockedByDep = node.dependsOn.filter((dep) => !mergedBases.has(dep));
       if (blockedByDep.length > 0) {
         results.push({
           key: node.key,
@@ -1622,14 +1655,21 @@ export const mergePrTrain = defineCommand({
         });
         continue;
       }
+      // GitHub may retarget a child when its parent's branch is deleted.
+      // An explicit dependency or a similarly named branch in another repo cannot authorize a new base.
+      const parent = dag.nodes.find(p => node.dependsOn.includes(p.key) &&
+        p.repoSlug === node.repoSlug && p.headBranch === node.baseBranch);
       const res = await mergeGithubPr({
+        expectedHead: expected.get(node.id)!,
+        baseBranch: node.baseBranch,
+        mergedParentBase: parent && mergedBases.get(parent.key),
         repoSlug: node.repoSlug,
         prNumber: node.prNumber,
         method: strategy,
       });
       if (res.ok) {
         mergedIds.push(node.id);
-        mergedKeys.add(node.key);
+        mergedBases.set(node.key, res.mergedBase);
         results.push({ key: node.key, wave: node.wave, status: 'merged', detail: res.summary.slice(0, 120) });
       } else {
         results.push({ key: node.key, wave: node.wave, status: 'failed', detail: res.summary.slice(0, 120) });

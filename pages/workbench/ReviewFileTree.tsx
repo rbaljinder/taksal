@@ -1,3 +1,4 @@
+import { resizeKeys } from './desktopControls.tsx';
 /**
  * Drag-resizable Tree File Browser for code review & multi-repo exploration.
  * Uses recessed neutral canvas depth, authored 1.5px SVG chevrons/checkmarks,
@@ -44,6 +45,7 @@ export interface ReviewFileTreeProps {
   readonly onSelectRepoFile: (path: string) => void;
   readonly onSelectFileInRoot: (workspaceId: number, path: string) => void;
   readonly onStartResize: (ev: ReactPointerEvent<HTMLDivElement>) => void;
+  readonly onResizeWidth: (width: number) => void;
   readonly onResetWidth: () => void;
   readonly bulkMode?: boolean;
   readonly selectedFileKeys?: readonly string[];
@@ -98,6 +100,7 @@ export function ReviewFileTree({
   onSelectFileInRoot,
   onStartResize,
   onResetWidth,
+  onResizeWidth,
   bulkMode = false,
   selectedFileKeys = [],
   bulkRunning = false,
@@ -160,6 +163,7 @@ export function ReviewFileTree({
         key={f.key}
         type="button"
         className="tk-file-row"
+        aria-pressed={bulkMode ? isChecked : undefined}
         data-active={active ? 'true' : undefined}
         style={{
           color: isViewed ? 'var(--ink-muted)' : 'var(--ink)',
@@ -187,8 +191,7 @@ export function ReviewFileTree({
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, overflow: 'hidden', flex: 1 }}>
           {bulkMode ? (
             <span
-              role="checkbox"
-              aria-checked={isChecked}
+              aria-hidden="true"
               style={{
                 width: 13,
                 height: 13,
@@ -541,6 +544,7 @@ export function ReviewFileTree({
       {/* GPU-composited Drag Handle: File Tree Browser <-> Diff/Code Surface */}
       <div
         className="tk-resizer-v"
+        {...resizeKeys('File tree width', width, 156, 340, onResizeWidth, onResetWidth)}
         data-dragging={dragging ? 'true' : undefined}
         onPointerDown={onStartResize}
         onDoubleClick={onResetWidth}

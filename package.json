@@ -44,6 +44,7 @@
     "routes/",
     "scripts/seed-domain.mjs",
     "server/",
+    "shared/",
     "views.ts",
     "README.md",
     "SPEC.md"

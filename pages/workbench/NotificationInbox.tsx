@@ -1,3 +1,4 @@
+import { shortcut } from './desktopLayout.ts';
 /**
  * Unified Notification Inbox (replaces noisy footer chips with a calm, Linear/GitHub-style
  * Top Bar inbox aggregating approvals, blocked/failed sessions, failed CI, open review
@@ -117,6 +118,17 @@ export function NotificationInbox({
 
   useEffect(() => {
     if (!open) return;
+    const root = rootRef.current;
+    const trigger = root?.querySelector('button');
+    const panel = root?.querySelector<HTMLElement>('.tk-inbox-popover');
+    panel?.querySelector('button')?.focus();
+    return () => {
+      if (!document.activeElement || document.activeElement === document.body || panel?.contains(document.activeElement)) trigger?.focus();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const onPointerDown = (ev: PointerEvent) => {
       if (rootRef.current && !rootRef.current.contains(ev.target as Node)) {
         onOpenChange(false);
@@ -148,8 +160,8 @@ export function NotificationInbox({
         onClick={() => onOpenChange(!open)}
         title={
           urgentCount > 0
-            ? `Unified Inbox · ${urgentCount} item(s) need attention (⌘I)`
-            : 'Unified Notification Inbox (⌘I)'
+            ? `Unified Inbox · ${urgentCount} item(s) need attention (${shortcut('⌘I')})`
+            : shortcut('Unified Notification Inbox (⌘I)')
         }
         aria-label={totalCount > 0 ? `Inbox (${totalCount})` : 'Inbox'}
         aria-expanded={open}
@@ -183,9 +195,9 @@ export function NotificationInbox({
           className="tk-inbox-popover"
           aria-label="Unified Notification Inbox"
           style={{
-            position: 'absolute',
-            top: 'calc(100% + 6px)',
-            right: 0,
+            position: 'fixed',
+            top: 'calc(var(--tk-bar-height, 44px) + 4px)',
+            right: 'min(116px, max(12px, 100vw - 432px))',
             width: 'min(420px, calc(100vw - 24px))',
             maxHeight: 'min(540px, calc(100vh - 76px))',
             zIndex: 70,
@@ -268,7 +280,7 @@ export function NotificationInbox({
                 disabled={busy}
                 onClick={() => onApproveAll(approvals.map((a) => a.id))}
               >
-                Approve All
+                Review requests
               </button>
             </div>
           )}
@@ -318,13 +330,12 @@ export function NotificationInbox({
                             padding: '4px 7px',
                             borderRadius: 'var(--radius)',
                             border: '1px solid var(--line)',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
+                            overflowWrap: 'anywhere',
+                            whiteSpace: 'pre-wrap',
                           }}
-                          title={parsed.summary}
                         >
                           {parsed.summary}
+                          <details><summary>Full request</summary>{ap.commandPreview}</details>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                           <button
@@ -353,7 +364,7 @@ export function NotificationInbox({
                               disabled={busy}
                               onClick={() => onApprove(ap.id)}
                             >
-                              Approve
+                              Approve once
                             </button>
                           </div>
                         </div>

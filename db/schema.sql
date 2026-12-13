@@ -294,6 +294,7 @@ CREATE TABLE github_pr (
   checks_json TEXT,
   threads_json TEXT,
   updated_at DATETIME NOT NULL,
+  head_sha TEXT,
   UNIQUE(repo_slug, pr_number)
 );
 

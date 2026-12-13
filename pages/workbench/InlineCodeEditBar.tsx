@@ -1,3 +1,4 @@
+import { shortcut } from './desktopLayout.ts';
 /**
  * Floating Inline Code Edit (`⌘I`) Bar (`pages/workbench/InlineCodeEditBar.tsx`).
  *
@@ -97,7 +98,7 @@ export function InlineCodeEditBar({
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 11.5 }}>
-          <span style={{ fontFamily: 'var(--mono)', fontWeight: 600, color: 'var(--accent)' }}>⌘I Inline Edit</span>
+          <span style={{ fontFamily: 'var(--mono)', fontWeight: 600, color: 'var(--accent)' }}>{shortcut('⌘I Inline Edit')}</span>
           <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-muted)' }}>{path}</span>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--ink-muted)' }}>
             <span>L</span>

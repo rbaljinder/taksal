@@ -1,11 +1,12 @@
+import { shortcut } from './desktopLayout.ts';
 /**
  * Sandbox-first Agent Composer Dock:
  * - Pinned inline `Needs You` approval banner with `@starting-style` entrance
  * - Docked ModelPicker + Think effort + tabular session token/cost telemetry
- * - Minimal Plan (Shift+Tab) + Sandbox / Full Access permission switch beside Send/Steer
+ * - Explicit session access beside Send/Steer
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { TextField } from '@mistriwork/mistri/ui';
+import { Select, TextArea, TextField } from '@mistriwork/mistri/ui';
 import {
   AgentComposer,
   ModelPicker,
@@ -44,6 +45,7 @@ export interface ComposerApprovalBannerItem {
   readonly id: string;
   readonly tool: string;
   readonly summary: string;
+  readonly input?: unknown;
   readonly risk: 'low' | 'medium' | 'high';
 }
 
@@ -86,8 +88,7 @@ export interface ComposerDockProps {
   readonly onPickMention?: (candidate: ComposerMentionCandidate) => void;
   readonly onSwitchModel: (accountId: number) => void;
   readonly onCycleReasoning: () => void;
-  readonly onTogglePlan: () => void;
-  readonly onToggleFullAccess: () => void;
+  readonly onChangeAccess: (mode: 'plan' | 'ask' | 'auto' | 'full') => void;
   readonly onStopSession: () => void;
   readonly onApprove: (approvalId: number, editedCommand?: string) => void;
   readonly onDeny: (approvalId: number) => void;
@@ -158,8 +159,7 @@ export function ComposerDock({
   onPickMention,
   onSwitchModel,
   onCycleReasoning,
-  onTogglePlan,
-  onToggleFullAccess,
+  onChangeAccess,
   onStopSession,
   onApprove,
   onDeny,
@@ -503,8 +503,10 @@ export function ComposerDock({
             gap: 5,
           }}
         >
-          {activeSessionApprovals.slice(0, 2).map((ap) => {
+          {activeSessionApprovals.map((ap) => {
             const isEditing = editingApprovalId === ap.id;
+            const command = typeof ap.input === 'object' && ap.input && 'command' in ap.input && typeof ap.input.command === 'string'
+              ? ap.input.command : undefined;
             return (
               <div key={ap.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div
@@ -521,14 +523,12 @@ export function ComposerDock({
                     <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
                     <span
                       style={{
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
+                        whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
                         color: 'var(--ink)',
                       }}
                       title={`${ap.tool}: ${ap.summary}`}
                     >
-                      <strong style={{ fontWeight: 600, color: 'var(--status-warning)' }}>Needs You</strong>{' '}
+                      <strong style={{ fontWeight: 600, color: 'var(--status-warning)' }}>Needs you · {ap.risk}</strong>{' '}
                       <span style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--ink)' }}>{ap.summary}</span>
                     </span>
                   </div>
@@ -542,9 +542,10 @@ export function ComposerDock({
                           setEditingApprovalId(null);
                         } else {
                           setEditingApprovalId(ap.id);
-                          setEditedApprovalText(ap.summary);
+                          setEditedApprovalText(command ?? ap.summary);
                         }
                       }}
+                      hidden={!command}
                       title="Edit command arguments before approving"
                     >
                       {isEditing ? 'Cancel' : 'Edit'}
@@ -553,7 +554,7 @@ export function ComposerDock({
                       type="button"
                       className="tk-primary-cta"
                       style={{ padding: '0 10px', height: 24, fontSize: 11.5 }}
-                      disabled={busy}
+                      disabled={busy || (isEditing && !editedApprovalText.trim())}
                       onClick={() => {
                         const numId = Number(ap.id);
                         if (Number.isFinite(numId)) {
@@ -562,7 +563,7 @@ export function ComposerDock({
                         }
                       }}
                     >
-                      {isEditing ? 'Run Edited' : 'Approve'}
+                      {isEditing ? 'Run edited' : 'Approve once'}
                     </button>
                     <button
                       type="button"
@@ -580,8 +581,10 @@ export function ComposerDock({
                     </button>
                   </div>
                 </div>
+                {ap.input != null && <details><summary>Request details</summary>
+                  <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(ap.input, null, 2)}</pre></details>}
                 {isEditing && (
-                  <TextField
+                  <TextArea
                     label="Edited command preview"
                     labelHidden
                     value={editedApprovalText}
@@ -1194,20 +1197,20 @@ export function ComposerDock({
           placeholder={
             activeSession
               ? isActiveRunning
-                ? `Type a follow-up to queue while "${activeSession.title}" runs… (Enter to queue · ⌘↵ to steer now)`
+                ? `Type a follow-up to queue while "${activeSession.title}" runs… (Enter to queue · ${shortcut('⌘Enter')} to steer now)`
                 : isPlanMode
                   ? `Plan architecture read-only (${activeAttached.map((a) => a.shortLabel).join(' + ')})…`
-                  : `Ask anything or describe a change… (Enter to send · /templates · @file · paste traceback/image)`
+                  : `Describe a change…`
               : 'Select or start a coding session…'
           }
           slashCommands={mergedSlashCommands}
           onStop={activeSession && isActiveRunning ? onStopSession : undefined}
           slots={
             activeSession ? (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 5, width: '100%', flexWrap: 'nowrap', minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 3, minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 5, width: '100%', flexWrap: 'wrap', minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 3, minWidth: 0, flexWrap: 'wrap' }}>
                   {modelOptions.length > 0 && (
-                    <div style={{ minWidth: 108, maxWidth: 168, flexShrink: 1 }}>
+                    <div style={{ minWidth: 125, maxWidth: 174, flexShrink: 1 }}>
                       <ModelPicker
                         value={String(activeSession.provider_account_id ?? modelOptions[0]!.id)}
                         models={modelOptions}
@@ -1227,46 +1230,15 @@ export function ComposerDock({
                     <span className="tk-composer-think-prefix">Think: </span>
                     {reasoningLabel.replace(/^Think:\s*/, '')}
                   </button>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    style={{ padding: '2px 6px', fontSize: 11, flexShrink: 0 }}
-                    data-active={isPlanMode ? 'true' : undefined}
-                    disabled={busy}
-                    onClick={onTogglePlan}
-                    title="Toggle Plan mode (read-only spec & architecture · Shift+Tab)"
-                  >
-                    <span
-                      className="tk-dot"
-                      style={{ background: isPlanMode ? 'var(--accent)' : 'var(--line-strong)' }}
-                    />
-                    Plan
-                  </button>
-                  <button
-                    type="button"
-                    className="tk-ghost tk-ghost-sm"
-                    style={{ padding: '2px 6px', fontSize: 11, flexShrink: 0 }}
-                    data-active={!isPlanMode ? 'true' : undefined}
-                    disabled={busy}
-                    onClick={onToggleFullAccess}
-                    title={
-                      isFullAccess
-                        ? 'Full Access armed: autonomous execution without approval pauses (click to return to Sandbox)'
-                        : 'Sandbox-first: local worktree edits & tests run automatically; external/destructive actions pause for approval (click to arm Full Access)'
-                    }
-                  >
-                    <span
-                      className="tk-dot"
-                      style={{
-                        background: isPlanMode
-                          ? 'var(--line-strong)'
-                          : isFullAccess
-                            ? 'var(--status-warning)'
-                            : 'var(--status-good)',
-                      }}
-                    />
-                    {isFullAccess ? 'Full' : 'Sandbox'}
-                  </button>
+                  <div style={{ width: 100 }}>
+                    <Select label="Session permissions" labelHidden disabled={busy}
+                      value={isFullAccess ? 'full' : activeSession.permission_mode}
+                      options={[{ label: 'Ask', value: 'ask' }, { label: 'Plan', value: 'plan' },
+                        { label: 'Auto', value: 'auto' }, { label: 'Full access', value: 'full' }]}
+                      onValueChange={mode => {
+                        if (mode === 'ask' || mode === 'plan' || mode === 'auto' || mode === 'full') onChangeAccess(mode);
+                      }} />
+                  </div>
                   {onToggleAutoVerify && (
                     <button
                       type="button"

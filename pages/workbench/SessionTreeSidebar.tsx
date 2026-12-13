@@ -1,3 +1,5 @@
+import { shortcut } from './desktopLayout.ts';
+import { resizeKeys } from './desktopControls.tsx';
 /**
  * Unified IDE Session Tree Sidebar (Wide collapsible tree + 48px Thin monogram rail).
  * Uses recessed neutral chrome surface (`tk-chrome-rail`), authored 1.5px SVG icons,
@@ -65,6 +67,7 @@ export interface SessionTreeSidebarProps<T extends SidebarSessionRecord = Sideba
   readonly onTogglePin: (id: number) => void;
   readonly onToggleArchive: (id: number) => void;
   readonly onStartResize: (ev: ReactPointerEvent<HTMLDivElement>) => void;
+  readonly onResizeWidth: (width: number) => void;
   readonly onResetWidth: () => void;
   readonly doctorStatus?: { readonly ready: number; readonly total: number; readonly liveAi: boolean } | null;
   readonly onOpenDoctor?: () => void;
@@ -116,6 +119,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
   onToggleArchive,
   onStartResize,
   onResetWidth,
+  onResizeWidth,
   doctorStatus = null,
   onOpenDoctor,
   onOpenProcesses,
@@ -134,6 +138,12 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
 }: SessionTreeSidebarProps<T>) {
   if (mode === 'hidden') return null;
 
+  const initials = new Map<string, number>();
+  for (const session of allNonArchivedSessions) {
+    const key = sessionMonogram(session.title);
+    initials.set(key, (initials.get(key) ?? 0) + 1);
+  }
+  const ambiguous = (title: string) => (initials.get(sessionMonogram(title)) ?? 0) > 1;
   if (mode === 'thin') {
     return (
       <aside
@@ -176,6 +186,8 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
               key={s.id}
               type="button"
               className="tk-rail-btn"
+              aria-label={`${s.title} · ${s.agent_role} · ${att[0]?.branch ?? 'workspace'} · #${s.id}`}
+              aria-current={selected || undefined}
               data-selected={selected ? 'true' : undefined}
               style={
                 needsHelp
@@ -185,9 +197,9 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                     : undefined
               }
               onClick={() => onSelectSession(s.id)}
-              title={`${s.title}${needsHelp ? ` · NEEDS HELP (${totalPending || 1})` : isFailed ? ' · FAILED' : ''} (${s.agent_role} · ${att.map((a) => a.shortLabel).join(' + ') || 'workspace'})`}
+              title={`${s.title}${needsHelp ? ` · Needs you (${totalPending || 1})` : isFailed ? ' · FAILED' : ''} (${s.agent_role} · ${att.map((a) => a.shortLabel).join(' + ') || 'workspace'})`}
             >
-              {sessionMonogram(s.title)}
+              {ambiguous(s.title) ? `#${s.id}` : sessionMonogram(s.title)}
               {(needsHelp || isFailed) && (
                 <span
                   className="tk-num"
@@ -367,16 +379,17 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                     alignItems: 'center',
                     gap: 6,
                   }}
+                  aria-current={selected || undefined}
+                  aria-pressed={bulkMode ? selectedSessionIds.includes(s.id) : undefined}
                   onClick={() => (bulkMode && onToggleSelectSession ? onToggleSelectSession(s.id) : onSelectSession(s.id))}
                   onDoubleClick={() => {
                     if (!bulkMode) onStartInlineRename(s);
                   }}
-                  title={bulkMode ? 'Click to toggle selection' : 'Click to select · Double-click to rename inline'}
+                  title={[s.title, repoSummary, attached[0]?.branch, bulkMode ? 'Toggle selection' : 'Double-click to rename'].filter(Boolean).join(' · ')}
                 >
                   {bulkMode ? (
                     <span
-                      role="checkbox"
-                      aria-checked={selectedSessionIds.includes(s.id)}
+                      aria-hidden="true"
                       style={{
                         width: 13,
                         height: 13,
@@ -414,7 +427,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    {s.title}
+                    {ambiguous(s.title) && <span className="tk-num">#{s.id} · </span>}{s.title}
                   </span>
                 </button>
               )}
@@ -436,7 +449,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                   }
                 >
                   <UiIcon name="alert" size={10} />
-                  <span>{effectivePending > 0 ? `Help · ${effectivePending}` : 'Help'}</span>
+                  <span>{effectivePending > 0 ? `Needs you · ${effectivePending}` : 'Needs you'}</span>
                 </span>
               ) : isFailed ? (
                 <span
@@ -871,7 +884,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
                 className="tk-ghost tk-ghost-sm"
                 style={{ fontSize: 11 }}
                 onClick={onOpenProcesses}
-                title="Open Processes, Verify & Terminal drawer (⌘J)"
+                title={shortcut("Open Processes, Verify & Terminal drawer (⌘J)")}
               >
                 Terminal
               </button>
@@ -883,6 +896,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
       {/* GPU-composited Drag Handle: Sidebar <-> Workspace */}
       <div
         className="tk-resizer-v"
+        {...resizeKeys('Sessions width', width, 196, 400, onResizeWidth, onResetWidth)}
         data-dragging={dragging ? 'true' : undefined}
         onPointerDown={onStartResize}
         onDoubleClick={onResetWidth}

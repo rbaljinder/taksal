@@ -1,3 +1,5 @@
+import { Select } from '@mistriwork/mistri/page';
+import { shortcut } from './desktopLayout.ts';
 /**
  * Memoized Diff & Review Top Header Bar (`pages/workbench/DiffReviewHeaderBar.tsx`).
  *
@@ -10,6 +12,7 @@ import { ciToneColor, UiIcon, type AttachedWorkspaceItem, type ReviewPane } from
 
 export interface DiffReviewHeaderBarProps {
   readonly filesRailOpen: boolean;
+  readonly floatingTree: boolean;
   readonly viewedFileCount: number;
   readonly totalFilePatchCount: number;
   readonly reviewProgress: { readonly viewed: number; readonly total: number; readonly pct: number };
@@ -76,7 +79,7 @@ export interface DiffReviewHeaderBarProps {
 
 export const DiffReviewHeaderBar = memo(function DiffReviewHeaderBar(p: DiffReviewHeaderBarProps) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', borderBottom: '1px solid var(--line)', background: 'var(--surface)', flexShrink: 0 }}>
+    <div className="tk-review-header" style={{ display: 'flex', flexDirection: 'column', borderBottom: '1px solid var(--line)', background: 'var(--surface)', flexShrink: 0 }}>
       <div
         style={{
           display: 'flex',
@@ -102,19 +105,29 @@ export const DiffReviewHeaderBar = memo(function DiffReviewHeaderBar(p: DiffRevi
             paddingRight: 6,
           }}
         >
-          {!p.filesRailOpen && (
+          {(!p.filesRailOpen || p.floatingTree) && (
             <button
               type="button"
               className="tk-ghost tk-ghost-sm"
+              data-file-picker-trigger=""
+              aria-expanded={p.filesRailOpen}
               onClick={p.onOpenFilesRail}
-              title="Show File Tree Browser (⌘⇧E)"
+              title={shortcut("Toggle File Tree Browser (⌘⇧E)")}
             >
               Files ({p.viewedFileCount > 0 ? `${p.viewedFileCount}/${p.totalFilePatchCount}` : p.totalFilePatchCount})
             </button>
           )}
 
+          {p.isMultiRepoSession && (
+            <div className="tk-repo-select">
+              <Select label="Repository scope" labelHidden value={String(p.scopedWorkspaceId)}
+                onValueChange={value => p.onSelectScopeWorkspace(value === 'all' ? 'all' : Number(value))}
+                options={[{ value: 'all', label: `All (${p.activeAttached.length})` }, ...p.activeAttached.map(a =>
+                  ({ value: String(a.workspaceId), label: `${a.shortLabel} · ${a.branch}` }))]} />
+            </div>
+          )}
           {p.activeAttached.length > 0 && (
-            <div className="tk-seg-track" style={{ flexShrink: 0 }}>
+            <div className="tk-seg-track tk-repos"  style={{ flexShrink: 0 }}>
               {p.isMultiRepoSession && (
                 <button
                   type="button"
@@ -220,7 +233,7 @@ export const DiffReviewHeaderBar = memo(function DiffReviewHeaderBar(p: DiffRevi
                 color: p.activeBranchSnapshot && p.activeBranchSnapshot.behindBase > 0 ? 'var(--status-warning)' : 'var(--ink-muted)',
               }}
               onClick={p.onOpenBranchDrawer}
-              title={`Branches & Stashes (⌘⇧B) · ${p.focusedWorkspace.branch} vs ${p.focusedWorkspace.base_branch}${p.activeBranchSnapshot?.stashes.length ? ` · ${p.activeBranchSnapshot.stashes.length} stash(es)` : ''}`}
+              title={`Branches & Stashes (${shortcut('⌘⇧B')}) · ${p.focusedWorkspace.branch} vs ${p.focusedWorkspace.base_branch}${p.activeBranchSnapshot?.stashes.length ? ` · ${p.activeBranchSnapshot.stashes.length} stash(es)` : ''}`}
             >
               <span>{p.focusedWorkspace.branch}</span>
               {p.activeBranchSnapshot && p.activeBranchSnapshot.behindBase > 0 && (
@@ -346,6 +359,9 @@ export const DiffReviewHeaderBar = memo(function DiffReviewHeaderBar(p: DiffRevi
                 </button>
                 {p.diffMoreOpen && (
                   <div className="tk-popover-menu">
+                    {p.activeAttached.filter(a => a.role === 'secondary').map(a =>
+                      <button type="button" key={a.workspaceId} className="tk-popover-item"
+                        onClick={() => p.onDetachWorkspace(a.workspaceId)}>Detach {a.alias}</button>)}
                     <button
                       type="button"
                       className="tk-popover-item"

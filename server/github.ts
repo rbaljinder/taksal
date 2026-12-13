@@ -1,3 +1,4 @@
+import { liveBlocker } from '../shared/prReadiness.ts';
 /**
  * Taksal GitHub Workflow Runtime (`server/github.ts`).
  *
@@ -5,6 +6,7 @@
  * review decisions, and inline PR review comments via the authenticated `gh` CLI
  * inside `@mistriwork/acp`'s root-contained `createWorkspaceSandbox`.
  */
+import { setTimeout as delay } from 'node:timers/promises';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createWorkspaceSandbox } from '@mistriwork/acp';
@@ -452,6 +454,7 @@ export interface GithubRepoCatalogEntry {
 }
 
 export interface SyncedGithubPrEntry {
+  readonly headSha: string | null;
   readonly repoSlug: string;
   readonly prNumber: number;
   readonly title: string;
@@ -463,7 +466,7 @@ export interface SyncedGithubPrEntry {
   readonly reviewDecision: 'approved' | 'changes_requested' | 'review_required' | 'commented';
   readonly ciStatus: 'passing' | 'failing' | 'pending' | 'none';
   readonly checks: readonly PrCheckItem[];
-  readonly unresolvedComments: number;
+  readonly unresolvedComments: number | null;
   readonly additions: number;
   readonly deletions: number;
   readonly changedFiles: number;
@@ -567,11 +570,34 @@ export async function syncWatchedGithubPrs(opts: {
   for (const slug of opts.repoSlugs.slice(0, 8)) {
     if (!slug.includes('/')) continue;
     const listRes = await sandbox.exec(
-      `gh pr list --repo ${shellQuote(slug)} --state open --limit 15 --json number,title,author,headRefName,baseRefName,isDraft,reviewDecision,statusCheckRollup,additions,deletions,changedFiles,url,updatedAt,reviewRequests,comments`,
+      `gh pr list --repo ${shellQuote(slug)} --state open --limit 15 --json number,title,author,headRefName,headRefOid,baseRefName,isDraft,reviewDecision,statusCheckRollup,additions,deletions,changedFiles,url,updatedAt,reviewRequests`,
     );
     if (listRes.exitCode !== 0 || !listRes.stdout.trim()) continue;
     try {
       const items = JSON.parse(listRes.stdout) as Array<Record<string, unknown>>;
+      // Conversation comments do not indicate unresolved line reviews. Fetch
+      // those separately, in one batched request per watched repository.
+      const [owner, name] = slug.split('/');
+      const fields = items.map(item => Number(item.number)).filter(n => Number.isSafeInteger(n) && n > 0)
+        .map(n => `pr${n}: pullRequest(number:${n}) { headRefOid reviewThreads(first:100) {
+          nodes { isResolved } pageInfo { hasNextPage }
+        } }`).join(' ');
+      const counts = new Map<string, number>();
+      if (fields) {
+        const query = `query($owner:String!, $name:String!) { repository(owner:$owner, name:$name) { ${fields} } }`;
+        const reviews = await sandbox.exec(`gh api graphql -f query=${shellQuote(query)} -f owner=${shellQuote(owner)} -f name=${shellQuote(name)}`);
+        if (reviews.exitCode === 0) {
+          try {
+            const result = JSON.parse(reviews.stdout);
+            for (const item of items) {
+              const record = result.data?.repository?.[`pr${item.number}`];
+              const threads = record?.reviewThreads;
+              if (record?.headRefOid !== item.headRefOid || threads?.pageInfo?.hasNextPage !== false || !Array.isArray(threads.nodes)) continue;
+              counts.set(String(item.number), threads.nodes.filter((t: { isResolved: boolean }) => !t.isResolved).length);
+            }
+          } catch { /* Missing evidence keeps the review gate closed. */ }
+        }
+      }
       for (const item of items) {
         const prNum = Number(item.number ?? 0);
         if (!prNum) continue;
@@ -599,8 +625,9 @@ export async function syncWatchedGithubPrs(opts: {
           state: item.isDraft ? 'draft' : 'open',
           reviewDecision: mapReviewDecision(item.reviewDecision),
           ciStatus: ci.ciStatus,
+          headSha: typeof item.headRefOid === 'string' ? item.headRefOid : null,
           checks: ci.checks,
-          unresolvedComments: Array.isArray(item.comments) ? item.comments.length : 0,
+          unresolvedComments: counts.get(String(prNum)) ?? null,
           additions: Number(item.additions ?? 0),
           deletions: Number(item.deletions ?? 0),
           changedFiles: Number(item.changedFiles ?? 0),
@@ -696,21 +723,58 @@ export async function mergeGithubPr(opts: {
   readonly repoSlug: string;
   readonly prNumber: number;
   readonly method?: 'squash' | 'merge' | 'rebase';
-}): Promise<{ readonly ok: boolean; readonly summary: string }> {
+  readonly expectedHead: string;
+  readonly baseBranch: string;
+  readonly mergedParentBase?: string;
+}): Promise<{ ok: true; summary: string; mergedBase: string } | { ok: false; summary: string }> {
   const method = opts.method ?? 'squash';
-  if (!opts.repoSlug.includes('/')) {
-    return { ok: true, summary: `Marked ${opts.repoSlug}#${opts.prNumber} merged (${method}).` };
+  const [owner, name] = opts.repoSlug.split('/');
+  if (!owner || !name || !/^[a-f0-9]{40}$/.test(opts.expectedHead)) {
+    return { ok: false, summary: 'Sync GitHub to verify the current commit.' };
   }
   const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 20_000 });
+  const query = `query($owner:String!, $name:String!, $number:Int!) {
+    repository(owner:$owner,name:$name) { pullRequest(number:$number) {
+      headRefOid baseRefName state isDraft reviewDecision
+      commits(last:1) { nodes { commit { statusCheckRollup { state } } } }
+      reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } }
+    } }
+  }`;
+  const live = await sandbox.exec(
+    `gh api graphql -f query=${shellQuote(query)} -f owner=${shellQuote(owner)} -f name=${shellQuote(name)} -F number=${opts.prNumber}`,
+  );
+  try {
+    const parsed = JSON.parse(live.stdout);
+    const reason = liveBlocker(live.exitCode === 0 && !parsed.errors ? parsed.data?.repository?.pullRequest : undefined,
+      opts.expectedHead, opts.baseBranch, opts.mergedParentBase);
+    if (reason) return { ok: false, summary: reason };
+  } catch { return { ok: false, summary: 'Cannot verify GitHub status. Sync and try again.' }; }
   const res = await sandbox.exec(
-    `gh pr merge ${opts.prNumber} --repo ${shellQuote(opts.repoSlug)} --${method} --delete-branch=false`,
+    `gh pr merge ${opts.prNumber} --repo ${shellQuote(opts.repoSlug)} --${method} --match-head-commit ${opts.expectedHead} --delete-branch=false`,
   );
   if (res.exitCode === 0) {
-    return { ok: true, summary: `Merged ${opts.repoSlug}#${opts.prNumber} via ${method}.` };
+    // GitHub may briefly return OPEN after merging. Only retry the read.
+    for (const wait of [0, 250, 750]) {
+      if (wait) await delay(wait);
+      const status = await sandbox.exec(
+        `gh pr view ${opts.prNumber} --repo ${shellQuote(opts.repoSlug)} --json state,headRefOid,baseRefName`,
+      );
+      if (status.exitCode !== 0) continue;
+      try {
+        const merged = JSON.parse(status.stdout);
+        if (merged.state !== 'MERGED') continue;
+        if (merged.headRefOid !== opts.expectedHead ||
+            !merged.baseRefName || (merged.baseRefName !== opts.baseBranch && merged.baseRefName !== opts.mergedParentBase)) {
+          return { ok: false, summary: 'Merged head or base differs from the reviewed train. Sync and review again.' };
+        }
+        return { ok: true, mergedBase: merged.baseRefName, summary: `Merged ${opts.repoSlug}#${opts.prNumber} via ${method}.` };
+      } catch { /* retry an incomplete response */ }
+    }
+    return { ok: false, summary: 'GitHub accepted the request but has not confirmed a merge. Check the merge queue before retrying.' };
   }
   return {
     ok: false,
-    summary: `Merge recorded locally (GitHub note: ${redactSecrets(res.stderr || 'demo PR or checks pending').slice(0, 120)}).`,
+    summary: `Merge failed (GitHub note: ${redactSecrets(res.stderr || 'demo PR or checks pending').slice(0, 120)}).`,
   };
 }
 
@@ -837,6 +901,8 @@ export interface GithubPrCommitItem {
 }
 
 export interface GithubPrDetailResult {
+  readonly headSha: string | null;
+  readonly ciStatus: SyncedGithubPrEntry['ciStatus'];
   readonly ok: boolean;
   readonly source: 'live' | 'fallback';
   readonly repoSlug: string;
@@ -884,7 +950,7 @@ export async function fetchGithubPrDetail(opts: {
   const sandbox = createWorkspaceSandbox({ rootDir: process.cwd(), defaultTimeoutMs: 25_000 });
   if (opts.repoSlug.includes('/')) {
     const viewRes = await sandbox.exec(
-      `gh pr view ${opts.prNumber} --repo ${shellQuote(opts.repoSlug)} --json title,body,author,state,isDraft,mergeable,headRefName,baseRefName,commits,statusCheckRollup`,
+      `gh pr view ${opts.prNumber} --repo ${shellQuote(opts.repoSlug)} --json title,body,author,state,isDraft,mergeable,headRefName,headRefOid,baseRefName,commits,statusCheckRollup`,
     );
     if (viewRes.exitCode === 0 && viewRes.stdout.trim()) {
       try {
@@ -895,6 +961,7 @@ export async function fetchGithubPrDetail(opts: {
           state?: string;
           isDraft?: boolean;
           mergeable?: string;
+          headRefOid?: string;
           headRefName?: string;
           baseRefName?: string;
           commits?: Array<{
@@ -956,7 +1023,9 @@ export async function fetchGithubPrDetail(opts: {
           headBranch: parsed.headRefName || opts.headBranch,
           baseBranch: parsed.baseRefName || opts.baseBranch,
           commits,
-          checks: ci.checks.length > 0 ? ci.checks : opts.fallbackChecks ?? [],
+          headSha: parsed.headRefOid ?? null,
+          ciStatus: ci.ciOverall,
+          checks: ci.checks,
           threads: threads.length > 0 ? threads : opts.fallbackThreads ?? [],
           diffPatch,
           note: `Loaded live PR #${opts.prNumber} (${commits.length} commit(s), ${ci.checks.length} check(s)).`,
@@ -1002,6 +1071,8 @@ export async function fetchGithubPrDetail(opts: {
         committedAt: new Date().toISOString(),
       },
     ],
+    headSha: null,
+    ciStatus: 'none',
     checks: opts.fallbackChecks ?? [],
     threads: opts.fallbackThreads ?? [],
     diffPatch: samplePatch,
@@ -1513,13 +1584,13 @@ export function evaluatePreMergeGate(opts: {
   readonly taksalVerifyStatus?: string | null;
 }): PreMergeGateReport {
   const checks: PreMergeGateCheck[] = [];
-  const ciOk = opts.ciStatus === 'passing' || opts.ciStatus === 'none';
+  const ciOk = opts.ciStatus === 'passing';
   checks.push({
     label: 'GitHub CI',
     passed: ciOk,
     detail: opts.ciStatus || 'none',
   });
-  const reviewOk = opts.reviewDecision === 'approved' || opts.reviewDecision === 'none';
+  const reviewOk = opts.reviewDecision === 'approved';
   checks.push({
     label: 'Reviews',
     passed: reviewOk,
@@ -1531,7 +1602,7 @@ export function evaluatePreMergeGate(opts: {
     passed: threadsOk,
     detail: threadsOk ? '0 open' : `${opts.unresolvedComments} unresolved`,
   });
-  const notDraft = !opts.isDraft && opts.state !== 'draft';
+  const notDraft = !opts.isDraft && opts.state === 'open';
   checks.push({
     label: 'Ready',
     passed: notDraft,

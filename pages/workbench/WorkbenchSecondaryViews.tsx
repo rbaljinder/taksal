@@ -174,6 +174,7 @@ export interface WorkbenchSecondaryViewsProps {
   readonly searchScope: SearchScopeMode;
   readonly searchLoading: boolean;
   readonly searchMeta: { readonly total: number; readonly label: string; readonly truncated: boolean } | null;
+  readonly readPreview: (hit: SearchHit) => Promise<string | undefined>;
   readonly searchHits: readonly SearchHit[];
   readonly historyHits: readonly UnifiedHistoryHit[];
   readonly semanticHits: readonly SemanticHitUi[];
@@ -259,7 +260,7 @@ export interface WorkbenchSecondaryViewsProps {
       { id: number },
       { repo_slug: string; workflow_file: string; ref: string; inputs_json: string }
     >;
-    readonly cmdMergePrTrain: CommandRunner<{ id: number }, { strategy: string; pr_ids_csv: string }>;
+    readonly cmdMergePrTrain: CommandRunner<{ id: number }, { strategy: string; pr_ids_csv: string; expected_heads: string }>;
     readonly cmdCascadeRebasePrStack: CommandRunner<
       { id: number },
       { pr_ids_json: string; dry_run: boolean },
@@ -279,7 +280,7 @@ export interface WorkbenchSecondaryViewsProps {
     >;
     readonly cmdSendPrompt: CommandRunner<{ id: number }, { prompt: string }>;
     readonly cmdSubmitPrReview: CommandRunner<{ id: number }, { event: string; body?: string }>;
-    readonly cmdMergeGithubPr: CommandRunner<{ id: number }, { method: string }>;
+    readonly cmdMergeGithubPr: CommandRunner<{ id: number }, { method: string; expected_head: string }>;
     readonly cmdRerunGithubChecks: CommandRunner<{ id: number }, Record<string, never>>;
     readonly cmdTogglePrDraft: CommandRunner<{ id: number }, Record<string, never>>;
     readonly cmdReplyGithubPr: CommandRunner<{ id: number }, { body: string; file?: string; line?: number }>;
@@ -374,6 +375,7 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
     searchScope,
     searchLoading,
     searchMeta,
+    readPreview,
     searchHits,
     historyHits,
     semanticHits,
@@ -551,6 +553,7 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
         searchScope={searchScope}
         searchLoading={searchLoading}
         searchMeta={searchMeta}
+        readPreview={readPreview}
         searchHits={searchHits}
         historyHits={historyHits}
         semanticHits={semanticHits}
@@ -793,11 +796,11 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
             return out;
           })
         }
-        onMergePrTrain={(repoId, prIds) =>
+        onMergePrTrain={(repoId, prIds, heads) =>
           void runAction(() =>
             commands.cmdMergePrTrain.run(
               { id: repoId },
-              { strategy: 'squash', pr_ids_csv: prIds.join(',') },
+              { strategy: 'squash', pr_ids_csv: prIds.join(','), expected_heads: heads },
             ),
           )
         }
@@ -894,8 +897,8 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
             commands.cmdSubmitPrReview.run({ id: prId }, body ? { event, body } : { event }),
           )
         }
-        onMergePr={(prId, method) =>
-          void runAction(() => commands.cmdMergeGithubPr.run({ id: prId }, { method }))
+        onMergePr={(prId, method, head) =>
+          void runAction(() => commands.cmdMergeGithubPr.run({ id: prId }, { method, expected_head: head }))
         }
         onRerunChecks={(prId) =>
           void runAction(() => commands.cmdRerunGithubChecks.run({ id: prId }, {}))

@@ -1,3 +1,4 @@
+import { shortcut } from './desktopLayout.ts';
 /**
  * Extracted Command Palette hook (`pages/workbench/useWorkbenchCommandPalette.ts`).
  *
@@ -142,19 +143,19 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
 
   const paletteItems = useMemo<CommandPaletteItem[]>(() => {
     const raw: CommandPaletteItem[] = [
-      { id: 'open-settings', label: 'Settings & Appearance (Theme, Accent, Density, Chat)', shortcut: '⌘,', group: 'Appearance' },
+      { id: 'open-settings', label: 'Settings & Appearance (Theme, Accent, Density, Chat)', shortcut: shortcut('⌘,'), group: 'Appearance' },
       {
         id: 'toggle-theme',
         label: resolvedTheme === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme',
         group: 'Appearance',
       },
-      { id: 'preset-build', label: 'Preset: Build Mode (Tree + Diff + Chat)', shortcut: '⌘1', group: 'Layout' },
-      { id: 'preset-review', label: 'Preset: Review Mode (Thin Rail + Tree + Split Diff)', shortcut: '⌘2', group: 'Layout' },
-      { id: 'preset-chat', label: 'Preset: Focus Chat (Wide Tree + Centered Chat)', shortcut: '⌘3', group: 'Layout' },
-      { id: 'cycle-sidebar', label: `Sidebar: ${sidebarMode} → next (Wide / Thin / Hidden)`, shortcut: '⌘B', group: 'Layout' },
-      { id: 'toggle-file-tree', label: filesRailOpen ? 'Hide File Tree Browser' : 'Show File Tree Browser', shortcut: '⌘⇧E', group: 'Layout' },
-      { id: 'toggle-diff-pane', label: showDiffPane ? 'Hide Code & Diff Pane' : 'Show Code & Diff Pane', shortcut: '⌘E', group: 'Layout' },
-      { id: 'toggle-chat-pane', label: showChatPane ? 'Hide Chat Pane (Full Diff)' : 'Show Chat Pane', shortcut: '⌘L', group: 'Layout' },
+      { id: 'preset-build', label: 'Preset: Build Mode (Tree + Diff + Chat)', shortcut: shortcut('⌘1'), group: 'Layout' },
+      { id: 'preset-review', label: 'Preset: Review Mode (Thin Rail + Tree + Split Diff)', shortcut: shortcut('⌘2'), group: 'Layout' },
+      { id: 'preset-chat', label: 'Preset: Focus Chat (Wide Tree + Centered Chat)', shortcut: shortcut('⌘3'), group: 'Layout' },
+      { id: 'cycle-sidebar', label: `Sidebar: ${sidebarMode} → next (Wide / Thin / Hidden)`, shortcut: shortcut('⌘B'), group: 'Layout' },
+      { id: 'toggle-file-tree', label: filesRailOpen ? 'Hide File Tree Browser' : 'Show File Tree Browser', shortcut: shortcut('⌘⇧E'), group: 'Layout' },
+      { id: 'toggle-diff-pane', label: showDiffPane ? 'Hide Code & Diff Pane' : 'Show Code & Diff Pane', shortcut: shortcut('⌘E'), group: 'Layout' },
+      { id: 'toggle-chat-pane', label: showChatPane ? 'Hide Chat Pane (Full Diff)' : 'Show Chat Pane', shortcut: shortcut('⌘L'), group: 'Layout' },
       {
         id: 'swap-panes',
         label: chatPosition === 'center' ? 'Swap Sides: Put Diff Left & Chat Right' : 'Swap Sides: Put Chat Center & Diff Right',
@@ -163,7 +164,7 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
       {
         id: 'toggle-bottom',
         label: bottomCollapsed ? 'Show Needs You / Terminal Drawer' : 'Hide Bottom Drawer',
-        shortcut: '⌘J',
+        shortcut: shortcut('⌘J'),
         group: 'Layout',
       },
       { id: 'open-shortcuts', label: 'Keyboard Shortcuts Cheat Sheet', shortcut: '?', group: 'Help' },
@@ -172,8 +173,7 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
         ? [
             {
               id: 'toggle-plan',
-              label: activeSession.permission_mode === 'plan' ? 'Exit Plan Mode → Sandbox' : 'Switch to Plan Mode (Read-Only)',
-              shortcut: '⇧Tab',
+              label: activeSession.permission_mode === 'plan' ? 'Exit Plan Mode → Ask' : 'Switch to Plan Mode (Read-Only)',
               group: 'Permissions',
             },
             {
@@ -183,7 +183,7 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
             },
             { id: 'rename-session', label: `Rename "${activeSession.title}"`, group: 'Sessions' },
             { id: 'attach-repo', label: 'Attach Another Repository to Active Session', group: 'Multi-Repo' },
-            { id: 'watch-fleet', label: 'Open Live Multi-Session Observer', shortcut: '⌘⇧O', group: 'Observe' },
+            { id: 'watch-fleet', label: 'Open Live Multi-Session Observer', shortcut: shortcut('⌘⇧O'), group: 'Observe' },
             { id: 'fork-session', label: 'Fork Active Session', group: 'Sessions' },
             { id: 'handoff-session', label: 'Hand Off Session to Fresh Clean Context (.taksal-handoff.md)', group: 'Sessions' },
             { id: 'spawn-subagent', label: 'Spawn Sub-Agent (Researcher / Reviewer / Coder)', group: 'Sessions' },
@@ -194,7 +194,7 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
         : []),
       ...(focusedWorkspace
         ? [
-            { id: 'open-branch-drawer', label: 'Branches & Stash Drawer (Switch, Stash, Multi-Repo Sync)', shortcut: '⌘⇧B', group: 'Git' },
+            { id: 'open-branch-drawer', label: 'Branches & Stash Drawer (Switch, Stash, Multi-Repo Sync)', shortcut: shortcut('⌘⇧B'), group: 'Git' },
             {
               id: 'open-pr',
               label: isMultiRepoSession ? `Open Linked Multi-Repo PRs (${activeAttachedCount})` : 'Open GitHub Pull Request',
@@ -230,11 +230,11 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
       { id: 'open-connectors', label: `Open Jira / Confluence / Slack / Teams Connectors (${connectorCount})`, group: 'Connectors' },
       { id: 'new-worktree', label: 'New Isolated Git Worktree', group: 'Git' },
       { id: 'launch-race', label: 'Launch Parallel Race (Compare 2 Models)', group: 'Sessions' },
-      { id: 'quick-open', label: 'Quick-Open File or Symbol', shortcut: '⌘P', group: 'Navigation' },
+      { id: 'quick-open', label: 'Quick-Open File or Symbol', shortcut: shortcut('⌘P'), group: 'Navigation' },
       {
         id: 'search-code',
         label: isMultiRepoSession ? 'Search Across All Attached Repos' : 'Search Worktree Code',
-        shortcut: '⌘⇧F',
+        shortcut: shortcut('⌘⇧F'),
         group: 'Navigation',
       },
       {

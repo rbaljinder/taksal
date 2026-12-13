@@ -50,7 +50,9 @@ export interface WorkspaceChatPaneProps {
   }) | null;
   readonly activeAttached: ComposerDockProps['activeAttached'];
   readonly focusedRepoName?: string;
-  readonly focusedWorkspace: { readonly id: number; readonly branch: string } | null;
+  readonly repoPath?: string;
+  readonly onCreateWorktree: () => void;
+  readonly focusedWorkspace: { readonly id: number; readonly branch: string; readonly worktree_path?: string | null } | null;
   readonly chatSubTab: ChatSubTab;
   readonly onChangeChatSubTab: (tab: ChatSubTab) => void;
   readonly chatMoreOpen: boolean;
@@ -108,8 +110,7 @@ export interface WorkspaceChatPaneProps {
   readonly onSubmitComposer: (raw: string) => Promise<void>;
   readonly onSwitchModel: (accountId: number) => void;
   readonly onCycleReasoning: () => void;
-  readonly onTogglePlan: () => void;
-  readonly onToggleFullAccess: () => void;
+  readonly onChangeAccess: ComposerDockProps['onChangeAccess'];
   readonly onApproveFromComposer: (id: number, editedCommand?: string) => void;
   readonly onDenyFromComposer: (id: number) => void;
   readonly queuedPrompts: readonly QueuedFollowupItem[];
@@ -144,6 +145,8 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
     activeSession,
     activeAttached,
     focusedRepoName,
+    repoPath,
+    onCreateWorktree,
     focusedWorkspace,
     chatSubTab,
     onChangeChatSubTab,
@@ -201,8 +204,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
     onSubmitComposer,
     onSwitchModel,
     onCycleReasoning,
-    onTogglePlan,
-    onToggleFullAccess,
+    onChangeAccess,
     onApproveFromComposer,
     onDenyFromComposer,
     queuedPrompts,
@@ -243,6 +245,24 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
     [toolCallItems, sessionTurns],
   );
 
+  const selectedModel = activeSession?.provider_account_id
+    ? modelOptions.find(m => m.id === String(activeSession.provider_account_id)) : modelOptions[0];
+  const modelReady = doctorReport && selectedModel?.tier === 'ready' && !selectedModel.disabled;
+  const location = focusedWorkspace?.worktree_path;
+  const checkout = !location || !repoPath ? 'Workspace' : location === repoPath ? 'Current checkout' : 'Separate workspace';
+  const insertStarter = (prompt: string) => {
+    const field = document.querySelector<HTMLTextAreaElement>('.tk-composer-card textarea');
+    const point = field?.selectionEnd ?? composerText.length;
+    const before = composerText.slice(0, point);
+    const after = composerText.slice(point);
+    const inserted = (before ? '\n\n' : '') + prompt;
+    onComposerTextChange(before + inserted + (after ? '\n\n' : '') + after);
+    requestAnimationFrame(() => {
+      field?.focus();
+      field?.setSelectionRange(point + inserted.length, point + inserted.length);
+    });
+  };
+
   return (
     <section
       style={{
@@ -256,8 +276,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
         overflow: 'hidden',
       }}
     >
-      {/* Clean 40px Co-Primary Chat Header */}
-      <div
+      <div className="tk-chat-title"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -283,7 +302,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
               whiteSpace: 'nowrap',
               minWidth: 0,
             }}
-            title={activeSession?.title}
+            title={`${activeSession?.title ?? 'Agent Chat'} · ${checkout} · ${location ?? 'path unavailable'}`}
           >
             {activeSession?.title ?? 'Agent Chat'}
           </strong>
@@ -442,7 +461,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
-            ...(!showDiffPane ? { maxWidth: 820, margin: '0 auto', width: '100%' } : {}),
+            maxWidth: 820, margin: '0 auto', width: '100%',
           }}
         >
           {!threadMessages.some((m) => m.role === 'user' || m.role === 'assistant') ? (
@@ -453,7 +472,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
                 overflow: 'auto',
                 display: 'flex',
                 flexDirection: 'column',
-                justifyContent: 'center',
+                justifyContent: 'safe center',
                 padding: '24px 20px 12px',
                 gap: 18,
               }}
@@ -471,14 +490,14 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
                       color: 'var(--ink-muted)',
                     }}
                   >
-                    {focusedRepoName ?? 'workspace'} · {focusedWorkspace?.branch ?? 'main'}
+                    {checkout} · {focusedRepoName ?? 'workspace'} · {focusedWorkspace?.branch ?? 'Unknown branch'}
                   </span>
                   <button
                     type="button"
                     className="tk-ghost tk-ghost-sm"
                     style={{
                       fontSize: 11,
-                      color: doctorReport && !doctorReport.canRunLiveAi ? 'var(--status-warning)' : 'var(--status-good)',
+                      color: doctorReport && !modelReady ? 'var(--status-warning)' : 'var(--status-good)',
                     }}
                     onClick={onOpenDoctor}
                     title="Inspect API keys, bundled ACP harnesses, and CLI login status"
@@ -486,15 +505,13 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
                     <span
                       className="tk-dot"
                       style={{
-                        background: doctorReport && !doctorReport.canRunLiveAi ? 'var(--status-warning)' : 'var(--status-good)',
+                        background: doctorReport && !modelReady ? 'var(--status-warning)' : 'var(--status-good)',
                       }}
                     />
                     <span>
-                      {doctorReport
-                        ? doctorReport.canRunLiveAi
-                          ? `Live AI ready (${doctorReport.readyCount}/${doctorReport.totalCount})`
-                          : 'Configure API Key or Sign In →'
-                        : 'Env & Keys'}
+                      {!doctorReport ? 'Check provider' : modelReady
+                        ? `${selectedModel?.label} · Ready`
+                        : `Set up ${selectedModel?.label ?? 'a provider'}`}
                     </span>
                   </button>
                   <button
@@ -510,7 +527,8 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
                   What are we building in {focusedRepoName ?? 'this workspace'}?
                 </h2>
                 <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                  Isolated Git worktree ready. Ask the assistant to implement a feature, audit code, verify against <code>SPEC.md</code>, or triage GitHub PRs.
+                  {modelReady ? 'Choose a starter to add to your draft, or describe a task below.'
+                    : 'Check your provider before sending. You can still draft a task or browse the code.'}
                 </p>
               </div>
 
@@ -545,91 +563,23 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
                       if (card.action) {
                         card.action();
                       } else if (card.prompt) {
-                        onComposerTextChange(card.prompt);
+                        insertStarter(card.prompt);
                       }
                     }}
                   >
-                    <strong style={{ fontSize: 12.5, fontWeight: 600 }}>{card.title}</strong>
+                    <strong style={{ fontSize: 12.5, fontWeight: 600 }}>{card.title}{card.action ? ' →' : ' · Insert'}</strong>
                     <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{card.desc}</span>
                   </button>
                 ))}
               </div>
 
-              {doctorReport && (
-                <div
-                  style={{
-                    border: doctorReport.canRunLiveAi
-                      ? '1px solid var(--line)'
-                      : '1px solid color-mix(in srgb, var(--status-warning) 35%, var(--line))',
-                    borderRadius: 'var(--radius)',
-                    background: doctorReport.canRunLiveAi
-                      ? 'var(--raised)'
-                      : 'color-mix(in srgb, var(--status-warning) 7%, var(--surface))',
-                    padding: '10px 12px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                    fontSize: 12,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                    <span style={{ color: 'var(--ink-muted)' }}>
-                      {doctorReport.canRunLiveAi ? (
-                        <>
-                          <strong style={{ color: 'var(--ink)' }}>Quick-start ready:</strong>{' '}
-                          {doctorReport.readyCount}/{doctorReport.totalCount} providers &amp; local tools detected.
-                        </>
-                      ) : (
-                        <>
-                          <strong style={{ color: 'var(--ink)' }}>10-second setup:</strong> Export an API key or sign in to a local CLI (Claude Code / Codex / Gemini) for live edits.
-                        </>
-                      )}
-                    </span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <button type="button" className="tk-ghost tk-ghost-xs" onClick={onOpenAttachRepo}>
-                        + Attach Repo
-                      </button>
-                      <button type="button" className="tk-btn-secondary" onClick={onOpenDoctor}>
-                        Env &amp; Keys
-                      </button>
-                    </div>
-                  </div>
-                  {doctorReport.items.length > 0 && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      {doctorReport.items.slice(0, 6).map((chk) => (
-                        <span
-                          key={chk.id}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 5,
-                            fontSize: 11,
-                            padding: '2px 7px',
-                            borderRadius: 999,
-                            border: '1px solid var(--line)',
-                            background: 'var(--surface)',
-                            color: chk.status === 'ready' ? 'var(--ink)' : 'var(--ink-muted)',
-                          }}
-                          title={chk.detail}
-                        >
-                          <span
-                            className="tk-dot"
-                            style={{
-                              background:
-                                chk.status === 'ready'
-                                  ? 'var(--status-good)'
-                                  : chk.status === 'warning'
-                                    ? 'var(--status-warning)'
-                                    : 'var(--ink-muted)',
-                            }}
-                          />
-                          <span>{chk.name}</span>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <code style={{ overflowWrap: 'anywhere', color: 'var(--ink-muted)', fontSize: 12 }}>
+                  {location ?? 'Workspace path unavailable'}
+                </code>
+                <button type="button" className="tk-btn-secondary" onClick={onCreateWorktree}>Create worktree</button>
+                <button type="button" className="tk-ghost tk-ghost-sm" onClick={onOpenAttachRepo}>Attach repo</button>
+              </div>
 
               {threadMessages.length > 0 && (
                 <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontFamily: 'var(--mono)' }}>
@@ -679,13 +629,13 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
                         { label: 'Explain architecture', prompt: 'Summarize the architecture and key entry points of this repository.' },
                       ],
               }}
-              onPickStarter={onComposerTextChange}
+              onPickStarter={insertStarter}
             />
           )}
         </div>
       ) : (
         <div style={{ flex: '1 1 0%', minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
-          <div style={!showDiffPane ? { maxWidth: 820, margin: '0 auto', width: '100%' } : undefined}>
+          <div style={{ maxWidth: 820, margin: '0 auto', width: '100%' }}>
             {chatSubTab === 'plan' && (
               <PlanView
                 title={activeSession ? `Plan — ${activeSession.title}` : 'Plan'}
@@ -712,10 +662,10 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
       )}
 
       {/* Unified Clip-Proof Composer Dock (flexShrink: 0 guarantees it NEVER clips off-screen) */}
-      <div
+      <div className="tk-chat-dock"
         style={{
           flexShrink: 0,
-          ...(!showDiffPane ? { maxWidth: 820, margin: '0 auto', width: '100%' } : {}),
+          maxWidth: 820, margin: '0 auto', width: '100%',
         }}
       >
         <ComposerDock
@@ -739,8 +689,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
           onPickMention={onPickMention}
           onSwitchModel={onSwitchModel}
           onCycleReasoning={onCycleReasoning}
-          onTogglePlan={onTogglePlan}
-          onToggleFullAccess={onToggleFullAccess}
+          onChangeAccess={onChangeAccess}
           onStopSession={onCancelActiveTurn}
           onApprove={onApproveFromComposer}
           onDeny={onDenyFromComposer}

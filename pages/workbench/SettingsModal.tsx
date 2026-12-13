@@ -1,3 +1,5 @@
+import { DialogLayer } from './DialogLayer.tsx';
+import { shortcut } from './desktopLayout.ts';
 /**
  * First-Class Workbench Settings & Appearance Modal (`pages/workbench/SettingsModal.tsx`).
  *
@@ -243,8 +245,7 @@ export function SettingsModal({
     : 'appearance';
 
   return (
-    <div
-      className="tk-modal-backdrop"
+    <DialogLayer title="Settings & Appearance" onDismiss={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -254,9 +255,6 @@ export function SettingsModal({
         alignItems: 'center',
         justifyContent: 'center',
         padding: 18,
-      }}
-      onClick={(ev) => {
-        if (ev.target === ev.currentTarget) onClose();
       }}
     >
       <div
@@ -288,7 +286,7 @@ export function SettingsModal({
               <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>
                 Settings &amp; Appearance
               </strong>
-              <kbd className="tk-kbd">⌘,</kbd>
+              <kbd className="tk-kbd">{shortcut('⌘,')}</kbd>
             </div>
             <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
               Theme, accent, chat ergonomics, hooks, permissions, and sandboxes · Currently {resolvedTheme} mode
@@ -1194,6 +1192,6 @@ export function SettingsModal({
           </button>
         </div>
       </div>
-    </div>
+    </DialogLayer>
   );
 }

@@ -1,9 +1,10 @@
+import { DialogLayer } from './DialogLayer.tsx';
+import { shortcut } from './desktopLayout.ts';
 /**
  * Taksal Keyboard Shortcuts Cheat Sheet Modal (`pages/workbench/ShortcutsModal.tsx`).
  *
  * Triggered by `?` (when focus is outside inputs) or via the `⌘K` command palette.
  */
-import { useEffect } from 'react';
 import { UiIcon } from './uiPrimitives.tsx';
 
 export interface ShortcutsModalProps {
@@ -23,7 +24,7 @@ const SHORTCUT_GROUPS: readonly { readonly title: string; readonly items: readon
       { keys: ['⌘', 'K'], label: 'Open Command Palette (actions, modes, sessions)' },
       { keys: ['⌘', 'P'], label: 'Quick Open File & Code Symbol Jump' },
       { keys: ['⌘', '⇧', 'F'], label: 'Cross-Repo Ripgrep & Session History Search' },
-      { keys: ['⌘', 'I'], label: 'Toggle Unified Notification Inbox' },
+      { keys: ['⌘', 'I'], label: 'Inline Edit in code · Inbox elsewhere' },
       { keys: ['⌘', ','], label: 'Open Settings & Appearance (Theme, Accent, Density)' },
       { keys: ['?'], label: 'Open this Keyboard Shortcuts Cheat Sheet' },
       { keys: ['Esc'], label: 'Close active modal, popover, or search overlay' },
@@ -47,7 +48,6 @@ const SHORTCUT_GROUPS: readonly { readonly title: string; readonly items: readon
   {
     title: 'Agent & Diff Review',
     items: [
-      { keys: ['⇧', 'Tab'], label: 'Toggle Plan Mode vs. Execute Mode' },
       { keys: ['j', '/', 'k'], label: 'Next / Previous changed file in Diff view' },
       { keys: ['[', '/', ']'], label: 'Previous / Next hunk across changed files' },
       { keys: ['a'], label: 'Accept (Stage) focused hunk or file' },
@@ -61,23 +61,10 @@ const SHORTCUT_GROUPS: readonly { readonly title: string; readonly items: readon
 ];
 
 export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
   if (!open) return null;
 
   return (
-    <div
-      className="tk-modal-backdrop"
+    <DialogLayer title="Keyboard shortcuts" onDismiss={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -87,9 +74,6 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         alignItems: 'center',
         justifyContent: 'center',
         padding: 18,
-      }}
-      onClick={(ev) => {
-        if (ev.target === ev.currentTarget) onClose();
       }}
     >
       <div
@@ -119,10 +103,6 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
             <strong style={{ fontSize: 13, fontWeight: 600, letterSpacing: '-0.01em' }}>
               Keyboard Shortcuts
             </strong>
-            <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-              Use <code style={{ fontFamily: 'var(--mono)' }}>Ctrl</code> instead of{' '}
-              <code style={{ fontFamily: 'var(--mono)' }}>⌘</code> on Linux / Windows
-            </span>
           </div>
           <button
             type="button"
@@ -190,7 +170,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
                         </span>
                       ) : (
                         <kbd key={idx} className="tk-kbd">
-                          {k}
+                          {shortcut(k)}
                         </kbd>
                       ),
                     )}
@@ -201,6 +181,6 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
           ))}
         </div>
       </div>
-    </div>
+    </DialogLayer>
   );
 }

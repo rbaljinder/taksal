@@ -934,7 +934,7 @@ export function FleetClusterView({
               }}
             >
               <strong style={{ color: 'var(--ink)', fontFamily: 'var(--sans)', fontWeight: 550 }}>Isometric Taksal Forge</strong>
-              <span>{visibleSessions.length} active bay{visibleSessions.length === 1 ? '' : 's'}</span>
+              <span>{visibleSessions.length} session bay{visibleSessions.length === 1 ? '' : 's'}</span>
               {overlaps.length > 0 && (
                 <span
                   style={{

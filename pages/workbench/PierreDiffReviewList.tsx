@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 /**
  * Memoized Pierre Diff Review List (`pages/workbench/PierreDiffReviewList.tsx`).
  *
@@ -63,6 +64,9 @@ export interface PierreDiffReviewListProps {
   readonly activeHunkCursor: { readonly fileKey: string; readonly hunkIndex: number } | null;
   readonly diffStyle: 'unified' | 'split';
   readonly diffCommentList: readonly DiffCommentRowUi[];
+  readonly lineTarget?: { key: string; line: number };
+  readonly onBackToMessage?: () => void;
+  readonly onRevealComment: (comment: DiffCommentRowUi) => void;
   readonly scopedComments: readonly DiffCommentRowUi[];
   readonly annotationsForPatchFile: (workspaceId: number, filePath: string) => DiffAnnotation[];
   readonly onOpenBranchDrawer: () => void;
@@ -131,6 +135,9 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
   activeHunkCursor,
   diffStyle,
   diffCommentList,
+  lineTarget,
+  onBackToMessage,
+  onRevealComment,
   scopedComments,
   annotationsForPatchFile,
   onOpenBranchDrawer,
@@ -174,8 +181,46 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
       ? [activeDiffSelection]
       : [];
 
+  const [currentThread, setCurrentThread] = useState<number>();
+  const [staleLine, setStaleLine] = useState(false);
+  const open = scopedComments.filter(c => c.status === 'open');
+  const reveal = (comment: DiffCommentRowUi) => {
+    setCurrentThread(comment.id);
+    onRevealComment(comment);
+  };
+  useEffect(() => {
+    setStaleLine(false);
+    if (!lineTarget) return;
+    const card = document.getElementById(`tk-diff-file-${lineTarget.key.replace(/[^a-zA-Z0-9_-]/g, '_')}`);
+    if (!card) return;
+    card.scrollIntoView({ block: 'nearest' });
+    if (!lineTarget.line) return;
+    // Pierre renders asynchronously inside an open shadow root.
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      const root = card.querySelector('diffs-container')?.shadowRoot;
+      const row = root?.querySelector<HTMLElement>(`[data-line="${lineTarget.line}"]:not([data-line-type="change-deletion"])`);
+      if (!row && ++attempts < 20) return;
+      window.clearInterval(timer);
+      if (!row) { setStaleLine(true); return; }
+      row.scrollIntoView({ block: 'center' });
+      row.animate([{ backgroundColor: 'var(--accent)' }, { backgroundColor: 'transparent' }],
+        { duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1600 });
+    }, 75);
+    return () => window.clearInterval(timer);
+  }, [lineTarget]);
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div className="tk-review-stack">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
+      {(onBackToMessage || open.length > 0) && <div className="tk-discussion-nav">
+        {onBackToMessage && <button type="button" className="tk-ghost tk-ghost-sm" onClick={onBackToMessage}>← Back to message</button>}
+        {open.length > 0 && <button type="button" className="tk-ghost tk-ghost-sm"
+          onClick={() => reveal(open[(open.findIndex(c => c.id === currentThread) + 1) % open.length])}>
+          Next thread · {open.length} open
+        </button>}
+        {staleLine && <span role="status">Line {lineTarget?.line} is outside this patch.</span>}
+      </div>}
       {/* Wave 42.2 — Auto-Rebase Drift Banner */}
       {focusedWorkspace && activeBranchSnapshot && activeBranchSnapshot.behindBase > 0 && (
         <div
@@ -870,14 +915,15 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
         })
       )}
 
+      </div>
       {/* Inline & Imported GitHub PR Review Comments */}
       {scopedComments.length > 0 && (
-        <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+        <div className="tk-threads" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
           <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 8 }}>
             Review Comments &amp; PR Threads ({scopedComments.length})
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {scopedComments.slice(0, 12).map((c) => {
+            {scopedComments.map((c) => {
               const isGh = c.body.startsWith('[GH @');
               return (
                 <div
@@ -892,9 +938,9 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <span style={{ fontWeight: 600, fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-                      {c.file_path}:{c.line_number} · {c.status}
-                    </span>
+                    <button type="button" className="tk-ghost tk-ghost-sm" aria-pressed={currentThread === c.id}
+                      style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', height: 'auto' }}
+                      onClick={() => reveal(c)}>{c.file_path}:{c.line_number} · {c.status}</button>
                     {c.status === 'open' && (
                       <button
                         type="button"

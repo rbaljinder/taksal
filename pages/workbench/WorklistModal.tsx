@@ -1,3 +1,4 @@
+import { DialogLayer } from './DialogLayer.tsx';
 /**
  * Visual Kanban Command Board & Autonomous Task Worklist (`pages/workbench/WorklistModal.tsx`).
  *
@@ -146,8 +147,7 @@ export function WorklistModal({
   if (!open) return null;
 
   return (
-    <div
-      className="tk-modal-backdrop"
+    <DialogLayer title="Worklist" onDismiss={onClose} dismissOutside={!fullCanvas}
       style={{
         position: 'fixed',
         inset: 0,
@@ -157,9 +157,6 @@ export function WorklistModal({
         alignItems: 'center',
         justifyContent: 'center',
         padding: fullCanvas ? 0 : 16,
-      }}
-      onClick={(ev) => {
-        if (!fullCanvas && ev.target === ev.currentTarget) onClose();
       }}
     >
       <section
@@ -887,6 +884,6 @@ export function WorklistModal({
           </span>
         </div>
       </section>
-    </div>
+    </DialogLayer>
   );
 }

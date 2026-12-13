@@ -1,3 +1,4 @@
+import { shortcut } from './desktopLayout.ts';
 /**
  * Lightweight Client Code Symbol Outline Strip (`pages/workbench/CodeOutlineStrip.tsx`).
  *
@@ -174,9 +175,9 @@ export function CodeOutlineStrip({
             opacity: 0.8,
             flexShrink: 0,
           }}
-          title="Hold Cmd/Ctrl and click any symbol in the code pane to inspect its definition (Cmd/Ctrl+Shift+Click for Find Refs)"
+          title={shortcut('⌘Click a symbol for its definition · ⌘⇧Click to find references')}
         >
-          ⌘-Click: Def
+          {shortcut('⌘Click for definition')}
         </span>
       </div>
       {fileDiagnostics.length > 0 && (
@@ -260,9 +261,9 @@ export function CodeOutlineStrip({
                 className="tk-ghost tk-ghost-sm"
                 style={{ fontSize: 10.5, height: 22, padding: '0 8px', color: 'var(--accent)', fontWeight: 600 }}
                 onClick={() => onQuickFixDiagnostic(activeDiag)}
-                title="Open ⌘I Inline Edit pre-seeded with this diagnostic"
+                title={shortcut('Open Inline Edit (⌘I) with this diagnostic')}
               >
-                Quick Fix (⌘I)
+                {shortcut('Quick Fix (⌘I)')}
               </button>
             )}
             {onFixFileDiagnostics && (

@@ -324,8 +324,10 @@ export function TerminalPanel({
                   ? `${ptyStatus.vtEngine === 'libghostty-vt' ? 'libghostty-vt' : 'PTY live'}${ptyStatus.pid ? ` · pid ${ptyStatus.pid}` : ''}`
                   : ptyStatus.exitCode !== null
                     ? `exited ${ptyStatus.exitCode}`
-                    : 'connecting…'}
+                    : ptyStatus.error ?? 'connecting…'}
               </span>
+              {ptyStatus.error && <button type="button" className="tk-btn-secondary"
+                onClick={() => setPtyReconnectNonce(n => n + 1)}>Retry</button>}
               <button
                 type="button"
                 className="tk-ghost tk-ghost-sm"
@@ -518,7 +520,7 @@ export function TerminalPanel({
         onSubmit={(e) => {
           e.preventDefault();
           const trimmed = commandText.trim();
-          if (!trimmed) return;
+          if (!trimmed || (showInteractivePty && !ptyStatus.connected)) return;
           setHistoryCursor(-1);
           setDraftBeforeHistory('');
           if (showInteractivePty && workspaceId) {
@@ -552,6 +554,7 @@ export function TerminalPanel({
         <div className="tk-compact-field" style={{ flex: 1, minWidth: 0 }} onKeyDown={handleKeyDown}>
           <TextField
             label="Worktree command"
+            disabled={showInteractivePty && !ptyStatus.connected}
             labelHidden
             value={commandText}
             onValueChange={(val) => {
@@ -575,7 +578,7 @@ export function TerminalPanel({
             Stop
           </button>
         ) : (
-          <button type="submit" className="tk-primary-cta" disabled={busy || disabled || !commandText.trim()}>
+          <button type="submit" className="tk-primary-cta" disabled={busy || disabled || !commandText.trim() || (showInteractivePty && !ptyStatus.connected)}>
             {showInteractivePty ? 'Send' : 'Run'}
           </button>
         )}

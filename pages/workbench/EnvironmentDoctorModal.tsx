@@ -1,3 +1,4 @@
+import { DialogLayer } from './DialogLayer.tsx';
 /**
  * Environment & Provider Doctor Modal (`pages/workbench/EnvironmentDoctorModal.tsx`).
  *
@@ -7,7 +8,6 @@
  * - Local IDE toolchain (`git`, `gh` auth, `rg`, `docker`, optional `playwright`)
  * with 1-click Copy buttons for setup commands and instant live Re-check.
  */
-import { useEffect } from 'react';
 import { CopyField } from '@mistriwork/mistri/primitives';
 import { formatBytesCompact } from './dailyWorkflowHelpers.ts';
 import { UiIcon } from './uiPrimitives.tsx';
@@ -122,17 +122,6 @@ export function EnvironmentDoctorModal({
   onScanWorktrees,
   onSweepSafeWorktrees,
 }: EnvironmentDoctorModalProps) {
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const statusColor = (status: 'ready' | 'missing' | 'warning') =>
     status === 'ready'
       ? 'var(--status-good)'
@@ -144,8 +133,7 @@ export function EnvironmentDoctorModal({
     status === 'ready' ? 'Ready' : status === 'warning' ? 'Optional / Action' : 'Not Configured';
 
   return (
-    <div
-      className="tk-modal-backdrop"
+    <DialogLayer title="Environment and keys" onDismiss={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -156,9 +144,6 @@ export function EnvironmentDoctorModal({
         alignItems: 'center',
         justifyContent: 'center',
         padding: 16,
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
@@ -518,6 +503,6 @@ export function EnvironmentDoctorModal({
           )}
         </div>
       </section>
-    </div>
+    </DialogLayer>
   );
 }

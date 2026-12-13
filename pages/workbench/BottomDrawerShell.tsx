@@ -1,3 +1,5 @@
+import { drawerLimit } from './desktopLayout.ts';
+import { resizeKeys, useWindowSize } from './desktopControls.tsx';
 /**
  * Drag-Resizable Bottom Drawer Shell (`pages/workbench/BottomDrawerShell.tsx`).
  *
@@ -6,7 +8,7 @@
  * `Verify`, `Terminal`, plus extensible slots), contextual header toolbar actions,
  * and scrollable drawer body.
  */
-import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { TabStrip, type TabStripItem } from '@mistriwork/agent-ui';
 
 export interface BottomDrawerShellProps {
@@ -17,6 +19,7 @@ export interface BottomDrawerShellProps {
   readonly tabs: readonly TabStripItem[];
   readonly headerActions?: ReactNode;
   readonly onStartResize: (ev: ReactPointerEvent<HTMLDivElement>) => void;
+  readonly onResizeHeight: (height: number) => void;
   readonly onResetHeight: () => void;
   readonly onSelectTab: (tabId: string) => void;
   readonly onHide: () => void;
@@ -32,18 +35,36 @@ export function BottomDrawerShell({
   headerActions,
   onStartResize,
   onResetHeight,
+  onResizeHeight,
   onSelectTab,
   onHide,
   children,
 }: BottomDrawerShellProps) {
   const [expanded, setExpanded] = useState(false);
 
+  const viewport = useWindowSize();
+  const [chrome, setChrome] = useState(260);
+  useEffect(() => {
+    if (!open) return;
+    const observer = new ResizeObserver(() => {
+      const dock = document.querySelector('.tk-chat-dock');
+      const top = document.querySelector('.tk-topbar');
+      setChrome((dock?.clientHeight ?? 0) + (top?.clientHeight ?? 44) + 48);
+    });
+    for (const el of document.querySelectorAll('.tk-chat-dock, .tk-topbar')) observer.observe(el);
+    return () => observer.disconnect();
+  }, [open, activeTab]);
+  const max = drawerLimit(viewport.height, chrome);
+  const current = expanded ? max : Math.min(height, max);
+  const reset = () => { setExpanded(false); onResetHeight(); };
   if (!open) return null;
 
   return (
     <>
       <div
         className="tk-resizer-h"
+        {...resizeKeys('Drawer height', current, 140, max,
+          size => { setExpanded(false); onResizeHeight(size); }, reset, true, true)}
         data-dragging={dragging ? 'true' : undefined}
         onPointerDown={(ev) => {
           if (expanded) setExpanded(false);
@@ -57,7 +78,7 @@ export function BottomDrawerShell({
       />
       <div
         style={{
-          height: expanded ? 'min(58vh, 520px)' : height,
+          height: current,
           flexShrink: 0,
           display: 'flex',
           flexDirection: 'column',

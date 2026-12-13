@@ -329,3 +329,16 @@ test('Wave 38 journeys: forkSession before_message_id and openPrInWorkbench revi
   assert.equal(hygieneOut?.removed_count, 0);
   assert.ok(String(hygieneOut?.report_json ?? '').includes('totalWorktrees'));
 });
+
+test('merge train refuses malformed head maps without sending a merge request', async (t) => {
+  const client = (await startApp(t)).client();
+  const repos = await client.rows('repository', { limit: 1 });
+  assert.ok(repos.ok && repos.value.length);
+  const key = await client.key('repository', repos.value[0]!);
+  for (const expected_heads of ['{', 'null', '[]', 'true', '"text"']) {
+    const res = await client.command('mergePrTrain', key, { pr_ids_csv: '1', expected_heads });
+    assert.ok(!res.ok);
+    assert.ok(res.status < 500, res.message);
+    assert.match(res.message, /Invalid train heads/);
+  }
+});

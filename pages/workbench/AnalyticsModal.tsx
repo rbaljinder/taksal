@@ -1,3 +1,4 @@
+import { DialogLayer } from './DialogLayer.tsx';
 /**
  * Cost, Efficiency & Provider Intelligence Dashboard + Smart Routing Modal (`pages/workbench/AnalyticsModal.tsx`).
  *
@@ -119,24 +120,12 @@ export function AnalyticsModal({
     setStepDownInput(String(policy.budgetStepDownPct));
   }, [policy?.preset, policy?.dailyUsdCap, policy?.budgetStepDownPct]);
 
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const dailyPoints = report?.daily ?? [];
   const maxDailyTokens = Math.max(1, ...dailyPoints.map((d) => d.tokens));
   const maxModelTokens = Math.max(1, ...(report?.models.map((m) => m.tokens) ?? [1]));
 
   return (
-    <div
-      className="tk-modal-backdrop"
+    <DialogLayer title="Analytics and routing" onDismiss={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -147,9 +136,6 @@ export function AnalyticsModal({
         alignItems: 'center',
         justifyContent: 'center',
         padding: 16,
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
@@ -468,6 +454,6 @@ export function AnalyticsModal({
           </form>
         </div>
       </section>
-    </div>
+    </DialogLayer>
   );
 }
