@@ -1,3 +1,4 @@
+import type { TaskActivity } from './workbench/SessionActivity.tsx';
 import { providerCheck, runtimeForProvider } from '../shared/providerRuntime.ts';
 import type { CheckoutStatus } from '../shared/checkout.ts';
 import { composePrompt, promptError, useSessionValue } from './workbench/sessionWorkflow.ts';
@@ -1575,12 +1576,27 @@ function TaksalIDE() {
   const [doctorLoading, setDoctorLoading] = useState(false);
   const [signingInTarget, setSigningInTarget] = useState<string | null>(null);
   const [doctorReport, setDoctorReport] = useState<EnvironmentDoctorViewReport | null>(null);
-  const [optimisticTurn, setOptimisticTurn] = useSessionValue<{
+  const [optimisticTurn, setOptimisticTurn, submittedTurns] = useSessionValue<{
     readonly sessionId: number;
     readonly prompt: string;
     readonly modelLabel: string;
     readonly startedAt: number;
   } | null>(sid, null);
+  // An answer is seen only in its own chat. A selection in Review or
+  // another view must not silently acknowledge a background completion.
+  const visibleChatId = mainTab === 'workspace' && showChatPane && chatSubTab === 'chat' ? sid : 0;
+  const visibleChat = useRef(visibleChatId);
+  const [updates, setUpdates] = useState<Record<number, 'Ready' | 'Check draft'>>({});
+  useEffect(() => {
+    visibleChat.current = visibleChatId;
+    if (!visibleChatId) return;
+    setUpdates(prev => {
+      if (!prev[visibleChatId]) return prev;
+      const next = { ...prev };
+      delete next[visibleChatId];
+      return next;
+    });
+  }, [visibleChatId]);
   const [turnElapsedSec, setTurnElapsedSec] = useSessionValue(sid, 0);
   const [stagedFilesByWs, setStagedFilesByWs] = useState<Record<number, readonly string[]>>({});
   const [stashCountByWs, setStashCountByWs] = useState<Record<number, number>>({});
@@ -1733,7 +1749,7 @@ function TaksalIDE() {
     setToast((cur) => (cur && cur.tone !== 'bad' ? null : cur));
   }, [mainTab]);
 
-  async function runAction<T>(fn: () => Promise<T>, fallbackOk?: string): Promise<T | undefined> {
+  async function runAction<T>(fn: () => Promise<T>, fallbackOk?: string, turnId?: number): Promise<T | undefined> {
     setBusy(true);
     try {
       const outcome = (await fn()) as
@@ -1749,7 +1765,7 @@ function TaksalIDE() {
         return undefined;
       }
       const msg = outcome?.output?.message || outcome?.message || fallbackOk;
-      if (msg) notify('good', msg);
+      if (msg && (!turnId || visibleChat.current === turnId)) notify('good', msg);
       return outcome as T;
     } catch (err) {
       notify('bad', err instanceof Error ? err.message : String(err));
@@ -2197,7 +2213,7 @@ function TaksalIDE() {
   const overlapCount = Object.keys(fileOverlapsByKey).length;
 
   function sessionLabel(session: { id: number; title: string }) {
-    const draft = draftsBySession[session.id]?.trim();
+    const draft = submittedTurns[session.id]?.prompt.trim() || draftsBySession[session.id]?.trim();
     return session.title === 'New session' && draft ? draft.split('\n')[0]!.slice(0, 80) : session.title;
   }
 
@@ -2210,14 +2226,21 @@ function TaksalIDE() {
     return ids;
   }, [draftsBySession]);
 
-  // One source of truth prevents the old draft being saved under the new ID.
+  // A failed background send can restore text while another task is open.
+  // Write only changed drafts so switching tabs cannot overwrite newer edits.
+  const savedDrafts = useRef(draftsBySession);
   useEffect(() => {
-    if (!sid) return;
+    const previous = savedDrafts.current;
+    if (previous === draftsBySession) return;
     try {
-      const saved = parseDraftMap(window.localStorage.getItem(DRAFT_STORAGE_KEY));
-      window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(updateDraftMap(saved, sid, composerText)));
+      let saved = parseDraftMap(window.localStorage.getItem(DRAFT_STORAGE_KEY));
+      for (const [key, text] of Object.entries(draftsBySession)) {
+        if (text !== previous[key]) saved = updateDraftMap(saved, Number(key), text);
+      }
+      window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(saved));
+      savedDrafts.current = draftsBySession;
     } catch { /* Keep editing in memory if browser storage is unavailable. */ }
-  }, [sid, composerText]);
+  }, [draftsBySession]);
 
   // Build file tree entries for focused workspace.
   const fileTreeEntries = useMemo<FileTreeEntry[]>(() => {
@@ -2659,7 +2682,7 @@ function TaksalIDE() {
         if (sDiff !== 0) return sDiff;
         return String(b.updated_at).localeCompare(String(a.updated_at));
       });
-  }, [sessionList, sidebarQuery, deepSearchHits, attachedBySession, selectedProjectId, workspaceById, draftsBySession]);
+  }, [sessionList, sidebarQuery, deepSearchHits, attachedBySession, selectedProjectId, workspaceById, draftsBySession, submittedTurns]);
 
   const sidebarTree = useMemo(() => {
     const visibleIds = new Set(matchedSessions.map((s) => s.id));
@@ -3375,6 +3398,10 @@ function TaksalIDE() {
       return;
     }
 
+    if (activeSession.status === 'awaiting_approval' || activeSessionApprovals.length) {
+      notify('info', 'Review the pending action first. Your draft is saved.');
+      return;
+    }
     const fullText = fromComposer ? composePrompt(text, attachments, imageAttachments) : text;
     const error = promptError(fullText, isRunning);
     if (error) return notify('bad', error);
@@ -3404,10 +3431,13 @@ function TaksalIDE() {
     });
     setTurnElapsedSec(0);
     try {
-      const result = await runAction(() => cmdSendPrompt.run({ id }, { prompt: fullText }));
+      const result = await runAction(() => cmdSendPrompt.run({ id }, { prompt: fullText }, { quiet: true }), undefined, id);
       // A lost response cannot authorize sending the next message.
       const confirmed = result?.status === 'applied' && typeof result.output?.awaiting_approval === 'boolean';
       if (!confirmed || result.output.awaiting_approval) queuePaused.current.add(id);
+      if (visibleChat.current !== id && (!confirmed || !result.output.awaiting_approval)) {
+        setUpdates(prev => ({ ...prev, [id]: confirmed ? 'Ready' : 'Check draft' }));
+      }
       if (result && !confirmed) notify('info', 'No turn result received. Check the conversation before resending.');
       return confirmed;
     } finally {
@@ -5340,7 +5370,7 @@ function TaksalIDE() {
     }
   }
 
-  const runningCount = sessionList.filter((s) => !s.archived && s.status === 'running').length;
+  const runningCount = sessionList.filter((s) => !s.archived && (s.status === 'running' || submittedTurns[s.id])).length;
 
   // Unified Notification Inbox feed (extracted Wave 52).
   const {
@@ -5637,6 +5667,15 @@ function TaksalIDE() {
 
   // Co-primary drag-resizable IDE layout shell.
   const allNonArchivedSessions = sessionList.filter((s) => !s.archived);
+  const activity = allNonArchivedSessions.flatMap<TaskActivity>(s => {
+    if (visibleChatId === s.id) return [];
+    const status = pendingCountBySession.has(s.id) || s.status === 'awaiting_approval' ? 'Review'
+      : submittedTurns[s.id] || s.status === 'running' ? 'Running' : updates[s.id];
+    if (!status) return [];
+    const workspace = attachedBySession.get(s.id)?.find(a => a.role === 'primary');
+    return [{ id: s.id, status, title: sessionLabel(s), folder: workspace?.folderName ?? workspace?.shortLabel ?? '',
+      path: workspace?.path }];
+  });
   const activeContextLabel =
     activeAttached.length > 0
       ? `${activeAttached.map((a) => a.shortLabel).join(' + ')}${focusedWorkspace?.branch ? ` · ${focusedWorkspace.branch}` : ''}`
@@ -5720,7 +5759,8 @@ function TaksalIDE() {
                 setBottomTab('approvals');
                 setBottomCollapsed(false);
               }}
-              onJumpToSession={focusSession}
+              activity={activity.filter(a => a.status !== 'Review')}
+              onJumpToSession={id => resumeSession(id, true)}
               onFixCi={() => void handleAskAgentToFixCi()}
               onSendComment={(id) => void runAction(() => cmdSendComment.run({ id }, {}))}
               onOpenCommentFile={(wsId, filePath) => {
@@ -5749,6 +5789,8 @@ function TaksalIDE() {
             activeSessionId={activeSession?.id}
             hasActiveSession={Boolean(activeSession)}
             allNonArchivedSessions={allNonArchivedSessions}
+            activity={activity}
+            onOpenActivity={id => resumeSession(id, true)}
             sidebarTree={sidebarTree}
             attachedBySession={attachedBySession}
             pendingCountBySession={pendingCountBySession}
@@ -5763,7 +5805,7 @@ function TaksalIDE() {
               if (!v.trim()) setDeepSearchHits(null);
             }}
             onDeepSearchSubmit={() => void handleDeepSessionSearch()}
-            onSelectSession={id => focusSession(id, {})}
+            onSelectSession={id => focusSession(id, activity.some(a => a.id === id) ? { openChat: true, compose: true } : {})}
             onToggleTreeNode={toggleTreeNode}
             onNewSession={() => openNewSession()}
             onStartHere={workspaceId => void startHere(workspaceId)}

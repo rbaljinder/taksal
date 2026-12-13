@@ -1,3 +1,4 @@
+import { SessionActivity, type TaskActivity } from './SessionActivity.tsx';
 import { FolderIcon } from './LocalFolderPicker.tsx';
 import { shortcut } from './desktopLayout.ts';
 import { resizeKeys } from './desktopControls.tsx';
@@ -42,6 +43,8 @@ export interface SessionTreeSidebarProps<T extends SidebarSessionRecord = Sideba
   readonly dragging: boolean;
   readonly activeSessionId?: number;
   readonly hasActiveSession: boolean;
+  readonly activity: readonly TaskActivity[];
+  readonly onOpenActivity: (id: number) => void;
   readonly allNonArchivedSessions: readonly T[];
   readonly sidebarTree: SidebarTreeData<T>;
   readonly attachedBySession: ReadonlyMap<number, readonly AttachedWorkspaceItem[]>;
@@ -99,6 +102,8 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
   activeSessionId,
   hasActiveSession,
   allNonArchivedSessions,
+  activity,
+  onOpenActivity,
   sidebarTree,
   attachedBySession,
   pendingCountBySession,
@@ -740,6 +745,8 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
             </button>
           )}
         </div>
+
+        <SessionActivity items={activity} onOpen={onOpenActivity}/>
 
         {/* Multi-Project Switcher */}
         {projects.length > 1 && onSelectProject && (

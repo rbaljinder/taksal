@@ -1237,6 +1237,105 @@ function buildSkillsAndBlocks(worktreePath: string, disabledSkills?: readonly st
   };
 }
 
+// Run the same repository hooks and permission checks on operator-edited commands.
+export async function checkCodingTool(ctx: CodingAgentRunContext, call: { name: string; input: Record<string, unknown> }) {
+  // Wave 59: Run programmable PreToolUse lifecycle hooks from `.taksal/hooks.json` first.
+  try {
+    const hookOut = await runRepoLifecycleHooks(ctx.worktreePath, {
+      event: 'PreToolUse',
+      sessionId: ctx.sessionId,
+      workspaceName: ctx.workspaceName,
+      branch: ctx.branch,
+      worktreePath: ctx.worktreePath,
+      toolName: call.name,
+      toolInput: call.input,
+    });
+    if (hookOut.decision === 'block') {
+      return {
+        allow: false as const,
+        reason: hookOut.reason ?? `Blocked by PreToolUse hook "${hookOut.blockedBy ?? 'hook'}".`,
+      };
+    }
+  } catch {
+    // ignore hook runner errors so tool execution stays resilient
+  }
+
+  if (!MUTATING_TOOLS.has(call.name)) return undefined;
+
+  if (ctx.permissionMode === 'plan') {
+    return {
+      allow: false as const,
+      reason: `Plan mode is active (read-only). Tool "${call.name}" cannot modify files or execute commands until Plan mode is toggled off.`,
+    };
+  }
+
+  // Wave 61: Enforce advisory hotspot file leases (.taksal/locks.json) before writes.
+  if ((call.name === 'write_file' || call.name === 'edit_file') && ctx.sessionId != null) {
+    const sid = Number(ctx.sessionId);
+    const relPath = String(call.input.path ?? '');
+    if (Number.isFinite(sid) && sid > 0 && relPath) {
+      const leaseCheck = checkFileLeaseConflict(ctx.worktreePath, relPath, sid);
+      if (leaseCheck.blocked && leaseCheck.holder) {
+        return {
+          allow: false as const,
+          reason: `Hotspot file "${relPath}" is currently leased by ${leaseCheck.holder.agentLabel} (session #${leaseCheck.holder.sessionId} · ${leaseCheck.holder.branch}) until ${leaseCheck.holder.expiresAt}. Coordinate via send_agent_message or wait for release.`,
+        };
+      }
+    }
+  }
+
+  // Enforce `.taksal/permissions.json` deny/ask/allow policy deterministically.
+  const { policy } = loadRepoPermissionPolicy(ctx.worktreePath);
+  let policyCommandDecision: 'allow' | 'ask' | 'deny' | 'default' = 'default';
+  if (call.name === 'write_file' || call.name === 'edit_file') {
+    const relPath = String(call.input.path ?? '');
+    const pathCheck = evaluatePathPermission(policy, relPath);
+    if (pathCheck.decision === 'deny') {
+      return {
+        allow: false as const,
+        reason: `Protected path "${relPath}" is denied by .taksal/permissions.json (rule "${pathCheck.matchedRule ?? ''}").`,
+      };
+    }
+  } else if (call.name === 'run_shell') {
+    const cmd = String(call.input.command ?? '');
+    const cmdCheck = evaluateCommandPermission(policy, cmd);
+    policyCommandDecision = cmdCheck.decision;
+    if (cmdCheck.decision === 'deny') {
+      return {
+        allow: false as const,
+        reason: `Command denied by .taksal/permissions.json (rule "${cmdCheck.matchedRule ?? ''}").`,
+      };
+    }
+  }
+
+  // Full Access explicitly bypasses Sandbox approval pauses (after deny rules & PreToolUse hooks).
+  if (ctx.fullAccess) {
+    return undefined;
+  }
+  if (policyCommandDecision === 'allow') {
+    return undefined;
+  }
+
+  const risk = assessRisk(call.name, call.input);
+  const isExternalOrScopeChange = risk === 'high' || call.name === 'attach_repository';
+  const needsGate =
+    policyCommandDecision === 'ask' ||
+    ctx.permissionMode === 'ask' ||
+    (ctx.permissionMode === 'auto' && isExternalOrScopeChange);
+
+  if (needsGate) {
+    return {
+      pause: {
+        risk,
+        summary: summarizeToolCall(call.name, call.input),
+        payload: { tool: call.name, input: call.input },
+      },
+    };
+  }
+
+  return undefined;
+}
+
 /**
  * Construct the authority-aware Mistri 1.5.1 `AgentDefinition` for a Taksal session.
  * Uses Mistri's native `beforeTool` `{ pause }` gate so approval-gated turns
@@ -1411,103 +1510,7 @@ export function buildCodingAgent(ctx: CodingAgentRunContext): AgentDefinition {
         }
         return { extraSystem: extra.join('\n') };
       },
-      async beforeTool(call: { name: string; input: Record<string, unknown> }) {
-        // Wave 59: Run programmable PreToolUse lifecycle hooks from `.taksal/hooks.json` first.
-        try {
-          const hookOut = await runRepoLifecycleHooks(ctx.worktreePath, {
-            event: 'PreToolUse',
-            sessionId: ctx.sessionId,
-            workspaceName: ctx.workspaceName,
-            branch: ctx.branch,
-            worktreePath: ctx.worktreePath,
-            toolName: call.name,
-            toolInput: call.input,
-          });
-          if (hookOut.decision === 'block') {
-            return {
-              allow: false,
-              reason: hookOut.reason ?? `Blocked by PreToolUse hook "${hookOut.blockedBy ?? 'hook'}".`,
-            };
-          }
-        } catch {
-          // ignore hook runner errors so tool execution stays resilient
-        }
-
-        if (!MUTATING_TOOLS.has(call.name)) return undefined;
-
-        if (ctx.permissionMode === 'plan') {
-          return {
-            allow: false,
-            reason: `Plan mode is active (read-only). Tool "${call.name}" cannot modify files or execute commands until Plan mode is toggled off.`,
-          };
-        }
-
-        // Wave 61: Enforce advisory hotspot file leases (.taksal/locks.json) before writes.
-        if ((call.name === 'write_file' || call.name === 'edit_file') && ctx.sessionId != null) {
-          const sid = Number(ctx.sessionId);
-          const relPath = String(call.input.path ?? '');
-          if (Number.isFinite(sid) && sid > 0 && relPath) {
-            const leaseCheck = checkFileLeaseConflict(ctx.worktreePath, relPath, sid);
-            if (leaseCheck.blocked && leaseCheck.holder) {
-              return {
-                allow: false,
-                reason: `Hotspot file "${relPath}" is currently leased by ${leaseCheck.holder.agentLabel} (session #${leaseCheck.holder.sessionId} · ${leaseCheck.holder.branch}) until ${leaseCheck.holder.expiresAt}. Coordinate via send_agent_message or wait for release.`,
-              };
-            }
-          }
-        }
-
-        // Enforce `.taksal/permissions.json` deny/ask/allow policy deterministically.
-        const { policy } = loadRepoPermissionPolicy(ctx.worktreePath);
-        let policyCommandDecision: 'allow' | 'ask' | 'deny' | 'default' = 'default';
-        if (call.name === 'write_file' || call.name === 'edit_file') {
-          const relPath = String(call.input.path ?? '');
-          const pathCheck = evaluatePathPermission(policy, relPath);
-          if (pathCheck.decision === 'deny') {
-            return {
-              allow: false,
-              reason: `Protected path "${relPath}" is denied by .taksal/permissions.json (rule "${pathCheck.matchedRule ?? ''}").`,
-            };
-          }
-        } else if (call.name === 'run_shell') {
-          const cmd = String(call.input.command ?? '');
-          const cmdCheck = evaluateCommandPermission(policy, cmd);
-          policyCommandDecision = cmdCheck.decision;
-          if (cmdCheck.decision === 'deny') {
-            return {
-              allow: false,
-              reason: `Command denied by .taksal/permissions.json (rule "${cmdCheck.matchedRule ?? ''}").`,
-            };
-          }
-        }
-
-        // Full Access explicitly bypasses Sandbox approval pauses (after deny rules & PreToolUse hooks).
-        if (ctx.fullAccess) {
-          return undefined;
-        }
-        if (policyCommandDecision === 'allow') {
-          return undefined;
-        }
-
-        const risk = assessRisk(call.name, call.input);
-        const isExternalOrScopeChange = risk === 'high' || call.name === 'attach_repository';
-        const needsGate =
-          policyCommandDecision === 'ask' ||
-          ctx.permissionMode === 'ask' ||
-          (ctx.permissionMode === 'auto' && isExternalOrScopeChange);
-
-        if (needsGate) {
-          return {
-            pause: {
-              risk,
-              summary: summarizeToolCall(call.name, call.input),
-              payload: { tool: call.name, input: call.input },
-            },
-          };
-        }
-
-        return undefined;
-      },
+      beforeTool: call => checkCodingTool(ctx, call),
       async afterTool(call: { name: string; input?: Record<string, unknown> }, outcome: { result: string }) {
         let nextResult = redactSecrets(outcome.result);
         try {

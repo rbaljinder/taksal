@@ -49,6 +49,25 @@ export interface ComposerApprovalBannerItem {
   readonly risk: 'low' | 'medium' | 'high';
 }
 
+function ApprovalDetails({ request }: { request: ComposerApprovalBannerItem }) {
+  const input = request.input as Record<string, unknown> | undefined;
+  if (input == null) return null;
+  const write = request.tool === 'write_file' && typeof input.content === 'string';
+  const edit = request.tool === 'edit_file' && typeof input.old_text === 'string' && typeof input.new_text === 'string';
+  return (
+    <details className="tk-request-details">
+      <summary>{write ? 'Preview file' : edit ? 'Preview changes' : 'Request details'}</summary>
+      {write ? <pre>{String(input.content)}</pre> : edit ? (
+        <>
+          <strong>Before</strong><pre>{String(input.old_text)}</pre>
+          <strong>After</strong><pre>{String(input.new_text)}</pre>
+        </>
+      ) : <pre>{JSON.stringify(input, null, 2)}</pre>}
+      {(write || edit) && <details><summary>Request details</summary><pre>{JSON.stringify(input, null, 2)}</pre></details>}
+    </details>
+  );
+}
+
 export interface ComposerMentionCandidate {
   readonly id: string;
   readonly kind: 'diff' | 'pr' | 'verify' | 'process' | 'file' | 'skill' | 'codebase' | 'spec';
@@ -284,6 +303,7 @@ export function ComposerDock({
 
   const isPlanMode = activeSession?.permission_mode === 'plan';
   const isFullAccess = !isPlanMode && Boolean(activeSession?.full_access);
+  const waiting = activeSession?.status === 'awaiting_approval' || activeSessionApprovals.length > 0;
   const isActiveRunning = activeSession?.status === 'running' || isStreamingTurn;
   const detectedTracebackFrames = useMemo(() => extractTracebackFrames(composerText, 5), [composerText]);
 
@@ -510,7 +530,7 @@ export function ComposerDock({
         >
           {activeSessionApprovals.map((ap) => {
             const isEditing = editingApprovalId === ap.id;
-            const command = typeof ap.input === 'object' && ap.input && 'command' in ap.input && typeof ap.input.command === 'string'
+            const command = ap.tool === 'run_shell' && typeof ap.input === 'object' && ap.input && 'command' in ap.input && typeof ap.input.command === 'string'
               ? ap.input.command : undefined;
             return (
               <div key={ap.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -533,8 +553,10 @@ export function ComposerDock({
                       }}
                       title={`${ap.tool}: ${ap.summary}`}
                     >
-                      <strong style={{ fontWeight: 600, color: 'var(--status-warning)' }}>Needs you · {ap.risk}</strong>{' '}
-                      <span style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--ink)' }}>{ap.summary}</span>
+                      <strong style={{ fontWeight: 600, color: 'var(--status-warning)' }}>Review · {ap.risk} risk</strong>{' '}
+                      <span style={{ display: 'block', fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--ink)' }}>
+                        {ap.summary.replace(/^write_file /, 'Write ').replace(/^edit_file /, 'Edit ')}
+                      </span>
                     </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
@@ -586,8 +608,7 @@ export function ComposerDock({
                     </button>
                   </div>
                 </div>
-                {ap.input != null && <details><summary>Request details</summary>
-                  <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(ap.input, null, 2)}</pre></details>}
+                <ApprovalDetails request={ap}/>
                 {isEditing && (
                   <TextArea
                     label="Edited command preview"
@@ -1197,7 +1218,7 @@ export function ComposerDock({
             }
             await onSubmit(text);
           }}
-          submitLabel={isActiveRunning ? 'Queue ↵' : demoMode && !composerText.trimStart().startsWith('/') ? 'Run demo ↵' : 'Send ↵'}
+          submitLabel={waiting ? 'Review first' : isActiveRunning ? 'Queue ↵' : demoMode && !composerText.trimStart().startsWith('/') ? 'Run demo ↵' : 'Send ↵'}
           busy={busy && !isActiveRunning}
           rows={2}
           disabled={!activeSession || activeSession.status === 'stopped'}
@@ -1205,7 +1226,8 @@ export function ComposerDock({
           onRemoveAttachment={onRemoveAttachment}
           placeholder={
             activeSession
-              ? isActiveRunning
+              ? waiting ? 'Draft a follow-up while you review the request…'
+              : isActiveRunning
                 ? `Type a follow-up to queue while "${activeSession.title}" runs… (Enter to queue · ${shortcut('⌘Enter')} to steer now)`
                 : isPlanMode
                   ? `Plan architecture read-only (${activeAttached.map((a) => a.shortLabel).join(' + ')})…`

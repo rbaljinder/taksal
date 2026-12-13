@@ -1046,6 +1046,17 @@ export const TAKSAL_CSS = `
   .tk-destination.tk-seg-track { height:34px; flex-shrink:0; padding:3px; }
   .tk-destination .tk-seg { flex:1; height:100%; font-size:12px; }
   .tk-folder-group { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; }
+  .tk-task-activity { flex-shrink:0; max-height:min(22vh,166px); overflow:auto; padding:5px 7px; border-bottom:1px solid var(--line); }
+  .tk-task-activity button { display:grid; grid-template-columns:auto minmax(0,1fr); width:100%; align-items:center;
+    text-align:left; gap:2px 8px; padding:7px 9px; border:0; border-radius:7px; background:none; color:var(--ink); cursor:pointer; }
+  .tk-task-activity button:hover, .tk-task-activity button:focus-visible { background:var(--raised); }
+  .tk-task-activity span { display:flex; align-items:center; gap:5px; font-size:11px; font-weight:600; color:var(--accent); }
+  .tk-task-activity span::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor; }
+  .tk-task-activity span[data-state=Ready] { color:var(--status-good); }
+  .tk-task-activity span[data-state=Review], .tk-task-activity span[data-state="Check draft"] { color:var(--status-warning); }
+  .tk-task-activity small, .tk-task-activity strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tk-task-activity small { color:var(--ink-muted); font-size:11px; text-align:right; }
+  .tk-task-activity strong { grid-column:1/-1; font-size:12.5px; font-weight:500; }
   .tk-folder-heading { display:flex; align-items:center; gap:3px; }
   .tk-folder-heading > button:first-child { flex:1; display:flex; min-width:0; align-items:center; gap:6px;
     background:none; border:0; text-align:left; padding:5px 4px; cursor:pointer; font:inherit; border-radius:6px; color:var(--ink-muted); }
@@ -2532,6 +2543,10 @@ export const TAKSAL_CSS = `
   .tk-chat-dock .tk-approval-banner { max-height: 20vh; overflow:auto; }
   .tk-chat-dock .tk-approval-banner > div > div:first-child { flex-wrap:wrap; }
   .tk-chat-dock .tk-approval-banner > div > div:first-child > div:first-child { flex:1 1 180px; }
+  .tk-chat-dock .tk-approval-banner:has(details[open],textarea) { max-height:36vh; }
+  .tk-request-details { min-width:0; font-size:12px; }
+  .tk-request-details summary { color:var(--accent); cursor:pointer; padding:3px 0; }
+  .tk-request-details pre { margin:5px 0; padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--surface); white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.55 var(--mono); }
   .tk-approval-banner button[hidden] { display:none; }
 
   .tk-work-pair { display:grid; flex-shrink:0; gap:20px; align-items:start; }
