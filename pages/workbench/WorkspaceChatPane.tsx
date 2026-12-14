@@ -20,7 +20,7 @@ import {
 } from '@mistriwork/agent-ui';
 import type { CheckoutStatus } from '../../shared/checkout.ts';
 import { SessionWelcome } from './SessionWelcome.tsx';
-import { ChatThreadView } from './ChatThreadView.tsx';
+import { ChatThreadView, type HistoryPage } from './ChatThreadView.tsx';
 import {
   ComposerDock,
   type ComposerDockProps,
@@ -43,7 +43,9 @@ export interface WorkspaceChatPaneProps {
   readonly checkoutStatus?: CheckoutStatus | null;
   readonly onRefreshCheckout: () => void;
   readonly onReviewCheckout: () => void;
-  readonly threadPositions: Map<number, number>;
+  readonly history: HistoryPage;
+  readonly archived: boolean;
+  readonly taskLoading: boolean;
   readonly doctorLoading: boolean;
   readonly showDiffPane: boolean;
   readonly chatRatio: number;
@@ -76,6 +78,10 @@ export interface WorkspaceChatPaneProps {
   readonly onExportSessionMarkdown: () => void;
   readonly onExportReplayHtml: () => void;
   readonly doctorReport: EnvironmentDoctorViewReport | null;
+  readonly interrupted?: { draft: string; reattach: boolean };
+  readonly onDismissInterrupted: () => void;
+  readonly onRestoreTask: () => void;
+  readonly needsSetup: boolean;
   readonly demoMode: boolean;
   readonly onOpenDoctor: () => void;
   readonly onBrowseCodeAndDiff: () => void;
@@ -300,19 +306,22 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
-          <strong
-            style={{
-              fontSize: 12.5,
-              fontWeight: 600,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              minWidth: 0,
-            }}
-            title={`${activeSession?.title ?? 'Agent Chat'} · ${checkout} · ${location ?? 'path unavailable'}`}
-          >
-            {activeSession?.title ?? 'Agent Chat'}
-          </strong>
+          <div className="tk-task-heading">
+            <strong
+              style={{
+                fontSize: 12.5,
+                fontWeight: 600,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                minWidth: 0,
+              }}
+              title={`${activeSession?.title ?? 'Agent Chat'} · ${checkout} · ${location ?? 'path unavailable'}`}
+            >
+              {activeSession?.title ?? 'Agent Chat'}
+            </strong>
+            {location && <small title={location}><bdi dir="ltr">{location.split(/[\\/]/).filter(Boolean).slice(-2).join('/')}</bdi></small>}
+          </div>
           <div className="tk-seg-track" style={{ flexShrink: 0 }}>
             {(
               [
@@ -488,8 +497,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
             </div>
           ) : (
             <ChatThreadView key={activeSession?.id}
-              positions={props.threadPositions}
-              sessionId={activeSession?.id ?? 0}
+              history={props.history}
               messages={threadMessages}
               themeMode={resolvedTheme}
               compactMeta={compactChatMeta}
@@ -576,7 +584,21 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
             <button type="button" style={{ marginLeft: 'auto' }} className="tk-ghost tk-ghost-sm" onClick={onCancelActiveTurn}>Stop turn</button>
           </div>
         )}
-        <ComposerDock key={activeSession?.id}
+        {props.interrupted && !props.archived && !props.taskLoading && <div role="status" className="tk-history-state">
+          Delivery unconfirmed. Check the thread before resending. {props.interrupted.reattach && 'Select attachments again.'}
+          <button type="button" className="tk-btn-secondary" onClick={() => {
+            const draft = props.interrupted?.draft;
+            if (draft && draft !== composerText) onComposerTextChange([draft, composerText].filter(Boolean).join('\n'));
+            props.onDismissInterrupted();
+          }}>Review draft</button>
+          <button type="button" className="tk-ghost" onClick={props.onDismissInterrupted}>Dismiss</button>
+        </div>}
+        {props.needsSetup && <div role="status" className="tk-history-state">
+          The selected agent needs setup. Your draft is saved. <button type="button" className="tk-btn-secondary" onClick={onOpenDoctor}>Set up agent</button>
+        </div>}
+        {props.archived || props.taskLoading ? (
+          <div role="status" className="tk-history-state">{props.archived ? <>Archived task · Restore this session to reply. <button className="tk-btn-secondary" type="button" disabled={busy} onClick={props.onRestoreTask}>Restore task</button></> : 'Opening workspace…'}</div>
+        ) : <ComposerDock key={activeSession?.id}
           demoMode={props.demoMode}
           activeSession={activeSession ?? undefined}
           activeAttached={activeAttached}
@@ -629,7 +651,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
           retryBanner={retryBanner}
           onRetryLastTurn={onRetryLastTurn}
           onResumeInterruptedTurn={onResumeInterruptedTurn}
-        />
+        />}
       </div>
     </section>
   );

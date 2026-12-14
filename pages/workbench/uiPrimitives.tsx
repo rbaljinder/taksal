@@ -72,6 +72,8 @@ export interface GithubPrUiState {
 }
 
 export interface DeepSessionSearchHit {
+  readonly available: boolean;
+  readonly folder: string;
   readonly session_id: number;
   readonly parent_session_id: number;
   readonly title: string;

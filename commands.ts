@@ -11,7 +11,7 @@
  */
 import { inspectLocalFolder, listLocalFolders } from './server/localFolders.ts';
 import { runtimeForProvider } from './shared/providerRuntime.ts';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import {
   bool,
   defineCommand,
@@ -30,6 +30,7 @@ import {
   checkCodingTool,
   closePooledAcpRuntime,
   deriveSmartSessionTitle,
+  AgentRuntimeUnavailable,
   executeCodingTurn,
   executeStandaloneApprovedTool,
   isGenericSessionTitle,
@@ -1081,9 +1082,10 @@ export const sendPrompt = defineCommand({
       placeholder: 'Inspect the worktree and create src/limiter.ts with unit tests...',
     }),
   },
-  output: shape({ message: text({ max: 240 }), awaiting_approval: bool() }),
+  output: shape({ message: text({ max: 240 }), awaiting_approval: bool(), cancelled: bool() }),
   async prepare({ record, sources, actor, now }, input) {
     if (record.status === 'stopped') refuse('Session is stopped.');
+    if (record.archived) refuse('Restore the session before sending a message.');
     if (record.status === 'awaiting_approval') {
       refuse('Session is awaiting approval. Approve or deny pending requests first.');
     }
@@ -1099,6 +1101,7 @@ export const sendPrompt = defineCommand({
 
     const ws = await sources.taksal.workspace.get(record.workspace_id);
     if (ws.status === 'archived') refuse('Cannot run prompts on an archived workspace.');
+    if (!folderAvailable(ws.worktree_path)) refuse('The task folder is unavailable. Check its location before retrying.');
 
     const allRepos = await sources.taksal.repository.where({ active: true });
     const repoById = new Map(allRepos.map((r) => [r.id, r]));
@@ -1153,10 +1156,8 @@ export const sendPrompt = defineCommand({
     }> = [];
 
     const accounts = await sources.taksal.provider_account.where().orderBy('priority', 'asc');
-    const priorMessages = await sources.taksal.message
-      .where({ session_id: record.id })
-      .orderBy('created_at', 'asc')
-      .limit(30);
+    const priorMessages = [...await sources.taksal.message.where({ session_id: record.id })
+      .orderBy('id', 'desc').limit(30)].reverse();
 
     const sessionProcs = await sources.taksal.session_process.where({ session_id: record.id });
     const activeProc = sessionProcs.find(
@@ -1352,6 +1353,9 @@ export const sendPrompt = defineCommand({
       model: chain.model,
       principal: { accountId: actor.id ?? 'operator', roles: actor.roles?.length ? actor.roles : ['operator'] },
       history,
+    }).catch(error => {
+      if (error instanceof AgentRuntimeUnavailable) refuse(error.message);
+      throw error;
     });
 
     if (existsSync(ws.worktree_path)) {
@@ -1421,7 +1425,8 @@ export const sendPrompt = defineCommand({
       prefixChars,
       turnIndex: record.turns_count ?? 0,
     });
-    const split = hasStructuredUsage
+    const cancelled = /cancel|abort/i.test(String(turn.stopReason ?? ''));
+    const split = hasStructuredUsage || cancelled
       ? {
           inputTokens: liveInput,
           cachedTokens: liveCached,
@@ -1434,19 +1439,23 @@ export const sendPrompt = defineCommand({
         : split.inputTokens + split.cachedTokens + split.outputTokens;
     // The resolver keeps the requested model for routing. A native demo turn
     // must not be attributed or billed to that account. ACP runs independently.
-    const localDemo = (record.runtime_kind ?? 'native') === 'native' && chain.isOfflineFallback;
+    const cli = record.runtime_kind && record.runtime_kind !== 'native' ? record.runtime_kind : null;
+    const cliAccount = cli && accounts.find(a => a.id === record.provider_account_id && runtimeForProvider(a.provider) === cli);
+    const localDemo = !cli && chain.isOfflineFallback;
+    const modelId = cli ? cliAccount?.model_id || cli : localDemo ? 'taksal-local' : chain.modelId;
     const turnCostUsd = localDemo ? 0 : estimateSplitTokenCost({
       inputTokens: split.inputTokens,
       cachedTokens: split.cachedTokens,
       outputTokens: split.outputTokens,
-      modelId: chain.modelId,
+      modelId,
     });
 
     return {
+      cancelled,
       userStamp: stamp,
       defaultTitle: primaryRepo ? `Work on ${primaryRepo.name}`.slice(0, 140) : null,
-      modelId: localDemo ? 'taksal-local' : chain.modelId,
-      accountId: localDemo ? null : chain.accountId,
+      modelId,
+      accountId: cli ? cliAccount?.id ?? null : localDemo ? null : chain.accountId,
       failedModels,
       turnText,
       reasoning: joinReasoning(turn.reasoning),
@@ -1688,7 +1697,8 @@ export const sendPrompt = defineCommand({
 
     return {
       awaiting_approval: nextStatus === 'awaiting_approval',
-      message:
+      cancelled: prepared.cancelled,
+      message: prepared.cancelled ? 'Turn cancelled. Follow-ups paused.' :
         prepared.pendingToolCalls.length > 0
           ? 'Review the next action to continue.'
           : prepared.modelId === 'taksal-local'
@@ -2902,12 +2912,18 @@ export const archiveSession = defineCommand({
   },
 });
 
+function folderAvailable(path: string) {
+  try { return statSync(path).isDirectory(); }
+  catch { return false; }
+}
+
 /** 31. Cross-Session Search: search across all sessions, subagents, repos, branches, and message transcripts. */
 export const searchSessions = defineCommand({
   source: home,
   target: 'session',
   sources: { taksal: ['session', 'workspace', 'repository', 'session_workspace', 'message'] } as const,
   input: {
+    offset: field.number({ optional: true, integer: true, min: 0 }),
     query: field.text({ optional: true, max: 200, placeholder: 'Search sessions, subagents, repos, or messages…' }),
     status: field.choice(['all', 'running', 'awaiting_approval', 'idle', 'completed', 'failed', 'stopped'] as const, {
       optional: true,
@@ -2927,6 +2943,8 @@ export const searchSessions = defineCommand({
         pinned: bool(),
         archived: bool(),
         repos: text({ max: 240 }),
+        folder: text({ max: 4096 }),
+        available: bool(),
         branch: text({ max: 120 }),
         match_source: text({ max: 40 }),
         snippet: text({ max: 220 }),
@@ -2958,8 +2976,10 @@ export const searchSessions = defineCommand({
     if (needle) {
       for (const m of allMessages) {
         if (msgMatchBySession.has(m.session_id)) continue;
-        if (m.content.toLowerCase().includes(needle)) {
-          msgMatchBySession.set(m.session_id, m.content.replace(/\s+/g, ' ').trim().slice(0, 180));
+        const index = m.content.toLowerCase().indexOf(needle);
+        if (index >= 0) {
+          const start = Math.max(0, index - Math.min(50, 210 - needle.length));
+          msgMatchBySession.set(m.session_id, (start ? '…' : '') + m.content.slice(start, start + 210).replace(/\s+/g, ' ').trim());
         }
       }
     }
@@ -2973,6 +2993,7 @@ export const searchSessions = defineCommand({
       pinned: boolean;
       archived: boolean;
       repos: string;
+      folder: string;
       branch: string;
       match_source: string;
       snippet: string;
@@ -3003,7 +3024,9 @@ export const searchSessions = defineCommand({
       }
 
       const reposText = repoLabels.join(', ').slice(0, 240);
-      const branch = primaryWs?.branch ?? '';
+      const folder = primaryWs?.worktree_path ?? '';
+      const branch = primaryWs && folder === repoById.get(primaryWs.repository_id)?.local_path
+        ? primaryWs.base_branch : primaryWs?.branch ?? '';
       let matchSource = 'all';
       let snippet = `${s.agent_role} · ${branch || 'no branch'}`;
 
@@ -3011,7 +3034,7 @@ export const searchSessions = defineCommand({
         if (s.title.toLowerCase().includes(needle) || s.agent_role.toLowerCase().includes(needle)) {
           matchSource = s.parent_session_id ? 'subagent' : 'title';
           snippet = s.title;
-        } else if (reposText.toLowerCase().includes(needle) || branch.toLowerCase().includes(needle)) {
+        } else if (folder.toLowerCase().includes(needle) || reposText.toLowerCase().includes(needle) || branch.toLowerCase().includes(needle)) {
           matchSource = 'repo';
           snippet = `${reposText} (${branch})`;
         } else if (msgMatchBySession.has(s.id)) {
@@ -3031,6 +3054,7 @@ export const searchSessions = defineCommand({
         pinned: Boolean(s.pinned),
         archived: Boolean(s.archived),
         repos: reposText,
+        folder: folder.slice(0, 4096),
         branch: branch.slice(0, 120),
         match_source: matchSource,
         snippet: snippet.slice(0, 220),
@@ -3040,7 +3064,8 @@ export const searchSessions = defineCommand({
     hits.sort((a, b) => Number(b.pinned) - Number(a.pinned));
     return {
       total: hits.length,
-      hits: hits.slice(0, 40),
+      hits: hits.slice(input.offset ?? 0, (input.offset ?? 0) + 40)
+        .map(hit => ({ ...hit, available: folderAvailable(hit.folder) })),
     };
   },
   async handle({ prepared }) {

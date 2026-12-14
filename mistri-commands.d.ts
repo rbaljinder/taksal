@@ -36,7 +36,7 @@ export type Commands = {
   discoverSessionServices: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["discoverSessionServices"]> };
   dispatchGithubWorkflowCmd: { target: "repository"; targets: "one"; input: "repo_slug" | "workflow_file" | "ref" | "inputs_json"; output: CommandOutput<CommandModule["dispatchGithubWorkflowCmd"]> };
   draftPrProofBody: { target: "workspace"; targets: "one"; input: "ticket_refs_json"; output: CommandOutput<CommandModule["draftPrProofBody"]> };
-  exportSessionReplayCmd: { target: "session"; targets: "one"; input: "format"; output: CommandOutput<CommandModule["exportSessionReplayCmd"]> };
+  exportSessionReplayCmd: { target: "session"; targets: "one"; input: "offset" | "format"; output: CommandOutput<CommandModule["exportSessionReplayCmd"]> };
   fetchFailedCi: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["fetchFailedCi"]> };
   findSymbolReferencesCmd: { target: "workspace"; targets: "one"; input: "symbol"; output: CommandOutput<CommandModule["findSymbolReferencesCmd"]> };
   fixAllPrThreads: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["fixAllPrThreads"]> };
@@ -113,7 +113,7 @@ export type Commands = {
   saveWorkflowTemplateCmd: { target: "repository"; targets: "one"; input: "name" | "description" | "nodes_json"; output: CommandOutput<CommandModule["saveWorkflowTemplateCmd"]> };
   saveWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path" | "content"; output: CommandOutput<CommandModule["saveWorktreeFile"]> };
   searchSessionWorkspaces: { target: "session"; targets: "one"; input: "query" | "max_hits" | "regex" | "case_sensitive" | "glob" | "scope"; output: CommandOutput<CommandModule["searchSessionWorkspaces"]> };
-  searchSessions: { target: "session"; targets: "one"; input: "query" | "status" | "repository_id" | "include_archived"; output: CommandOutput<CommandModule["searchSessions"]> };
+  searchSessions: { target: "session"; targets: "one"; input: "offset" | "query" | "status" | "repository_id" | "include_archived"; output: CommandOutput<CommandModule["searchSessions"]> };
   searchSymbolsAndFiles: { target: "session"; targets: "one"; input: "query"; output: CommandOutput<CommandModule["searchSymbolsAndFiles"]> };
   searchUnifiedHistory: { target: "session"; targets: "one"; input: "query" | "limit"; output: CommandOutput<CommandModule["searchUnifiedHistory"]> };
   searchWorktree: { target: "workspace"; targets: "one"; input: "query" | "max_hits"; output: CommandOutput<CommandModule["searchWorktree"]> };

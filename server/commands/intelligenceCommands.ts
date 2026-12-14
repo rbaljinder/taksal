@@ -4,6 +4,7 @@
  *
  * Wave 36 architectural decomposition out of `commands.ts`.
  */
+import { createHash } from 'node:crypto';
 import {
   bool,
   defineCommand,
@@ -474,12 +475,15 @@ export const exportSessionReplayCmd = defineCommand({
   read: ['session'],
   write: [],
   input: {
+    offset: field.number({ optional: true, integer: true, min: 0 }),
     format: field.text({ max: 16, optional: true }),
   },
   output: shape({
     filename: text({ max: 120 }),
     mime_type: text({ max: 64 }),
-    content: text({ max: 600_000 }),
+    content: text({ max: 240_000 }),
+    next_offset: int(),
+    digest: text({ max: 64 }),
     summary: text({ max: 240 }),
   }),
   async prepare({ record, sources }, input) {
@@ -513,7 +517,6 @@ export const exportSessionReplayCmd = defineCommand({
       updatedAt: String(record.updated_at ?? ''),
       messages: [...messages]
         .sort((a, b) => a.id - b.id)
-        .slice(-120)
         .map((m) => ({
           role: m.role,
           content: m.content,
@@ -567,10 +570,20 @@ export const exportSessionReplayCmd = defineCommand({
     const fmt = input.format?.trim().toLowerCase() === 'md' ? 'md' : 'html';
     const content =
       fmt === 'md' ? buildSessionReplayMarkdown(replayInput) : buildSessionReplayHtml(replayInput);
+    // Each command result has a bounded payload. Never splice two revisions together.
+    const start = input.offset ?? 0;
+    // Mistri caps the entire serialized result at 256 KiB, including JSON escapes.
+    let end = Math.min(start + 240_000, content.length);
+    while (Buffer.byteLength(JSON.stringify(content.slice(start, end))) > 240_000) {
+      end = start + Math.floor((end - start) / 2);
+    }
+    if (end < content.length && /[\uD800-\uDBFF]/.test(content.charAt(end - 1))) end--;
     return {
       filename: `taksal-replay-${record.id}.${fmt}`,
       mime_type: fmt === 'md' ? 'text/markdown;charset=utf-8' : 'text/html;charset=utf-8',
-      content: content.slice(0, 595_000),
+      content: content.slice(start, end),
+      next_offset: end < content.length ? end : 0,
+      digest: createHash('sha256').update(content).digest('hex'),
       summary: `Exported ${fmt.toUpperCase()} replay report for session #${record.id} (${replayInput.messages.length} messages).`,
     };
   },

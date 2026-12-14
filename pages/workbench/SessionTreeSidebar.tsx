@@ -52,7 +52,6 @@ export interface SessionTreeSidebarProps<T extends SidebarSessionRecord = Sideba
   readonly watchedSessionIds: readonly number[];
   readonly collapsedTreeNodes: Readonly<Record<string, boolean>>;
   readonly sidebarQuery: string;
-  readonly deepSearching: boolean;
   readonly inlineRenameId: number | null;
   readonly inlineRenameText: string;
   readonly onSidebarQueryChange: (value: string) => void;
@@ -110,7 +109,6 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
   watchedSessionIds,
   collapsedTreeNodes,
   sidebarQuery,
-  deepSearching,
   inlineRenameId,
   inlineRenameText,
   onSidebarQueryChange,
@@ -815,8 +813,11 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
               labelHidden
               value={sidebarQuery}
               onValueChange={onSidebarQueryChange}
-              placeholder={deepSearching ? 'Searching transcripts…' : 'Find a task or folder…'}
+              placeholder="Find a task or folder…"
             />
+            <button type="submit" className="tk-all-tasks" title="Search every task and transcript">
+              Search all tasks <span>↵</span>
+            </button>
           </form>
         </div>
 

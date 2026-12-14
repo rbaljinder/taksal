@@ -10,6 +10,7 @@
  *   tool steps (`▸ Thought process · 3 steps` / `● Thinking…`), zero boxes inside boxes.
  * - Sticky auto-scroll that respects manual user scroll-up.
  */
+import { readPoint, saveLocal, type ReadingPoint } from './continuity.ts';
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Checkbox, TextArea } from '@mistriwork/mistri/page';
 import { marked, type Token, type Tokens } from 'marked';
@@ -465,7 +466,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
     const numericId = Number(msg.id);
     const canEditFork = !isSteer && Boolean(onEditAndFork) && Number.isFinite(numericId) && numericId > 0;
     return (
-      <article className={`tk-chat-row ${isSteer ? 'tk-chat-steer' : 'tk-chat-user'}`} data-role={msg.role}>
+      <article data-message-id={msg.id} className={`tk-chat-row ${isSteer ? 'tk-chat-steer' : 'tk-chat-user'}`} data-role={msg.role}>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, width: '100%' }}>
           {editingFork ? (
             <div
@@ -568,7 +569,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
 
   if (msg.role === 'system') {
     return (
-      <article
+      <article data-message-id={msg.id}
         className="tk-chat-row tk-chat-system"
         data-role="system"
         style={{
@@ -593,7 +594,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
         : null;
 
   return (
-    <article className="tk-chat-row tk-chat-assistant" data-role={msg.role} data-streaming={isStreaming ? 'true' : undefined}>
+    <article data-message-id={msg.id} className="tk-chat-row tk-chat-assistant" data-role={msg.role} data-streaming={isStreaming ? 'true' : undefined}>
       <header className="tk-chat-head">
         <div className="tk-chat-head-left">
           <span className="tk-chat-speaker">{speakerRoleTag ?? 'Taksal'}</span>
@@ -730,11 +731,23 @@ const ChatMessageRow = memo(function ChatMessageRow({
   );
 });
 
-const THREAD_WINDOW_THRESHOLD = 36;
-const THREAD_WINDOW_STEP = 30;
+export interface HistoryPage {
+  key: string;
+  more: boolean;
+  loading: boolean;
+  failed: boolean;
+  load: () => void;
+}
+
+function readingPoint(el: HTMLElement): ReadingPoint | undefined {
+  const top = el.scrollTop;
+  for (const row of el.querySelectorAll<HTMLElement>('[data-message-id]')) {
+    if (row.offsetTop + row.offsetHeight > top && row.dataset.messageId) return { id: row.dataset.messageId, offset: row.offsetTop - top };
+  }
+}
 
 export function ChatThreadView({
-  sessionId, positions,
+  history,
   messages,
   themeMode,
   compactMeta,
@@ -752,8 +765,7 @@ export function ChatThreadView({
   emptyContext,
   onPickStarter,
 }: {
-  readonly sessionId: number;
-  readonly positions: Map<number, number>;
+  readonly history: HistoryPage;
   readonly messages: readonly AgentThreadMessage[];
   readonly themeMode: 'dark' | 'light';
   readonly compactMeta?: boolean;
@@ -785,43 +797,52 @@ export function ChatThreadView({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottomRef = useRef(true);
   const [showJumpBtn, setShowJumpBtn] = useState(false);
-  const [visibleTailCount, setVisibleTailCount] = useState(THREAD_WINDOW_STEP);
+  const [initial] = useState(() => readPoint(history.key));
+  const anchor = useRef(initial);
+  const requested = useRef<string | undefined>(undefined);
+  const oldest = String(messages[0]?.id ?? '');
+  const loadEarlier = () => {
+    if (history.loading || !history.more || !scrollRef.current) return;
+    anchor.current = readingPoint(scrollRef.current);
+    requested.current = oldest;
+    history.load();
+  };
 
-  const firstMessageKey = messages[0]?.id ?? '';
-  useEffect(() => {
-    setVisibleTailCount(THREAD_WINDOW_STEP);
-  }, [firstMessageKey]);
-
-  const isWindowed = messages.length > THREAD_WINDOW_THRESHOLD && visibleTailCount < messages.length;
-  const hiddenCount = isWindowed ? messages.length - visibleTailCount : 0;
-  const renderedMessages = isWindowed ? messages.slice(messages.length - visibleTailCount) : messages;
-
+  // Keep the same message under the reader's eye when the list grows upwards.
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    const top = positions.get(sessionId);
-    if (!el || top === undefined) return;
+    const point = anchor.current;
+    if (!el || !point || !oldest || history.loading || history.failed) return;
+    if (requested.current === oldest) return;
+    const target = Array.from(el.querySelectorAll<HTMLElement>('[data-message-id]')).find(row => row.dataset.messageId === point.id);
+    if (!target && history.more && Number(oldest) > Number(point.id)) {
+      requested.current = oldest;
+      history.load();
+      return;
+    }
+    anchor.current = undefined;
+    if (!target) { saveLocal(history.key, null); return; }
     pinnedToBottomRef.current = false;
-    el.scrollTop = top;
+    el.scrollTop = target.offsetTop - point.offset;
     setShowJumpBtn(true);
-  }, [positions, sessionId]);
+  }, [oldest, history]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
-    if (!el) return;
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const nearBottom = distance < 72;
+    if (!el || anchor.current) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
     pinnedToBottomRef.current = nearBottom;
-    if (nearBottom) positions.delete(sessionId);
-    else positions.set(sessionId, el.scrollTop);
+    const point = nearBottom ? undefined : readingPoint(el);
+    saveLocal(history.key, point ? JSON.stringify(point) : null);
     setShowJumpBtn(!nearBottom);
-  }, [positions, sessionId]);
+  }, [history.key]);
 
   const lastMsg = messages[messages.length - 1];
-  const scrollSignal = `${messages.length}:${lastMsg?.content?.length ?? 0}:${lastMsg?.reasoning?.length ?? 0}:${lastMsg?.toolCalls?.length ?? 0}`;
+  const scrollSignal = `${lastMsg?.id}:${messages.length}:${lastMsg?.content?.length ?? 0}:${lastMsg?.reasoning?.length ?? 0}:${lastMsg?.toolCalls?.length ?? 0}`;
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || !pinnedToBottomRef.current) return;
+    if (!el || anchor.current || !pinnedToBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
   }, [scrollSignal]);
 
@@ -832,7 +853,7 @@ export function ChatThreadView({
         className="tk-thread-scroll tk-chat-list"
         onScroll={handleScroll}
       >
-        {renderedMessages.length === 0 && (
+        {messages.length === 0 && (
           <div
             style={{
               margin: 'auto',
@@ -893,42 +914,14 @@ export function ChatThreadView({
             )}
           </div>
         )}
-        {isWindowed && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              padding: '6px 10px',
-              marginBottom: 8,
-              borderRadius: 8,
-              border: '1px solid var(--line)',
-              background: 'var(--raised)',
-              fontSize: 11.5,
-              color: 'var(--ink-muted)',
-            }}
-          >
-            <span className="tk-num">
-              {hiddenCount} earlier message{hiddenCount === 1 ? '' : 's'} collapsed for speed
-            </span>
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-xs"
-              onClick={() => setVisibleTailCount((c) => c + THREAD_WINDOW_STEP)}
-            >
-              Load {Math.min(THREAD_WINDOW_STEP, hiddenCount)} more
-            </button>
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-xs"
-              onClick={() => setVisibleTailCount(messages.length)}
-            >
-              Show all
+        {history.more && (
+          <div className="tk-history-more">
+            <button type="button" className="tk-btn-secondary" disabled={history.loading} onClick={loadEarlier}>
+              {history.loading ? 'Loading…' : history.failed ? 'Retry earlier messages' : 'Load earlier messages'}
             </button>
           </div>
         )}
-        {renderedMessages.map((msg) => (
+        {messages.map((msg) => (
           <ChatMessageRow
             key={msg.id}
             msg={msg}
@@ -956,6 +949,8 @@ export function ChatThreadView({
           onClick={() => {
             const el = scrollRef.current;
             if (!el) return;
+            anchor.current = undefined;
+            saveLocal(history.key, null);
             pinnedToBottomRef.current = true;
             setShowJumpBtn(false);
             el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });

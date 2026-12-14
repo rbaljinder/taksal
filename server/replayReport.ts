@@ -141,8 +141,8 @@ export function buildSessionReplayMarkdown(input: SessionReplayInput): string {
 
   lines.push('## Conversation Timeline', '');
   for (const m of input.messages) {
-    if (m.role === 'tool' || m.role === 'system') continue;
-    const who = m.role === 'user' ? 'User' : m.role === 'steer' ? 'Steer' : `Assistant${m.modelUsed ? ` (${m.modelUsed})` : ''}`;
+    const who = m.role === 'tool' ? 'Tool' : m.role === 'system' ? 'System'
+      : m.role === 'user' ? 'User' : m.role === 'steer' ? 'Steer' : `Assistant${m.modelUsed ? ` (${m.modelUsed})` : ''}`;
     lines.push(`### ${who}`, '', m.content.trim(), '');
   }
 
