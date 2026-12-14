@@ -1632,6 +1632,21 @@ export const TAKSAL_CSS = `
   .tk-task-hits small { direction:rtl; }
   .tk-task-hits em { font-style:normal; color:var(--ink); overflow-wrap:anywhere; }
   .tk-history-more { display:flex; justify-content:center; padding:5px 0; }
+  .tk-draft-notice {
+    display:flex; flex-wrap:wrap; gap:8px; align-items:center;
+    padding:9px 12px; margin-bottom:8px; border-radius:9px; border:1px solid var(--line);
+    background:var(--raised); color:var(--ink); font-size:12px;
+  }
+  .tk-draft-notice > span { flex:1 1 270px; }
+  .tk-draft-card { width:min(760px, 92vw); padding:22px; background:var(--surface); font-size:13px; }
+  .tk-draft-card h2 { margin:0; font-size:18px; }
+  .tk-draft-card p { margin:6px 0 18px; color:var(--ink-muted); }
+  .tk-draft-versions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; max-height:55vh; overflow:auto; }
+  .tk-draft-versions section { display:flex; flex-direction:column; align-items:flex-start; padding:16px;
+    border:1px solid var(--line); border-radius:9px; background:var(--raised); }
+  .tk-draft-versions pre { flex:1; width:100%; min-height:66px; white-space:pre-wrap; overflow-wrap:anywhere;
+    user-select:text; font:inherit; line-height:1.55; }
+  .tk-draft-card footer { display:flex; justify-content:flex-end; gap:8px; margin-top:18px; }
   .tk-history-state { padding:14px 18px; color:var(--ink-muted); text-align:center; font-size:13px; }
   .tk-chat-list {
     position:relative;

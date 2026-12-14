@@ -1933,6 +1933,7 @@ export const inspectEnvironmentDoctor = defineCommand({
   source: home,
   target: 'repository',
   sources: { taksal: ['provider_account'] } as const,
+  input: { test_codex: field.bool({ optional: true }) },
   output: shape({
     report_json: text({ max: 24000 }),
     ready_count: int(),
@@ -1940,12 +1941,12 @@ export const inspectEnvironmentDoctor = defineCommand({
     can_run_live_ai: bool(),
     message: text({ max: 240 }),
   }),
-  async prepare({ record, sources }) {
+  async prepare({ record, sources }, input) {
     const accounts = await sources.taksal.provider_account.where();
     const extraEnvVars = accounts
       .map((a) => a.api_key_env)
       .filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
-    const report = await runEnvironmentDoctor({ extraEnvVars, cwd: record.local_path || process.cwd() });
+    const report = await runEnvironmentDoctor({ testCodex: input.test_codex, extraEnvVars, cwd: record.local_path || process.cwd() });
     return { report };
   },
   async handle({ prepared }) {

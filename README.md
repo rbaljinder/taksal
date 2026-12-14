@@ -70,15 +70,21 @@ New conversations open at the latest reply. **Load earlier messages** keeps your
 
 Taksal remembers your last task, reading position, reply markers and unfinished text in this browser. After an interruption, review the conversation before resending a draft. Recovered follow-ups stay paused until you review them. Select any attachments again.
 
+When two tabs change the same draft, choose **Compare drafts** to keep one version or combine them. If the browser runs out of storage, download the draft before closing the tab. You can also free up space and choose **Retry save**.
+
+The Inbox shows a **+** beside partial counts. Choose **Load more requests** to review older items. Opening a task directly also shows its outstanding approvals.
+
 ### Connecting Agents & Credentials
 
-Taksal bundles the three major coding-agent CLI adapters so your existing logins work immediately with zero API keys:
+Taksal bundles three coding-agent CLI adapters. You can use an existing CLI login or an API key.
 
 | Agent | How it authenticates |
 | --- | --- |
 | **Claude Code** | Existing Claude login or `ANTHROPIC_API_KEY` |
 | **OpenAI Codex** | Existing Codex login or `OPENAI_API_KEY` |
 | **Gemini CLI** | Existing Gemini login or `GEMINI_API_KEY` |
+
+For Codex, open **Setup AI / CLI** and choose **Test Codex**. A detected login stays unverified until the adapter answers a short test prompt. The check uses an empty temporary folder and leaves your draft and selected agent in place. Provider charges may apply. If the adapter rejects the test, run `codex login` and test again.
 
 Optional environment variables (checked live via **Env & Keys** in the sidebar or `node bin/taksal.mjs doctor`, and **never** written to SQLite):
 

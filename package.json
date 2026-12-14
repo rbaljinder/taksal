@@ -58,7 +58,7 @@
     "migrate": "mistri migrate up --app .",
     "seed:domain": "node scripts/seed-domain.mjs",
     "test": "node --test --test-concurrency=1 'tests/*.test.ts'",
-    "qa:e2e": "node scripts/qa-e2e.mjs && npm run qa:first-run && npm run qa:history",
+    "qa:e2e": "node scripts/qa-e2e.mjs && npm run qa:first-run && npm run qa:history && node scripts/qa-task-safety.mjs",
     "qa:history": "node scripts/qa-history.mjs",
     "qa:first-run": "node scripts/qa-first-run.mjs",
     "verify:pack": "node scripts/verify-pack.mjs",

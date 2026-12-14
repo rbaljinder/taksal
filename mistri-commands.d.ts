@@ -48,7 +48,7 @@ export type Commands = {
   inspectCheckpointDiff: { target: "session"; targets: "one"; input: "checkpoint_id"; output: CommandOutput<CommandModule["inspectCheckpointDiff"]> };
   inspectCommitDiff: { target: "workspace"; targets: "one"; input: "sha"; output: CommandOutput<CommandModule["inspectCommitDiff"]> };
   inspectCommitHistory: { target: "workspace"; targets: "one"; input: "limit"; output: CommandOutput<CommandModule["inspectCommitHistory"]> };
-  inspectEnvironmentDoctor: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectEnvironmentDoctor"]> };
+  inspectEnvironmentDoctor: { target: "repository"; targets: "one"; input: "test_codex"; output: CommandOutput<CommandModule["inspectEnvironmentDoctor"]> };
   inspectGithubActionJob: { target: "repository"; targets: "one"; input: "repo_slug" | "run_id" | "job_id"; output: CommandOutput<CommandModule["inspectGithubActionJob"]> };
   inspectGithubPr: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectGithubPr"]> };
   inspectPreviewApp: { target: "session"; targets: "one"; input: "url" | "path" | "capture_screenshot" | "viewport_width"; output: CommandOutput<CommandModule["inspectPreviewApp"]> };

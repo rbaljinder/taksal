@@ -41,6 +41,7 @@ export interface DoctorCheckViewItem {
   readonly category: 'ai_providers' | 'acp_workers' | 'toolchain';
   readonly status: 'ready' | 'missing' | 'warning';
   readonly detail: string;
+  readonly connection?: 'unverified' | 'verified' | 'sign-in' | 'timeout' | 'failed';
   readonly setupCommand?: string;
 }
 
@@ -77,6 +78,7 @@ export interface EnvironmentDoctorModalProps {
   readonly loading: boolean;
   readonly signingInTarget?: string | null;
   readonly onClose: () => void;
+  readonly onTestCodex: () => void;
   readonly onRefresh: () => void;
   readonly onSignIn?: (target: DoctorSignInTarget) => void;
   readonly onCopyNotice?: (text: string) => void;
@@ -118,6 +120,7 @@ export function EnvironmentDoctorModal({
   loading,
   signingInTarget = null,
   onClose,
+  onTestCodex,
   onRefresh,
   onSignIn,
   onCopyNotice,
@@ -272,7 +275,7 @@ export function EnvironmentDoctorModal({
                                 color: statusColor(item.status),
                               }}
                             >
-                              {statusLabel(item.status)}
+                              {item.connection === 'unverified' ? 'Unverified' : statusLabel(item.status)}
                             </span>
                           </div>
                           <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2, paddingLeft: 13 }}>
@@ -286,6 +289,13 @@ export function EnvironmentDoctorModal({
                               ),
                             )}
                           </div>
+                          {item.connection && (
+                            <div style={{ margin: '8px 0 0 13px', fontSize: 11, color: 'var(--ink-muted)' }}>
+                              <button type="button" disabled={loading} className="tk-btn-secondary"
+                                style={{ marginRight: 8 }} onClick={onTestCodex}>Test Codex</button>
+                              Sends a short prompt in an empty temporary folder. Provider charges may apply.
+                            </div>
+                          )}
                         </div>
 
                         {item.setupCommand && (
