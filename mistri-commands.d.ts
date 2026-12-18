@@ -24,6 +24,7 @@ export type Commands = {
   captureSessionViewports: { target: "session"; targets: "one"; input: "url" | "path" | "label" | "viewports" | "color_scheme" | "process_id"; output: CommandOutput<CommandModule["captureSessionViewports"]> };
   cascadeRebasePrStack: { target: "repository"; targets: "one"; input: "pr_ids_json" | "dry_run"; output: CommandOutput<CommandModule["cascadeRebasePrStack"]> };
   commitWorkspace: { target: "workspace"; targets: "one"; input: "commit_message"; output: CommandOutput<CommandModule["commitWorkspace"]> };
+  compactAndContinueSession: { target: "session"; targets: "one"; input: "title" | "drop_stale_pins"; output: CommandOutput<CommandModule["compactAndContinueSession"]> };
   compactSessionContext: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["compactSessionContext"]> };
   compareVisualBaselineCmd: { target: "session"; targets: "one"; input: "viewport" | "update_baseline" | "max_diff_pct"; output: CommandOutput<CommandModule["compareVisualBaselineCmd"]> };
   createMultiRepoPRs: { target: "session"; targets: "one"; input: "title" | "body" | "draft" | "auto_commit"; output: CommandOutput<CommandModule["createMultiRepoPRs"]> };
@@ -53,6 +54,7 @@ export type Commands = {
   inspectGithubPr: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectGithubPr"]> };
   inspectPreviewApp: { target: "session"; targets: "one"; input: "url" | "path" | "capture_screenshot" | "viewport_width"; output: CommandOutput<CommandModule["inspectPreviewApp"]> };
   inspectScopedWorktreeDiff: { target: "workspace"; targets: "one"; input: "scope"; output: CommandOutput<CommandModule["inspectScopedWorktreeDiff"]> };
+  inspectSessionHygiene: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectSessionHygiene"]> };
   inspectSessionPrompt: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectSessionPrompt"]> };
   inspectWorkspaceAnalytics: { target: "repository"; targets: "one"; input: "days"; output: CommandOutput<CommandModule["inspectWorkspaceAnalytics"]> };
   inspectWorktreeConflicts: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectWorktreeConflicts"]> };
@@ -96,10 +98,13 @@ export type Commands = {
   revertWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path"; output: CommandOutput<CommandModule["revertWorktreeFile"]> };
   rewindWorktreeCheckpoint: { target: "session"; targets: "one"; input: "checkpoint_id"; output: CommandOutput<CommandModule["rewindWorktreeCheckpoint"]> };
   runAiDiffReview: { target: "workspace"; targets: "one"; input: "session_id" | "pin_comments" | "mode"; output: CommandOutput<CommandModule["runAiDiffReview"]> };
+  runBackgroundRoutineSweep: { target: "routine"; targets: "none"; input: "lookback_minutes" | "max_per_tick"; output: CommandOutput<CommandModule["runBackgroundRoutineSweep"]> };
   runCommitOp: { target: "workspace"; targets: "one"; input: "op" | "sha" | "count" | "message"; output: CommandOutput<CommandModule["runCommitOp"]> };
+  runConnectorSyncSweep: { target: "connector"; targets: "none"; input: "min_interval_minutes"; output: CommandOutput<CommandModule["runConnectorSyncSweep"]> };
   runGitHunkOp: { target: "workspace"; targets: "one"; input: "op" | "patch_text"; output: CommandOutput<CommandModule["runGitHunkOp"]> };
   runGitWorktreeOp: { target: "workspace"; targets: "one"; input: "op" | "file_path" | "message" | "base_branch"; output: CommandOutput<CommandModule["runGitWorktreeOp"]> };
   runMultiRepoGitSync: { target: "session"; targets: "one"; input: "op" | "commit_message" | "branch_name"; output: CommandOutput<CommandModule["runMultiRepoGitSync"]> };
+  runPrAutopilotSweep: { target: "github_pr"; targets: "none"; input: "max_per_tick"; output: CommandOutput<CommandModule["runPrAutopilotSweep"]> };
   runRoutineNow: { target: "routine"; targets: "one"; input: "trigger_source"; output: CommandOutput<CommandModule["runRoutineNow"]> };
   runSessionEvalBenchmark: { target: "session"; targets: "one"; input: "trials" | "max_cost_usd" | "save_baseline"; output: CommandOutput<CommandModule["runSessionEvalBenchmark"]> };
   runSessionVerification: { target: "session"; targets: "one"; input: "spec_path" | "seed_plan" | "color_scheme"; output: CommandOutput<CommandModule["runSessionVerification"]> };
