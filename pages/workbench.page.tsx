@@ -318,6 +318,7 @@ const page = definePage({
     'syncSessionSkills',
     'upsertSessionContext',
     'compactSessionContext',
+    'compactAndContinueSession',
     'updateSessionBudget',
     'createRoutine',
     'toggleRoutine',
@@ -1259,6 +1260,7 @@ function TaksalIDE() {
   const cmdSyncSkills = page.useCommand('syncSessionSkills');
   const cmdUpsertContext = page.useCommand('upsertSessionContext');
   const cmdCompactContext = page.useCommand('compactSessionContext');
+  const cmdCompactAndContinue = page.useCommand('compactAndContinueSession');
   const cmdUpdateBudget = page.useCommand('updateSessionBudget');
   const cmdCreateRoutine = page.useCommand('createRoutine');
   const cmdToggleRoutine = page.useCommand('toggleRoutine');
@@ -5107,6 +5109,15 @@ function TaksalIDE() {
     await runAction(() => cmdCompactContext.run({ id: activeSession.id }, {}));
   }
 
+  async function handleCompactAndContinue() {
+    if (!activeSession) return;
+    const out = await runAction(() => cmdCompactAndContinue.run({ id: activeSession.id }, { drop_stale_pins: true }));
+    if (out?.status === 'applied' && out.output?.new_session_id) {
+      focusSession(out.output.new_session_id, { openChat: true, compose: true });
+      setModal(null);
+    }
+  }
+
   const toggleViewedFile = (fileKey: string) => {
     setViewedFiles((prev) => {
       const nextViewed = !prev[fileKey];
@@ -7324,6 +7335,7 @@ function TaksalIDE() {
             onSyncSkills={handleSyncSkills}
             onInspectPrompt={handleInspectPrompt}
             onCompactHistory={handleCompactHistory}
+            onCompactAndContinue={handleCompactAndContinue}
             renameTargetId={renameTargetId}
             renameTitle={renameTitle}
             renameRole={renameRole}

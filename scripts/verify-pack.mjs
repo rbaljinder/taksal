@@ -28,6 +28,7 @@ const REQUIRED_PACKED_FILES = [
   'mistri.json',
   'app.ts',
   'commands.ts',
+  'jobs.ts',
   'resources.ts',
   'views.ts',
   'dashboard.ts',
@@ -54,6 +55,7 @@ const PREBUILT_REQUIRED_FILES = [
   'dist/app.json',
   'dist/mistri-build.json',
   'dist/server/commands.mjs',
+  'dist/server/jobs.mjs',
 ];
 
 const FORBIDDEN_PREFIXES = [

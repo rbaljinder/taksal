@@ -206,6 +206,7 @@ export interface ContextSkillsModalProps {
     remove?: boolean;
   }) => void;
   readonly onCompactHistory: () => void;
+  readonly onCompactAndContinue?: () => void;
   readonly onUpdateBudget?: (tokenBudget: number, autoCompactPct: number) => void;
   readonly onSaveContextPack?: (name: string) => void;
   readonly onApplyContextPack?: (slug: string) => void;
@@ -249,6 +250,7 @@ export function ContextSkillsModal({
   onInspectPrompt,
   onUpsertContext,
   onCompactHistory,
+  onCompactAndContinue,
   onUpdateBudget,
   onSaveContextPack,
   onApplyContextPack,
@@ -801,14 +803,27 @@ export function ContextSkillsModal({
                       </button>
                     </div>
                   )}
-                  <button
-                    type="button"
-                    className="tk-btn-secondary"
-                    disabled={busy}
-                    onClick={onCompactHistory}
-                  >
-                    Compact History
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="tk-btn-secondary"
+                      disabled={busy}
+                      onClick={onCompactHistory}
+                    >
+                      Compact History
+                    </button>
+                    {onCompactAndContinue && (
+                      <button
+                        type="button"
+                        className="tk-subtle-accent-btn"
+                        disabled={busy}
+                        onClick={onCompactAndContinue}
+                        title="Distill this thread into a continuation brief, drop stale pinned files, and open a fresh linked session"
+                      >
+                        Compact &amp; Continue →
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 

@@ -44,7 +44,7 @@ try {
     stdio: 'inherit',
   });
 
-  const required = ['app.json', 'mistri-build.json', 'server/commands.mjs', 'components'];
+  const required = ['app.json', 'mistri-build.json', 'server/commands.mjs', 'server/jobs.mjs', 'components'];
   for (const rel of required) {
     if (!existsSync(join(tmpOut, rel))) {
       throw new Error(`Expected built artifact missing: ${rel}`);

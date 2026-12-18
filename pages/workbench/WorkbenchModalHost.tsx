@@ -308,6 +308,7 @@ export interface WorkbenchModalHostProps {
   readonly onSyncSkills: () => Promise<void>;
   readonly onInspectPrompt: () => Promise<void>;
   readonly onCompactHistory: () => Promise<void>;
+  readonly onCompactAndContinue?: () => Promise<void>;
 
   // SessionCrudModals state
   readonly renameTargetId: number | null;
@@ -652,6 +653,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
     onSyncSkills,
     onInspectPrompt,
     onCompactHistory,
+    onCompactAndContinue,
     renameTargetId,
     renameTitle,
     renameRole,
@@ -1158,6 +1160,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
           onInspectPrompt={() => void onInspectPrompt()}
           onUpsertContext={(payload) => void onUpsertContext(payload)}
           onCompactHistory={() => void onCompactHistory()}
+          onCompactAndContinue={onCompactAndContinue ? () => void onCompactAndContinue() : undefined}
           onSaveContextPack={(name) =>
             void runAction(async () => {
               const out = await commands.cmdSaveSessionContextPack.run({ id: activeSession.id }, { name });

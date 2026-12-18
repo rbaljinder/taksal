@@ -286,8 +286,15 @@ function bootstrapFirstRun({ targetDir, demo }) {
     const mistriBin = resolveMistriBin();
     const configPath = resolveMistriConfigPath();
     const usePrebuilt = hasPrebuiltDist() && !rawArgs.includes('--source');
+    const prebuiltJobsPath = resolve(taksalRoot, 'dist', 'server', 'jobs.mjs');
     const migrateAppArgs = usePrebuilt
-      ? ['--app', resolve(taksalRoot, 'dist'), '--commands', resolve(taksalRoot, 'dist', 'server', 'commands.mjs')]
+      ? [
+          '--app',
+          resolve(taksalRoot, 'dist'),
+          '--commands',
+          resolve(taksalRoot, 'dist', 'server', 'commands.mjs'),
+          ...(existsSync(prebuiltJobsPath) ? ['--jobs', prebuiltJobsPath] : []),
+        ]
       : ['--app', '.'];
     if (!asJson) console.log('Taksal: applying SQLite migrations...');
     try {
@@ -1446,6 +1453,7 @@ if (cmd === 'start' || cmd === 'dev' || cmd === 'up') {
   const mistriBin = resolveMistriBin();
   const configPath = resolveMistriConfigPath();
   const usePrebuilt = cmd !== 'dev' && !rawArgs.includes('--source') && hasPrebuiltDist();
+  const prebuiltJobsPath = resolve(taksalRoot, 'dist', 'server', 'jobs.mjs');
   const mistriArgs =
     cmd === 'dev'
       ? ['dev', '--app', '.', '--config', configPath, '--port', String(port)]
@@ -1455,6 +1463,7 @@ if (cmd === 'start' || cmd === 'dev' || cmd === 'up') {
             resolve(taksalRoot, 'dist'),
             '--commands',
             resolve(taksalRoot, 'dist', 'server', 'commands.mjs'),
+            ...(existsSync(prebuiltJobsPath) ? ['--jobs', prebuiltJobsPath] : []),
             '--config',
             configPath,
             '--port',

@@ -4051,3 +4051,109 @@ test('Wave 39: traceback auto-pin parser, turn diff lookup, external editor cont
     await rm(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('Wave 86.1: background jobs.ts module and pure cron/PR/connector sweep planners', async () => {
+  const { default: jobsMod } = await import('../jobs.ts');
+  assert.ok(jobsMod && Array.isArray(jobsMod.jobs));
+  assert.deepEqual([...jobsMod.jobs].sort(), ['connector_sync_sweep', 'pr_autopilot_sweep', 'routine_sweep']);
+
+  const { isCronDue, planRoutineSweep, planPrAutopilotSweep, planConnectorSyncSweep } = await import('../server/jobsRuntime.ts');
+  const now = new Date('2026-12-18T14:05:00.000Z');
+  assert.equal(isCronDue('*/5 * * * *', null, now, 5), true);
+  assert.equal(isCronDue('*/5 * * * *', '2026-12-18T14:05:00.000Z', now, 5), false);
+  assert.equal(isCronDue('@hourly', '2026-12-18T13:00:00.000Z', new Date('2026-12-18T14:02:00.000Z'), 5), true);
+  assert.equal(isCronDue('0 2 * * *', null, now, 5), false);
+
+  const rPlan = planRoutineSweep({
+    now,
+    routines: [
+      { id: 1, repository_id: 1, name: 'Due Cron', kind: 'cleanup', trigger_kind: 'schedule', cron_expr: '*/5 * * * *', enabled: 1, last_status: 'passed', last_run_at: '2026-12-18T13:55:00.000Z' },
+      { id: 2, repository_id: 1, name: 'Paused', kind: 'cleanup', trigger_kind: 'schedule', cron_expr: '*/5 * * * *', enabled: 0, last_status: 'passed' },
+      { id: 3, repository_id: 1, name: 'Running', kind: 'cleanup', trigger_kind: 'schedule', cron_expr: '*/5 * * * *', enabled: 1, last_status: 'running' },
+      { id: 4, repository_id: 1, name: 'Event Only', kind: 'ci_triage', trigger_kind: 'on_ci_fail', cron_expr: null, enabled: 1, last_status: 'passed' },
+    ],
+  });
+  assert.deepEqual(rPlan.due.map((r) => r.id), [1]);
+  assert.equal(rPlan.skipped.length, 3);
+
+  const prPlan = planPrAutopilotSweep({
+    prs: [
+      { id: 10, repo_slug: 'rbaljinder/taksal', pr_number: 12, title: 'Fix diff', state: 'open', ci_status: 'failing', review_decision: 'changes_requested', unresolved_comments: 2 },
+      { id: 11, repo_slug: 'rbaljinder/taksal', pr_number: 13, title: 'Clean PR', state: 'open', ci_status: 'passing', review_decision: 'approved', unresolved_comments: 0 },
+      { id: 12, repo_slug: 'rbaljinder/taksal', pr_number: 14, title: 'Merged PR', state: 'merged', ci_status: 'failing', unresolved_comments: 3 },
+    ],
+  });
+  assert.equal(prPlan.candidates.length, 1);
+  assert.deepEqual(prPlan.candidates[0]?.reasons, ['ci_failing', 'unresolved_comments', 'changes_requested']);
+  assert.equal(prPlan.healthyCount, 1);
+
+  const cPlan = planConnectorSyncSweep({
+    now,
+    minIntervalMs: 25 * 60_000,
+    connectors: [
+      { id: 1, provider: 'jira', name: 'Jira', enabled: 1, last_sync_at: '2026-12-18T13:00:00.000Z' },
+      { id: 2, provider: 'slack', name: 'Slack', enabled: 1, last_sync_at: '2026-12-18T13:55:00.000Z' },
+      { id: 3, provider: 'teams', name: 'Teams', enabled: 0, last_sync_at: null },
+    ],
+  });
+  assert.deepEqual(cPlan.due.map((c) => c.id), [1]);
+  assert.equal(cPlan.skipped, 2);
+});
+
+test('Wave 86.2: long-session context hygiene detects token pressure, stale pinned files, and builds continuation brief', async () => {
+  const { assessSessionContextHygiene, buildCompactContinuationBrief } = await import('../server/contextHygiene.ts');
+  const tmpDir = await mkdtemp(join(tmpdir(), 'taksal-hygiene-'));
+  try {
+    const fileA = join(tmpDir, 'src-a.ts');
+    await writeFile(fileA, 'export const a = 1;\n', 'utf8');
+    const oldPinIso = new Date(Date.now() - 60_000).toISOString();
+
+    const report = assessSessionContextHygiene({
+      session: {
+        id: 42,
+        title: 'Refactor auth middleware',
+        tokens_used: 98_000,
+        token_budget: 120_000,
+        auto_compact_pct: 80,
+        turns_count: 28,
+      },
+      messages: [
+        { id: 1, role: 'user', content: 'Refactor OAuth PKCE validation and add tests.' },
+        { id: 2, role: 'assistant', content: 'Updated token verification and isolated clock skew handling.' },
+      ],
+      contextItems: [
+        { id: 7, kind: 'file', title: 'src-a.ts', content: 'old', source_ref: 'src-a.ts', pinned: 1, updated_at: oldPinIso },
+        { id: 8, kind: 'file', title: 'deleted.ts', content: 'old', source_ref: 'deleted.ts', pinned: 1, updated_at: oldPinIso },
+        { id: 9, kind: 'file', title: 'escape', content: 'bad', source_ref: '../../etc/passwd', pinned: 1, updated_at: oldPinIso },
+        { id: 10, kind: 'note', title: 'Auth invariant', content: 'Never log raw tokens', pinned: 1, updated_at: oldPinIso },
+      ],
+      worktreePath: tmpDir,
+    });
+
+    assert.equal(report.pressurePct, 82);
+    assert.equal(report.status, 'critical');
+    assert.equal(report.shouldCompact, true);
+    assert.equal(report.stalePinnedFiles.length, 3);
+    assert.equal(report.stalePinnedFiles.find((f) => f.id === 7)?.reason, 'modified');
+    assert.equal(report.stalePinnedFiles.find((f) => f.id === 8)?.reason, 'missing');
+    assert.equal(report.stalePinnedFiles.find((f) => f.id === 9)?.reason, 'outside_worktree');
+
+    const brief = buildCompactContinuationBrief({
+      session: { id: 42, title: 'Refactor auth middleware' },
+      messages: [
+        { id: 1, role: 'user', content: 'Refactor OAuth PKCE validation and add tests.' },
+        { id: 2, role: 'assistant', content: 'Updated token verification and isolated clock skew handling.' },
+      ],
+      contextItems: [
+        { id: 7, kind: 'file', title: 'src-a.ts', content: 'old', source_ref: 'src-a.ts', pinned: 1 },
+        { id: 10, kind: 'note', title: 'Auth invariant', content: 'Never log raw tokens', pinned: 1 },
+      ],
+      staleFileIds: new Set([7]),
+    });
+    assert.match(brief, /Continuation Handoff from Session #42/);
+    assert.match(brief, /Auth invariant/);
+    assert.doesNotMatch(brief, /src-a\.ts/);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});

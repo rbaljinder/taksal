@@ -1,6 +1,7 @@
 {
   "app": {
-    "dir": "."
+    "dir": ".",
+    "jobs": "jobs.ts"
   },
   "connections": [
     {

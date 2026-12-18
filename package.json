@@ -35,6 +35,7 @@
     "dashboard.ts",
     "db/",
     "dist/",
+    "jobs.ts",
     "mistri.json",
     "mistri-commands.d.ts",
     "mistri-components.d.ts",

@@ -151,6 +151,8 @@ const operatorCommands = [
   'runWorktreeTestSuite',
   'findSymbolReferencesCmd',
   'generateEngineeringDigest',
+  'inspectSessionHygiene',
+  'compactAndContinueSession',
 ] as const;
 
 const operatorFields = {
@@ -308,6 +310,12 @@ export default defineApp({
         read: ['repository', 'routine', 'github_pr', 'workspace', 'session', 'connector'],
         commands: ['syncGithubCockpit', 'runRoutineNow'],
       },
+      scheduler_bot: {
+        label: 'Background Scheduler',
+        service: true,
+        read: ['routine', 'routine_run', 'repository', 'github_pr', 'connector', 'session'],
+        commands: ['runBackgroundRoutineSweep', 'runPrAutopilotSweep', 'runConnectorSyncSweep'],
+      },
     },
   },
   api: {
@@ -443,6 +451,8 @@ export default defineApp({
       'sendConnectorTestAlert',
       'startSessionFromExternalItem',
       'pinExternalItemToSession',
+      'inspectSessionHygiene',
+      'compactAndContinueSession',
     ],
   },
   resources,
