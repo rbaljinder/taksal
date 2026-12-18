@@ -25,16 +25,43 @@ export async function runDesktopChecks(browser, url, shots) {
       await patch.waitFor();
       const data = await page.evaluate(() => {
         const box = selector => document.querySelector(selector).getBoundingClientRect();
+        const diffHeader = document.querySelector('.tk-diff-card > div:first-child');
+        const diffHeaderBox = diffHeader?.getBoundingClientRect();
+        const clippedDiffBtns = diffHeader && diffHeaderBox
+          ? [...diffHeader.querySelectorAll('button')].filter(b => {
+              const r = b.getBoundingClientRect();
+              return r.width > 0 && r.height > 0 && r.bottom > diffHeaderBox.bottom + 2;
+            }).length
+          : 0;
+        const composerFooter = document.querySelector('.tk-composer-card .tk-composer-footer')
+          ?? document.querySelector('.tk-composer-card > form > div:last-child');
+        const composerFooterH = composerFooter ? Math.round(composerFooter.getBoundingClientRect().height) : 0;
+        const tinyRailIcons = [...document.querySelectorAll('aside.tk-chrome-rail .tk-rail-btn svg')].filter(svg => {
+          const r = svg.getBoundingClientRect();
+          return r.width > 0 && (r.width < 11.5 || r.height < 11.5);
+        }).length;
         return {
           width: innerWidth,
           overflow: document.documentElement.scrollWidth - innerWidth,
           patch: Math.round(box('[id^="tk-diff-file-"]').width),
           chat: Math.round(document.querySelector('.tk-composer-card').closest('section').getBoundingClientRect().width),
           paragraph: Math.max(0, ...[...document.querySelectorAll('.tk-md p')].map(p => p.clientWidth)),
+          clippedDiffBtns,
+          composerFooterH,
+          tinyRailIcons,
         };
       });
-      assert.ok(data.overflow <= 1 && data.patch >= 480 && data.chat >= 380 && data.chat <= 820 && data.paragraph <= 780,
-        JSON.stringify(data));
+      assert.ok(
+        data.overflow <= 1
+          && data.patch >= 480
+          && data.chat >= 380
+          && data.chat <= 820
+          && data.paragraph <= 780
+          && data.clippedDiffBtns === 0
+          && data.composerFooterH <= 46
+          && data.tinyRailIcons === 0,
+        JSON.stringify(data),
+      );
       return data;
     }
     try {
@@ -181,6 +208,13 @@ export async function runDesktopChecks(browser, url, shots) {
         assert.equal(capabilityChecks, 1);
         assert.equal(shellAttempts, 0);
         assert.ok(await page.getByRole('button', { name: 'Retry', exact: true }).first().isVisible());
+        const termFormClip = await page.evaluate(() => {
+          const form = document.querySelector('.tk-terminal-wrap form');
+          if (!form) return null;
+          const r = form.getBoundingClientRect();
+          return { bottom: Math.round(r.bottom), vh: innerHeight };
+        });
+        assert.ok(!termFormClip || termFormClip.bottom <= termFormClip.vh + 1, `Terminal form clipped: ${JSON.stringify(termFormClip)}`);
         await shot('terminal-unavailable');
         await page.getByRole('button', { name: /Command Log/ }).first().click();
         await key('Control+j');

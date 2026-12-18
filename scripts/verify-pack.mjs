@@ -12,7 +12,7 @@
  *    until `HTTP 200` on an ephemeral port!
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -35,6 +35,7 @@ const REQUIRED_PACKED_FILES = [
   'db/schema.sql',
   'db/migrations/V1__create.sql',
   'db/migrations/V2__github_pr_head.sql',
+  'db/migrations/V3__query_indexes.sql',
   'routes/workflow-stream.route.ts',
   'server/commands/gitHistoryCommands.ts',
   'server/commands/intelligenceCommands.ts',
@@ -133,6 +134,14 @@ try {
     const componentChunks = packedFiles.filter((f) => f.startsWith('dist/components/'));
     if (componentChunks.length === 0) {
       throw new Error('Prebuilt dist/components/ has no bundled assets');
+    }
+    const workbenchEntry = componentChunks.find((f) => /^dist\/components\/page-workbench-[^/]+\.js$/.test(f));
+    if (workbenchEntry) {
+      const entryBytes = statSync(join(unpackedDir, workbenchEntry)).size;
+      const budgetBytes = Math.round(2.6 * 1024 * 1024);
+      if (entryBytes > budgetBytes) {
+        throw new Error(`Workbench entry bundle exceeded budget: ${(entryBytes / (1024 * 1024)).toFixed(2)} MB > 2.60 MB (${workbenchEntry})`);
+      }
     }
   }
 
