@@ -5,6 +5,12 @@ This project builds a mistri App. Before creating or changing it (its pages,
 forms, access, sign-in or tenancy), load the mistri skill and follow its loop:
 `.claude/skills/mistri/SKILL.md` or `.agents/skills/mistri/SKILL.md`.
 
+Before adding a dependency, table or route, check the existing App and run
+`npx @mistriwork/mistri plan "<request>" --json`. Check suggestions against
+`npx @mistriwork/mistri docs builtins`. Name what you can reuse and the specific
+gap that needs custom code. For login, read `npx @mistriwork/mistri docs sign-in`.
+Use App `auth` for accounts and sessions. Preserve existing identity providers. Preview with `mistri add auth --dry-run --json`.
+
 Where things live:
 - Runtime: Node.js 24+ (`node:sqlite`, native TypeScript stripping).
 - `app.ts` and its modules: the App, from `@mistriwork/mistri/app`, typed `satisfies App`.

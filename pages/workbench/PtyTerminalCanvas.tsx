@@ -6,7 +6,7 @@
  * active Git worktree with automatic `FitAddon` + `ResizeObserver` `SIGWINCH` sync
  * and Light/Dark theme parity.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -109,7 +109,6 @@ export function PtyTerminalCanvas({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
-  const [statusError, setStatusError] = useState<string | null>(null);
 
   useEffect(() => {
     if (termRef.current) {
@@ -188,7 +187,6 @@ export function PtyTerminalCanvas({
 
     const unavailable = (error: string) => {
       if (disposed) return;
-      setStatusError(error);
       onStatusChange?.({ connected: false, pid: null, exitCode: null, error });
     };
     const connectStream = () => {
@@ -206,7 +204,6 @@ export function PtyTerminalCanvas({
           activeExitCode = null;
           connected = true;
           failures = 0;
-          setStatusError(null);
           onStatusChange?.({
             connected: true,
             pid: activePid,
@@ -323,7 +320,7 @@ export function PtyTerminalCanvas({
       style={{
         position: 'relative',
         flex: 1,
-        minHeight: 96,
+        minHeight: 0,
         borderRadius: 'var(--radius)',
         border: '1px solid var(--line)',
         background: 'var(--surface)',
@@ -335,26 +332,8 @@ export function PtyTerminalCanvas({
       <div
         ref={hostRef}
         data-taksal-pty-canvas="true"
-        style={{ width: '100%', height: '100%', minHeight: 90 }}
+        style={{ width: '100%', height: '100%', minHeight: 0 }}
       />
-      {statusError && (
-        <div
-          style={{
-            position: 'absolute',
-            top: 6,
-            right: 8,
-            fontSize: 10.5,
-            fontFamily: 'var(--mono)',
-            padding: '2px 7px',
-            borderRadius: 99,
-            background: 'var(--surface)',
-            border: '1px solid var(--line)',
-            color: 'var(--ink-muted)',
-          }}
-        >
-          {statusError}
-        </div>
-      )}
     </div>
   );
 }

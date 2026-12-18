@@ -23,6 +23,7 @@ import {
 } from '@mistriwork/agent-ui';
 import { sanitizePreviewHref } from '../workbenchHelpers.ts';
 import { AgentCodeBlockRenderer } from './RichPreviewSurface.tsx';
+import { TurnElapsedLabel } from './TurnElapsedLabel.tsx';
 
 function renderInlineTokens(
   tokens: readonly Token[] | undefined,
@@ -300,13 +301,13 @@ const TurnActivityTrace = memo(function TurnActivityTrace({
   toolCalls,
   streaming,
   defaultExpanded,
-  elapsedSec,
+  turnStartedAt,
 }: {
   readonly reasoning?: string;
   readonly toolCalls?: readonly TurnToolItem[];
   readonly streaming?: boolean;
   readonly defaultExpanded?: boolean;
-  readonly elapsedSec?: number;
+  readonly turnStartedAt?: number | null;
 }) {
   const [open, setOpen] = useState(Boolean(defaultExpanded));
   const [openToolId, setOpenToolId] = useState<string | null>(null);
@@ -355,10 +356,12 @@ const TurnActivityTrace = memo(function TurnActivityTrace({
           </span>
         )}
         <span className="tk-trace-label">{summaryLabel}</span>
-        {streaming && typeof elapsedSec === 'number' && elapsedSec > 0 && (
-          <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, opacity: 0.72 }}>
-            {elapsedSec.toFixed(1)}s
-          </span>
+        {streaming && turnStartedAt && (
+          <TurnElapsedLabel
+            startedAt={turnStartedAt}
+            decimals={1}
+            style={{ fontFamily: 'var(--mono)', fontSize: 10.5, opacity: 0.72 }}
+          />
         )}
       </button>
 
@@ -415,7 +418,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   themeMode,
   compactMeta,
   defaultExpandReasoning,
-  elapsedSec,
+  turnStartedAt,
   onAddToChat,
   onOpenFileRef,
   onApprove,
@@ -430,7 +433,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   readonly themeMode: 'dark' | 'light';
   readonly compactMeta?: boolean;
   readonly defaultExpandReasoning?: boolean;
-  readonly elapsedSec?: number;
+  readonly turnStartedAt?: number | null;
   readonly onAddToChat: (snippet: CodeSelectionSnippet) => void;
   readonly onOpenFileRef: (rawRef: string) => void;
   readonly onApprove: (approvalId: string) => void;
@@ -656,7 +659,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
         toolCalls={msg.toolCalls as readonly TurnToolItem[] | undefined}
         streaming={isStreaming && segments.length === 0}
         defaultExpanded={defaultExpandReasoning}
-        elapsedSec={elapsedSec}
+        turnStartedAt={turnStartedAt}
       />
 
       {segments.length > 0 && (
@@ -752,7 +755,7 @@ export function ChatThreadView({
   themeMode,
   compactMeta,
   defaultExpandReasoning,
-  elapsedSec,
+  turnStartedAt,
   onAddToChat,
   onOpenFileRef,
   onApprove,
@@ -770,7 +773,7 @@ export function ChatThreadView({
   readonly themeMode: 'dark' | 'light';
   readonly compactMeta?: boolean;
   readonly defaultExpandReasoning?: boolean;
-  readonly elapsedSec?: number;
+  readonly turnStartedAt?: number | null;
   readonly onAddToChat: (snippet: CodeSelectionSnippet) => void;
   readonly onOpenFileRef: (rawRef: string) => void;
   readonly onApprove: (approvalId: string) => void;
@@ -928,7 +931,7 @@ export function ChatThreadView({
             themeMode={themeMode}
             compactMeta={compactMeta}
             defaultExpandReasoning={defaultExpandReasoning}
-            elapsedSec={msg.streaming ? elapsedSec : undefined}
+            turnStartedAt={msg.streaming ? turnStartedAt : null}
             onAddToChat={onAddToChat}
             onOpenFileRef={onOpenFileRef}
             onApprove={onApprove}

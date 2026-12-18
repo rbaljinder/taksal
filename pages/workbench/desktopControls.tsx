@@ -6,9 +6,20 @@ export function useWindowSize() {
     : { width: window.innerWidth, height: window.innerHeight };
   const [viewport, setViewport] = useState(size);
   useEffect(() => {
-    const update = () => setViewport(size());
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
+    let raf = 0;
+    const update = () => {
+      if (raf) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        const next = size();
+        setViewport(prev => (prev.width === next.width && prev.height === next.height ? prev : next));
+      });
+    };
+    window.addEventListener('resize', update, { passive: true });
+    return () => {
+      window.removeEventListener('resize', update);
+      if (raf) window.cancelAnimationFrame(raf);
+    };
   }, []);
   return viewport;
 }

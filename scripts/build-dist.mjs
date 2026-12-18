@@ -8,7 +8,7 @@
  * atomically into ./dist/ (which is gitignored and included in the npm tarball).
  */
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +54,21 @@ try {
   rmSync(distDir, { recursive: true, force: true });
   mkdirSync(distDir, { recursive: true });
   cpSync(tmpOut, distDir, { recursive: true });
+
+  // Production npm tarballs don't need 26+ MB of client sourcemaps (opt-in via TAKSAL_KEEP_MAPS=1).
+  if (process.env.TAKSAL_KEEP_MAPS !== '1') {
+    const compDir = join(distDir, 'components');
+    let removedMaps = 0;
+    for (const name of readdirSync(compDir)) {
+      if (name.endsWith('.map')) {
+        rmSync(join(compDir, name), { force: true });
+        removedMaps += 1;
+      }
+    }
+    if (removedMaps > 0) {
+      console.log(`[build] Stripped ${removedMaps} client sourcemap file(s) from dist/components/.`);
+    }
+  }
 
   writeFileSync(
     join(distDir, 'build-meta.json'),

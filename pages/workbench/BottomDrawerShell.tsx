@@ -114,7 +114,17 @@ export function BottomDrawerShell({
             </button>
           </div>
         </div>
-        <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflow: activeTab === 'terminal' ? 'hidden' : 'auto',
+            padding: activeTab === 'terminal' ? '8px 12px' : '10px 12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
           {children}
         </div>
       </div>

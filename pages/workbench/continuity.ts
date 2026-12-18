@@ -42,8 +42,7 @@ export function useTaskUpdates(scope: string) {
     }
     return map;
   });
-  const update = useCallback((id: number, status?: Status) => {
-    saveLocal(prefix + id, status ?? null);
+  const applyUpdate = useCallback((id: number, status?: Status) => {
     setUpdates(previous => {
       if (previous[id] === status) return previous;
       const next = { ...previous };
@@ -51,16 +50,24 @@ export function useTaskUpdates(scope: string) {
       else delete next[id];
       return next;
     });
-  }, [prefix]);
+  }, []);
+  const update = useCallback((id: number, status?: Status) => {
+    saveLocal(prefix + id, status ?? null);
+    applyUpdate(id, status);
+  }, [prefix, applyUpdate]);
   useEffect(() => {
     function sync(e: StorageEvent) {
-      if (!e.key?.startsWith(prefix)) return;
+      if (e.key === null) {
+        setUpdates({});
+        return;
+      }
+      if (!e.key.startsWith(prefix)) return;
       const status = readLocal(e.key);
-      update(Number(e.key.slice(prefix.length)), status === 'Ready' || status === 'Check draft' ? status : undefined);
+      applyUpdate(Number(e.key.slice(prefix.length)), status === 'Ready' || status === 'Check draft' ? status : undefined);
     }
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
-  }, [prefix, update]);
+  }, [prefix, applyUpdate]);
   return [updates, update] as const;
 }
 
@@ -104,20 +111,28 @@ export function useInterruptedPrompts(scope: string) {
     }
     return result;
   });
-  const dismiss = useCallback((id: number) => {
-    saveLocal(prefix + id, null);
+  const applyDismiss = useCallback((id: number) => {
     setPending(prev => {
+      if (!(id in prev)) return prev;
       const next = { ...prev };
       delete next[id];
       return next;
     });
-  }, [prefix]);
+  }, []);
+  const dismiss = useCallback((id: number) => {
+    saveLocal(prefix + id, null);
+    applyDismiss(id);
+  }, [prefix, applyDismiss]);
   useEffect(() => {
     function sync(e: StorageEvent) {
-      if (e.key?.startsWith(prefix) && !readLocal(e.key)) dismiss(Number(e.key.slice(prefix.length)));
+      if (e.key === null) {
+        setPending({});
+        return;
+      }
+      if (e.key.startsWith(prefix) && !readLocal(e.key)) applyDismiss(Number(e.key.slice(prefix.length)));
     }
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
-  }, [prefix, dismiss]);
+  }, [prefix, applyDismiss]);
   return [pending, dismiss] as const;
 }

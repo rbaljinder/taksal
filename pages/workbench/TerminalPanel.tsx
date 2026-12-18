@@ -9,10 +9,14 @@
  * - 1-click "Send Failure to Agent" when the latest command exited non-zero
  * - Clear View toggle (hides old logs locally without deleting SQLite audit history)
  */
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { TerminalOutput } from '@mistriwork/agent-ui';
 import { TextField } from '@mistriwork/mistri/page';
-import { postPtyInput, PtyTerminalCanvas } from './PtyTerminalCanvas.tsx';
+import { postPtyInput } from './ptyClient.ts';
+
+const LazyPtyTerminalCanvas = lazy(() =>
+  import('./PtyTerminalCanvas.tsx').then((m) => ({ default: m.PtyTerminalCanvas })),
+);
 
 export interface TerminalLogRow {
   readonly id: number;
@@ -495,14 +499,22 @@ export function TerminalPanel({
       )}
 
       {showInteractivePty && workspaceId ? (
-        <PtyTerminalCanvas
-          key={`${workspaceId}:${activePtyTab.id}:${ptyReconnectNonce}`}
-          workspaceId={workspaceId}
-          tabId={activePtyTab.id}
-          label={activePtyTab.label}
-          resolvedTheme={resolvedTheme}
-          onStatusChange={setPtyStatus}
-        />
+        <Suspense
+          fallback={
+            <div style={{ flex: 1, minHeight: 0, display: 'grid', placeItems: 'center', fontSize: 12, color: 'var(--ink-muted)', border: '1px solid var(--line)', borderRadius: 'var(--radius)' }}>
+              Loading interactive terminal…
+            </div>
+          }
+        >
+          <LazyPtyTerminalCanvas
+            key={`${workspaceId}:${activePtyTab.id}:${ptyReconnectNonce}`}
+            workspaceId={workspaceId}
+            tabId={activePtyTab.id}
+            label={activePtyTab.label}
+            resolvedTheme={resolvedTheme}
+            onStatusChange={setPtyStatus}
+          />
+        </Suspense>
       ) : (
         <div className="tk-terminal-wrap" style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
           <TerminalOutput
@@ -516,7 +528,7 @@ export function TerminalPanel({
       )}
 
       <form
-        style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+        style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}
         onSubmit={(e) => {
           e.preventDefault();
           const trimmed = commandText.trim();

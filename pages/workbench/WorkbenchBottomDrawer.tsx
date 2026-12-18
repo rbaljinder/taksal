@@ -5,11 +5,14 @@
  * - Wraps `BottomDrawerShell` with tab badges, contextual header actions, and
  *   body panels for `Needs You` (Approvals), `Processes`, `Verify`, `Tests`, and `Terminal`.
  */
-import { useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { lazy, Suspense, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { type ApprovalQueueItem } from '@mistriwork/agent-ui';
 import { shortRepoLabel } from '../workbenchHelpers.ts';
 import { BottomDrawerShell } from './BottomDrawerShell.tsx';
-import { DataExplorerPanel } from './DataExplorerPanel.tsx';
+
+const LazyDataExplorerPanel = lazy(() =>
+  import('./DataExplorerPanel.tsx').then((m) => ({ default: m.DataExplorerPanel })),
+);
 import {
   ProcessesDrawerPanel,
   type DiscoveredDbHookView,
@@ -404,11 +407,19 @@ export function WorkbenchBottomDrawer(props: WorkbenchBottomDrawerProps) {
           }
         />
       ) : activeTab === 'data' ? (
-        <DataExplorerPanel
-          workspaceId={focusedWorkspace?.id}
-          branchLabel={focusedWorkspace?.branch ?? 'worktree'}
-          onSendToAgent={(prompt, toastMessage) => props.onSendPromptToAgent(prompt, toastMessage, true)}
-        />
+        <Suspense
+          fallback={
+            <div style={{ flex: 1, minHeight: 0, display: 'grid', placeItems: 'center', fontSize: 12, color: 'var(--ink-muted)' }}>
+              Loading Data Explorer…
+            </div>
+          }
+        >
+          <LazyDataExplorerPanel
+            workspaceId={focusedWorkspace?.id}
+            branchLabel={focusedWorkspace?.branch ?? 'worktree'}
+            onSendToAgent={(prompt, toastMessage) => props.onSendPromptToAgent(prompt, toastMessage, true)}
+          />
+        </Suspense>
       ) : (
         <TerminalPanel
           workspaceId={focusedWorkspace?.id}

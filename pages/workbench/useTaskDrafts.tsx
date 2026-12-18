@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DialogLayer } from './DialogLayer.tsx';
 import { DRAFT_STORAGE_KEY, parseDraftMap } from './dailyWorkflowHelpers.ts';
 import { migrateDrafts, readDrafts, saveDraft, type Drafts, type Revision } from './draftStore.ts';
@@ -19,10 +19,10 @@ export function useTaskDrafts(scope: string, sid: number) {
   const [failed, setFailed] = useState<Record<number, boolean>>({});
   const unsaved = useRef(new Map<number, Revision[]>());
 
-  function publish(next: Drafts) {
+  const publish = useCallback((next: Drafts) => {
     current.current = next;
     setDrafts(next);
-  }
+  }, []);
 
   useEffect(() => {
     function refresh() {
@@ -30,8 +30,10 @@ export function useTaskDrafts(scope: string, sid: number) {
         const storage = window.localStorage;
         const next = readDrafts(storage, prefix, current.current);
         for (const [id, parents] of unsaved.current) {
+          const localHead = current.current[id]?.[0];
           const other = (next[id] ?? []).filter(r => !parents.some(p => p.key === r.key));
-          next[id] = [current.current[id][0], ...other];
+          if (localHead) next[id] = [localHead, ...other];
+          else if (other.length) next[id] = other;
         }
         publish(next);
       } catch { /* Keep in-memory edits while the storage area is inaccessible. */ }
@@ -55,13 +57,13 @@ export function useTaskDrafts(scope: string, sid: number) {
       } catch { /* The first edit reports a failed save. */ }
     }
     return () => window.removeEventListener('storage', changed);
-  }, [prefix]);
+  }, [prefix, publish]);
 
   const copies = drafts[sid] ?? [];
   const composerText = copies[0]?.text ?? '';
   const conflict = copies.length > 1;
 
-  function persist(text: string, resolve = false) {
+  const persist = useCallback((text: string, resolve = false) => {
     if (!sid) return;
     const versions = current.current[sid] ?? [];
     const parents = [...(unsaved.current.get(sid) ?? versions.slice(0, 1)), ...(resolve ? versions.slice(1) : [])];
@@ -81,13 +83,13 @@ export function useTaskDrafts(scope: string, sid: number) {
       publish({ ...current.current, [sid]: [{ key: '', text }, ...versions.slice(1)] });
       setFailed(prev => ({ ...prev, [sid]: true }));
     }
-  }
+  }, [prefix, publish, sid]);
 
-  function setComposerText(next: string | ((prev: string) => string)) {
+  const setComposerText = useCallback((next: string | ((prev: string) => string)) => {
     const previous = current.current[sid]?.[0]?.text ?? '';
     const text = typeof next === 'function' ? next(previous) : next;
     if (text !== previous) persist(text);
-  }
+  }, [persist, sid]);
 
   const draftNotice = (failed[sid] || conflict) && <div className="tk-draft-notice" role="status">
     {failed[sid] && <>
@@ -120,6 +122,9 @@ export function useTaskDrafts(scope: string, sid: number) {
     </DialogLayer>}
   </div>;
 
-  const draftsBySession = Object.fromEntries(Object.entries(drafts).map(([id, values]) => [id, values[0].text]));
+  const draftsBySession = useMemo(
+    () => Object.fromEntries(Object.entries(drafts).map(([id, values]) => [id, values[0]?.text ?? ''])),
+    [drafts],
+  );
   return { draftsBySession, composerText, setComposerText, draftNotice, conflict };
 }

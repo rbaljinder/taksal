@@ -29,6 +29,7 @@ import {
   type QueuedFollowupItem,
 } from './ComposerDock.tsx';
 import { TraceWaterfallPanel } from './TraceWaterfallPanel.tsx';
+import { TurnElapsedLabel } from './TurnElapsedLabel.tsx';
 import { buildSessionTraceSpans, type SessionTurnLite } from './traceWaterfallHelpers.ts';
 import type { EnvironmentDoctorViewReport } from './EnvironmentDoctorModal.tsx';
 import {
@@ -93,7 +94,7 @@ export interface WorkspaceChatPaneProps {
   readonly resolvedTheme: 'light' | 'dark';
   readonly compactChatMeta: boolean;
   readonly expandReasoningByDefault: boolean;
-  readonly turnElapsedSec: number | null;
+  readonly turnStartedAt: number | null;
   readonly onAddToChat: (snippet: CodeSelectionSnippet) => void;
   readonly onOpenThreadRawFileRef: (rawRef: string) => void;
   readonly onApproveFromChat: (approvalId: number) => void;
@@ -188,7 +189,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
     resolvedTheme,
     compactChatMeta,
     expandReasoningByDefault,
-    turnElapsedSec,
+    turnStartedAt,
     onAddToChat,
     onOpenThreadRawFileRef,
     onApproveFromChat,
@@ -503,6 +504,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
               themeMode={resolvedTheme}
               compactMeta={compactChatMeta}
               defaultExpandReasoning={expandReasoningByDefault}
+              turnStartedAt={turnStartedAt}
               onAddToChat={onAddToChat}
               onOpenFileRef={onOpenThreadRawFileRef}
               onApprove={(approvalId) => {
@@ -581,7 +583,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
         {(isStreamingTurn || activeSession?.status === 'running') && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '6px 10px', fontSize: 12 }}>
             <span role="status">{toolCallItems.find(t => t.status === 'running')?.name || 'Working…'}</span>
-            {!!turnElapsedSec && <span style={{ color: 'var(--ink-muted)', fontVariantNumeric: 'tabular-nums' }}>{Math.floor(turnElapsedSec)}s</span>}
+            <TurnElapsedLabel startedAt={turnStartedAt} style={{ color: 'var(--ink-muted)' }} />
             <button type="button" style={{ marginLeft: 'auto' }} className="tk-ghost tk-ghost-sm" onClick={onCancelActiveTurn}>Stop turn</button>
           </div>
         )}

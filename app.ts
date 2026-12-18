@@ -468,6 +468,7 @@ export default defineApp({
         queue: true,
         maxEntries: 200,
         maxAgeMs: 86_400_000,
+        queueMaxAgeMs: 86_400_000,
       },
     },
   },

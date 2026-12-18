@@ -16,6 +16,8 @@ import { resizeKeys, useWindowSize } from './workbench/desktopControls.tsx';
  * backed by `@pierre/diffs@1.7.2` + `@pierre/diffs/edit`.
  */
 import {
+  lazy,
+  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -123,10 +125,15 @@ import { useWorkbenchCodeIntelActions } from './workbench/useWorkbenchCodeIntelA
 import { useWorkbenchGovernanceActions } from './workbench/useWorkbenchGovernanceActions.ts';
 import { WorkbenchBottomDrawer } from './workbench/WorkbenchBottomDrawer.tsx';
 import { PierreDiffReviewList } from './workbench/PierreDiffReviewList.tsx';
-import { WorkbenchSecondaryViews } from './workbench/WorkbenchSecondaryViews.tsx';
-import { WorkbenchModalHost } from './workbench/WorkbenchModalHost.tsx';
 import { WorkspaceCodeEditorPane } from './workbench/WorkspaceCodeEditorPane.tsx';
 import { WorkspaceChatPane } from './workbench/WorkspaceChatPane.tsx';
+
+const LazyWorkbenchSecondaryViews = lazy(() =>
+  import('./workbench/WorkbenchSecondaryViews.tsx').then((m) => ({ default: m.WorkbenchSecondaryViews })),
+);
+const LazyWorkbenchModalHost = lazy(() =>
+  import('./workbench/WorkbenchModalHost.tsx').then((m) => ({ default: m.WorkbenchModalHost })),
+);
 import {
   type AccentPalettePref,
   type DensityPref,
@@ -692,23 +699,7 @@ function TaksalIDE() {
   const [imageAttachments, setImageAttachments] = useSessionValue<ComposerImageAttachment[]>(sid, []);
   const [dagRunning, setDagRunning] = useState(false);
 
-  // Browser online/offline resilience state.
-  const [isOffline, setIsOffline] = useState<boolean>(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine === false : false,
-  );
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onOffline = () => setIsOffline(true);
-    const onOnline = () => {
-      setIsOffline(false);
-    };
-    window.addEventListener('offline', onOffline);
-    window.addEventListener('online', onOnline);
-    return () => {
-      window.removeEventListener('offline', onOffline);
-      window.removeEventListener('online', onOnline);
-    };
-  }, []);
+  // Browser online/offline resilience state is owned by livePresence.isOnline (single listener).
 
   // Diff review & Pierre code viewer/editor state.
   const [diffStyle, setDiffStyle] = useSessionValue<DiffStyleMode>(sid, savedLayout?.diffStyle ?? 'unified');
@@ -1028,15 +1019,35 @@ function TaksalIDE() {
     sort: 'created_at desc',
     limit: 24,
   });
+  const fleetActive = mainTab === 'observe' || mainTab === 'race' || observerDrawerOpen;
   const fleetVerifications = page.useRows('verification_run', { sort: 'created_at desc', limit: 60 });
   const routinesQuery = page.useRows('routine', { sort: 'name asc', limit: 40 });
-  const routineRunsQuery = page.useRows('routine_run', { sort: 'created_at desc', limit: 60 });
+  const routineRunsQuery = page.useRows('routine_run', {
+    sort: 'created_at desc',
+    limit: 60,
+    enabled: mainTab === 'routines',
+  });
   const githubPrsQuery = page.useRows('github_pr', { sort: 'updated_at desc', limit: 80 });
-  const connectorsQuery = page.useRows('connector', { sort: 'provider asc', limit: 30 });
+  const connectorsQuery = page.useRows('connector', {
+    sort: 'provider asc',
+    limit: 30,
+    enabled: mainTab === 'connectors',
+  });
   const externalItemsQuery = page.useRows('external_item', { sort: 'updated_at desc', limit: 80 });
-  const fleetMessages = page.useRows('message', { sort: 'created_at desc', limit: 200 });
-  const fleetTools = page.useRows('tool_call', { sort: 'created_at desc', limit: 120 });
-  const fleetProcesses = page.useRows('session_process', { limit: 60 });
+  const fleetMessages = page.useRows('message', {
+    sort: 'created_at desc',
+    limit: 200,
+    enabled: fleetActive,
+  });
+  const fleetTools = page.useRows('tool_call', {
+    sort: 'created_at desc',
+    limit: 120,
+    enabled: fleetActive,
+  });
+  const fleetProcesses = page.useRows('session_process', {
+    limit: 60,
+    enabled: fleetActive || (!bottomCollapsed && bottomTab === 'processes'),
+  });
   const [observeViewMode, setObserveViewMode] = useState<'split' | 'forge' | 'stream' | 'cards' | 'mesh'>('split');
 
   const messageList = useMemo(() => mergeById(messages.data).filter(m => m.session_id === sid)
@@ -1668,7 +1679,6 @@ function TaksalIDE() {
       document.removeEventListener('visibilitychange', acknowledge);
     };
   }, [visibleChatId, updates, taskLoading, messages.isPending, messages.isFetching, messageList, markUpdate]);
-  const [turnElapsedSec, setTurnElapsedSec] = useSessionValue(sid, 0);
   const [stagedFilesByWs, setStagedFilesByWs] = useState<Record<number, readonly string[]>>({});
   const [stashCountByWs, setStashCountByWs] = useState<Record<number, number>>({});
   const [autoWatchDiff, setAutoWatchDiff] = useState(false);
@@ -3474,7 +3484,6 @@ function TaksalIDE() {
         modelOptions.find(m => Number(m.id) === activeSession.provider_account_id)?.label || 'assistant',
       startedAt: Date.now(),
     });
-    setTurnElapsedSec(0);
     try {
       const result = await runAction(async () => {
         const response = await cmdSendPrompt.run({ id }, { prompt: fullText }, { quiet: true });
@@ -3491,7 +3500,6 @@ function TaksalIDE() {
     } finally {
       if (draft !== undefined) saveLocal(pendingKey, null);
       setOptimisticTurn(null);
-      setTurnElapsedSec(0);
     }
   }
 
@@ -3501,7 +3509,6 @@ function TaksalIDE() {
     const out = await runAction(() => cmdCancelTurn.run({ id: activeSession.id }, {}));
     if (out?.status === 'applied' && out.output?.cancelled) {
       setOptimisticTurn(null);
-      setTurnElapsedSec(0);
     }
   }
 
@@ -3574,17 +3581,6 @@ function TaksalIDE() {
       }
     }
   }
-
-  useEffect(() => {
-    if (!optimisticTurn) {
-      setTurnElapsedSec(0);
-      return;
-    }
-    const id = window.setInterval(() => {
-      setTurnElapsedSec(Math.max(0, (Date.now() - optimisticTurn.startedAt) / 1000));
-    }, 200);
-    return () => window.clearInterval(id);
-  }, [optimisticTurn]);
 
   useEffect(() => {
     if (!autoWatchDiff || !focusedWorkspace?.id || busy) return;
@@ -5945,7 +5941,7 @@ function TaksalIDE() {
 
           {/* === MAIN STAGE === */}
           <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
-            {isOffline && (
+            {!livePresence.isOnline && (
               <div
                 role="status"
                 style={{
@@ -6625,7 +6621,7 @@ function TaksalIDE() {
                     resolvedTheme={resolvedTheme}
                     compactChatMeta={compactChatMeta}
                     expandReasoningByDefault={expandReasoningByDefault}
-                    turnElapsedSec={turnElapsedSec}
+                    turnStartedAt={optimisticTurn?.startedAt ?? null}
                     onAddToChat={handleAddToChat}
                     onOpenThreadRawFileRef={handleOpenThreadRawFileRef}
                     onApproveFromChat={(numId) =>
@@ -6775,10 +6771,17 @@ function TaksalIDE() {
               </div>
             )}
 
-            {/* === TABS 2-7 SECONDARY VIEWS (lazily mounted & memoized, extracted Wave 75) === */}
+            {/* === TABS 2-7 SECONDARY VIEWS (code-split via React.lazy + memoized) === */}
             {mainTab !== 'workspace' && (
-              <WorkbenchSecondaryViews
-                mainTab={mainTab}
+              <Suspense
+                fallback={
+                  <div style={{ flex: 1, minHeight: 0, display: 'grid', placeItems: 'center', fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                    Loading view…
+                  </div>
+                }
+              >
+                <LazyWorkbenchSecondaryViews
+                  mainTab={mainTab}
                 themeMode={resolvedTheme}
                 busy={busy}
                 activeSessionId={activeSession?.id}
@@ -6929,6 +6932,7 @@ function TaksalIDE() {
                   cmdUpsertConnector,
                 }}
               />
+              </Suspense>
             )}
           </div>
         </div>
@@ -7128,8 +7132,9 @@ function TaksalIDE() {
           checkpointsOpen ||
           worklistOpen ||
           modal !== null) && (
-          <WorkbenchModalHost
-            busy={busy}
+          <Suspense fallback={null}>
+            <LazyWorkbenchModalHost
+              busy={busy}
             activeSession={activeSession}
             focusedWorkspace={focusedWorkspace}
             focusedRepo={focusedRepo}
@@ -7431,6 +7436,7 @@ function TaksalIDE() {
               cmdManageWorklistTasks,
             }}
           />
+          </Suspense>
         )}
         {/* === MOBILE / TABLET PWA BOTTOM NAV BAR (<= 900px, extracted Wave 57) === */}
         <MobileWorkspaceNav
