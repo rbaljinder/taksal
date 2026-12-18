@@ -202,7 +202,6 @@ export function extractChangedPathsFromPatch(diffPatch: string | null | undefine
 }
 
 export const DRAFT_STORAGE_KEY = 'taksal.drafts.v1';
-const MAX_SAVED_DRAFTS = 40;
 
 export function parseDraftMap(raw: string | null | undefined): Record<string, string> {
   if (!raw) return {};
@@ -212,7 +211,7 @@ export function parseDraftMap(raw: string | null | undefined): Record<string, st
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
       if (typeof v === 'string' && v.trim().length > 0) {
-        out[k] = v.slice(0, 12_000);
+        out[k] = v;
       }
     }
     return out;
@@ -232,13 +231,7 @@ export function updateDraftMap(
     delete next[key];
     return next;
   }
-  next[key] = text.slice(0, 12_000);
-  const keys = Object.keys(next);
-  if (keys.length > MAX_SAVED_DRAFTS) {
-    for (const oldKey of keys.slice(0, keys.length - MAX_SAVED_DRAFTS)) {
-      if (oldKey !== key) delete next[oldKey];
-    }
-  }
+  next[key] = text;
   return next;
 }
 

@@ -28,6 +28,7 @@ export function SessionWelcome(p: WelcomeProps) {
   const localFolder = p.checkout === 'Local folder' && !git;
   const dirty = !!git?.changed;
   const ready = p.model?.tier === 'ready';
+  const unverified = p.model?.tier === 'unverified';
   const starters: { title: string; detail: string; icon: UiIconName; prompt?: string }[] = localFolder ? [
     { title: 'Explore this folder', detail: 'See what’s here and how it fits together', icon: 'eye',
       prompt: 'Summarize the contents of this folder and explain how the files are organized. Make no changes.' },
@@ -75,15 +76,16 @@ export function SessionWelcome(p: WelcomeProps) {
       <div className="tk-start-agent" data-ready={ready}>
         <span className="tk-dot" />
         <div style={{ flex: 1 }}>
-          <strong>{p.checking ? 'Checking local agents…' : ready ? p.model?.label :
+          <strong>{p.checking ? 'Checking local agents…' : ready || unverified ? p.model?.label :
             p.alternative ? 'A configured agent is available' : 'Connect a coding agent'}</strong>
           <p>{p.checking ? 'Looking for CLI logins and API keys.' : ready ? 'Local credentials detected. Describe a task below.' :
+            unverified ? 'Connection unverified. Open setup to test this agent before sending your task.' :
             p.alternative ? `${p.model?.label ?? 'This model'} needs setup. You can switch without losing your draft.` :
             'Sign in with a CLI or use an API key to run live tasks. You can browse files and draft a task now.'}</p>
         </div>
-        {!p.checking && !ready && p.alternative ?
+        {!p.checking && !ready && !unverified && p.alternative ?
           <button type="button" className="tk-primary-cta" disabled={p.busy} onClick={() => p.onSwitch(Number(p.alternative!.id))}>Use {p.alternative.label}</button> :
-          <button type="button" disabled={p.checking} className={ready ? 'tk-ghost' : 'tk-primary-cta'} onClick={p.onSetup}>{ready ? 'Check setup' : 'Set up agent'}</button>}
+          <button type="button" disabled={p.checking} className={ready ? 'tk-ghost' : 'tk-primary-cta'} onClick={p.onSetup}>{ready || unverified ? 'Check setup' : 'Set up agent'}</button>}
       </div>
       <div className="tk-start-label">Start a task</div>
       <div className="tk-starters">

@@ -8,10 +8,13 @@
  */
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { resolveAcpBinaryAvailability } from './agent.ts';
+import { createPermissionBroker } from '@mistriwork/mistri/agents';
+import { openWorktreeSandbox } from './worktree.ts';
+import { createAcpRuntimeForKind, resolveAcpBinaryAvailability } from './agent.ts';
 import { loadOptionalPlaywright } from './processes.ts';
 
 const execFileAsync = promisify(execFile);
@@ -25,6 +28,7 @@ export interface DoctorCheckItem {
   readonly category: DoctorCategory;
   readonly status: DoctorStatus;
   readonly detail: string;
+  readonly connection?: CodexConnection;
   readonly setupCommand?: string;
 }
 
@@ -113,12 +117,38 @@ async function checkGhAuthStatus(): Promise<{ readonly authenticated: boolean; r
   }
 }
 
-/**
- * Inspect local AI keys, ACP CLI workers, and developer toolchain.
- * Strictly zero-secret: only reports boolean env var / credential file presence, never values.
- */
+type CodexConnection = 'unverified' | 'verified' | 'sign-in' | 'timeout' | 'failed';
+
+// A successful ACP initialize/newSession does not prove the next turn is authorized.
+// Never pass a task prompt, checkout, Self-MCP tools or raw provider errors into this check.
+export async function testCodexConnection(factory = createAcpRuntimeForKind): Promise<CodexConnection> {
+  const cwd = await mkdtemp(join(tmpdir(), 'taksal-check-'));
+  const signal = AbortSignal.timeout(20_000);
+  let runtime: ReturnType<typeof factory> | undefined;
+  try {
+    runtime = factory('acp_codex', cwd, { injectSelfMcp: false });
+    const answer = await runtime.prompt('Reply with exactly TAKSAL_OK. Do not use tools or read files.', {
+      cwd, signal,
+      principal: { accountId: 'setup', roles: [] },
+      permissions: createPermissionBroker({ mode: 'plan', confirmDestructiveInAuto: true }),
+      sandbox: openWorktreeSandbox(cwd),
+      emit: () => {},
+    });
+    if (signal.aborted) return 'timeout';
+    return answer.text.trim() === 'TAKSAL_OK' ? 'verified' : 'failed';
+  } catch (error) {
+    if (signal.aborted) return 'timeout';
+    return /authentication|sign[ -]?in|login|unauthorized|401|api key/i.test(String(error)) ? 'sign-in' : 'failed';
+  } finally {
+    try { await runtime?.close?.(); }
+    finally { await rm(cwd, { recursive: true, force: true }); }
+  }
+}
+
+// Passive checks only inspect credential presence. A test prompt requires explicit opt-in.
 export async function runEnvironmentDoctor(opts?: {
   readonly extraEnvVars?: readonly string[];
+  readonly testCodex?: boolean;
   readonly cwd?: string;
 }): Promise<EnvironmentDoctorReport> {
   const items: DoctorCheckItem[] = [];
@@ -207,6 +237,23 @@ export async function runEnvironmentDoctor(opts?: {
   for (const w of acpWorkers) {
     const check = resolveAcpBinaryAvailability(w.kind);
     const auth = detectLocalCliAuth(w.kind);
+    if (w.kind === 'acp_codex' && check.available) {
+      const connection = opts?.testCodex ? await testCodexConnection() : auth.signedIn ? 'unverified' : 'sign-in';
+      const details = {
+        verified: 'Codex ACP returned the expected test reply.',
+        unverified: `${auth.source} detected. Test Codex to verify the connection.`,
+        'sign-in': opts?.testCodex ? 'Codex ACP rejected the test prompt. Sign in again and retest.' : 'Sign in to Codex, then test the connection.',
+        timeout: 'Codex ACP timed out. Check your connection and retry.',
+        failed: 'Codex ACP did not return the expected reply. Check the CLI and retry.',
+      };
+      if (connection === 'verified') anyAcpReady = true;
+      items.push({
+        id: w.id, name: w.name, category: 'acp_workers', connection,
+        status: connection === 'verified' ? 'ready' : 'warning', detail: details[connection],
+        ...(connection === 'sign-in' ? { setupCommand: w.loginCommand } : {}),
+      });
+      continue;
+    }
     if (check.available && auth.signedIn) anyAcpReady = true;
     const locationLabel = check.bundled ? `Bundled (\`${check.binary}\`)` : `Found \`${check.binary}\` on PATH`;
     items.push({

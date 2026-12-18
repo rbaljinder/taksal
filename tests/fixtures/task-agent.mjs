@@ -12,6 +12,17 @@ for await (const line of createInterface({ input: process.stdin })) {
   else if (method === 'session/new' && sessionId === 'locked') send({ id, error: { code: -32000, message: 'Authentication required' } });
   else if (method === 'session/new') send({ id, result: { sessionId } });
   else if (method === 'session/prompt') {
+    if (process.argv[2] === 'sign-in') {
+      send({ id, error: { code: -32000, message: 'Authentication required' } });
+      continue;
+    }
+    if (process.argv[2]) {
+      send({ method: 'session/update', params: { sessionId, update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: process.argv[2] === 'verified' ? 'TAKSAL_OK' : 'unexpected' },
+      } } });
+      send({ id, result: { stopReason: 'end_turn' } });
+      continue;
+    }
     pending = id;
     send({ method: 'session/update', params: { sessionId, update: {
       sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Reading ' + sessionId },

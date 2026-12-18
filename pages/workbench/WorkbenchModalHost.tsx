@@ -176,7 +176,7 @@ export interface WorkbenchModalHostProps {
   readonly onUseAgent: (accountId: number) => Promise<void>;
   readonly doctorLoading: boolean;
   readonly signingInTarget: string | null;
-  readonly onRunDoctor: (silent?: boolean) => Promise<void>;
+  readonly onRunDoctor: (silent?: boolean, testCodex?: boolean) => Promise<void>;
   readonly onLaunchCliSignIn: (target: DoctorSignInTarget) => Promise<void>;
   readonly worktreeHygiene: WorktreeHygieneReportView | null;
   readonly hygieneLoading: boolean;
@@ -854,6 +854,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
           loading={doctorLoading}
           signingInTarget={signingInTarget}
           onClose={() => setDoctorOpen(false)}
+          onTestCodex={() => void onRunDoctor(false, true)}
           onRefresh={() => void onRunDoctor()}
           onSignIn={(target) => void onLaunchCliSignIn(target)}
           onCopyNotice={(msg) => notify('good', msg)}

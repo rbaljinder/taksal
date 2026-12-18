@@ -62,6 +62,7 @@ export interface InboxExternalAlert {
 export interface NotificationInboxProps {
   readonly open: boolean;
   readonly onOpenChange: (next: boolean) => void;
+  readonly approvalPage: { more: boolean; load: () => void; loading: boolean };
   readonly approvals: readonly InboxApprovalEntry[];
   readonly sessionAlerts: readonly InboxSessionAlert[];
   readonly ciAlerts: readonly InboxCiAlert[];
@@ -86,6 +87,7 @@ export interface NotificationInboxProps {
 export function NotificationInbox({
   open,
   onOpenChange,
+  approvalPage,
   approvals,
   sessionAlerts,
   ciAlerts,
@@ -109,6 +111,7 @@ export function NotificationInbox({
   const [filter, setFilter] = useState<InboxFilter>('all');
   const rootRef = useRef<HTMLDivElement | null>(null);
 
+  const suffix = approvalPage.more ? '+' : '';
   const urgentCount = approvals.length + sessionAlerts.length + ciAlerts.length;
   const reviewCount = ciAlerts.length + openComments.length + coolingProviders.length + externalAlerts.length;
   const totalCount = activity.length +
@@ -163,10 +166,10 @@ export function NotificationInbox({
         onClick={() => onOpenChange(!open)}
         title={
           urgentCount > 0
-            ? `Unified Inbox · ${urgentCount} item(s) need attention (${shortcut('⌘I')})`
+            ? `Unified Inbox · ${urgentCount}${suffix} item(s) need attention (${shortcut('⌘I')})`
             : shortcut('Unified Notification Inbox (⌘I)')
         }
-        aria-label={totalCount > 0 ? `Inbox (${totalCount})` : 'Inbox'}
+        aria-label={totalCount > 0 ? `Inbox (${totalCount}${suffix})` : 'Inbox'}
         aria-expanded={open}
         style={
           urgentCount > 0 && !open
@@ -188,7 +191,7 @@ export function NotificationInbox({
               color: urgentCount > 0 ? 'var(--status-warning)' : 'var(--ink-muted)',
             }}
           >
-            {totalCount}
+            {totalCount}{suffix}
           </span>
         )}
       </button>
@@ -231,8 +234,8 @@ export function NotificationInbox({
               <div className="tk-seg-track">
                 {(
                   [
-                    ['all', `All ${totalCount}`],
-                    ['approvals', `Needs You ${approvals.length + sessionAlerts.length}`],
+                    ['all', `All ${totalCount}${suffix}`],
+                    ['approvals', `Needs You ${approvals.length + sessionAlerts.length}${suffix}`],
                     ['reviews', `Reviews & CI ${reviewCount}`],
                   ] as const
                 ).map(([id, label]) => (
@@ -259,7 +262,7 @@ export function NotificationInbox({
           </div>
 
           {/* Batch Approve Strip */}
-          {showApprovals && approvals.length >= 2 && (
+          {showApprovals && (approvals.length >= 2 || approvalPage.more) && (
             <div
               style={{
                 display: 'flex',
@@ -274,8 +277,10 @@ export function NotificationInbox({
               }}
             >
               <span className="tk-num" style={{ color: 'var(--ink-muted)' }}>
-                {approvals.length} pending approval requests
+                {approvals.length}{suffix} pending requests
               </span>
+              {approvalPage.more && <button type="button" disabled={approvalPage.loading}
+                className="tk-ghost tk-ghost-sm" onClick={() => approvalPage.load()}>Load more requests</button>}
               <button
                 type="button"
                 className="tk-primary-cta"
