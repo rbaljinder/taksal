@@ -127,7 +127,7 @@ export function NotificationInbox({
     const root = rootRef.current;
     const trigger = root?.querySelector('button');
     const panel = root?.querySelector<HTMLElement>('.tk-inbox-popover');
-    panel?.querySelector('button')?.focus();
+    panel?.focus({ preventScroll: true });
     return () => {
       if (!document.activeElement || document.activeElement === document.body || panel?.contains(document.activeElement)) trigger?.focus();
     };
@@ -200,20 +200,23 @@ export function NotificationInbox({
         <section
           className="tk-inbox-popover"
           aria-label="Unified Notification Inbox"
+          tabIndex={-1}
           style={{
-            position: 'fixed',
-            top: 'calc(var(--tk-bar-height, 44px) + 4px)',
-            right: 'min(116px, max(12px, 100vw - 432px))',
+            position: 'absolute',
+            top: 'calc(100% + 8px)',
+            right: 0,
             width: 'min(420px, calc(100vw - 24px))',
             maxHeight: 'min(540px, calc(100vh - 76px))',
-            zIndex: 70,
-            borderRadius: 'var(--radius)',
+            zIndex: 'var(--z-popover, 70)',
+            borderRadius: 12,
             border: '1px solid var(--line)',
             background: 'var(--surface)',
             color: 'var(--ink)',
+            boxShadow: 'var(--tk-shadow-md)',
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
+            outline: 'none',
           }}
         >
           {/* Inbox Header */}

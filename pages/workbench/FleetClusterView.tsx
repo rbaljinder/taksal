@@ -411,8 +411,8 @@ export function FleetClusterView({
       const hits: HitTarget[] = [];
       ctx.clearRect(0, 0, w, h);
 
-      const scale = Math.min(1.06, w / 900, h / 340);
-      const tw = 88 * scale;
+      const scale = Math.min(1.12, w / 900, h / 340);
+      const tw = (w > 1200 ? 100 : 88) * scale;
       const thTile = 34 * scale;
       const ox = w * 0.5;
       const oy = Math.max(46, h * 0.14);
@@ -571,14 +571,22 @@ export function FleetClusterView({
         ctx.roundRect(cx, cy, cardW, cardH, 9);
         ctx.fill();
         ctx.shadowColor = 'transparent';
+        if (isSel) {
+          ctx.save();
+          ctx.strokeStyle = pal.accent;
+          ctx.globalAlpha = themeMode === 'light' ? 0.22 : 0.28;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.roundRect(cx - 1.5, cy - 1.5, cardW + 3, cardH + 3, 10.5);
+          ctx.stroke();
+          ctx.restore();
+        }
         ctx.strokeStyle = isSel
-          ? themeMode === 'light'
-            ? '#171715'
-            : '#f5f5f6'
+          ? pal.accent
           : themeMode === 'light'
             ? '#e5e7eb'
             : '#2c2f3b';
-        ctx.lineWidth = isSel ? 1.6 : 1;
+        ctx.lineWidth = isSel ? 1.5 : 1;
         ctx.stroke();
 
         // Status indicator dot on left inside bay card

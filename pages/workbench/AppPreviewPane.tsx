@@ -309,7 +309,7 @@ export function AppPreviewPane({
             </button>
           </div>
 
-          {renderMode !== 'gallery' && (
+          {renderMode !== 'gallery' && (isRunning || Boolean(snapshot?.html)) && (
             <div className="tk-seg-track">
               {(['full', 'desktop', 'tablet', 'mobile'] as const).map((vp) => (
                 <button
@@ -325,12 +325,11 @@ export function AppPreviewPane({
             </div>
           )}
 
-          {renderMode === 'html' && (
+          {renderMode === 'html' && Boolean(snapshot?.html) && (
             <button
               type="button"
               className="tk-ghost tk-ghost-sm"
               data-active={pickElementMode ? 'true' : undefined}
-              disabled={!snapshot?.html}
               onClick={() => {
                 setPickElementMode((v) => {
                   const next = !v;
@@ -344,19 +343,21 @@ export function AppPreviewPane({
             </button>
           )}
 
-          <button
-            type="button"
-            className="tk-btn-secondary"
-            style={{ padding: '3px 8px', fontSize: 11 }}
-            disabled={busy || !isRunning}
-            onClick={() => {
-              onCaptureAllViewports();
-              setRenderMode('gallery');
-            }}
-            title="Capture Desktop (1280), Tablet (768), and Mobile (390) screenshots + console telemetry"
-          >
-            Capture 3 Viewports
-          </button>
+          {isRunning && (
+            <button
+              type="button"
+              className="tk-btn-secondary"
+              style={{ padding: '3px 8px', fontSize: 11 }}
+              disabled={busy}
+              onClick={() => {
+                onCaptureAllViewports();
+                setRenderMode('gallery');
+              }}
+              title="Capture Desktop (1280), Tablet (768), and Mobile (390) screenshots + console telemetry"
+            >
+              Capture 3 Viewports
+            </button>
+          )}
 
           <button
             type="button"

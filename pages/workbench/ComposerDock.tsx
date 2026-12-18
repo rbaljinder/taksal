@@ -1241,10 +1241,10 @@ export function ComposerDock({
           onStop={activeSession && isActiveRunning ? onStopSession : undefined}
           slots={
             activeSession ? (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 5, width: '100%', flexWrap: 'wrap', minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 3, minWidth: 0, flexWrap: 'wrap' }}>
+              <div className="tk-composer-slots-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, width: '100%', flexWrap: 'nowrap', minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 3, minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' }}>
                   {mentionCandidates.length > 0 && (
-                    <button type="button" className="tk-ghost tk-ghost-sm" aria-label="Add repository context"
+                    <button type="button" className="tk-ghost tk-ghost-sm" style={{ padding: '0 6px', flexShrink: 0 }} aria-label="Add repository context"
                       title="Add repository context (@)" onClick={() => {
                         setDismissedMentionText(null);
                         if (!/(^|\s)@$/.test(composerText)) {
@@ -1254,7 +1254,7 @@ export function ComposerDock({
                       }}>@</button>
                   )}
                   {modelOptions.length > 0 && (
-                    <div style={{ minWidth: 125, maxWidth: 174, flexShrink: 1 }}>
+                    <div style={{ minWidth: 0, maxWidth: 164, flex: '0 1 auto' }}>
                       <ModelPicker
                         value={String(activeSession.provider_account_id ?? modelOptions[0]!.id)}
                         models={modelOptions}
@@ -1266,7 +1266,7 @@ export function ComposerDock({
                   <button
                     type="button"
                     className="tk-ghost tk-ghost-sm"
-                    style={{ padding: '2px 6px', fontSize: 11, flexShrink: 0 }}
+                    style={{ padding: '0 6px', fontSize: 11, flexShrink: 0 }}
                     data-active={reasoningEffort !== 'off' ? 'true' : undefined}
                     onClick={onCycleReasoning}
                     title={`Reasoning effort: ${reasoningEffort} (click to cycle Off / Low / Med / High)`}
@@ -1274,7 +1274,7 @@ export function ComposerDock({
                     <span className="tk-composer-think-prefix">Think: </span>
                     {reasoningLabel.replace(/^Think:\s*/, '')}
                   </button>
-                  <div style={{ width: 100 }}>
+                  <div className="tk-composer-access-select" style={{ flexShrink: 0 }}>
                     <Select label="Session permissions" labelHidden disabled={busy}
                       value={isFullAccess ? 'full' : activeSession.permission_mode}
                       options={[{ label: 'Ask', value: 'ask' }, { label: 'Plan', value: 'plan' },
@@ -1286,8 +1286,8 @@ export function ComposerDock({
                   {onToggleAutoVerify && (
                     <button
                       type="button"
-                      className="tk-ghost tk-ghost-sm tk-composer-think-prefix"
-                      style={{ padding: '2px 6px', fontSize: 11, flexShrink: 0 }}
+                      className="tk-ghost tk-ghost-sm tk-composer-wide-only"
+                      style={{ padding: '0 6px', fontSize: 11, flexShrink: 0 }}
                       aria-pressed={autoVerifyEnabled}
                       data-active={autoVerifyEnabled ? 'true' : undefined}
                       onClick={onToggleAutoVerify}
@@ -1313,8 +1313,8 @@ export function ComposerDock({
                   {promptTemplates.length > 0 && (
                     <button
                       type="button"
-                      className="tk-ghost tk-ghost-sm tk-composer-think-prefix"
-                      style={{ padding: '2px 6px', fontSize: 11, flexShrink: 0 }}
+                      className="tk-ghost tk-ghost-sm tk-composer-wide-only"
+                      style={{ padding: '0 6px', fontSize: 11, flexShrink: 0 }}
                       data-active={templatesOpen ? 'true' : undefined}
                       onClick={() => setTemplatesOpen((prev) => !prev)}
                       title="Reusable prompt templates (.taksal/prompts/*.md) with {{file}} & {{branch}} slots"
@@ -1324,15 +1324,15 @@ export function ComposerDock({
                   )}
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
                   {voiceSupported && (
                     <button
                       type="button"
-                      className="tk-ghost tk-ghost-sm tk-composer-think-prefix"
+                      className="tk-ghost tk-ghost-sm tk-composer-wide-only"
                       data-active={voiceListening ? 'true' : undefined}
                       style={{
                         fontSize: 11,
-                        padding: '2px 5px',
+                        padding: '0 5px',
                         minWidth: 22,
                         color: voiceListening ? 'var(--status-critical)' : 'var(--ink-muted)',
                       }}
@@ -1349,7 +1349,7 @@ export function ComposerDock({
                     style={{
                       fontFamily: 'var(--mono)',
                       fontSize: 10.5,
-                      padding: '2px 6px',
+                      padding: '0 6px',
                       flexShrink: 0,
                       color:
                         contextSummary?.status === 'critical'

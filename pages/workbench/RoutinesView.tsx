@@ -210,18 +210,28 @@ export function RoutinesView({
           { label: 'Routine Spend', value: `$${totalCost.toFixed(4)}`, sub: '24h budget safe', subTone: 'var(--ink-muted)' },
         ].map((stat) => (
           <div key={stat.label} className="tk-kpi-card">
-            <span className="tk-kpi-label">{stat.label === 'Flagged Runs'
-              ? <button type="button" className="tk-ghost tk-ghost-sm" disabled={!flaggedRuns}
-                  onClick={() => showRuns('flagged')}>Review {flaggedRuns} flagged</button>
-              : stat.label}</span>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-              <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
-                {stat.value}
-              </strong>
-              {stat.sub && (
-                <span style={{ fontSize: 11, color: stat.subTone, fontFamily: 'var(--mono)' }}>
-                  {stat.sub}
-                </span>
+            <span className="tk-kpi-label">{stat.label}</span>
+            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+                <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
+                  {stat.value}
+                </strong>
+                {stat.label !== 'Flagged Runs' && stat.sub && (
+                  <span style={{ fontSize: 11, color: stat.subTone, fontFamily: 'var(--mono)' }}>
+                    {stat.sub}
+                  </span>
+                )}
+              </div>
+              {stat.label === 'Flagged Runs' && (
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  style={{ height: 22, padding: '0 7px', fontSize: 11, color: flaggedRuns > 0 ? 'var(--status-warning)' : 'var(--ink-muted)' }}
+                  disabled={!flaggedRuns}
+                  onClick={() => showRuns('flagged')}
+                >
+                  Review {flaggedRuns} flagged
+                </button>
               )}
             </div>
           </div>
@@ -316,7 +326,7 @@ export function RoutinesView({
       {/* Scheduled & Event Routines */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <span className="tk-section-kicker">Scheduled &amp; Event Routines ({routines.length})</span>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 10 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 10 }}>
           {routines.map((rt) => {
             const isEnabled = Boolean(rt.enabled);
             const repo = repoById.get(rt.repository_id);

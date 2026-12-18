@@ -355,13 +355,17 @@ export function ConnectorsView({
                 {conn.name}
               </strong>
 
-              <div style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <span>{conn.last_sync_at ? `Last successful sync · ${new Date(conn.last_sync_at).toLocaleString()}` : 'No sync recorded'}</span>
-                <details><summary>Setup</summary>{conn.credential_env}</details>
-                {conn.provider !== 'github' && <button type="button" className="tk-ghost tk-ghost-sm"
-                  aria-pressed={selectedConnector === conn.id}
-                  onClick={() => { setSelectedConnector(conn.id); setProviderFilter(conn.provider as ProviderFilter); }}>View {providerLabel(conn.provider)} feed</button>}
-                {conn.channel_or_project && <span>target: {conn.channel_or_project}</span>}
+              <div style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <span
+                  style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                  title={conn.last_sync_at ? `Last successful sync: ${new Date(conn.last_sync_at).toLocaleString()}` : undefined}
+                >
+                  {conn.last_sync_at
+                    ? `Synced ${new Date(conn.last_sync_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+                    : 'No sync recorded'}
+                </span>
+                <details style={{ cursor: 'pointer' }}><summary>Setup</summary>{conn.credential_env}</details>
+                {conn.channel_or_project && <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>target: {conn.channel_or_project}</span>}
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
@@ -393,6 +397,19 @@ export function ConnectorsView({
                   <UiIcon name="refresh" size={11} />
                   <span>{conn.status === 'error' ? 'Retry sync' : 'Sync'}</span>
                 </button>
+                {conn.provider !== 'github' && (
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-sm"
+                    aria-pressed={selectedConnector === conn.id}
+                    onClick={() => {
+                      setSelectedConnector(conn.id);
+                      setProviderFilter(conn.provider as ProviderFilter);
+                    }}
+                  >
+                    View {providerLabel(conn.provider)} feed
+                  </button>
+                )}
                 {isAlertProvider && (
                   <button
                     type="button"

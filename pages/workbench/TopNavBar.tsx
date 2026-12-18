@@ -92,12 +92,14 @@ export function TopNavBar({
         borderBottom: '1px solid var(--line)',
         height: 44,
         minWidth: 0,
-        overflow: 'hidden',
+        position: 'relative',
+        zIndex: 'var(--z-popover, 70)',
+        overflow: 'visible',
         flexShrink: 0,
       }}
     >
       {/* Left Zone: Brand + Active Repo/Branch Context + Live Presence */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 0' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 0', overflow: 'hidden' }}>
         <button
           type="button"
           className="tk-ghost"
@@ -233,12 +235,14 @@ export function TopNavBar({
 
       {/* Right Zone: Clean Panel Toggles, Inbox & Palette */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 3, flex: '1 1 0', flexShrink: 0 }}>
-        <div className="tk-layout tk-topbar-desktop-only">
-          <Select label="Workspace layout" labelHidden value={mainTab === 'workspace' ? layout : ''}
-            options={[{ value: '', label: 'Layout', disabled: true }, { value: 'build', label: 'Build' },
-              { value: 'review', label: 'Review' }, { value: 'chat', label: 'Chat' }]}
-            onValueChange={value => { if (value === 'build' || value === 'review' || value === 'chat') onLayout(value); }} />
-        </div>
+        {mainTab === 'workspace' && (
+          <div className="tk-layout tk-topbar-desktop-only">
+            <Select label="Workspace layout" labelHidden value={layout}
+              options={[{ value: 'build', label: 'Build' },
+                { value: 'review', label: 'Review' }, { value: 'chat', label: 'Chat' }]}
+              onValueChange={value => { if (value === 'build' || value === 'review' || value === 'chat') onLayout(value); }} />
+          </div>
+        )}
         {backgroundWatchedCount > 0 && mainTab !== 'observe' && (
           <button
             type="button"
@@ -335,7 +339,7 @@ export function TopNavBar({
         </button>
         <button
           type="button"
-          className="tk-btn-secondary"
+          className="tk-btn-secondary tk-topbar-kbd-btn"
           style={{ fontFamily: 'var(--mono)', fontSize: 11, height: 26, padding: '0 8px', color: 'var(--ink-muted)' }}
           onClick={onOpenPalette}
           title={shortcut("Command Palette (⌘K) · Quick Open File (⌘P)")}

@@ -272,12 +272,12 @@ export function UnifiedSearchView({
         {!searchMeta && searchHits.length === 0 && historyHits.length === 0 && semanticHits.length === 0 ? (
           <div
             style={{
-              marginTop: 18,
+              marginTop: 14,
               border: '1px solid var(--line)',
               borderRadius: 10,
               background: 'var(--surface)',
               padding: '22px 24px',
-              maxWidth: 660,
+              maxWidth: 1150,
               display: 'flex',
               flexDirection: 'column',
               gap: 14,

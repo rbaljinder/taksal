@@ -485,14 +485,16 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
               {needsHelp ? (
                 <span
                   className="tk-needs-help-pill tk-num"
+                  style={{ padding: '1px 5px', gap: 3, fontSize: 10 }}
                   title={
                     effectivePending > 0
                       ? `${effectivePending} pending approval request(s) waiting on you`
                       : 'Session is paused waiting for your help'
                   }
+                  aria-label={effectivePending > 0 ? `Needs you: ${effectivePending} pending` : 'Needs you'}
                 >
                   <UiIcon name="alert" size={10} />
-                  <span>{effectivePending > 0 ? `Needs you · ${effectivePending}` : 'Needs you'}</span>
+                  <span>{effectivePending > 0 ? effectivePending : '!'}</span>
                 </span>
               ) : isFailed ? (
                 <span
@@ -757,7 +759,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
               flexShrink: 0,
             }}
           >
-            <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="tk-toolbar-select tk-sidebar-project-select" style={{ flex: 1, minWidth: 0 }}>
               <Select
                 label="Filter sessions by project repository"
                 labelHidden

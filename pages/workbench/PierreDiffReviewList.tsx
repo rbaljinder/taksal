@@ -620,16 +620,17 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  flexWrap: 'nowrap',
-                  gap: 8,
-                  padding: '0 10px',
-                  height: 32,
+                  flexWrap: 'wrap',
+                  rowGap: 4,
+                  columnGap: 8,
+                  padding: '4px 10px',
+                  minHeight: 34,
                   borderBottom: isCollapsed ? 'none' : '1px solid var(--line)',
                   background: 'var(--raised)',
                   fontSize: 11.5,
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 auto', minWidth: 0, overflow: 'hidden' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 160px', minWidth: 0, overflow: 'hidden' }}>
                   <button
                     type="button"
                     className="tk-tree-caret"

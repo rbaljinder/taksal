@@ -820,18 +820,6 @@ export function GithubCockpitView({
                         </button>
                       )}
 
-                      {!isMerged && onSyncPrProof && (
-                        <button
-                          type="button"
-                          className="tk-ghost tk-ghost-sm"
-                          disabled={busy}
-                          onClick={() => onSyncPrProof(pr.id)}
-                          title="Generate an auto PR proof bundle (commits, diff stats, verification report) and update this GitHub PR description"
-                        >
-                          Update PR Body
-                        </button>
-                      )}
-
                       {!isMerged && (
                         <>
                           <button
@@ -1072,37 +1060,67 @@ export function GithubCockpitView({
                               </>
                             );
                           })()}
-                          {onTogglePrDraft && (
-                            <button
-                              type="button"
+                          <details className="tk-pr-more-menu">
+                            <summary
                               className="tk-ghost tk-ghost-sm"
-                              disabled={busy}
-                              onClick={() => onTogglePrDraft(pr.id)}
-                              title="Flip PR between Draft and Ready for Review"
+                              title="More PR actions (Update PR Body, Draft, Update Branch, Re-run CI)"
+                              aria-label={`More actions for ${pr.repo_slug}#${pr.pr_number}`}
                             >
-                              {pr.state === 'draft' ? 'Mark Ready' : 'Draft'}
-                            </button>
-                          )}
-                          {onUpdatePrBranch && (
-                            <button
-                              type="button"
-                              className="tk-ghost tk-ghost-sm"
-                              disabled={busy}
-                              onClick={() => onUpdatePrBranch(pr.id)}
-                              title="Update PR head branch from base branch on GitHub"
-                            >
-                              Update Branch
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="tk-ghost tk-ghost-sm"
-                            disabled={busy}
-                            onClick={() => onRerunChecks(pr.id)}
-                            title="Re-run failed GitHub Actions workflows for this PR"
-                          >
-                            Re-run CI
-                          </button>
+                              <UiIcon name="more" size={13} />
+                            </summary>
+                            <div className="tk-popover-menu" style={{ minWidth: 168 }}>
+                              {onSyncPrProof && (
+                                <button
+                                  type="button"
+                                  className="tk-popover-item"
+                                  disabled={busy}
+                                  onClick={(e) => {
+                                    (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute('open');
+                                    onSyncPrProof(pr.id);
+                                  }}
+                                >
+                                  <span>Update PR Body</span>
+                                </button>
+                              )}
+                              {onTogglePrDraft && (
+                                <button
+                                  type="button"
+                                  className="tk-popover-item"
+                                  disabled={busy}
+                                  onClick={(e) => {
+                                    (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute('open');
+                                    onTogglePrDraft(pr.id);
+                                  }}
+                                >
+                                  <span>{pr.state === 'draft' ? 'Mark Ready for Review' : 'Convert to Draft'}</span>
+                                </button>
+                              )}
+                              {onUpdatePrBranch && (
+                                <button
+                                  type="button"
+                                  className="tk-popover-item"
+                                  disabled={busy}
+                                  onClick={(e) => {
+                                    (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute('open');
+                                    onUpdatePrBranch(pr.id);
+                                  }}
+                                >
+                                  <span>Update Branch</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="tk-popover-item"
+                                disabled={busy}
+                                onClick={(e) => {
+                                  (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute('open');
+                                  onRerunChecks(pr.id);
+                                }}
+                              >
+                                <span>Re-run CI Checks</span>
+                              </button>
+                            </div>
+                          </details>
                         </div>
                       )}
                     </div>
