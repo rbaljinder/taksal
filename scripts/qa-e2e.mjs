@@ -326,7 +326,7 @@ try {
     await searchBtn.click();
     await page.waitForTimeout(400);
     await maybeShot(page, '11-unified-search-dark.png');
-    const semPreset = page.getByRole('button', { name: /Semantic: Merge Queue/i }).first();
+    const semPreset = page.getByRole('button', { name: /Semantic[:·\s]+Merge Queue/i }).first();
     if (await semPreset.isVisible().catch(() => false)) {
       await semPreset.click();
       await page.waitForTimeout(1000);

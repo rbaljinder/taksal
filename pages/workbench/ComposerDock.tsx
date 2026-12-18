@@ -522,13 +522,15 @@ export function ComposerDock({
           className="tk-approval-banner"
           style={{
             marginBottom: 8,
-            border: '1px solid var(--line-strong)',
+            border: '1px solid color-mix(in srgb, var(--status-warning) 30%, var(--line-strong))',
+            borderLeft: '3px solid var(--status-warning)',
             borderRadius: 9,
-            background: 'var(--raised)',
-            padding: '7px 11px',
+            background: 'color-mix(in srgb, var(--status-warning) 4%, var(--raised))',
+            boxShadow: 'var(--tk-shadow-sm)',
+            padding: '8px 11px',
             display: 'flex',
             flexDirection: 'column',
-            gap: 5,
+            gap: 6,
           }}
         >
           {activeSessionApprovals.map((ap) => {
@@ -536,33 +538,40 @@ export function ComposerDock({
             const command = ap.tool === 'run_shell' && typeof ap.input === 'object' && ap.input && 'command' in ap.input && typeof ap.input.command === 'string'
               ? ap.input.command : undefined;
             return (
-              <div key={ap.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div key={ap.id} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                 <div
                   style={{
                     display: 'flex',
-                    alignItems: 'center',
+                    alignItems: 'flex-start',
                     justifyContent: 'space-between',
-                    gap: 8,
+                    gap: 10,
                     fontSize: 12,
                     letterSpacing: '-0.008em',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                    <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: '1 1 180px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
+                      <strong
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 650,
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.055em',
+                          color: 'var(--status-warning)',
+                        }}
+                      >
+                        Review · {ap.risk} risk
+                      </strong>
+                    </div>
                     <span
-                      style={{
-                        whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
-                        color: 'var(--ink)',
-                      }}
+                      className="tk-approval-cmd"
                       title={`${ap.tool}: ${ap.summary}`}
                     >
-                      <strong style={{ fontWeight: 600, color: 'var(--status-warning)' }}>Review · {ap.risk} risk</strong>{' '}
-                      <span style={{ display: 'block', fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--ink)' }}>
-                        {ap.summary.replace(/^write_file /, 'Write ').replace(/^edit_file /, 'Edit ')}
-                      </span>
+                      {ap.summary.replace(/^write_file /, 'Write ').replace(/^edit_file /, 'Edit ')}
                     </span>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0, paddingTop: 2 }}>
                     <button
                       type="button"
                       className="tk-ghost tk-ghost-sm"
@@ -583,7 +592,7 @@ export function ComposerDock({
                     <button
                       type="button"
                       className="tk-primary-cta"
-                      style={{ padding: '0 10px', height: 24, fontSize: 11.5 }}
+                      style={{ padding: '0 11px', height: 25, fontSize: 11.5 }}
                       disabled={busy || (isEditing && !editedApprovalText.trim())}
                       onClick={() => {
                         const numId = Number(ap.id);
@@ -728,17 +737,19 @@ export function ComposerDock({
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 8,
-            padding: '5px 10px',
-            borderRadius: 8,
-            border: '1px solid color-mix(in srgb, var(--status-warning) 35%, var(--line))',
-            background: 'color-mix(in srgb, var(--status-warning) 8%, var(--surface))',
+            marginBottom: 6,
+            padding: '4px 10px',
+            borderRadius: 7,
+            border: '1px solid var(--line)',
+            borderLeft: '2.5px solid var(--status-warning)',
+            background: 'var(--raised)',
             fontSize: 11.5,
           }}
         >
-          <span style={{ color: 'var(--ink)', display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <span style={{ color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
             <span className="tk-dot" style={{ background: 'var(--status-warning)', flexShrink: 0 }} />
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              Another window ({Math.max(1, presenceViewerCount)} peer) is editing — queue a co-reviewer steering note or fork.
+              Another window ({Math.max(1, presenceViewerCount)} peer) editing — queue a note or fork.
             </span>
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>

@@ -238,15 +238,16 @@ export function UnifiedSearchView({
         </button>
       </form>
 
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: 12, color: 'var(--ink-muted)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', maxWidth: 1150, fontSize: 11.5, color: 'var(--ink-muted)' }}>
         <span className="tk-num">
           {searchScope === 'semantic' && semanticStats
             ? `${semanticHits.length} ranked file(s) · ${semanticStats.filesIndexed} indexed · ${semanticStats.totalSymbols} symbols · ${semanticStats.totalEdges} import edges (${semanticStats.durationMs}ms)`
             : searchMeta
               ? `${searchMeta.total} match(es) across ${searchMeta.label}${searchMeta.truncated ? ' (truncated)' : ''}`
-              : 'Ripgrep code search, hybrid BM25 + import-graph Semantic @codebase search, or unified session history.'}
+              : `${attachedCount} attached worktree${attachedCount === 1 ? '' : 's'} · ${repoCount} registered repo${repoCount === 1 ? '' : 's'}`}
         </span>
-        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 11, color: 'var(--ink-muted)', opacity: 0.75 }}>Quick:</span>
           {(searchScope === 'semantic'
             ? ['merge queue conflict probe', 'pty ghostty terminal snapshot', 'worktree docker sandbox']
             : ['createWorktreeSandbox', 'defineCommand', 'session_workspace']
@@ -254,8 +255,8 @@ export function UnifiedSearchView({
             <button
               key={q}
               type="button"
-              className="tk-ghost tk-ghost-sm"
-              style={{ fontFamily: 'var(--mono)' }}
+              className="tk-ghost tk-ghost-xs"
+              style={{ fontFamily: 'var(--mono)', fontSize: 11 }}
               onClick={() => {
                 onSearchQueryChange(q);
                 onSubmitSearch(q, searchScope);
@@ -272,49 +273,50 @@ export function UnifiedSearchView({
         {!searchMeta && searchHits.length === 0 && historyHits.length === 0 && semanticHits.length === 0 ? (
           <div
             style={{
-              marginTop: 14,
+              marginTop: 6,
               border: '1px solid var(--line)',
               borderRadius: 10,
               background: 'var(--surface)',
-              padding: '22px 24px',
+              boxShadow: 'var(--tk-shadow-sm)',
+              padding: '20px 22px',
               maxWidth: 1150,
               display: 'flex',
               flexDirection: 'column',
               gap: 14,
             }}
           >
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <strong style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink)' }}>
-                Search code, semantic symbols &amp; session transcripts
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <strong style={{ fontSize: 14.5, fontWeight: 620, letterSpacing: '-0.018em', color: 'var(--ink)' }}>
+                Search code, symbols &amp; session transcripts
               </strong>
-              <span style={{ fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                Run instant ripgrep queries across {attachedCount} attached worktree(s) or all {repoCount} registered repositories, switch to Semantic for BM25 + import-graph conceptual ranking, or search History.
+              <span style={{ fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.48 }}>
+                Ripgrep across attached or registered repos, Semantic BM25 + import-graph ranking, or unified session history.
               </span>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 8 }}>
               {[
-                { label: 'Semantic: Merge Queue', query: 'merge queue conflict probe', desc: 'BM25 + import centrality', scope: 'semantic' as const },
-                { label: 'Semantic: PTY Ghostty', query: 'pty ghostty terminal snapshot', desc: 'VT100 terminal engine', scope: 'semantic' as const },
-                { label: 'Ripgrep: Commands', query: 'defineCommand', desc: 'Server actions & hooks', scope: 'attached' as const },
+                { label: 'Semantic · Merge Queue', query: 'merge queue conflict probe', desc: 'BM25 + import centrality', scope: 'semantic' as const },
+                { label: 'Semantic · PTY Ghostty', query: 'pty ghostty terminal snapshot', desc: 'VT100 terminal engine', scope: 'semantic' as const },
+                { label: 'Ripgrep · Commands', query: 'defineCommand', desc: 'Server actions & hooks', scope: 'attached' as const },
               ].map((item) => (
                 <button
                   key={item.query}
                   type="button"
                   className="tk-welcome-chip"
-                  style={{ padding: '8px 10px' }}
+                  style={{ padding: '9px 11px', gap: 3 }}
                   onClick={() => {
                     onSelectScope(item.scope);
                     onSearchQueryChange(item.query);
                     onSubmitSearch(item.query, item.scope);
                   }}
                 >
-                  <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink)' }}>{item.label}</span>
-                  <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--accent)' }}>{item.query}</span>
+                  <span style={{ fontSize: 11.5, fontWeight: 620, letterSpacing: '-0.01em', color: 'var(--ink)' }}>{item.label}</span>
+                  <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--accent)' }}>{item.query}</span>
                   <span style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>{item.desc}</span>
                 </button>
               ))}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 11, color: 'var(--ink-muted)', paddingTop: 4, borderTop: '1px solid var(--line)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', fontSize: 11, color: 'var(--ink-muted)', paddingTop: 10, borderTop: '1px solid var(--line)' }}>
               <span><span className="tk-kbd">↵</span> Run search</span>
               <span><span className="tk-kbd">{shortcut('⌘P')}</span> Quick-open file</span>
               <span><span className="tk-kbd">{shortcut('⌘⇧F')}</span> Toggle code search</span>

@@ -694,12 +694,12 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
             justifyContent: 'space-between',
             gap: 4,
             padding: '0 10px',
-            height: 40,
+            height: 36,
             borderBottom: '1px solid var(--line)',
             flexShrink: 0,
           }}
         >
-          <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--ink-muted)' }}>
+          <span style={{ fontSize: 10.5, fontWeight: 650, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--ink-muted)' }}>
             Sessions
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
@@ -733,10 +733,10 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
           <div className="tk-new-session">
             <button type="button" className="tk-primary-cta" aria-label="New coding session" onClick={() => onStartHere()}
               disabled={starting} title={startLabel ? `Start a new session in ${startLabel}` : 'Choose a workspace'}>
-              <UiIcon name="plus" size={14}/> New session
+              <UiIcon name="plus" size={13}/> New session
             </button>
             <button type="button" className="tk-primary-cta" onClick={onNewSession} aria-label="Session options"
-              title="Choose workspace, model and permissions"><UiIcon name="chevron" open size={13}/></button>
+              title="Choose workspace, model and permissions"><UiIcon name="chevron" open size={12}/></button>
           </div>
           {onAddProject && (
             <button type="button" className="tk-btn-secondary" onClick={onAddProject}
@@ -755,7 +755,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
               display: 'flex',
               alignItems: 'center',
               gap: 4,
-              padding: '6px 8px 2px',
+              padding: '5px 8px 2px',
               flexShrink: 0,
             }}
           >
@@ -803,7 +803,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
         )}
 
         {/* Live Filter Input (Enter runs deep transcript search across entire tree) */}
-        <div className="tk-sidebar-search" style={{ padding: '7px 8px', borderBottom: '1px solid var(--line)', flexShrink: 0 }}>
+        <div className="tk-sidebar-search" style={{ padding: '5px 8px 6px', borderBottom: '1px solid var(--line)', flexShrink: 0 }}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -824,7 +824,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
         </div>
 
         {/* Single Unified Collapsible Session Tree */}
-        <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '8px 6px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '6px 6px', display: 'flex', flexDirection: 'column', gap: 8 }}>
           {sidebarTree.totalCount === 0 ? (
             <div style={{ padding: 18, fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center' }}>
               No matching sessions.

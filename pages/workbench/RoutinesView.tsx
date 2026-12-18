@@ -141,18 +141,19 @@ export function RoutinesView({
           : 'var(--ink-muted)';
 
   return (
-    <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px' }}>
+      <div className="tk-page-frame">
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', minWidth: 0, flex: '1 1 380px' }}>
-          <strong style={{ fontSize: 14, fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--ink)' }}>
-            Worktree Routines &amp; Workflows
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', minWidth: 0, flex: '1 1 320px' }}>
+          <strong style={{ fontSize: 15, fontWeight: 650, letterSpacing: '-0.02em', color: 'var(--ink)' }}>
+            Routines &amp; Workflows
           </strong>
           <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-            Scheduled checks &amp; multi-agent Task DAGs (<code>.taksal/workflows/*.json</code>)
+            Scheduled checks &amp; Task DAGs
           </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0, flexWrap: 'wrap' }}>
           <a
             href="/api/export?resource=routine_run&format=xlsx"
             download="taksal-routine-runs.xlsx"
@@ -181,6 +182,7 @@ export function RoutinesView({
           >
             Copy Daemon CLI
           </button>
+          <span className="tk-sep" />
           {onSaveWorkflowTemplate && (
             <button
               type="button"
@@ -335,8 +337,9 @@ export function RoutinesView({
                 key={rt.id}
                 style={{
                   border: '1px solid var(--line)',
-                  borderRadius: 'var(--radius)',
+                  borderRadius: 9,
                   background: 'var(--surface)',
+                  boxShadow: 'var(--tk-shadow-sm)',
                   padding: '12px 14px',
                   display: 'flex',
                   flexDirection: 'column',
@@ -345,23 +348,38 @@ export function RoutinesView({
                   opacity: isEnabled ? 1 : 0.68,
                 }}
               >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
                       <span className="tk-dot" style={{ background: isEnabled ? statusTone(rt.last_status) : 'var(--ink-muted)' }} />
-                      <strong style={{ fontSize: 13, fontWeight: 600, letterSpacing: '-0.01em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        <button type="button" className="tk-ghost" aria-pressed={filter === rt.id}
-                          onClick={() => showRuns(rt.id)}>{rt.name}</button>
+                      <strong style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <button
+                          type="button"
+                          className="tk-ghost"
+                          aria-pressed={filter === rt.id}
+                          style={{
+                            padding: '1px 4px',
+                            marginLeft: -4,
+                            height: 'auto',
+                            fontSize: 13.25,
+                            fontWeight: 620,
+                            letterSpacing: '-0.014em',
+                            color: 'var(--ink)',
+                          }}
+                          onClick={() => showRuns(rt.id)}
+                        >
+                          {rt.name}
+                        </button>
                       </strong>
                     </div>
-                    <span className="tk-badge" style={{ flexShrink: 0 }}>{rt.kind}</span>
+                    <span className="tk-badge" style={{ flexShrink: 0, fontFamily: 'var(--mono)', fontSize: 10 }}>{rt.kind}</span>
                   </div>
 
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+                  <div style={{ fontSize: 11.75, color: 'var(--ink-muted)', lineHeight: 1.48 }}>
                     {rt.description || rt.prompt}
                   </div>
 
-                  <div className="tk-num" style={{ display: 'flex', flexWrap: 'wrap', gap: 5, fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                  <div className="tk-num" style={{ display: 'flex', flexWrap: 'wrap', gap: 5, fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', marginTop: 1 }}>
                     <span>{repo?.slug ?? `repo #${rt.repository_id}`}</span>
                     <span>·</span>
                     <span>{rt.cron_expr || rt.trigger_kind}</span>
@@ -414,16 +432,17 @@ export function RoutinesView({
 
       {/* Recent Routine Runs (Wave 74: unified hairline-divided editorial list) */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div className="tk-section-kicker" tabIndex={-1} id="tk-recent-runs">
-          {filter === 'all' ? 'Recent Routine Runs' : filter === 'flagged' ? 'Flagged runs' : routineById.get(filter)?.name} ({visibleRuns.length})
-          {filter !== 'all' && <button className="tk-ghost tk-ghost-sm" type="button" onClick={() => showRuns('all')}>All runs</button>}
+        <div className="tk-section-kicker" tabIndex={-1} id="tk-recent-runs" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span>{filter === 'all' ? 'Recent Routine Runs' : filter === 'flagged' ? 'Flagged runs' : routineById.get(filter)?.name} ({visibleRuns.length})</span>
+          {filter !== 'all' && <button className="tk-ghost tk-ghost-xs" type="button" onClick={() => showRuns('all')}>All runs</button>}
         </div>
-        {!visibleRuns.length && <span>No runs in this view.</span>}
+        {!visibleRuns.length && <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>No runs in this view.</span>}
         <div
           style={{
             border: '1px solid var(--line)',
             borderRadius: 9,
             background: 'var(--surface)',
+            boxShadow: 'var(--tk-shadow-sm)',
             overflow: 'hidden',
           }}
         >
@@ -434,7 +453,7 @@ export function RoutinesView({
                 key={run.id}
                 style={{
                   borderTop: idx > 0 ? '1px solid var(--line)' : 'none',
-                  padding: '9px 14px',
+                  padding: '10px 14px',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
@@ -445,18 +464,32 @@ export function RoutinesView({
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                     <span className="tk-dot" style={{ background: statusTone(run.status) }} />
-                    <strong style={{ fontWeight: 600 }}>{parent?.name ?? `Routine #${run.routine_id}`}</strong>
+                    <strong style={{ fontWeight: 620, fontSize: 12.5, letterSpacing: '-0.01em', color: 'var(--ink)' }}>
+                      {parent?.name ?? `Routine #${run.routine_id}`}
+                    </strong>
                     <span className="tk-badge" style={{ fontSize: 10, fontFamily: 'var(--mono)' }}>{run.trigger_source}</span>
                     <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', color: statusTone(run.status), fontWeight: 600 }}>
                       {run.status}
                     </span>
                   </div>
-                  <span className="tk-num">{parent && repoById.get(parent.repository_id)?.slug} · {new Date(run.created_at).toLocaleString()}</span>
-                  {parent && (run.status === 'warning' || run.status === 'failed') &&
-                    <button className="tk-ghost tk-ghost-sm" type="button" disabled={busy}
-                      onClick={() => { if (window.confirm(`Start a new run of ${parent.name}?`)) onRunRoutineNow(parent.id); }}>Run again…</button>}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
+                    <span className="tk-num" style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                      {parent && repoById.get(parent.repository_id)?.slug} · {new Date(run.created_at).toLocaleString()}
+                    </span>
+                    {parent && (run.status === 'warning' || run.status === 'failed') && (
+                      <button
+                        className="tk-ghost tk-ghost-xs"
+                        type="button"
+                        style={{ color: 'var(--accent)', fontWeight: 600 }}
+                        disabled={busy}
+                        onClick={() => { if (window.confirm(`Start a new run of ${parent.name}?`)) onRunRoutineNow(parent.id); }}
+                      >
+                        Run again…
+                      </button>
+                    )}
+                  </div>
                   {run.summary && (
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>{run.summary}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 3, lineHeight: 1.45 }}>{run.summary}</div>
                   )}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
@@ -467,7 +500,7 @@ export function RoutinesView({
                     <button
                       type="button"
                       className="tk-btn-secondary"
-                      style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                      style={{ height: 24, padding: '0 9px', fontSize: 11 }}
                       onClick={() => onInspectSessionDiff(run.session_id!)}
                     >
                       Inspect Diff
@@ -599,6 +632,7 @@ export function RoutinesView({
         <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)' }}>
           taksal daemon status | logs | stop
         </span>
+      </div>
       </div>
     </div>
   );

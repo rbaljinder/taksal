@@ -229,6 +229,8 @@ export const DiffReviewHeaderBar = memo(function DiffReviewHeaderBar(p: DiffRevi
               style={{
                 fontFamily: 'var(--mono)',
                 fontSize: 11,
+                fontWeight: 500,
+                letterSpacing: '-0.01em',
                 flexShrink: 0,
                 color: p.activeBranchSnapshot && p.activeBranchSnapshot.behindBase > 0 ? 'var(--status-warning)' : 'var(--ink-muted)',
               }}

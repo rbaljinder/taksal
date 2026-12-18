@@ -398,13 +398,14 @@ export function GithubCockpitView({
   const defaultRepoId = watchedRepos[0]?.id ?? repositories[0]?.id ?? 1;
 
   return (
-    <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px' }}>
+      <div className="tk-page-frame">
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
-          <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>GitHub PR &amp; Review Cockpit</strong>
+          <strong style={{ fontSize: 15, fontWeight: 650, letterSpacing: '-0.02em', color: 'var(--ink)' }}>GitHub Cockpit</strong>
           <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-            Watched repos, outbound PRs, inbound reviews, CI logs &amp; merges
+            PRs, reviews, CI &amp; merges
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -433,7 +434,7 @@ export function GithubCockpitView({
       </div>
 
       {/* Architectural KPI Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
         {[
           { label: 'My Open PRs', value: String(outboundPrs.filter((p) => p.state === 'open').length), sub: null as string | null, subTone: 'var(--ink-muted)' },
           {
@@ -455,14 +456,14 @@ export function GithubCockpitView({
             subTone: unreadNotifs.length > 0 ? 'var(--status-critical)' : 'var(--ink-muted)',
           },
         ].map((stat) => (
-          <div key={stat.label} className="tk-kpi-card" style={{ padding: '11px 14px', gap: 4 }}>
+          <div key={stat.label} className="tk-kpi-card">
             <span className="tk-kpi-label">{stat.label}</span>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-              <strong className="tk-kpi-value" style={{ fontSize: 18, color: 'var(--ink)' }}>
+              <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
                 {stat.value}
               </strong>
               {stat.sub && (
-                <span className="tk-num" style={{ fontSize: 11.5, fontFamily: 'var(--mono)', fontWeight: 500, color: stat.subTone }}>
+                <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', fontWeight: 500, color: stat.subTone }}>
                   {stat.sub}
                 </span>
               )}
@@ -707,12 +708,14 @@ export function GithubCockpitView({
                   className={inspectedPrId === pr.id ? 'tk-pr-inspecting' : undefined}
                   style={{
                     border: '1px solid var(--line)',
-                    borderRadius: 'var(--radius)',
+                    borderRadius: 10,
                     background: 'var(--surface)',
+                    boxShadow: 'var(--tk-shadow-sm)',
+                    overflow: 'hidden',
                     padding: '13px 15px',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: 9,
+                    gap: 8,
                   }}
                 >
                   {/* Zone 1: Eyebrow metadata + Primary CTAs */}
@@ -730,9 +733,12 @@ export function GithubCockpitView({
                         style={{
                           fontSize: 10.5,
                           fontFamily: 'var(--mono)',
+                          fontWeight: 500,
                           padding: '1px 6px',
-                          borderRadius: 4,
-                          border: '1px solid var(--line)',
+                          borderRadius: 5,
+                          background: isMerged
+                            ? 'color-mix(in srgb, var(--accent) 10%, var(--surface))'
+                            : `color-mix(in srgb, ${reviewTone(pr.review_decision)} 10%, var(--surface))`,
                           color: isMerged ? 'var(--accent)' : reviewTone(pr.review_decision),
                         }}
                       >
@@ -742,9 +748,10 @@ export function GithubCockpitView({
                         style={{
                           fontSize: 10.5,
                           fontFamily: 'var(--mono)',
+                          fontWeight: 500,
                           padding: '1px 6px',
-                          borderRadius: 4,
-                          background: 'var(--raised)',
+                          borderRadius: 5,
+                          background: `color-mix(in srgb, ${ciToneColor(pr.ci_status)} 10%, var(--surface))`,
                           color: ciToneColor(pr.ci_status),
                         }}
                       >
@@ -753,7 +760,7 @@ export function GithubCockpitView({
                     </div>
 
                     {/* Primary Action Cluster */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', flexShrink: 0 }}>
                       {!isMerged && isCiFailing && (
                         <button
                           type="button"
@@ -877,8 +884,8 @@ export function GithubCockpitView({
                   </div>
 
                   {/* Prominent Title & Branch/Diff Metadata */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.012em', lineHeight: 1.35 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <strong style={{ fontSize: 14.5, fontWeight: 620, letterSpacing: '-0.016em', lineHeight: 1.32, color: 'var(--ink)' }}>
                       {pr.title}
                     </strong>
 
@@ -2271,6 +2278,7 @@ export function GithubCockpitView({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

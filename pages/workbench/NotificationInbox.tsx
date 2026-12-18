@@ -324,7 +324,7 @@ export function NotificationInbox({
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 600, minWidth: 0 }}>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 620, letterSpacing: '-0.01em', minWidth: 0 }}>
                             <span style={{ color: 'var(--status-warning)', display: 'inline-flex' }}>
                               <UiIcon name="alert" size={12} />
                             </span>
@@ -332,25 +332,36 @@ export function NotificationInbox({
                               {ap.sessionTitle}
                             </span>
                           </span>
-                          <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--status-warning)', flexShrink: 0 }}>
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontFamily: 'var(--mono)',
+                              fontWeight: 600,
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.04em',
+                              color: 'var(--status-warning)',
+                              flexShrink: 0,
+                            }}
+                          >
                             {ap.riskLevel}
                           </span>
                         </div>
                         <div
+                          className="tk-request-details"
                           style={{
                             fontSize: 11.5,
                             fontFamily: 'var(--mono)',
-                            color: 'var(--ink-muted)',
+                            color: 'var(--ink)',
                             background: 'var(--raised)',
-                            padding: '4px 7px',
-                            borderRadius: 'var(--radius)',
+                            padding: '5px 8px',
+                            borderRadius: 6,
                             border: '1px solid var(--line)',
                             overflowWrap: 'anywhere',
                             whiteSpace: 'pre-wrap',
                           }}
                         >
                           {parsed.summary}
-                          <details><summary>Full request</summary>{ap.commandPreview}</details>
+                          <details style={{ marginTop: 3 }}><summary>Full request</summary>{ap.commandPreview}</details>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                           <button

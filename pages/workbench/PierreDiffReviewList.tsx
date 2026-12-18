@@ -214,12 +214,14 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
     <div className="tk-review-stack">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
       {(onBackToMessage || open.length > 0) && <div className="tk-discussion-nav">
-        {onBackToMessage && <button type="button" className="tk-ghost tk-ghost-sm" onClick={onBackToMessage}>← Back to message</button>}
-        {open.length > 0 && <button type="button" className="tk-ghost tk-ghost-sm"
+        {onBackToMessage && <button type="button" className="tk-ghost tk-ghost-xs" onClick={onBackToMessage}>← Back to message</button>}
+        {open.length > 0 && <button type="button" className="tk-ghost tk-ghost-xs tk-num"
+          style={{ color: 'var(--ink)', fontWeight: 500 }}
           onClick={() => reveal(open[(open.findIndex(c => c.id === currentThread) + 1) % open.length])}>
+          <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
           Next thread · {open.length} open
         </button>}
-        {staleLine && <span role="status">Line {lineTarget?.line} is outside this patch.</span>}
+        {staleLine && <span role="status" style={{ color: 'var(--ink-muted)', fontSize: 11 }}>Line {lineTarget?.line} is outside this patch.</span>}
       </div>}
       {/* Wave 42.2 — Auto-Rebase Drift Banner */}
       {focusedWorkspace && activeBranchSnapshot && activeBranchSnapshot.behindBase > 0 && (
@@ -626,7 +628,7 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
                   padding: '4px 10px',
                   minHeight: 34,
                   borderBottom: isCollapsed ? 'none' : '1px solid var(--line)',
-                  background: 'var(--raised)',
+                  background: 'var(--tk-diff-bar-bg)',
                   fontSize: 11.5,
                 }}
               >
@@ -644,8 +646,8 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
                     style={{
                       fontFamily: 'var(--mono)',
                       fontSize: 11.5,
-                      fontWeight: 500,
-                      letterSpacing: '-0.01em',
+                      fontWeight: 600,
+                      letterSpacing: '-0.014em',
                       color: isViewed ? 'var(--ink-muted)' : 'var(--ink)',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
@@ -920,10 +922,10 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
       {/* Inline & Imported GitHub PR Review Comments */}
       {scopedComments.length > 0 && (
         <div className="tk-threads" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
-          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 8 }}>
+          <div className="tk-section-kicker" style={{ marginBottom: 8 }}>
             Review Comments &amp; PR Threads ({scopedComments.length})
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
             {scopedComments.map((c) => {
               const isGh = c.body.startsWith('[GH @');
               return (
@@ -931,21 +933,42 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
                   key={c.id}
                   style={{
                     fontSize: 12,
-                    padding: '8px 12px',
+                    padding: '9px 12px',
                     border: '1px solid var(--line)',
-                    borderLeft: isGh ? '2px solid var(--status-info)' : '2px solid var(--accent)',
-                    borderRadius: 'var(--radius)',
+                    borderLeft: isGh ? '2.5px solid var(--status-info)' : '2.5px solid var(--accent)',
+                    borderRadius: 8,
                     background: 'var(--surface)',
+                    boxShadow: 'var(--tk-shadow-sm)',
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <button type="button" className="tk-ghost tk-ghost-sm" aria-pressed={currentThread === c.id}
-                      style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', height: 'auto' }}
-                      onClick={() => reveal(c)}>{c.file_path}:{c.line_number} · {c.status}</button>
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-xs"
+                      aria-pressed={currentThread === c.id}
+                      style={{
+                        whiteSpace: 'normal',
+                        overflowWrap: 'anywhere',
+                        height: 'auto',
+                        padding: '1px 4px',
+                        marginLeft: -4,
+                        fontFamily: 'var(--mono)',
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: 'var(--ink)',
+                      }}
+                      onClick={() => reveal(c)}
+                    >
+                      <span>{c.file_path}:{c.line_number}</span>
+                      <span style={{ color: c.status === 'open' ? 'var(--status-warning)' : 'var(--ink-muted)', fontWeight: 500 }}>
+                        · {c.status}
+                      </span>
+                    </button>
                     {c.status === 'open' && (
                       <button
                         type="button"
-                        className="tk-ghost tk-ghost-sm"
+                        className="tk-btn-secondary"
+                        style={{ height: 22, padding: '0 8px', fontSize: 11, flexShrink: 0 }}
                         disabled={busy}
                         onClick={() => onSendSavedComment(c.id)}
                       >
@@ -953,7 +976,9 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
                       </button>
                     )}
                   </div>
-                  <div style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>{c.body}</div>
+                  <div style={{ marginTop: 5, whiteSpace: 'pre-wrap', lineHeight: 1.5, color: 'color-mix(in srgb, var(--ink) 88%, var(--ink-muted))' }}>
+                    {c.body}
+                  </div>
                 </div>
               );
             })}

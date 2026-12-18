@@ -163,15 +163,16 @@ export function ConnectorsView({
   }
 
   return (
-    <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px' }}>
+      <div className="tk-page-frame">
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
-          <strong style={{ fontSize: 14, fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--ink)' }}>
-            Connectors &amp; External Context
+          <strong style={{ fontSize: 15, fontWeight: 650, letterSpacing: '-0.02em', color: 'var(--ink)' }}>
+            Connectors
           </strong>
           <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-            Jira tickets, Confluence RFCs, Slack &amp; Teams alerts — env-var auth, 1-click worktrees
+            Jira, Confluence, Slack &amp; Teams — env-var auth, 1-click worktrees
           </span>
         </div>
         <button
@@ -502,8 +503,9 @@ export function ConnectorsView({
                 key={item.id}
                 style={{
                   border: '1px solid var(--line)',
-                  borderRadius: 'var(--radius)',
+                  borderRadius: 9,
                   background: 'var(--surface)',
+                  boxShadow: 'var(--tk-shadow-sm)',
                   padding: '11px 14px',
                   display: 'flex',
                   flexDirection: 'column',
@@ -511,7 +513,7 @@ export function ConnectorsView({
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                  <div style={{ minWidth: 0, flex: '1 1 340px' }}>
+                  <div style={{ minWidth: 0, flex: '1 1 320px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                       <span
                         className="tk-dot"
@@ -528,20 +530,22 @@ export function ConnectorsView({
                           textTransform: 'uppercase',
                           padding: '1px 5px',
                           borderRadius: 4,
-                          border: '1px solid var(--line)',
+                          background: 'var(--raised)',
                           color: 'var(--ink-muted)',
                         }}
                       >
                         {providerLabel(item.provider)} · {item.kind}
                       </span>
-                      <strong style={{ fontSize: 13 }}>{item.title}</strong>
+                      <strong style={{ fontSize: 13.25, fontWeight: 620, letterSpacing: '-0.012em', color: 'var(--ink)' }}>
+                        {item.title}
+                      </strong>
                     </div>
                     {item.subtitle && (
                       <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4 }}>{item.subtitle}</div>
                     )}
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', flexShrink: 0 }}>
                     <button
                       type="button"
                       className="tk-ghost tk-ghost-sm"
@@ -564,8 +568,8 @@ export function ConnectorsView({
                     {item.session_id ? (
                       <button
                         type="button"
-                        className="tk-btn-secondary"
-                        style={{ color: 'var(--accent)', fontWeight: 600 }}
+                        className="tk-subtle-accent-btn"
+                        style={{ height: 24, fontSize: 11 }}
                         onClick={() => onJumpToSession(item.session_id!)}
                       >
                         Open Linked Session
@@ -573,7 +577,8 @@ export function ConnectorsView({
                     ) : (
                       <button
                         type="button"
-                        className="tk-btn-secondary"
+                        className="tk-subtle-accent-btn"
+                        style={{ height: 24, fontSize: 11 }}
                         disabled={busy}
                         onClick={() => onStartSessionFromItem(item.id, repoNum)}
                       >
@@ -604,6 +609,7 @@ export function ConnectorsView({
             );
           })
         )}
+      </div>
       </div>
       </div>
       </div>

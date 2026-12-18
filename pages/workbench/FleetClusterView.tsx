@@ -836,13 +836,13 @@ export function FleetClusterView({
           const bCol = phaseColor(blk.kind, pal);
 
           ctx.fillStyle = bCol;
-          ctx.globalAlpha = blk.kind === 'hold' ? (themeMode === 'light' ? 0.14 : 0.16) : themeMode === 'light' ? 0.1 : 0.09;
+          ctx.globalAlpha = blk.kind === 'hold' ? (themeMode === 'light' ? 0.16 : 0.2) : themeMode === 'light' ? 0.13 : 0.13;
           ctx.beginPath();
           ctx.roundRect(x, y, bw, bh, 5);
           ctx.fill();
 
           ctx.strokeStyle = bCol;
-          ctx.globalAlpha = blk.kind === 'hold' ? 0.65 : themeMode === 'light' ? 0.45 : 0.42;
+          ctx.globalAlpha = blk.kind === 'hold' ? 0.72 : themeMode === 'light' ? 0.52 : 0.5;
           ctx.lineWidth = 1;
           ctx.stroke();
           ctx.globalAlpha = 1;
@@ -941,7 +941,7 @@ export function FleetClusterView({
                 pointerEvents: 'none',
               }}
             >
-              <strong style={{ color: 'var(--ink)', fontFamily: 'var(--sans)', fontWeight: 550 }}>Isometric Taksal Forge</strong>
+              <strong style={{ color: 'var(--ink)', fontFamily: 'var(--sans)', fontWeight: 620, letterSpacing: '-0.015em' }}>Isometric Taksal Forge</strong>
               <span>{visibleSessions.length} session bay{visibleSessions.length === 1 ? '' : 's'}</span>
               {overlaps.length > 0 && (
                 <span
@@ -1000,10 +1000,9 @@ export function FleetClusterView({
       {selectedSession && (
         <div
           style={{
-            border: selectedOverlaps.length > 0 ? '1px solid var(--status-critical)' : '1px solid var(--line)',
-            borderRadius: 'var(--radius)',
-            background: 'var(--surface)',
-            padding: '10px 14px',
+            borderTop: selectedOverlaps.length > 0 ? '1px solid var(--status-critical)' : 'none',
+            background: 'var(--tk-chrome-bg)',
+            padding: '9px 18px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',

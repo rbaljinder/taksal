@@ -103,7 +103,7 @@ export function TopNavBar({
         <button
           type="button"
           className="tk-ghost"
-          style={{ padding: '2px 4px', fontWeight: 700, fontSize: 12.5, letterSpacing: '0.07em', color: 'var(--ink)' }}
+          style={{ padding: '2px 5px', fontWeight: 700, fontSize: 12, letterSpacing: '0.09em', color: 'var(--ink)' }}
           onClick={() => onSelectTab('workspace')}
           title="Return to Workspace"
         >
@@ -117,7 +117,8 @@ export function TopNavBar({
               className="tk-topbar-context"
               style={{
                 fontFamily: 'var(--mono)',
-                fontSize: 11.5,
+                fontSize: 11.25,
+                letterSpacing: '-0.01em',
                 color: 'var(--ink-muted)',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -136,7 +137,14 @@ export function TopNavBar({
             style={{
               fontFamily: 'var(--mono)',
               fontSize: 10,
+              fontWeight: 600,
               color: presencePeerEditing ? 'var(--status-warning)' : 'var(--accent)',
+              background: presencePeerEditing
+                ? 'color-mix(in srgb, var(--status-warning) 10%, var(--surface))'
+                : 'color-mix(in srgb, var(--accent) 9%, var(--surface))',
+              borderColor: presencePeerEditing
+                ? 'color-mix(in srgb, var(--status-warning) 28%, var(--line))'
+                : 'color-mix(in srgb, var(--accent) 26%, var(--line))',
               flexShrink: 0,
             }}
             title={`This session is open in ${presencePeerCount + 1} ${presenceServerSynced ? 'live synced' : 'local'} window(s) (${presencePeerEditing ? 'editing elsewhere' : 'viewing'})`}

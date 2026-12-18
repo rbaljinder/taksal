@@ -602,7 +602,16 @@ const ChatMessageRow = memo(function ChatMessageRow({
         <div className="tk-chat-head-left">
           <span className="tk-chat-speaker">{speakerRoleTag ?? 'Taksal'}</span>
           {speakerRoleTag && (
-            <span className="tk-badge" style={{ fontSize: 9.5, padding: '0 5px', lineHeight: 1.4 }}>
+            <span
+              className="tk-badge"
+              style={{
+                fontSize: 9.5,
+                fontFamily: 'var(--mono)',
+                letterSpacing: '0.02em',
+                padding: '0 5px',
+                lineHeight: 1.45,
+              }}
+            >
               sub-agent
             </span>
           )}
@@ -887,8 +896,8 @@ export function ChatThreadView({
               <h2
                 style={{
                   margin: 0,
-                  fontSize: 20,
-                  fontWeight: 600,
+                  fontSize: 19,
+                  fontWeight: 620,
                   letterSpacing: '-0.025em',
                   color: 'var(--ink)',
                   lineHeight: 1.25,
@@ -896,18 +905,18 @@ export function ChatThreadView({
               >
                 Ready in isolated worktree
               </h2>
-              <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.55 }}>
-                Describe a task, paste a stack trace, or type <code>/</code> for prompt templates and <code>@</code> to attach files, diffs, or PR threads.
+              <p style={{ margin: '5px 0 0', fontSize: 12.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                Describe a change, paste a trace, or use <code>/</code> templates and <code>@</code> to attach files, diffs, or PRs.
               </p>
             </div>
             {onPickStarter && emptyContext?.starters && emptyContext.starters.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, marginTop: 2 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
                 {emptyContext.starters.slice(0, 4).map((st) => (
                   <button
                     key={st.label}
                     type="button"
                     className="tk-btn-secondary"
-                    style={{ fontSize: 11.5, padding: '6px 11px', height: 'auto', textAlign: 'left' }}
+                    style={{ fontSize: 11.5, padding: '5px 10px', height: 'auto', textAlign: 'left' }}
                     onClick={() => onPickStarter(st.prompt)}
                   >
                     {st.label}

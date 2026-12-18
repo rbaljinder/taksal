@@ -92,9 +92,9 @@ export function BottomDrawerShell({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '3px 12px',
+            padding: '2px 12px',
             borderBottom: '1px solid var(--line)',
-            minHeight: 34,
+            minHeight: 32,
           }}
         >
           <TabStrip activeId={activeTab} onSelect={onSelectTab} tabs={[...tabs]} />
