@@ -3,6 +3,10 @@
  */
 import { RaceCompare, type RaceCandidate } from '@mistriwork/agent-ui';
 import { buildMultiAgentOverlapMatrix } from './dailyWorkflowHelpers.ts';
+import {
+  ModelShootoutPanel,
+  type ModelShootoutPanelProps,
+} from './ModelShootoutPanel.tsx';
 
 export interface RaceScorecardItem {
   readonly sessionId: number;
@@ -36,6 +40,7 @@ export interface RaceArenaViewProps {
   readonly onReverifySession: (sessionId: number) => void;
   readonly onPickWinner: (workspaceId: string) => void;
   readonly onInspectCandidateWorkspace: (workspaceId: string) => void;
+  readonly shootout?: Omit<ModelShootoutPanelProps, 'busy'>;
 }
 
 export function RaceArenaView({
@@ -51,12 +56,14 @@ export function RaceArenaView({
   onReverifySession,
   onPickWinner,
   onInspectCandidateWorkspace,
+  shootout,
 }: RaceArenaViewProps) {
   const overlapMatrix = buildMultiAgentOverlapMatrix(filesBySession);
   const contestedCount = overlapMatrix.filter((r) => r.contested).length;
 
   return (
     <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 20px' }}>
+      <div className="tk-page-frame">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
           <strong style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>Parallel Race Comparison</strong>
@@ -78,6 +85,8 @@ export function RaceArenaView({
           </button>
         </div>
       </div>
+
+      {shootout && <ModelShootoutPanel {...shootout} busy={busy} />}
 
       {scorecards.length > 0 && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10, marginBottom: 14 }}>
@@ -287,6 +296,7 @@ export function RaceArenaView({
         onPickWinner={onPickWinner}
         onInspect={onInspectCandidateWorkspace}
       />
+      </div>
     </div>
   );
 }

@@ -296,18 +296,104 @@ interface TurnToolItem {
   readonly input?: Record<string, unknown>;
 }
 
+export interface InlineToolDiffPreview {
+  readonly filePath: string;
+  readonly addedCount: number;
+  readonly removedCount: number;
+  readonly lines: readonly { readonly kind: 'add' | 'del' | 'ctx'; readonly text: string }[];
+}
+
+export function extractInlineToolDiff(tool: TurnToolItem): InlineToolDiffPreview | null {
+  const name = String(tool.name || '').toLowerCase();
+  const input = tool.input ?? {};
+  const pathVal =
+    (typeof input.path === 'string' && input.path.trim()) ||
+    (typeof input.file_path === 'string' && input.file_path.trim()) ||
+    (typeof input.target_file === 'string' && input.target_file.trim()) ||
+    '';
+
+  if (
+    (name.includes('edit') || name.includes('replace')) &&
+    typeof input.old_text === 'string' &&
+    typeof input.new_text === 'string'
+  ) {
+    const oldLines = input.old_text.split('\n');
+    const newLines = input.new_text.split('\n');
+    const preview: Array<{ kind: 'add' | 'del' | 'ctx'; text: string }> = [
+      ...oldLines.slice(0, 14).map((l) => ({ kind: 'del' as const, text: l })),
+      ...newLines.slice(0, 14).map((l) => ({ kind: 'add' as const, text: l })),
+    ];
+    return {
+      filePath: pathVal || tool.label || tool.name,
+      addedCount: newLines.length,
+      removedCount: oldLines.length,
+      lines: preview,
+    };
+  }
+
+  if (name.includes('write') && typeof input.content === 'string') {
+    const lines = input.content.split('\n');
+    return {
+      filePath: pathVal || tool.label || tool.name,
+      addedCount: lines.length,
+      removedCount: 0,
+      lines: lines.slice(0, 20).map((l) => ({ kind: 'add' as const, text: l })),
+    };
+  }
+
+  const patchSource =
+    (typeof input.patch === 'string' && input.patch) ||
+    (typeof input.diff === 'string' && input.diff) ||
+    (typeof tool.output === 'string' && tool.output.includes('@@') ? tool.output : '');
+
+  if (patchSource && (patchSource.includes('@@') || patchSource.includes('+++ '))) {
+    let added = 0;
+    let removed = 0;
+    let detectedPath = pathVal;
+    const lines: Array<{ kind: 'add' | 'del' | 'ctx'; text: string }> = [];
+    for (const raw of patchSource.split('\n')) {
+      if (raw.startsWith('+++ b/')) {
+        if (!detectedPath) detectedPath = raw.slice(6).trim();
+        continue;
+      }
+      if (raw.startsWith('--- ') || raw.startsWith('diff --git ') || raw.startsWith('index ')) continue;
+      if (raw.startsWith('+')) {
+        added += 1;
+        if (lines.length < 24) lines.push({ kind: 'add', text: raw.slice(1) });
+      } else if (raw.startsWith('-')) {
+        removed += 1;
+        if (lines.length < 24) lines.push({ kind: 'del', text: raw.slice(1) });
+      } else if (lines.length < 24 && raw.trim()) {
+        lines.push({ kind: 'ctx', text: raw });
+      }
+    }
+    if (added > 0 || removed > 0) {
+      return {
+        filePath: detectedPath || tool.label || tool.name,
+        addedCount: added,
+        removedCount: removed,
+        lines,
+      };
+    }
+  }
+
+  return null;
+}
+
 const TurnActivityTrace = memo(function TurnActivityTrace({
   reasoning,
   toolCalls,
   streaming,
   defaultExpanded,
   turnStartedAt,
+  onOpenFileRef,
 }: {
   readonly reasoning?: string;
   readonly toolCalls?: readonly TurnToolItem[];
   readonly streaming?: boolean;
   readonly defaultExpanded?: boolean;
   readonly turnStartedAt?: number | null;
+  readonly onOpenFileRef?: (rawRef: string) => void;
 }) {
   const [open, setOpen] = useState(Boolean(defaultExpanded));
   const [openToolId, setOpenToolId] = useState<string | null>(null);
@@ -320,6 +406,10 @@ const TurnActivityTrace = memo(function TurnActivityTrace({
   const hasReasoning = Boolean(reasoning && reasoning.trim().length > 0);
   const hasTools = tools.length > 0;
   if (!hasReasoning && !hasTools && !streaming) return null;
+
+  const inlineDiffs = tools
+    .map((tool) => ({ tool, diff: extractInlineToolDiff(tool) }))
+    .filter((x): x is { tool: TurnToolItem; diff: InlineToolDiffPreview } => Boolean(x.diff));
 
   const runningTool = [...tools].reverse().find((t) => t.status === 'running');
   let summaryLabel = 'Thought process';
@@ -356,6 +446,19 @@ const TurnActivityTrace = memo(function TurnActivityTrace({
           </span>
         )}
         <span className="tk-trace-label">{summaryLabel}</span>
+        {inlineDiffs.length > 0 && (
+          <span
+            className="tk-num"
+            style={{
+              fontFamily: 'var(--mono)',
+              fontSize: 10.5,
+              color: 'var(--status-good)',
+              marginLeft: 4,
+            }}
+          >
+            ±{inlineDiffs.length} file{inlineDiffs.length === 1 ? '' : 's'}
+          </span>
+        )}
         {streaming && turnStartedAt && (
           <TurnElapsedLabel
             startedAt={turnStartedAt}
@@ -365,6 +468,92 @@ const TurnActivityTrace = memo(function TurnActivityTrace({
         )}
       </button>
 
+      {/* Wave 88: Compact inline live step diff chips directly in the thread */}
+      {inlineDiffs.length > 0 && !open && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 4 }}>
+          {inlineDiffs.slice(0, 4).map(({ tool, diff }) => {
+            const expanded = openToolId === `inline-${tool.id}`;
+            return (
+              <div key={tool.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: '100%' }}>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-xs tk-num"
+                    onClick={() => setOpenToolId(expanded ? null : `inline-${tool.id}`)}
+                    style={{
+                      fontFamily: 'var(--mono)',
+                      fontSize: 10.5,
+                      padding: '1px 7px',
+                      borderRadius: 6,
+                      border: '1px solid var(--line)',
+                      background: 'var(--raised)',
+                      color: 'var(--ink)',
+                    }}
+                  >
+                    ± {diff.filePath}{' '}
+                    <span style={{ color: 'var(--status-good)' }}>+{diff.addedCount}</span>
+                    {diff.removedCount > 0 && (
+                      <span style={{ color: 'var(--status-critical)', marginLeft: 3 }}>-{diff.removedCount}</span>
+                    )}
+                  </button>
+                  {onOpenFileRef && diff.filePath && (
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-xs"
+                      onClick={() => onOpenFileRef(diff.filePath)}
+                      style={{ fontSize: 10.5, padding: '1px 5px', color: 'var(--accent)' }}
+                      title={`Open ${diff.filePath}`}
+                    >
+                      Open →
+                    </button>
+                  )}
+                </div>
+                {expanded && (
+                  <pre
+                    style={{
+                      margin: 0,
+                      padding: '6px 8px',
+                      borderRadius: 6,
+                      border: '1px solid var(--line)',
+                      background: 'var(--surface)',
+                      fontFamily: 'var(--mono)',
+                      fontSize: 10.5,
+                      lineHeight: 1.45,
+                      maxHeight: 180,
+                      overflow: 'auto',
+                    }}
+                  >
+                    {diff.lines.map((line, idx) => (
+                      <div
+                        key={idx}
+                        style={{
+                          padding: '0 4px',
+                          background:
+                            line.kind === 'add'
+                              ? 'color-mix(in srgb, var(--status-good) 12%, transparent)'
+                              : line.kind === 'del'
+                                ? 'color-mix(in srgb, var(--status-critical) 12%, transparent)'
+                                : 'transparent',
+                          color:
+                            line.kind === 'add'
+                              ? 'var(--status-good)'
+                              : line.kind === 'del'
+                                ? 'var(--status-critical)'
+                                : 'var(--ink-muted)',
+                        }}
+                      >
+                        {line.kind === 'add' ? '+ ' : line.kind === 'del' ? '- ' : '  '}
+                        {line.text}
+                      </div>
+                    ))}
+                  </pre>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {open && (hasReasoning || hasTools) && (
         <div className="tk-turn-trace-body">
           {hasReasoning && <div className="tk-trace-reasoning">{reasoning!.trim()}</div>}
@@ -372,7 +561,8 @@ const TurnActivityTrace = memo(function TurnActivityTrace({
             <div className="tk-trace-tools">
               {tools.map((tool) => {
                 const expanded = openToolId === tool.id;
-                const hasOutput = Boolean(tool.output && tool.output.trim().length > 0);
+                const inlineDiff = extractInlineToolDiff(tool);
+                const hasOutput = Boolean((tool.output && tool.output.trim().length > 0) || inlineDiff);
                 const glyph =
                   tool.status === 'running'
                     ? '●'
@@ -395,12 +585,47 @@ const TurnActivityTrace = memo(function TurnActivityTrace({
                         {glyph}
                       </span>
                       <span className="tk-trace-tool-name">{tool.label ?? tool.name}</span>
+                      {inlineDiff && (
+                        <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, marginLeft: 4 }}>
+                          <span style={{ color: 'var(--status-good)' }}>+{inlineDiff.addedCount}</span>
+                          {inlineDiff.removedCount > 0 && (
+                            <span style={{ color: 'var(--status-critical)', marginLeft: 3 }}>-{inlineDiff.removedCount}</span>
+                          )}
+                        </span>
+                      )}
                       {hasOutput && (
-                        <span className="tk-trace-tool-hint">{expanded ? 'hide' : 'output'}</span>
+                        <span className="tk-trace-tool-hint">{expanded ? 'hide' : inlineDiff ? 'diff' : 'output'}</span>
                       )}
                     </button>
-                    {expanded && hasOutput && (
-                      <pre className="tk-trace-tool-out">{tool.output!.slice(0, 3000)}</pre>
+                    {expanded && inlineDiff && (
+                      <pre className="tk-trace-tool-out">
+                        {inlineDiff.lines.map((line, idx) => (
+                          <div
+                            key={idx}
+                            style={{
+                              padding: '0 4px',
+                              background:
+                                line.kind === 'add'
+                                  ? 'color-mix(in srgb, var(--status-good) 12%, transparent)'
+                                  : line.kind === 'del'
+                                    ? 'color-mix(in srgb, var(--status-critical) 12%, transparent)'
+                                    : 'transparent',
+                              color:
+                                line.kind === 'add'
+                                  ? 'var(--status-good)'
+                                  : line.kind === 'del'
+                                    ? 'var(--status-critical)'
+                                    : 'var(--ink-muted)',
+                            }}
+                          >
+                            {line.kind === 'add' ? '+ ' : line.kind === 'del' ? '- ' : '  '}
+                            {line.text}
+                          </div>
+                        ))}
+                      </pre>
+                    )}
+                    {expanded && !inlineDiff && tool.output && (
+                      <pre className="tk-trace-tool-out">{tool.output.slice(0, 3000)}</pre>
                     )}
                   </div>
                 );
@@ -669,6 +894,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
         streaming={isStreaming && segments.length === 0}
         defaultExpanded={defaultExpandReasoning}
         turnStartedAt={turnStartedAt}
+        onOpenFileRef={onOpenFileRef}
       />
 
       {segments.length > 0 && (

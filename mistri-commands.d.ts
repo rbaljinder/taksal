@@ -53,6 +53,7 @@ export type Commands = {
   inspectGithubActionJob: { target: "repository"; targets: "one"; input: "repo_slug" | "run_id" | "job_id"; output: CommandOutput<CommandModule["inspectGithubActionJob"]> };
   inspectGithubPr: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectGithubPr"]> };
   inspectPreviewApp: { target: "session"; targets: "one"; input: "url" | "path" | "capture_screenshot" | "viewport_width"; output: CommandOutput<CommandModule["inspectPreviewApp"]> };
+  inspectRemoteCompanion: { target: "session"; targets: "none"; input: "port"; output: CommandOutput<CommandModule["inspectRemoteCompanion"]> };
   inspectScopedWorktreeDiff: { target: "workspace"; targets: "one"; input: "scope"; output: CommandOutput<CommandModule["inspectScopedWorktreeDiff"]> };
   inspectSessionHygiene: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectSessionHygiene"]> };
   inspectSessionPrompt: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectSessionPrompt"]> };
@@ -68,6 +69,7 @@ export type Commands = {
   listWorkflowTemplates: { target: "repository"; targets: "one"; input: never; output: CommandOutput<CommandModule["listWorkflowTemplates"]> };
   manageAgentMesh: { target: "repository"; targets: "one"; input: "action" | "file_path" | "session_id" | "to_session_id" | "agent_label" | "branch" | "base_branch" | "reason" | "ttl_minutes" | "kind" | "subject" | "body" | "message_id" | "merge_id" | "dry_run" | "run_tests"; output: CommandOutput<CommandModule["manageAgentMesh"]> };
   manageAutoFixAndRunners: { target: "repository"; targets: "one"; input: "action" | "runner_name" | "host" | "ssh_user" | "port" | "remote_workdir" | "identity_file" | "sync_method" | "command" | "dry_run" | "pr_number" | "repo_slug" | "threads_json" | "commit_sha" | "tests_passed" | "summary"; output: CommandOutput<CommandModule["manageAutoFixAndRunners"]> };
+  manageAutonomyPolicy: { target: "routine"; targets: "none"; input: "action" | "paused" | "daily_spend_cap_usd" | "auto_execute_routines" | "auto_fix_failing_prs" | "max_concurrent_autonomous"; output: CommandOutput<CommandModule["manageAutonomyPolicy"]> };
   manageKnowledgeBase: { target: "repository"; targets: "one"; input: "action" | "filename" | "text_content" | "base64_content" | "query"; output: CommandOutput<CommandModule["manageKnowledgeBase"]> };
   manageLivingSpecAndSteering: { target: "repository"; targets: "one"; input: "action" | "title" | "goal" | "item_id" | "item_text" | "done" | "author" | "session_id" | "steering_kind" | "steering_body" | "note_id"; output: CommandOutput<CommandModule["manageLivingSpecAndSteering"]> };
   manageLspIntelligence: { target: "repository"; targets: "one"; input: "action" | "symbol_name" | "new_name" | "file_path" | "content" | "cursor_offset"; output: CommandOutput<CommandModule["manageLspIntelligence"]> };
@@ -103,6 +105,7 @@ export type Commands = {
   runConnectorSyncSweep: { target: "connector"; targets: "none"; input: "min_interval_minutes"; output: CommandOutput<CommandModule["runConnectorSyncSweep"]> };
   runGitHunkOp: { target: "workspace"; targets: "one"; input: "op" | "patch_text"; output: CommandOutput<CommandModule["runGitHunkOp"]> };
   runGitWorktreeOp: { target: "workspace"; targets: "one"; input: "op" | "file_path" | "message" | "base_branch"; output: CommandOutput<CommandModule["runGitWorktreeOp"]> };
+  runModelShootout: { target: "session"; targets: "one"; input: "prompt_override" | "provider_ids_csv"; output: CommandOutput<CommandModule["runModelShootout"]> };
   runMultiRepoGitSync: { target: "session"; targets: "one"; input: "op" | "commit_message" | "branch_name"; output: CommandOutput<CommandModule["runMultiRepoGitSync"]> };
   runPrAutopilotSweep: { target: "github_pr"; targets: "none"; input: "max_per_tick"; output: CommandOutput<CommandModule["runPrAutopilotSweep"]> };
   runRoutineNow: { target: "routine"; targets: "one"; input: "trigger_source"; output: CommandOutput<CommandModule["runRoutineNow"]> };

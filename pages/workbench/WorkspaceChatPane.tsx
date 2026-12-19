@@ -148,6 +148,7 @@ export interface WorkspaceChatPaneProps {
   readonly onAckSteeringNote: (noteId: string) => void;
   readonly contextSummary: NonNullable<ComposerDockProps['contextSummary']>;
   readonly onOpenContextSkills: (tab?: 'context' | 'skills' | 'plugins') => void;
+  readonly onCompactAndContinue?: () => void;
   readonly retryBanner: ComposerDockProps['retryBanner'];
   readonly onRetryLastTurn: () => void;
   readonly onResumeInterruptedTurn: () => void;
@@ -242,6 +243,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
     onAckSteeringNote,
     contextSummary,
     onOpenContextSkills,
+    onCompactAndContinue,
     retryBanner,
     onRetryLastTurn,
     onResumeInterruptedTurn,
@@ -652,6 +654,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
           onForkSession={onOpenForkModal}
           contextSummary={contextSummary}
           onOpenContextSkills={onOpenContextSkills}
+          onCompactAndContinue={onCompactAndContinue}
           retryBanner={retryBanner}
           onRetryLastTurn={onRetryLastTurn}
           onResumeInterruptedTurn={onResumeInterruptedTurn}

@@ -2796,4 +2796,14 @@ export const TAKSAL_CSS = `
     .tk-threads { position:sticky; top:0; align-self:start; max-height:70vh; overflow:auto; }
   }
   @media(max-width:1100px) { .tk-search-results { flex-direction:column; } }
+  .tk-qr-paper {
+    background: #ffffff;
+    color: #0f172a;
+    padding: 8px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
 `;

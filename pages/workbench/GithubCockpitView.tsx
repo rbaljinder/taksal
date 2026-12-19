@@ -11,7 +11,11 @@ import { checkedHead, mergeBlocker } from '../../shared/prReadiness.ts';
  * - GitHub Notifications & Actions feed (linked to Taksal's Unified Notification Inbox)
  */
 import { useMemo, useState } from 'react';
-import { Select, TextArea, TextField } from '@mistriwork/mistri/page';
+import { Select, TextArea } from '@mistriwork/mistri/page';
+import { GithubActionsTab } from './github/GithubActionsTab.tsx';
+import { GithubNotificationsTab } from './github/GithubNotificationsTab.tsx';
+import { GithubPrInspectorDrawer } from './github/GithubPrInspectorDrawer.tsx';
+import { GithubReposTab } from './github/GithubReposTab.tsx';
 import {
   buildAutopilotHealingPrompt,
   buildClientStackedPrGraph,
@@ -334,28 +338,11 @@ export function GithubCockpitView({
   const [reviewingPrId, setReviewingPrId] = useState<number | null>(null);
   const [threadsPrId, setThreadsPrId] = useState<number | null>(null);
   const [inspectedPrId, setInspectedPrId] = useState<number | null>(null);
-  const [inspectorSubTab, setInspectorSubTab] = useState<'overview' | 'diff' | 'threads'>('overview');
-  const [replyText, setReplyText] = useState('');
-  const [draftCommentsByPr, setDraftCommentsByPr] = useState<
-    Record<number, Array<{ id: string; path: string; line: number; body: string; suggestion?: string }>>
-  >({});
-  const [draftFile, setDraftFile] = useState('server/worktree.ts');
-  const [draftLine, setDraftLine] = useState('42');
-  const [draftBody, setDraftBody] = useState('');
-  const [draftSuggestion, setDraftSuggestion] = useState('');
-  const [logSearch, setLogSearch] = useState('');
   const [actionsRepoSlug, setActionsRepoSlug] = useState<string>('');
-  const [selectedWorkflowFile, setSelectedWorkflowFile] = useState<string>('');
-  const [dispatchRef, setDispatchRef] = useState<string>('main');
-  const [dispatchInputValues, setDispatchInputValues] = useState<Record<string, string>>({});
   const [reviewEvent, setReviewEvent] = useState<'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT'>('APPROVE');
   const [reviewBody, setReviewBody] = useState('');
   const [mergeMethodByPr, setMergeMethodByPr] = useState<Record<number, 'squash' | 'merge' | 'rebase'>>({});
 
-  // Repo discovery / manual add state
-  const [discoverOwner, setDiscoverOwner] = useState('');
-  const [manualSlug, setManualSlug] = useState('');
-  const [manualBranch, setManualBranch] = useState('main');
   // Wave 76: Per-PR Self-Healing Autopilot & Stacked PR Graph
   const [autopilotByPr, setAutopilotByPr] = useState<Record<string, boolean>>(() => loadAutopilotPrMap());
   const [showStackGraph, setShowStackGraph] = useState(false);
@@ -817,7 +804,6 @@ export function GithubCockpitView({
                               setInspectedPrId(null);
                             } else {
                               setInspectedPrId(pr.id);
-                              setInspectorSubTab('overview');
                               onInspectPr(pr.id);
                             }
                           }}
@@ -852,7 +838,6 @@ export function GithubCockpitView({
                                 if (unresolved && threads.length) setThreadsPrId(isThreadsOpen ? null : pr.id);
                                 else if (isCiFailing && onInspectPr) {
                                   setInspectedPrId(pr.id);
-                                  setInspectorSubTab('overview');
                                   onInspectPr(pr.id);
                                 } else onSyncCockpit();
                               }}>{blocker}{!unresolved && !isCiFailing ? ' · Sync' : ''}</button>
@@ -1188,329 +1173,22 @@ export function GithubCockpitView({
                     );
                   })()}
 
-                  {/* Zero-Worktree PR Inspector Drawer (Overview & Commits | Unified Diff | Threads & Reply) */}
-                  {inspectedPrId === pr.id && (() => {
-                    const detail = prDetailById[pr.id];
-                    return (
-                      <div className="tk-pr-inspector"
-                        style={{
-                          borderTop: '1px solid var(--line)',
-                          paddingTop: 10,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 8,
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                          <div className="tk-seg-track">
-                            {(
-                              [
-                                ['overview', `Overview & Commits (${detail?.commits.length ?? 0})`],
-                                ['diff', 'Unified Diff'],
-                                ['threads', `Threads (${detail?.threads.length ?? threads.length})`],
-                              ] as const
-                            ).map(([tid, tlabel]) => (
-                              <button
-                                key={tid}
-                                type="button"
-                                className="tk-seg"
-                                data-active={inspectorSubTab === tid ? 'true' : undefined}
-                                onClick={() => setInspectorSubTab(tid)}
-                              >
-                                {tlabel}
-                              </button>
-                            ))}
-                          </div>
-                          {detail && (
-                            <span style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-                              {detail.mergeable} · {detail.source === 'live' ? 'live gh' : 'local preview'}
-                            </span>
-                          )}
-                        </div>
-
-                        {!detail ? (
-                          <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '10px 4px' }}>
-                            Loading PR #{pr.pr_number} details, commits, and unified diff…
-                          </div>
-                        ) : inspectorSubTab === 'overview' ? (
-                          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.3fr) minmax(0, 1fr)', gap: 10 }}>
-                            <div
-                              style={{
-                                border: '1px solid var(--line)',
-                                borderRadius: 'var(--radius)',
-                                background: 'var(--raised)',
-                                padding: '9px 11px',
-                                fontSize: 12,
-                                whiteSpace: 'pre-wrap',
-                                maxHeight: 220,
-                                overflow: 'auto',
-                              }}
-                            >
-                              {detail.body || '(No PR description provided.)'}
-                            </div>
-                            <div
-                              style={{
-                                border: '1px solid var(--line)',
-                                borderRadius: 'var(--radius)',
-                                background: 'var(--raised)',
-                                padding: '8px 10px',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 5,
-                                maxHeight: 220,
-                                overflow: 'auto',
-                              }}
-                            >
-                              <div style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', fontWeight: 600 }}>
-                                COMMITS ({detail.commits.length})
-                              </div>
-                              {detail.commits.map((c, ci) => (
-                                <div key={`${c.sha}-${ci}`} style={{ fontSize: 11.5, display: 'flex', gap: 6, alignItems: 'baseline' }}>
-                                  <span style={{ fontFamily: 'var(--mono)', color: 'var(--accent)', fontSize: 10.5 }}>{c.sha}</span>
-                                  <span style={{ color: 'var(--ink)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                    {c.message}
-                                  </span>
-                                  <span style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>@{c.author}</span>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        ) : inspectorSubTab === 'diff' ? (
-                          <pre
-                            style={{
-                              margin: 0,
-                              border: '1px solid var(--line)',
-                              borderRadius: 'var(--radius)',
-                              background: 'var(--raised)',
-                              padding: '10px 12px',
-                              fontFamily: 'var(--mono)',
-                              fontSize: 11,
-                              lineHeight: 1.45,
-                              maxHeight: 280,
-                              overflow: 'auto',
-                              whiteSpace: 'pre',
-                            }}
-                          >
-                            {detail.diffPatch.split('\n').slice(0, 140).map((ln, idx) => (
-                              <div
-                                key={idx}
-                                style={{
-                                  color: ln.startsWith('+') && !ln.startsWith('+++')
-                                    ? 'var(--status-good)'
-                                    : ln.startsWith('-') && !ln.startsWith('---')
-                                      ? 'var(--status-critical)'
-                                      : ln.startsWith('@@') || ln.startsWith('diff --git')
-                                        ? 'var(--accent)'
-                                        : 'var(--ink)',
-                                }}
-                              >
-                                {ln || ' '}
-                              </div>
-                            ))}
-                          </pre>
-                        ) : (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                            {(detail.threads.length > 0 ? detail.threads : threads).map((th, ti) => (
-                              <div
-                                key={`ins-th-${ti}`}
-                                style={{
-                                  border: '1px solid var(--line)',
-                                  borderRadius: 'var(--radius)',
-                                  background: 'var(--raised)',
-                                  padding: '7px 10px',
-                                  fontSize: 11.5,
-                                }}
-                              >
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontFamily: 'var(--mono)', fontSize: 10.5 }}>
-                                  <span style={{ color: 'var(--accent)' }}>{th.file}:{th.line} · @{th.author}</span>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                                    {onResolvePrThread && (
-                                      <button
-                                        type="button"
-                                        className="tk-ghost tk-ghost-sm"
-                                        style={{ fontSize: 10.5, color: 'var(--status-good)' }}
-                                        disabled={busy}
-                                        onClick={() => onResolvePrThread(pr.id, true)}
-                                        title="Resolve this review thread on GitHub"
-                                      >
-                                        Resolve
-                                      </button>
-                                    )}
-                                    {onJumpToCodeFile && (
-                                      <button
-                                        type="button"
-                                        className="tk-ghost tk-ghost-sm"
-                                        style={{ fontSize: 10.5 }}
-                                        onClick={() => onJumpToCodeFile(th.file, th.line)}
-                                      >
-                                        Jump to File
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                                <div style={{ marginTop: 3, color: 'var(--ink)' }}>{th.body}</div>
-                              </div>
-                            ))}
-                            {onReplyPrThread && (
-                              <form
-                                style={{ display: 'flex', gap: 6, alignItems: 'center' }}
-                                onSubmit={(e) => {
-                                  e.preventDefault();
-                                  if (!replyText.trim()) return;
-                                  const firstTh = (detail.threads.length > 0 ? detail.threads : threads)[0];
-                                  onReplyPrThread(pr.id, replyText.trim(), firstTh?.file, firstTh?.line);
-                                  setReplyText('');
-                                }}
-                              >
-                                <div style={{ flex: 1 }}>
-                                  <TextField
-                                    label="Reply to PR thread"
-                                    labelHidden
-                                    value={replyText}
-                                    onValueChange={setReplyText}
-                                    placeholder="Reply to PR review thread directly from Taksal…"
-                                  />
-                                </div>
-                                <button type="submit" className="tk-primary-cta" disabled={busy || !replyText.trim()}>
-                                  Reply
-                                </button>
-                              </form>
-                            )}
-
-                            {onSubmitBatchedReview && (() => {
-                              const queued = draftCommentsByPr[pr.id] ?? [];
-                              return (
-                                <div
-                                  style={{
-                                    borderTop: '1px solid var(--line)',
-                                    paddingTop: 8,
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: 6,
-                                  }}
-                                >
-                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5 }}>
-                                    <strong>Batched Inline Review Composer ({queued.length} drafted)</strong>
-                                    {queued.length > 0 && (
-                                      <button
-                                        type="button"
-                                        className="tk-primary-cta"
-                                        disabled={busy}
-                                        onClick={() => {
-                                          onSubmitBatchedReview(
-                                            pr.id,
-                                            reviewEvent,
-                                            reviewBody.trim() || `Submitted ${queued.length} inline comment(s) from Taksal.`,
-                                            queued,
-                                          );
-                                          setDraftCommentsByPr((prev) => ({ ...prev, [pr.id]: [] }));
-                                        }}
-                                      >
-                                        Submit Atomic Review ({queued.length})
-                                      </button>
-                                    )}
-                                  </div>
-                                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.6fr) 76px minmax(0, 2fr) auto', gap: 6, alignItems: 'center' }}>
-                                    <TextField
-                                      label="File path"
-                                      labelHidden
-                                      value={draftFile}
-                                      onValueChange={setDraftFile}
-                                      placeholder="server/github.ts"
-                                    />
-                                    <TextField
-                                      label="Line"
-                                      labelHidden
-                                      value={draftLine}
-                                      onValueChange={setDraftLine}
-                                      placeholder="42"
-                                    />
-                                    <TextField
-                                      label="Inline comment"
-                                      labelHidden
-                                      value={draftBody}
-                                      onValueChange={setDraftBody}
-                                      placeholder="Inline review comment…"
-                                    />
-                                    <button
-                                      type="button"
-                                      className="tk-btn-secondary"
-                                      disabled={!draftFile.trim() || !draftBody.trim()}
-                                      onClick={() => {
-                                        const lineNum = Math.max(1, Number.parseInt(draftLine, 10) || 1);
-                                        setDraftCommentsByPr((prev) => ({
-                                          ...prev,
-                                          [pr.id]: [
-                                            ...(prev[pr.id] ?? []),
-                                            {
-                                              id: `${Date.now()}-${Math.random()}`,
-                                              path: draftFile.trim(),
-                                              line: lineNum,
-                                              body: draftBody.trim(),
-                                              ...(draftSuggestion.trim() ? { suggestion: draftSuggestion.trim() } : {}),
-                                            },
-                                          ],
-                                        }));
-                                        setDraftBody('');
-                                        setDraftSuggestion('');
-                                      }}
-                                    >
-                                      + Queue Draft
-                                    </button>
-                                  </div>
-                                  <TextField
-                                    label="Optional GitHub suggestion block"
-                                    labelHidden
-                                    value={draftSuggestion}
-                                    onValueChange={setDraftSuggestion}
-                                    placeholder="Optional replacement code for GitHub ```suggestion``` block…"
-                                  />
-                                  {queued.length > 0 && (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                      {queued.map((dc) => (
-                                        <div
-                                          key={dc.id}
-                                          style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'space-between',
-                                            gap: 8,
-                                            padding: '4px 8px',
-                                            borderRadius: 'var(--radius)',
-                                            border: '1px solid var(--line)',
-                                            background: 'var(--surface)',
-                                            fontSize: 11,
-                                            fontFamily: 'var(--mono)',
-                                          }}
-                                        >
-                                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                            {dc.path}:{dc.line} — {dc.body}
-                                            {dc.suggestion ? ' [+suggestion]' : ''}
-                                          </span>
-                                          <button
-                                            type="button"
-                                            className="tk-ghost tk-ghost-sm"
-                                            onClick={() =>
-                                              setDraftCommentsByPr((prev) => ({
-                                                ...prev,
-                                                [pr.id]: (prev[pr.id] ?? []).filter((x) => x.id !== dc.id),
-                                              }))
-                                            }
-                                          >
-                                            Remove
-                                          </button>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })()}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
+                  {/* Zero-Worktree PR Inspector Drawer (extracted Wave 90) */}
+                  {inspectedPrId === pr.id && (
+                    <GithubPrInspectorDrawer
+                      key={pr.id}
+                      pr={pr}
+                      detail={prDetailById[pr.id]}
+                      fallbackThreads={threads}
+                      busy={busy}
+                      reviewEvent={reviewEvent}
+                      reviewBody={reviewBody}
+                      onResolvePrThread={onResolvePrThread}
+                      onJumpToCodeFile={onJumpToCodeFile}
+                      onReplyPrThread={onReplyPrThread}
+                      onSubmitBatchedReview={onSubmitBatchedReview}
+                    />
+                  )}
 
                   {/* Inline Review & Merge Strategy Drawer */}
                   {isReviewOpen && (
@@ -1595,688 +1273,52 @@ export function GithubCockpitView({
         </div>
       )}
 
-      {/* TAB 3: WATCHED REPOSITORIES PICKER */}
+      {/* TAB 3: WATCHED REPOSITORIES PICKER (extracted Wave 90) */}
       {subTab === 'repos' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {/* Registered Repositories List */}
-          <div
-            style={{
-              border: '1px solid var(--line)',
-              borderRadius: 'var(--radius)',
-              background: 'var(--surface)',
-              overflow: 'hidden',
-            }}
-          >
-            <div
-              style={{
-                padding: '9px 12px',
-                borderBottom: '1px solid var(--line)',
-                background: 'var(--raised)',
-                fontSize: 12,
-                fontWeight: 600,
-              }}
-            >
-              Registered Repositories — choose which repos feed your PR Cockpit &amp; Inbox
-            </div>
-            {repositories.map((repo) => {
-              const isWatched = Boolean(repo.watched);
-              const repoPrCount = prs.filter((p) => p.repo_slug.toLowerCase() === repo.slug.toLowerCase()).length;
-              return (
-                <div
-                  key={repo.id}
-                  style={{
-                    padding: '10px 12px',
-                    borderBottom: '1px solid var(--line)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <strong style={{ fontSize: 12.5 }}>{repo.slug}</strong>
-                      <span style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-                        branch: {repo.default_branch}
-                      </span>
-                      <span className="tk-num" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                        {repoPrCount} tracked PR{repoPrCount === 1 ? '' : 's'}
-                      </span>
-                    </div>
-                    {repo.remote_url && (
-                      <div style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', marginTop: 2 }}>
-                        {repo.remote_url}
-                      </div>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    className={isWatched ? 'tk-btn-secondary' : 'tk-ghost tk-ghost-sm'}
-                    style={
-                      isWatched
-                        ? { color: 'var(--status-good)', borderColor: 'color-mix(in srgb, var(--status-good) 38%, transparent)' }
-                        : undefined
-                    }
-                    disabled={busy}
-                    onClick={() => onToggleWatchRepo(repo.id)}
-                  >
-                    <UiIcon name={isWatched ? 'eye-active' : 'eye'} size={12} />
-                    <span>{isWatched ? 'Watching' : 'Watch Repo'}</span>
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Add & Watch Repo + GitHub Discovery */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12 }}>
-            <form
-              style={{
-                border: '1px solid var(--line)',
-                borderRadius: 'var(--radius)',
-                background: 'var(--surface)',
-                padding: '12px 14px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!manualSlug.trim()) return;
-                onRegisterRepo({
-                  slug: manualSlug.trim(),
-                  defaultBranch: manualBranch.trim() || 'main',
-                });
-                setManualSlug('');
-              }}
-            >
-              <strong style={{ fontSize: 12.5 }}>Add &amp; Watch GitHub Repository</strong>
-              <TextField
-                label="Repository (owner/repo)"
-                value={manualSlug}
-                onValueChange={setManualSlug}
-                placeholder="rbaljinder/taksal"
-              />
-              <TextField
-                label="Default branch"
-                value={manualBranch}
-                onValueChange={setManualBranch}
-                placeholder="main"
-              />
-              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <button type="submit" className="tk-primary-cta" disabled={busy || !manualSlug.trim()}>
-                  + Add &amp; Watch
-                </button>
-              </div>
-            </form>
-
-            <div
-              style={{
-                border: '1px solid var(--line)',
-                borderRadius: 'var(--radius)',
-                background: 'var(--surface)',
-                padding: '12px 14px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
-            >
-              <strong style={{ fontSize: 12.5 }}>Discover Repositories via GitHub CLI (`gh`)</strong>
-              <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
-                <div style={{ flex: 1 }}>
-                  <TextField
-                    label="Owner or org (optional)"
-                    value={discoverOwner}
-                    onValueChange={setDiscoverOwner}
-                    placeholder="leave empty for your account"
-                  />
-                </div>
-                <button
-                  type="button"
-                  className="tk-btn-secondary"
-                  disabled={busy}
-                  onClick={() => onDiscoverRepos(discoverOwner.trim() || undefined)}
-                >
-                  Browse GitHub Repos
-                </button>
-              </div>
-              {discoveredRepos.length > 0 && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 200, overflow: 'auto', marginTop: 4 }}>
-                  {discoveredRepos.map((dr) => (
-                    <div
-                      key={dr.slug}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        padding: '6px 8px',
-                        borderRadius: 'var(--radius)',
-                        background: 'var(--raised)',
-                        fontSize: 11.5,
-                      }}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 600, fontFamily: 'var(--mono)' }}>{dr.slug}</div>
-                        {dr.description && (
-                          <div style={{ color: 'var(--ink-muted)', fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {dr.description}
-                          </div>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        className="tk-ghost tk-ghost-sm"
-                        disabled={busy || dr.already_registered}
-                        onClick={() =>
-                          onRegisterRepo({
-                            slug: dr.slug,
-                            name: dr.name,
-                            defaultBranch: dr.default_branch,
-                            remoteUrl: dr.url,
-                          })
-                        }
-                      >
-                        {dr.already_registered ? 'Added' : 'Watch'}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        <GithubReposTab
+          repositories={repositories}
+          prs={prs}
+          discoveredRepos={discoveredRepos}
+          busy={busy}
+          onToggleWatchRepo={onToggleWatchRepo}
+          onDiscoverRepos={onDiscoverRepos}
+          onRegisterRepo={onRegisterRepo}
+        />
       )}
 
-      {/* TAB 4: GITHUB NOTIFICATIONS & ACTIONS */}
+      {/* TAB 4: GITHUB NOTIFICATIONS & ACTIONS (extracted Wave 90) */}
       {subTab === 'notifications' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {notifications.length === 0 ? (
-            <div
-              style={{
-                border: '1px solid var(--line)',
-                borderRadius: 'var(--radius)',
-                background: 'var(--surface)',
-                padding: '20px 16px',
-                color: 'var(--ink-muted)',
-                fontSize: 12.5,
-              }}
-            >
-              Inbox zero for GitHub notifications. Click <strong>Sync GitHub</strong> to poll for new review requests, mentions, and CI activity.
-            </div>
-          ) : (
-            notifications.map((n) => (
-              <div
-                key={n.id}
-                style={{
-                  border: '1px solid var(--line)',
-                  borderLeft: `3px solid ${n.priority === 'urgent' ? 'var(--status-critical)' : n.priority === 'high' ? 'var(--status-warning)' : 'var(--accent)'}`,
-                  borderRadius: 'var(--radius)',
-                  background: 'var(--surface)',
-                  padding: '10px 14px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 12,
-                  flexWrap: 'wrap',
-                }}
-              >
-                <div style={{ minWidth: 0, flex: '1 1 320px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', padding: '1px 6px', borderRadius: 4, background: 'var(--raised)', color: 'var(--accent)' }}>
-                      {n.external_key}
-                    </span>
-                    <strong style={{ fontSize: 12.5 }}>{n.title}</strong>
-                  </div>
-                  {n.subtitle && (
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 3 }}>{n.subtitle}</div>
-                  )}
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                  {n.session_id ? (
-                    <button
-                      type="button"
-                      className="tk-btn-secondary"
-                      onClick={() => onJumpToSession(n.session_id!)}
-                    >
-                      Open Session
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="tk-primary-cta"
-                      disabled={busy}
-                      onClick={() => onStartSessionFromNotif(n.id, defaultRepoId)}
-                    >
-                      Start Worktree Session
-                    </button>
-                  )}
-                  {activeSessionId && (
-                    <button
-                      type="button"
-                      className="tk-ghost tk-ghost-sm"
-                      disabled={busy}
-                      onClick={() => onPinNotifToSession(n.id, activeSessionId)}
-                    >
-                      Pin to Context
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
+        <GithubNotificationsTab
+          notifications={notifications}
+          busy={busy}
+          defaultRepoId={defaultRepoId}
+          activeSessionId={activeSessionId}
+          onJumpToSession={onJumpToSession}
+          onStartSessionFromNotif={onStartSessionFromNotif}
+          onPinNotifToSession={onPinNotifToSession}
+        />
       )}
 
-      {/* TAB 5: FIRST-CLASS GITHUB ACTIONS & STEP LOGS VIEWER */}
+      {/* TAB 5: FIRST-CLASS GITHUB ACTIONS & STEP LOGS VIEWER (extracted Wave 90) */}
       {subTab === 'actions' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <strong style={{ fontSize: 13 }}>GitHub Actions Runs &amp; Step Logs</strong>
-              {actionsRepoSlug && (
-                <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--accent)' }}>
-                  {actionsRepoSlug}
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              className="tk-btn-secondary"
-              disabled={busy}
-              onClick={() => {
-                const targetRepo = watchedRepos[0] ?? repositories[0];
-                if (!targetRepo) return;
-                const slug = actionsRepoSlug || (targetRepo.slug.includes('/') ? targetRepo.slug : `rbaljinder/${targetRepo.slug}`);
-                setActionsRepoSlug(slug);
-                onListActionsRuns?.(targetRepo.id, slug);
-              }}
-            >
-              <UiIcon name="refresh" size={11} />
-              <span>Refresh Runs</span>
-            </button>
-          </div>
-
-          {/* Workflow Dispatch Launcher */}
-          {onDispatchWorkflow && workflowDispatches.length > 0 && (() => {
-            const activeWf =
-              workflowDispatches.find((w) => w.file === selectedWorkflowFile) ?? workflowDispatches[0]!;
-            return (
-              <div
-                style={{
-                  border: '1px solid var(--line)',
-                  borderRadius: 'var(--radius)',
-                  background: 'var(--raised)',
-                  padding: '8px 12px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  flexWrap: 'wrap',
-                  fontSize: 11.5,
-                }}
-              >
-                <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, fontWeight: 600, color: 'var(--ink-muted)' }}>
-                  DISPATCH WORKFLOW
-                </span>
-                <div className="tk-toolbar-select" style={{ width: 230 }}>
-                  <Select
-                    label="Workflow"
-                    labelHidden
-                    value={activeWf.file}
-                    onValueChange={(v) => setSelectedWorkflowFile(v)}
-                    options={workflowDispatches.map((w) => ({ value: w.file, label: w.name }))}
-                  />
-                </div>
-                <div className="tk-compact-field" style={{ width: 120 }}>
-                  <TextField
-                    label="Branch ref"
-                    labelHidden
-                    value={dispatchRef}
-                    onValueChange={setDispatchRef}
-                    placeholder="main"
-                  />
-                </div>
-                {activeWf.inputs.slice(0, 2).map((inp) => (
-                  <div key={inp.name} className="tk-compact-field" style={{ width: 145 }}>
-                    <TextField
-                      label={inp.name}
-                      labelHidden
-                      value={dispatchInputValues[inp.name] ?? inp.defaultValue}
-                      onValueChange={(val) =>
-                        setDispatchInputValues((prev) => ({ ...prev, [inp.name]: val }))
-                      }
-                      placeholder={`${inp.name}=${inp.defaultValue || 'value'}`}
-                    />
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  className="tk-primary-cta"
-                  style={{ padding: '4px 10px', fontSize: 11 }}
-                  disabled={busy}
-                  onClick={() => {
-                    const slug = actionsRepoSlug || watchedRepos[0]?.slug || 'rbaljinder/taksal';
-                    const payload: Record<string, string> = {};
-                    for (const inp of activeWf.inputs) {
-                      payload[inp.name] = dispatchInputValues[inp.name] ?? inp.defaultValue;
-                    }
-                    onDispatchWorkflow(defaultRepoId, slug, activeWf.file, dispatchRef.trim() || 'main', payload);
-                  }}
-                >
-                  Run Workflow
-                </button>
-              </div>
-            );
-          })()}
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 0.9fr) minmax(0, 1.7fr)', gap: 12, alignItems: 'start' }}>
-            {/* Left Rail: Workflow Runs */}
-            <div
-              style={{
-                border: '1px solid var(--line)',
-                borderRadius: 'var(--radius)',
-                background: 'var(--surface)',
-                overflow: 'hidden',
-                display: 'flex',
-                flexDirection: 'column',
-              }}
-            >
-              <div style={{ padding: '7px 10px', borderBottom: '1px solid var(--line)', background: 'var(--raised)', fontSize: 11, fontFamily: 'var(--mono)', fontWeight: 600, color: 'var(--ink-muted)' }}>
-                WORKFLOW RUNS ({actionsRuns.length})
-              </div>
-              {actionsRuns.length === 0 ? (
-                <div style={{ padding: 14, fontSize: 12, color: 'var(--ink-muted)' }}>
-                  Click <strong>Refresh Runs</strong> or any PR check chip to inspect GitHub Actions runs &amp; logs.
-                </div>
-              ) : (
-                actionsRuns.map((run) => {
-                  const isSelected = activeActionDetail?.runId === run.runId;
-                  const fail = run.conclusion === 'failure' || run.conclusion === 'timed_out';
-                  const pass = run.conclusion === 'success';
-                  return (
-                    <button
-                      key={run.runId}
-                      type="button"
-                      onClick={() => {
-                        const slug = actionsRepoSlug || watchedRepos[0]?.slug || 'rbaljinder/taksal';
-                        onInspectActionJob?.(defaultRepoId, slug, run.runId);
-                      }}
-                      style={{
-                        textAlign: 'left',
-                        padding: '9px 11px',
-                        border: 'none',
-                        borderBottom: '1px solid var(--line)',
-                        background: isSelected ? 'var(--raised)' : 'transparent',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 3,
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span
-                          className="tk-dot"
-                          style={{
-                            background: fail
-                              ? 'var(--status-critical)'
-                              : pass
-                                ? 'var(--status-good)'
-                                : 'var(--status-warning)',
-                          }}
-                        />
-                        <strong style={{ fontSize: 12, color: 'var(--ink)' }}>{run.workflowName}</strong>
-                      </div>
-                      <div style={{ fontSize: 11, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {run.displayTitle}
-                      </div>
-                      <div style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-                        #{run.runId} · {run.headBranch} · {run.conclusion || run.status}
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-
-            {/* Right Stage: Jobs, Steps, File:Line Annotations & Searchable Logs */}
-            <div
-              style={{
-                border: '1px solid var(--line)',
-                borderRadius: 'var(--radius)',
-                background: 'var(--surface)',
-                padding: '12px 14px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
-                minWidth: 0,
-              }}
-            >
-              {!activeActionDetail ? (
-                <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '18px 4px' }}>
-                  Select a workflow run on the left to inspect its jobs, step statuses, error annotations, and full logs.
-                </div>
-              ) : (
-                <>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <div>
-                      <strong style={{ fontSize: 13 }}>
-                        {activeActionDetail.workflowName} #{activeActionDetail.runId}
-                      </strong>
-                      <div style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', marginTop: 2 }}>
-                        {activeActionDetail.repoSlug} · {activeActionDetail.headBranch} · {activeActionDetail.conclusion || activeActionDetail.status}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      {onSendCiLogToAgent && (
-                        <button
-                          type="button"
-                          className="tk-primary-cta"
-                          disabled={busy}
-                          onClick={() => {
-                            const annotLines = activeActionDetail.annotations
-                              .map((a) => `- ${a.file}:${a.line} — ${a.message}`)
-                              .join('\n');
-                            onSendCiLogToAgent(
-                              `Triage & fix GitHub Actions failure in ${activeActionDetail.workflowName} (#${activeActionDetail.runId}, branch \`${activeActionDetail.headBranch}\`):\n\n${annotLines ? `Parsed Annotations:\n${annotLines}\n\n` : ''}Log excerpt:\n\`\`\`\n${activeActionDetail.logText.slice(-2400)}\n\`\`\``,
-                            );
-                          }}
-                        >
-                          Send Failure to Agent
-                        </button>
-                      )}
-                      {onCancelActionRun && (
-                        <button
-                          type="button"
-                          className="tk-ghost tk-ghost-sm"
-                          disabled={busy}
-                          onClick={() =>
-                            onCancelActionRun(defaultRepoId, activeActionDetail.repoSlug, activeActionDetail.runId)
-                          }
-                        >
-                          Cancel Run
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Jobs Selector + Steps Tree */}
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {activeActionDetail.jobs.map((job) => {
-                      const isSel = activeActionDetail.selectedJobId === job.jobId;
-                      const fail = job.conclusion === 'failure' || job.conclusion === 'timed_out';
-                      const pass = job.conclusion === 'success';
-                      return (
-                        <button
-                          key={job.jobId}
-                          type="button"
-                          className={isSel ? 'tk-btn-secondary' : 'tk-ghost tk-ghost-sm'}
-                          style={{
-                            fontFamily: 'var(--mono)',
-                            fontSize: 11,
-                            color: fail ? 'var(--status-critical)' : pass ? 'var(--status-good)' : 'var(--status-warning)',
-                          }}
-                          onClick={() =>
-                            onInspectActionJob?.(defaultRepoId, activeActionDetail.repoSlug, activeActionDetail.runId, job.jobId)
-                          }
-                        >
-                          {fail ? '×' : pass ? '✓' : '•'} {job.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {(() => {
-                    const selJob =
-                      activeActionDetail.jobs.find((j) => j.jobId === activeActionDetail.selectedJobId) ??
-                      activeActionDetail.jobs[0];
-                    if (!selJob || selJob.steps.length === 0) return null;
-                    return (
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '6px 8px', borderRadius: 'var(--radius)', background: 'var(--raised)', border: '1px solid var(--line)' }}>
-                        {selJob.steps.map((st) => {
-                          const fail = st.conclusion === 'failure';
-                          const pass = st.conclusion === 'success';
-                          return (
-                            <span
-                              key={st.number}
-                              style={{
-                                fontSize: 10.5,
-                                fontFamily: 'var(--mono)',
-                                color: fail ? 'var(--status-critical)' : pass ? 'var(--status-good)' : 'var(--ink-muted)',
-                              }}
-                            >
-                              {st.number}. {fail ? '×' : pass ? '✓' : '·'} {st.name}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
-
-                  {/* Clickable File:Line Error Annotations */}
-                  {activeActionDetail.annotations.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      <div style={{ fontSize: 10.5, fontFamily: 'var(--mono)', fontWeight: 600, color: 'var(--status-critical)' }}>
-                        PARSED FILE:LINE ANNOTATIONS ({activeActionDetail.annotations.length})
-                      </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        {activeActionDetail.annotations.slice(0, 6).map((a, ai) => (
-                          <div
-                            key={`${a.file}:${a.line}:${ai}`}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: 8,
-                              padding: '5px 8px',
-                              borderRadius: 'var(--radius)',
-                              border: '1px solid var(--line)',
-                              background: 'var(--raised)',
-                              fontSize: 11,
-                              fontFamily: 'var(--mono)',
-                            }}
-                          >
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              <strong style={{ color: 'var(--status-critical)' }}>
-                                {a.file}:{a.line}
-                              </strong>{' '}
-                              <span style={{ color: 'var(--ink-muted)' }}>{a.message}</span>
-                            </span>
-                            {onJumpToCodeFile && (
-                              <button
-                                type="button"
-                                className="tk-ghost tk-ghost-sm"
-                                style={{ fontSize: 10.5, flexShrink: 0 }}
-                                onClick={() => onJumpToCodeFile(a.file, a.line)}
-                              >
-                                Open Line
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* CI Run Artifacts (Playwright reports, JUnit XML, coverage) */}
-                  {activeActionArtifacts.length > 0 && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', fontWeight: 600, color: 'var(--ink-muted)' }}>
-                        ARTIFACTS ({activeActionArtifacts.length}):
-                      </span>
-                      {activeActionArtifacts.map((art) => (
-                        <a
-                          key={art.id}
-                          href={art.downloadUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="tk-ghost tk-ghost-sm"
-                          style={{
-                            fontFamily: 'var(--mono)',
-                            fontSize: 10.5,
-                            textDecoration: 'none',
-                            border: '1px solid var(--line)',
-                            padding: '2px 7px',
-                          }}
-                          title={`Open CI artifact ${art.name}`}
-                        >
-                          {art.name} · {Math.max(1, Math.round(art.sizeBytes / 1024))} KB
-                        </a>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Searchable Step Logs */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <div className="tk-compact-field" style={{ width: 260 }}>
-                      <TextField
-                        label="Filter step logs"
-                        labelHidden
-                        value={logSearch}
-                        onValueChange={setLogSearch}
-                        placeholder="Filter logs (e.g. error, failed, providers.ts)…"
-                      />
-                    </div>
-                    <pre
-                      style={{
-                        margin: 0,
-                        padding: '10px 12px',
-                        border: '1px solid var(--line)',
-                        borderRadius: 'var(--radius)',
-                        background: 'var(--ground)',
-                        fontFamily: 'var(--mono)',
-                        fontSize: 11,
-                        lineHeight: 1.45,
-                        maxHeight: 280,
-                        overflow: 'auto',
-                        whiteSpace: 'pre-wrap',
-                        wordBreak: 'break-word',
-                      }}
-                    >
-                      {activeActionDetail.logText
-                        .split('\n')
-                        .filter((ln) => !logSearch.trim() || ln.toLowerCase().includes(logSearch.trim().toLowerCase()))
-                        .map((ln, li) => (
-                          <div
-                            key={li}
-                            style={{
-                              color: /error|fail|✖|::error/i.test(ln)
-                                ? 'var(--status-critical)'
-                                : /✔|ok\b|pass/i.test(ln)
-                                  ? 'var(--status-good)'
-                                  : 'var(--ink)',
-                            }}
-                          >
-                            {ln || ' '}
-                          </div>
-                        ))}
-                    </pre>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
+        <GithubActionsTab
+          actionsRepoSlug={actionsRepoSlug}
+          onChangeActionsRepoSlug={setActionsRepoSlug}
+          watchedRepos={watchedRepos}
+          repositories={repositories}
+          defaultRepoId={defaultRepoId}
+          busy={busy}
+          actionsRuns={actionsRuns}
+          activeActionDetail={activeActionDetail}
+          workflowDispatches={workflowDispatches}
+          activeActionArtifacts={activeActionArtifacts}
+          onListActionsRuns={onListActionsRuns}
+          onInspectActionJob={onInspectActionJob}
+          onCancelActionRun={onCancelActionRun}
+          onDispatchWorkflow={onDispatchWorkflow}
+          onJumpToCodeFile={onJumpToCodeFile}
+          onSendCiLogToAgent={onSendCiLogToAgent}
+        />
       )}
       </div>
     </div>

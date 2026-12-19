@@ -697,6 +697,9 @@ export const resources = {
       runSessionEvalBenchmark: action('Run pass@k & USD cost eval benchmark', { command: 'runSessionEvalBenchmark' }),
       listSessionCheckpoints: action('List per-turn worktree checkpoints', { command: 'listSessionCheckpoints' }),
       rewindWorktreeCheckpoint: action('Rewind worktree to turn checkpoint', { command: 'rewindWorktreeCheckpoint' }),
+      inspectSessionHygiene: action('Inspect context hygiene & stale pins', { command: 'inspectSessionHygiene' }),
+      compactAndContinueSession: action('Compact & continue into fresh session', { command: 'compactAndContinueSession' }),
+      runModelShootout: action('Run parallel Model Shootout Lab', { command: 'runModelShootout' }),
     },
   },
 

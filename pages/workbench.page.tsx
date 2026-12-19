@@ -139,6 +139,7 @@ import {
   type DensityPref,
   type ThemeModePref,
 } from './workbench/SettingsModal.tsx';
+import type { RemoteCompanionInfoUi } from './workbench/RemoteCompanionSection.tsx';
 import { TopNavBar } from './workbench/TopNavBar.tsx';
 import {
   type SearchScopeMode,
@@ -193,7 +194,10 @@ import {
 import { type TestRunReportView } from './workbench/TestRunnerPanel.tsx';
 import { type WorklistTaskUiItem } from './workbench/WorklistModal.tsx';
 import { useLiveSessionPresence } from './workbench/useLiveSessionPresence.ts';
+import { useWorkbenchGitHistoryAndExport } from './workbench/useWorkbenchGitHistoryAndExport.ts';
 import { useWorkbenchInboxAlerts } from './workbench/useWorkbenchInboxAlerts.ts';
+import { useWorkbenchPreviewAndContext } from './workbench/useWorkbenchPreviewAndContext.ts';
+import { triggerTextDownload, useWorkbenchPwaAndResize } from './workbench/useWorkbenchPwaAndResize.ts';
 import { useWorkbenchShortcuts } from './workbench/useWorkbenchShortcuts.ts';
 import {
   fireDesktopTurnAlert,
@@ -411,6 +415,12 @@ const page = definePage({
     'runWorktreeTestSuite',
     'findSymbolReferencesCmd',
     'generateEngineeringDigest',
+    'manageAutonomyPolicy',
+    'runBackgroundRoutineSweep',
+    'runPrAutopilotSweep',
+    'runConnectorSyncSweep',
+    'runModelShootout',
+    'inspectRemoteCompanion',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -418,11 +428,6 @@ const page = definePage({
 export default page;
 
 const createPierreEditor = (opts: ConstructorParameters<typeof PierreEditor>[0]) => new PierreEditor(opts);
-
-interface BeforeInstallPromptEventLike extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
 
 function TaksalIDE() {
   const navigate = useNavigate();
@@ -461,9 +466,6 @@ function TaksalIDE() {
   }, [sid, scope]);
   const previousSession = visited.map(id => sessionList.find(s => s.id === id && !s.archived && id !== sid)).find(Boolean);
   const readingKey = scope + 'position.' + sid;
-  // Standalone app / PWA detection + install prompt handle.
-  const [isStandaloneApp, setIsStandaloneApp] = useState(false);
-  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEventLike | null>(null);
 
   // Load saved ergonomic layout prefs safely from localStorage.
   const savedLayout = useMemo(() => {
@@ -1265,6 +1267,27 @@ function TaksalIDE() {
   const cmdCreateRoutine = page.useCommand('createRoutine');
   const cmdToggleRoutine = page.useCommand('toggleRoutine');
   const cmdRunRoutineNow = page.useCommand('runRoutineNow');
+  const cmdManageAutonomyPolicy = page.useCommand('manageAutonomyPolicy');
+  const cmdRunBackgroundRoutineSweep = page.useCommand('runBackgroundRoutineSweep');
+  const cmdRunPrAutopilotSweep = page.useCommand('runPrAutopilotSweep');
+  const cmdRunConnectorSyncSweep = page.useCommand('runConnectorSyncSweep');
+  const cmdRunModelShootout = page.useCommand('runModelShootout');
+  const cmdInspectRemoteCompanion = page.useCommand('inspectRemoteCompanion');
+  const [remoteCompanionInfo, setRemoteCompanionInfo] = useState<RemoteCompanionInfoUi | null>(null);
+  const [remoteCompanionLoading, setRemoteCompanionLoading] = useState(false);
+  function handleRefreshRemoteCompanion() {
+    setRemoteCompanionLoading(true);
+    const activePort =
+      typeof window !== 'undefined' && window.location.port ? Number(window.location.port) || 4111 : 4111;
+    void cmdInspectRemoteCompanion
+      .run({}, { port: activePort }, { quiet: true })
+      .then((out) => {
+        if (out.status === 'applied' && out.output?.info_json) {
+          setRemoteCompanionInfo(JSON.parse(out.output.info_json) as RemoteCompanionInfoUi);
+        }
+      })
+      .finally(() => setRemoteCompanionLoading(false));
+  }
   const cmdDiscoverGithubRepos = page.useCommand('discoverGithubRepos');
   const cmdToggleWatchRepo = page.useCommand('toggleWatchRepository');
   const cmdRegisterGithubRepo = page.useCommand('registerGithubRepo');
@@ -1763,54 +1786,6 @@ function TaksalIDE() {
     Record<number, { readonly pid: number; readonly cpuPct: number; readonly memMb: number }>
   >({});
 
-  // Inject installable Web App Manifest + SVG icon and detect standalone app window / PWA install prompt.
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    const standalone =
-      window.matchMedia?.('(display-mode: standalone)').matches ||
-      window.matchMedia?.('(display-mode: minimal-ui)').matches ||
-      Boolean((window.navigator as { standalone?: boolean }).standalone);
-    setIsStandaloneApp(standalone);
-
-    const onBeforeInstall = (ev: Event) => {
-      ev.preventDefault();
-      setDeferredInstallPrompt(ev as BeforeInstallPromptEventLike);
-    };
-    const onAppInstalled = () => {
-      setDeferredInstallPrompt(null);
-      setIsStandaloneApp(true);
-    };
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    window.addEventListener('appinstalled', onAppInstalled);
-    return () => {
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-      window.removeEventListener('appinstalled', onAppInstalled);
-    };
-  }, []);
-
-  async function handleOpenAsApp() {
-    if (deferredInstallPrompt) {
-      try {
-        await deferredInstallPrompt.prompt();
-        const choice = await deferredInstallPrompt.userChoice;
-        setDeferredInstallPrompt(null);
-        if (choice.outcome === 'accepted') {
-          notify('good', 'Taksal installed as a standalone desktop app!');
-          return;
-        }
-      } catch {
-        // Fall through to native Chrome/Brave/Edge --app= window launch
-      }
-    }
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    const targetUrl = typeof window !== 'undefined' ? window.location.href : 'http://localhost:4111/';
-    if (!repoId) {
-      notify('info', 'Run `npx taksal --app` (or Chrome ⋮ → Cast, save, and share → Install page as app) to open as a standalone window.');
-      return;
-    }
-    await runAction(() => cmdOpenDesktopApp.run({ id: repoId }, { url: targetUrl }));
-  }
-
   const toastTimerRef = useRef<number | null>(null);
   const notify = (tone: 'good' | 'bad' | 'info', text: string) => {
     setToast({ tone, text });
@@ -1857,6 +1832,26 @@ function TaksalIDE() {
       setBusy(false);
     }
   }
+
+  // Wave 90: PWA install detection, desktop launch & pointer-captured drag resizers.
+  const { isStandaloneApp, deferredInstallPrompt, handleOpenAsApp, startResizeDrag } =
+    useWorkbenchPwaAndResize({
+      focusedRepoId: focusedRepo?.id,
+      fallbackRepoId: repoList[0]?.id,
+      notify,
+      runAction,
+      cmdOpenDesktopApp,
+      fit,
+      filesRailWidth,
+      bottomHeight,
+      chatPosition,
+      workspaceStageRef,
+      setDraggingPane,
+      setSidebarWidth,
+      setFilesRailWidth,
+      setChatRatio,
+      setBottomHeight,
+    });
 
   // Quick pane toggles (guaranteed never to leave both Chat and Code/Diff blank).
   const cycleSidebarMode = () => {
@@ -1921,64 +1916,6 @@ function TaksalIDE() {
   };
   const togglePlanMode = () => setSessionAccess(activeSession?.permission_mode === 'plan' ? 'ask' : 'plan');
   const toggleFullAccess = () => setSessionAccess(activeSession?.full_access ? 'ask' : 'full');
-
-  // Pointer-captured drag resizers for Sidebar, File Tree Browser, Code/Diff <-> Chat split, and Bottom Drawer.
-  const startResizeDrag =
-    (which: 'sidebar' | 'files' | 'split' | 'bottom') => (ev: ReactPointerEvent<HTMLDivElement>) => {
-      if (!ev.isPrimary) return;
-      ev.preventDefault();
-      const target = ev.currentTarget;
-      const pointerId = ev.pointerId;
-      try {
-        target.setPointerCapture(pointerId);
-      } catch {
-        // Ignore if element is detached or synthetic event lacks an active pointer.
-      }
-      setDraggingPane(which);
-      const startX = ev.clientX;
-      const startY = ev.clientY;
-      const startSidebarW = fit.sidebarWidth;
-      const startFilesW = filesRailWidth;
-      const startBottomH = bottomHeight;
-      const startStageW = workspaceStageRef.current?.offsetWidth ?? 0;
-      const startChatR = fit.ratio;
-
-      const onMove = (moveEv: PointerEvent) => {
-        if (moveEv.pointerId !== pointerId) return;
-        if (which === 'sidebar') {
-          const nextW = Math.min(400, Math.max(196, startSidebarW + (moveEv.clientX - startX)));
-          setSidebarWidth(Math.round(nextW));
-        } else if (which === 'files') {
-          const nextW = Math.min(340, Math.max(156, startFilesW + (moveEv.clientX - startX)));
-          setFilesRailWidth(Math.round(nextW));
-        } else if (which === 'split' && startStageW > 300) {
-          const deltaRatio = (moveEv.clientX - startX) / startStageW;
-          const raw = chatPosition === 'center' ? startChatR + deltaRatio : startChatR - deltaRatio;
-          const nextRatio = clamp(raw, fit.min / fit.available, fit.max / fit.available);
-          setChatRatio(Number(nextRatio.toFixed(3)));
-        } else if (which === 'bottom') {
-          const nextH = clamp(startBottomH + startY - moveEv.clientY, 140, 520);
-          setBottomHeight(Math.round(nextH));
-        }
-      };
-
-      const onEnd = (endEv: PointerEvent) => {
-        if (endEv.pointerId !== pointerId) return;
-        setDraggingPane(null);
-        try {
-          if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
-        } catch {
-          // Ignore release errors.
-        }
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onEnd);
-        window.removeEventListener('pointercancel', onEnd);
-      };
-
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onEnd);
-      window.addEventListener('pointercancel', onEnd);
-    };
 
   // Smart first-load default: keep clean repos serene (Assistant front & center); open Diff on right if active workspace already has diffs.
   useEffect(() => {
@@ -3685,170 +3622,40 @@ function TaksalIDE() {
     );
   }
 
-  async function handleLoadCommitHistory() {
-    if (!focusedWorkspace) return;
-    setCommitHistoryOpen(true);
-    setCommitHistoryLoading(true);
-    try {
-      const res = await cmdInspectCommitHistory.run({ id: focusedWorkspace.id }, { limit: 20 });
-      if (res.status === 'applied' && res.output) {
-        const parsed = JSON.parse(res.output.commits_json || '[]') as {
-          sha: string;
-          shortSha: string;
-          subject: string;
-          author: string;
-          relativeDate: string;
-        }[];
-        setCommitHistoryList(Array.isArray(parsed) ? parsed : []);
-      }
-    } catch {
-      notify('bad', 'Unable to load commit history.');
-    } finally {
-      setCommitHistoryLoading(false);
-    }
-  }
-
-  async function handleInspectCommit(sha: string) {
-    if (!focusedWorkspace) return;
-    setCommitHistoryLoading(true);
-    try {
-      const res = await cmdInspectCommitDiff.run({ id: focusedWorkspace.id }, { sha });
-      if (res.status === 'applied' && res.output) {
-        if (res.output.ok) {
-          setSelectedCommitDiff({
-            sha: res.output.sha,
-            subject: res.output.subject,
-            stat: res.output.stat,
-            patch: res.output.patch,
-          });
-        } else {
-          notify('bad', res.output.error || 'Could not inspect commit diff.');
-        }
-      }
-    } finally {
-      setCommitHistoryLoading(false);
-    }
-  }
-
-  async function handleRunCommitOp(op: 'cherry_pick' | 'squash_last', sha?: string, count = 2) {
-    if (!focusedWorkspace) return;
-    setCommitHistoryLoading(true);
-    try {
-      const res = await cmdRunCommitOp.run(
-        { id: focusedWorkspace.id },
-        { op, ...(sha ? { sha } : {}), ...(op === 'squash_last' ? { count } : {}) },
-      );
-      if (res.status === 'applied' && res.output) {
-        notify(res.output.ok ? 'good' : 'bad', res.output.message);
-        try {
-          const parsed = JSON.parse(res.output.commits_json || '[]') as typeof commitHistoryList;
-          if (Array.isArray(parsed)) setCommitHistoryList(parsed);
-        } catch {
-          // ignore
-        }
-      }
-    } finally {
-      setCommitHistoryLoading(false);
-    }
-  }
-
-  async function handleToggleBlame() {
-    if (blameOpen) {
-      setBlameOpen(false);
-      return;
-    }
-    if (!loadedFile) return;
-    setBlameOpen(true);
-    setBlameLoading(true);
-    try {
-      const res = await cmdBlameFile.run({ id: loadedFile.workspaceId }, { path: loadedFile.path });
-      if (res.status === 'applied' && res.output) {
-        if (res.output.ok) {
-          const parsed = JSON.parse(res.output.lines_json || '[]') as typeof blameLines;
-          setBlameLines(Array.isArray(parsed) ? parsed : []);
-        } else {
-          setBlameLines([]);
-          notify('info', res.output.error || 'No git blame history for this file yet.');
-        }
-      }
-    } finally {
-      setBlameLoading(false);
-    }
-  }
-
-  async function handleGitHunkOp(
-    workspaceId: number,
-    op: 'stage_hunk' | 'unstage_hunk' | 'revert_hunk' | 'check_patch' | 'apply_patch',
-    patchText: string,
-  ) {
-    if (!patchText.trim()) return null;
-    let output: { ok: boolean; op: string; message: string; staged_files_json: string } | null = null;
-    await runAction(async () => {
-      const outcome = await cmdGitHunkOp.run({ id: workspaceId }, { op, patch_text: patchText });
-      if (outcome.status === 'applied' && outcome.output) {
-        output = outcome.output;
-        try {
-          const staged = JSON.parse(outcome.output.staged_files_json || '[]') as string[];
-          if (Array.isArray(staged)) {
-            setStagedFilesByWs((prev) => ({ ...prev, [workspaceId]: staged }));
-          }
-        } catch {
-          // ignore parse error
-        }
-      }
-      return outcome;
-    });
-    return output as { ok: boolean; op: string; message: string; staged_files_json: string } | null;
-  }
-
-  function triggerTextDownload(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
-    if (typeof window === 'undefined') return;
-    const blob = new Blob([content], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  function handleExportSession(format: 'md' | 'html') {
-    if (!activeSession) return;
-    const id = activeSession.id;
-    void runAction(async () => {
-      let offset = 0;
-      let digest: string | undefined;
-      const parts: string[] = [];
-      for (;;) {
-        const result = await cmdExportSessionReplay.run({ id }, { format, offset }, { quiet: true });
-        if (result.status !== 'applied' || !result.output) return result;
-        const part = result.output;
-        if (digest && digest !== part.digest) throw Error('The session changed during export. Please export again.');
-        digest = part.digest;
-        parts.push(part.content);
-        if (!part.next_offset) {
-          triggerTextDownload(part.filename, parts.join(''), part.mime_type);
-          notify('good', part.summary);
-          return result;
-        }
-        offset = part.next_offset;
-      }
-    });
-  }
-
-  function handleDownloadPatch() {
-    if (!focusedWorkspace) return;
-    const rawPatch = multiRepoFilePatches.map((f) => f.patch).join('\n');
-    if (!rawPatch.trim()) {
-      notify('info', 'No changed hunks to export.');
-      return;
-    }
-    const slug = (focusedWorkspace.branch || 'worktree').replace(/[^a-zA-Z0-9._-]+/g, '-');
-    triggerTextDownload(`${slug}.patch`, rawPatch, 'text/x-diff;charset=utf-8');
-    notify('good', `Downloaded ${slug}.patch (${multiRepoFilePatches.length} file(s)).`);
-  }
+  // Wave 90: Commit history, blame, hunk ops & replay/patch export hook.
+  const {
+    handleLoadCommitHistory,
+    handleInspectCommit,
+    handleRunCommitOp,
+    handleToggleBlame,
+    handleGitHunkOp,
+    handleExportSession,
+    handleDownloadPatch,
+  } = useWorkbenchGitHistoryAndExport({
+    activeSessionId: activeSession?.id,
+    focusedWorkspace,
+    loadedFile,
+    blameOpen,
+    multiRepoFilePatches,
+    notify,
+    runAction,
+    setCommitHistoryOpen,
+    setCommitHistoryLoading,
+    setCommitHistoryList,
+    setSelectedCommitDiff,
+    setBlameOpen,
+    setBlameLoading,
+    setBlameLines,
+    setStagedFilesByWs,
+    commands: {
+      cmdInspectCommitHistory,
+      cmdInspectCommitDiff,
+      cmdRunCommitOp,
+      cmdBlameFile,
+      cmdGitHunkOp,
+      cmdExportSessionReplay,
+    },
+  });
 
   // Wave 14 + Daily-Driver Hunk Review: Keyboard-first Diff Review navigation
   // (j/k cycle files, [/] step hunks, a accept/stage, x revert hunk, c inline comment, v Viewed, s Stage, r Pre-PR Review).
@@ -4891,232 +4698,66 @@ function TaksalIDE() {
     }
   }, [stream.toolCalls, focusedWorkspace?.id]);
 
-  async function handleInspectPreview(
-    url: string,
-    opts?: { path?: string; captureScreenshot?: boolean; viewportWidth?: number },
-  ) {
-    if (!activeSession || !url.trim()) return;
-    setPreviewLoading(true);
-    try {
-      const res = await cmdInspectPreview.run(
-        { id: activeSession.id },
-        {
-          url: url.trim(),
-          path: opts?.path ?? previewPath,
-          capture_screenshot: Boolean(opts?.captureScreenshot),
-          viewport_width: opts?.viewportWidth,
-        },
-      );
-      if (res.status === 'applied' && res.output) {
-        const o = res.output;
-        setPreviewSnapshot({
-          url: o.url,
-          ok: o.ok,
-          statusCode: o.status_code,
-          title: o.title,
-          html: o.html,
-          elapsedMs: o.elapsed_ms,
-          consoleErrors: o.console_errors,
-          failedRequests: o.failed_requests,
-          screenshotDataUrl: o.screenshot_data_url || null,
-          error: o.error || undefined,
-        });
-      } else if (res.status === 'refused') {
-        notify('bad', res.message);
-      }
-    } catch (err) {
-      notify('bad', err instanceof Error ? err.message : String(err));
-    } finally {
-      setPreviewLoading(false);
-    }
-  }
-
-  async function handleStartService(opts: {
-    name: string;
-    command: string;
-    port?: number;
-    processId?: number;
-    openPreview?: boolean;
-  }) {
-    if (!activeSession || !opts.name.trim() || !opts.command.trim()) return;
-    const outcome = await runAction(() =>
-      cmdStartService.run(
-        { id: activeSession.id },
-        {
-          workspace_id: focusedWorkspace?.id,
-          name: opts.name.trim(),
-          command: opts.command.trim(),
-          port: opts.port,
-          process_id: opts.processId,
-        },
-      ),
-    );
-    if (outcome?.status === 'applied' && outcome.output) {
-      setSelectedProcessId(outcome.output.process_id);
-      setSelectedLogProcId(outcome.output.process_id);
-      if (opts.openPreview && outcome.output.preview_url) {
-        setMainTab('workspace');
-        setShowDiffPane(true);
-        setReviewPane('preview');
-        void handleInspectPreview(outcome.output.preview_url, { path: previewPath });
-      }
-    }
-  }
-
-  async function handleStopService(processId: number) {
-    await runAction(() => cmdStopService.run({ id: processId }, {}));
-  }
-
-  async function handleSyncServices() {
-    if (!activeSession) return;
-    await runAction(() => cmdSyncServices.run({ id: activeSession.id }, {}));
-  }
-
-  async function handleCaptureViewports() {
-    if (!activeSession) return;
-    const match = preferredPreview(sessionProcessList, selectedProcessId);
-    const resolvedUrl = match?.preview_url || (match?.port ? `http://127.0.0.1:${match.port}` : '');
-    await runAction(() =>
-      cmdCaptureViewports.run(
-        { id: activeSession.id },
-        {
-          ...(resolvedUrl ? { url: resolvedUrl } : {}),
-          path: previewPath || '/',
-          viewports: 'desktop,tablet,mobile',
-          color_scheme: look.mode === 'light' ? 'light' : 'dark',
-          ...(match?.id != null ? { process_id: match.id } : {}),
-        },
-      ),
-    );
-  }
-
-  async function handleRunVerification(seedPlan = false) {
-    if (!activeSession) return;
-    setBottomTab('verify');
-    setBottomCollapsed(false);
-    await runAction(() =>
-      cmdRunVerification.run(
-        { id: activeSession.id },
-        {
-          spec_path: 'SPEC.md',
-          seed_plan: seedPlan,
-          color_scheme: look.mode === 'light' ? 'light' : 'dark',
-        },
-      ),
-    );
-  }
-
-  async function handleSyncSkills() {
-    if (!activeSession) return;
-    const res = await cmdSyncSkills.run({ id: activeSession.id }, {});
-    if (res.status === 'applied' && res.output) {
-      try {
-        const parsedSkills = JSON.parse(res.output.skills_json) as DiscoveredSkillEntry[];
-        const parsedPlugins = JSON.parse(res.output.plugins_json) as DiscoveredPluginEntry[];
-        if (Array.isArray(parsedSkills) && parsedSkills.length > 0) setDiscoveredSkills(parsedSkills);
-        if (Array.isArray(parsedPlugins) && parsedPlugins.length > 0) setDiscoveredPlugins(parsedPlugins);
-        if (res.output.packs_json) {
-          setDiscoveredContextPacks(JSON.parse(res.output.packs_json) as typeof discoveredContextPacks);
-        }
-        notify('good', res.output.message);
-      } catch {
-        // ignore JSON parse issues
-      }
-    }
-  }
-
-  async function handleProbeExternalMcp() {
-    if (!activeSession || probingMcp) return;
-    setProbingMcp(true);
-    try {
-      const res = await cmdProbeExternalMcp.run({ id: activeSession.id }, {});
-      if (res.status === 'applied' && res.output) {
-        try {
-          const parsed = JSON.parse(res.output.probes_json) as ExternalMcpProbeView[];
-          setExternalMcpProbes(Array.isArray(parsed) ? parsed : []);
-        } catch {
-          setExternalMcpProbes([]);
-        }
-        notify('good', res.output.message);
-      } else if (res.status === 'refused') {
-        notify('bad', res.message || 'Could not probe external MCP servers.');
-      }
-    } finally {
-      setProbingMcp(false);
-    }
-  }
-
-  async function handleRunEvalBenchmark(trials = 1, saveBaseline = false) {
-    if (!activeSession || runningEval) return;
-    setRunningEval(true);
-    try {
-      const maxCostUsd = Math.max(0.5, Number(((activeSession.token_budget ?? 250_000) / 100_000).toFixed(2)));
-      const res = await cmdRunEvalBenchmark.run(
-        { id: activeSession.id },
-        { trials, max_cost_usd: maxCostUsd, ...(saveBaseline ? { save_baseline: true } : {}) },
-      );
-      if (res.status === 'applied' && res.output) {
-        try {
-          const parsed = JSON.parse(res.output.report_json) as SessionEvalReportView;
-          setEvalReport(parsed);
-        } catch {
-          // ignore parse issue
-        }
-        notify(res.output.passed === res.output.total ? 'good' : 'bad', res.output.message);
-      } else if (res.status === 'refused') {
-        notify('bad', res.message || 'Eval benchmark failed.');
-      }
-    } finally {
-      setRunningEval(false);
-    }
-  }
-
-  async function handleOpenContextSkills(tab: 'context' | 'skills' | 'plugins' = 'context') {
-    setContextModalTab(tab);
-    setModal('context');
-    if (activeSession) {
-      const res = await cmdSyncSkills.run({ id: activeSession.id }, {});
-      if (res.status === 'applied' && res.output) {
-        try {
-          const parsedSkills = JSON.parse(res.output.skills_json) as DiscoveredSkillEntry[];
-          const parsedPlugins = JSON.parse(res.output.plugins_json) as DiscoveredPluginEntry[];
-          if (Array.isArray(parsedSkills) && parsedSkills.length > 0) setDiscoveredSkills(parsedSkills);
-          if (Array.isArray(parsedPlugins) && parsedPlugins.length > 0) setDiscoveredPlugins(parsedPlugins);
-          if (res.output.packs_json) {
-            setDiscoveredContextPacks(JSON.parse(res.output.packs_json) as typeof discoveredContextPacks);
-          }
-        } catch {
-          // keep defaults
-        }
-      }
-    }
-  }
-
-  async function handleUpsertContext(input: {
-    kind: string;
-    ref: string;
-    title: string;
-    content?: string;
-    enabled?: boolean;
-    remove?: boolean;
-  }) {
-    if (!activeSession) return;
-    await runAction(() => cmdUpsertContext.run({ id: activeSession.id }, input));
-  }
-
-  async function handleCompactHistory() {
-    if (!activeSession) return;
-    await runAction(() => cmdCompactContext.run({ id: activeSession.id }, {}));
-  }
-
-  async function handleCompactAndContinue() {
-    if (!activeSession) return;
-    const out = await runAction(() => cmdCompactAndContinue.run({ id: activeSession.id }, { drop_stale_pins: true }));
-    if (out?.status === 'applied' && out.output?.new_session_id) {
-      focusSession(out.output.new_session_id, { openChat: true, compose: true });
-      setModal(null);
-    }
-  }
+  // Wave 90: Preview, Services, Verification, Skills, MCP, Eval & Context Hygiene hook.
+  const {
+    handleInspectPreview,
+    handleStartService,
+    handleStopService,
+    handleSyncServices,
+    handleCaptureViewports,
+    handleRunVerification,
+    handleSyncSkills,
+    handleProbeExternalMcp,
+    handleRunEvalBenchmark,
+    handleOpenContextSkills,
+    handleUpsertContext,
+    handleCompactHistory,
+    handleCompactAndContinue,
+  } = useWorkbenchPreviewAndContext({
+    activeSession,
+    focusedWorkspaceId: focusedWorkspace?.id,
+    previewPath,
+    lookMode: look.mode,
+    sessionProcessList,
+    selectedProcessId,
+    probingMcp,
+    runningEval,
+    notify,
+    runAction,
+    focusSession,
+    setPreviewLoading,
+    setPreviewSnapshot,
+    setSelectedProcessId,
+    setSelectedLogProcId,
+    setMainTab,
+    setShowDiffPane,
+    setReviewPane,
+    setBottomTab,
+    setBottomCollapsed,
+    setDiscoveredSkills,
+    setDiscoveredPlugins,
+    setDiscoveredContextPacks,
+    setProbingMcp,
+    setExternalMcpProbes,
+    setRunningEval,
+    setEvalReport,
+    setContextModalTab,
+    setModal,
+    commands: {
+      cmdInspectPreview,
+      cmdStartService,
+      cmdStopService,
+      cmdSyncServices,
+      cmdCaptureViewports,
+      cmdRunVerification,
+      cmdSyncSkills,
+      cmdProbeExternalMcp,
+      cmdRunEvalBenchmark,
+      cmdUpsertContext,
+      cmdCompactContext,
+      cmdCompactAndContinue,
+    },
+  });
 
   const toggleViewedFile = (fileKey: string) => {
     setViewedFiles((prev) => {
@@ -6741,6 +6382,7 @@ function TaksalIDE() {
                       status: contextBudget.status,
                     }}
                     onOpenContextSkills={(tab) => void handleOpenContextSkills(tab ?? 'context')}
+                    onCompactAndContinue={() => void handleCompactAndContinue()}
                     retryBanner={(() => {
                       if (!activeSession) return null;
                       const stepSnap = interruptedStepBySession[activeSession.id] ?? null;
@@ -6904,6 +6546,12 @@ function TaksalIDE() {
                 onInspectActionJob={handleInspectActionJob}
                 connectorList={connectorList}
                 externalItemList={externalItemList}
+                providerModels={providerList.map((p) => ({
+                  id: p.id,
+                  name: p.name,
+                  provider: p.provider,
+                  modelId: p.model_id,
+                }))}
                 commands={{
                   cmdApprove,
                   cmdDeny,
@@ -6912,8 +6560,13 @@ function TaksalIDE() {
                   cmdAttachWorkspace,
                   cmdRunVerification,
                   cmdPickRaceWinner,
+                  cmdRunModelShootout,
                   cmdRunRoutineNow,
                   cmdToggleRoutine,
+                  cmdManageAutonomyPolicy,
+                  cmdRunBackgroundRoutineSweep,
+                  cmdRunPrAutopilotSweep,
+                  cmdRunConnectorSyncSweep,
                   cmdCreateRoutine,
                   cmdRunWorkflowDag,
                   cmdSaveWorkflowTemplate,
@@ -7280,6 +6933,9 @@ function TaksalIDE() {
             hasDeferredInstallPrompt={Boolean(deferredInstallPrompt)}
             onOpenContextSkills={handleOpenContextSkills}
             onOpenAsApp={handleOpenAsApp}
+            remoteCompanionInfo={remoteCompanionInfo}
+            remoteCompanionLoading={remoteCompanionLoading}
+            onRefreshRemoteCompanion={handleRefreshRemoteCompanion}
             shortcutsOpen={shortcutsOpen}
             setShortcutsOpen={setShortcutsOpen}
             branchDrawerOpen={branchDrawerOpen}

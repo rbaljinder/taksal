@@ -8,6 +8,10 @@
 import { useState } from 'react';
 import { Select, TextField } from '@mistriwork/mistri/page';
 import { formatTokens } from '../workbenchHelpers.ts';
+import {
+  AutonomyControlRoom,
+  type AutonomyControlRoomProps,
+} from './AutonomyControlRoom.tsx';
 import { WorkflowDagPanel, type DagRunSnapshotView } from './WorkflowDagPanel.tsx';
 
 export interface RoutineRow {
@@ -84,6 +88,7 @@ export interface RoutinesViewProps {
     description: string;
     nodes: readonly { id: string; title: string; role: 'researcher' | 'coder' | 'reviewer'; prompt: string; dependsOn?: string[] }[];
   }) => void;
+  readonly autonomyControl?: Omit<AutonomyControlRoomProps, 'busy'>;
 }
 
 export function RoutinesView({
@@ -103,6 +108,7 @@ export function RoutinesView({
   onCloseDagRun,
   onSendDagSummaryToThread,
   onSaveWorkflowTemplate,
+  autonomyControl,
 }: RoutinesViewProps) {
   const [showCreate, setShowCreate] = useState(false);
   const [showWorkflowBuilder, setShowWorkflowBuilder] = useState(false);
@@ -239,6 +245,13 @@ export function RoutinesView({
           </div>
         ))}
       </div>
+
+      {autonomyControl && (
+        <AutonomyControlRoom
+          {...autonomyControl}
+          busy={busy}
+        />
+      )}
 
       {/* Create Routine Inline Form */}
       {showCreate && (

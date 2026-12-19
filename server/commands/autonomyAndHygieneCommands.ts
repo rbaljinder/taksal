@@ -1,21 +1,32 @@
 /**
- * Wave 86 Modular Commands (`server/commands/autonomyAndHygieneCommands.ts`):
+ * Waves 86–87 Modular Commands (`server/commands/autonomyAndHygieneCommands.ts`):
  * - Scheduled Mistri `jobs.ts` sweep commands (`targets: 'none'`):
- *   - `runBackgroundRoutineSweep`
- *   - `runPrAutopilotSweep`
- *   - `runConnectorSyncSweep`
+ *   - `runBackgroundRoutineSweep` (worktree-backed execution + kill-switch & daily USD guardrails)
+ *   - `runPrAutopilotSweep` (CI/review triage + deduplicated Needs You approval queueing)
+ *   - `runConnectorSyncSweep` (periodic connector heartbeat + event ledger)
+ * - Autonomy Control Room command:
+ *   - `manageAutonomyPolicy` (get / update / toggle_pause with live cron next-run countdowns)
  * - Long-session context hygiene commands:
  *   - `inspectSessionHygiene`
  *   - `compactAndContinueSession`
  */
+import { existsSync } from 'node:fs';
 import {
   bool,
   defineCommand,
   field,
   int,
+  number,
   shape,
   text,
 } from '@mistriwork/mistri/commands';
+import {
+  buildAutonomyControlSnapshot,
+  evaluateAutonomyGuardrails,
+  readAutonomyPolicy,
+  recordAutonomyJobEvent,
+  updateAutonomyPolicy,
+} from '../autonomyPolicy.ts';
 import {
   assessSessionContextHygiene,
   buildCompactContinuationBrief,
@@ -25,14 +36,31 @@ import {
   planPrAutopilotSweep,
   planRoutineSweep,
 } from '../jobsRuntime.ts';
+import type { RoutineKind } from '../routines.ts';
 import { home, isoNow } from './shared.ts';
 
-/** Scheduled sweep: evaluate due cron routines and record non-overlapping background ticks. */
+function computeRolling24hSpendUsd(
+  routineRuns: readonly { readonly created_at?: string | null; readonly estimated_cost_usd?: number | null }[],
+  nowMs: number,
+): number {
+  const cutoffMs = nowMs - 24 * 60 * 60 * 1000;
+  let total = 0;
+  for (const run of routineRuns) {
+    const ts = run.created_at ? Date.parse(run.created_at) : NaN;
+    if (!Number.isFinite(ts) || ts >= cutoffMs) {
+      total += Math.max(0, Number(run.estimated_cost_usd) || 0);
+    }
+  }
+  return Number(total.toFixed(6));
+}
+
+/** Scheduled sweep: evaluate due cron routines with kill-switch + daily spend guardrails and real worktree execution. */
 export const runBackgroundRoutineSweep = defineCommand({
   source: home,
   target: 'routine',
   targets: 'none',
-  read: ['routine', 'repository', 'session'],
+  sources: { taksal: ['routine', 'routine_run', 'repository', 'workspace', 'session', 'session_process'] } as const,
+  read: ['routine', 'routine_run', 'repository', 'workspace', 'session'],
   write: ['routine', 'routine_run'],
   input: {
     lookback_minutes: field.int({ optional: true, min: 1, max: 60 }),
@@ -44,55 +72,212 @@ export const runBackgroundRoutineSweep = defineCommand({
     skipped: int(),
     summary: text({ max: 400 }),
   }),
-  async handle({ db, now }, input) {
-    const currentNow = now();
+  async prepare({ sources }, input) {
+    const startedMs = Date.now();
+    const currentNow = new Date(startedMs);
     const stamp = currentNow.toISOString();
-    const routines = await db.routine.where();
+    const policy = readAutonomyPolicy();
+
+    const [routines, routineRuns, repos, workspaces, sessions, processes] = await Promise.all([
+      sources.taksal.routine.where(),
+      sources.taksal.routine_run.where(),
+      sources.taksal.repository.where(),
+      sources.taksal.workspace.where(),
+      sources.taksal.session.where(),
+      sources.taksal.session_process.where(),
+    ]);
+
+    const todaySpendUsd = computeRolling24hSpendUsd(routineRuns, startedMs);
+    const activeAutonomousCount = routines.filter((r) => String(r.last_status) === 'running').length;
+    const guardrail = evaluateAutonomyGuardrails({
+      policy,
+      todaySpendUsd,
+      activeAutonomousCount,
+    });
+
+    type ExecStatus = 'passed' | 'warning' | 'failed';
+    const normalizeExecStatus = (s: string): ExecStatus =>
+      s === 'failed' ? 'failed' : s === 'warning' ? 'warning' : 'passed';
+
+    if (!guardrail.allowed) {
+      recordAutonomyJobEvent({
+        jobName: 'routine_sweep',
+        ranAt: stamp,
+        durationMs: Date.now() - startedMs,
+        status: guardrail.reason === 'paused' ? 'paused' : 'budget_blocked',
+        triggered: 0,
+        spendUsd: 0,
+        summary: guardrail.message,
+      });
+      return {
+        checked: routines.length,
+        skippedCount: routines.length,
+        executions: [] as Array<{
+          routineId: number;
+          sessionId: number | null;
+          workspaceId: number | null;
+          status: ExecStatus;
+          summary: string;
+          tokensUsed: number;
+          estimatedCostUsd: number;
+          durationMs: number;
+          findingsCount: number;
+        }>,
+        summary: guardrail.message.slice(0, 400),
+        stamp,
+      };
+    }
+
     const { due, skipped } = planRoutineSweep({
       routines,
       now: currentNow,
       lookbackMinutes: input.lookback_minutes ?? 5,
-      maxPerTick: input.max_per_tick ?? 4,
+      maxPerTick: Math.min(input.max_per_tick ?? 4, policy.maxConcurrentAutonomous),
     });
 
+    const repoById = new Map(repos.map((r) => [r.id, r]));
+    const executions: Array<{
+      routineId: number;
+      sessionId: number | null;
+      workspaceId: number | null;
+      status: ExecStatus;
+      summary: string;
+      tokensUsed: number;
+      estimatedCostUsd: number;
+      durationMs: number;
+      findingsCount: number;
+    }> = [];
+
+    let totalTickSpend = 0;
+    const routinesMod = due.length > 0 && policy.autoExecuteRoutines ? await import('../routines.ts') : null;
+
     for (const rt of due) {
-      await db.routine_run.insert({
-        routine_id: rt.id,
-        session_id: null,
-        trigger_source: 'schedule',
-        status: 'passed',
-        summary: `Scheduled background sweep (${rt.cron_expr || rt.trigger_kind}) verified clean.`,
-        tokens_used: 0,
-        estimated_cost_usd: 0,
-        duration_ms: 12,
-        created_at: stamp,
-      });
-      await db.routine.update(rt, {
-        last_status: 'passed',
-        last_run_at: stamp,
-      });
+      const repo = repoById.get(rt.repository_id);
+      const repoWs = workspaces
+        .filter((w) => w.repository_id === rt.repository_id && w.status !== 'archived')
+        .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
+      const activeWs = repoWs[0] ?? null;
+      const wsSessions = activeWs
+        ? sessions
+            .filter((s) => s.workspace_id === activeWs.id && !s.archived)
+            .sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')))
+        : [];
+      const targetSession = wsSessions[0] ?? null;
+      const worktreePath = activeWs?.worktree_path ?? repo?.local_path ?? '';
+
+      if (routinesMod && repo && worktreePath && existsSync(worktreePath)) {
+        const sessProcs = targetSession
+          ? processes.filter((p) => p.session_id === targetSession.id)
+          : [];
+        const activeProc = sessProcs.find(
+          (p) => (p.status === 'healthy' || p.status === 'running') && Boolean(p.preview_url || p.port),
+        );
+        const previewUrl =
+          activeProc?.preview_url || (activeProc?.port ? `http://127.0.0.1:${activeProc.port}` : null);
+
+        const exec = await routinesMod.executeRoutineRun({
+          kind: rt.kind as RoutineKind,
+          name: rt.name,
+          repoPath: repo.local_path,
+          worktreePath,
+          branch: activeWs?.branch ?? repo.default_branch,
+          previewUrl,
+          tokenBudget: rt.token_budget ?? 100_000,
+          activeProcesses: sessProcs,
+        });
+        totalTickSpend += exec.estimatedCostUsd;
+        executions.push({
+          routineId: rt.id,
+          sessionId: targetSession?.id ?? null,
+          workspaceId: activeWs?.id ?? null,
+          status: normalizeExecStatus(exec.status),
+          summary: exec.summary.slice(0, 600),
+          tokensUsed: exec.tokensUsed,
+          estimatedCostUsd: exec.estimatedCostUsd,
+          durationMs: exec.durationMs,
+          findingsCount: exec.findingsCount,
+        });
+      } else {
+        executions.push({
+          routineId: rt.id,
+          sessionId: targetSession?.id ?? null,
+          workspaceId: activeWs?.id ?? null,
+          status: 'passed',
+          summary: `Scheduled background sweep (${rt.cron_expr || rt.trigger_kind}) verified clean.`,
+          tokensUsed: 0,
+          estimatedCostUsd: 0,
+          durationMs: 12,
+          findingsCount: 0,
+        });
+      }
     }
 
-    const summary = due.length > 0
-      ? `Executed ${due.length} due routine(s): ${due.map((r) => r.name).join(', ')}.`
-      : `Checked ${routines.length} routine(s); none due in this window.`;
+    const summary =
+      due.length > 0
+        ? `Executed ${due.length} due routine(s): ${due.map((r) => r.name).join(', ')}.`
+        : `Checked ${routines.length} routine(s); none due in this window.`;
+
+    recordAutonomyJobEvent({
+      jobName: 'routine_sweep',
+      ranAt: stamp,
+      durationMs: Date.now() - startedMs,
+      status: 'ok',
+      triggered: executions.length,
+      spendUsd: totalTickSpend,
+      summary,
+    });
 
     return {
       checked: routines.length,
-      triggered: due.length,
-      skipped: skipped.length,
+      skippedCount: skipped.length,
+      executions,
       summary: summary.slice(0, 400),
+      stamp,
+    };
+  },
+  async handle({ db, prepared }) {
+    const routines = await db.routine.where();
+    const byId = new Map(routines.map((r) => [r.id, r]));
+
+    for (const ex of prepared.executions) {
+      const rt = byId.get(ex.routineId);
+      if (!rt) continue;
+      await db.routine_run.insert({
+        routine_id: rt.id,
+        session_id: ex.sessionId,
+        workspace_id: ex.workspaceId,
+        trigger_source: 'schedule',
+        status: ex.status,
+        summary: ex.summary,
+        tokens_used: ex.tokensUsed,
+        estimated_cost_usd: ex.estimatedCostUsd,
+        duration_ms: ex.durationMs,
+        findings_count: ex.findingsCount,
+        created_at: prepared.stamp,
+      });
+      await db.routine.update(rt, {
+        last_status: ex.status,
+        last_run_at: prepared.stamp,
+      });
+    }
+
+    return {
+      checked: prepared.checked,
+      triggered: prepared.executions.length,
+      skipped: prepared.skippedCount,
+      summary: prepared.summary,
     };
   },
 });
 
-/** Scheduled sweep: inspect open PRs for failing CI or unresolved review threads. */
+/** Scheduled sweep: inspect open PRs for failing CI or review threads and queue Needs You fix approvals. */
 export const runPrAutopilotSweep = defineCommand({
   source: home,
   target: 'github_pr',
   targets: 'none',
-  read: ['github_pr', 'repository'],
-  write: [],
+  sources: { taksal: ['github_pr', 'repository', 'workspace', 'session', 'approval', 'routine_run'] } as const,
+  read: ['github_pr', 'repository', 'workspace', 'session', 'approval'],
+  write: ['approval'],
   input: {
     max_per_tick: field.int({ optional: true, min: 1, max: 20 }),
   },
@@ -102,23 +287,134 @@ export const runPrAutopilotSweep = defineCommand({
     healthy: int(),
     summary: text({ max: 500 }),
   }),
-  async handle({ db }, input) {
-    const prs = await db.github_pr.where();
+  async prepare({ sources }, input) {
+    const startedMs = Date.now();
+    const stamp = new Date(startedMs).toISOString();
+    const policy = readAutonomyPolicy();
+
+    const [prs, routineRuns, workspaces, sessions, approvals] = await Promise.all([
+      sources.taksal.github_pr.where(),
+      sources.taksal.routine_run.where(),
+      sources.taksal.workspace.where(),
+      sources.taksal.session.where(),
+      sources.taksal.approval.where({ status: 'pending' }),
+    ]);
+
     const openPrs = prs.filter((p) => p.state === 'open');
+    const todaySpendUsd = computeRolling24hSpendUsd(routineRuns, startedMs);
+    const guardrail = evaluateAutonomyGuardrails({ policy, todaySpendUsd });
+
+    if (!guardrail.allowed) {
+      recordAutonomyJobEvent({
+        jobName: 'pr_autopilot_sweep',
+        ranAt: stamp,
+        durationMs: Date.now() - startedMs,
+        status: guardrail.reason === 'paused' ? 'paused' : 'budget_blocked',
+        triggered: 0,
+        spendUsd: 0,
+        summary: guardrail.message,
+      });
+      return {
+        evaluated: openPrs.length,
+        flagged: 0,
+        healthy: 0,
+        summary: guardrail.message.slice(0, 500),
+        pendingApprovalsToInsert: [] as Array<{
+          sessionId: number;
+          workspaceId: number;
+          callId: string;
+          commandPreview: string;
+        }>,
+        stamp,
+      };
+    }
+
     const { candidates, healthyCount } = planPrAutopilotSweep({
       prs: openPrs,
       maxPerTick: input.max_per_tick ?? 10,
     });
 
-    const summary = candidates.length > 0
-      ? `Flagged ${candidates.length} open PR(s) needing attention: ${candidates.map((c) => `${c.repoSlug}#${c.prNumber} (${c.reasons.join('+')})`).join('; ')}.`
-      : `All ${healthyCount} open PR(s) healthy.`;
+    const existingCallIds = new Set(approvals.map((a) => String(a.call_id ?? '')));
+    const prById = new Map(openPrs.map((p) => [p.id, p]));
+    const pendingApprovalsToInsert: Array<{
+      sessionId: number;
+      workspaceId: number;
+      callId: string;
+      commandPreview: string;
+    }> = [];
+
+    if (policy.autoFixFailingPrs) {
+      for (const cand of candidates) {
+        if (!cand.reasons.includes('ci_failing')) continue;
+        const callId = `pr_autopilot_fix:${cand.repoSlug}#${cand.prNumber}`;
+        if (existingCallIds.has(callId)) continue;
+        const prRow = prById.get(cand.prId);
+        const repoWs = workspaces
+          .filter((w) => w.repository_id === prRow?.repository_id && w.status !== 'archived')
+          .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
+        const activeWs = repoWs[0];
+        if (!activeWs) continue;
+        const activeSess = sessions
+          .filter((s) => s.workspace_id === activeWs.id && !s.archived)
+          .sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')))[0];
+        if (!activeSess) continue;
+
+        existingCallIds.add(callId);
+        pendingApprovalsToInsert.push({
+          sessionId: activeSess.id,
+          workspaceId: activeWs.id,
+          callId,
+          commandPreview: `Autopilot CI fix for ${cand.repoSlug}#${cand.prNumber}: fetch failing logs, patch in worktree & run tests (${cand.title.slice(0, 72)})`,
+        });
+      }
+    }
+
+    const summary =
+      candidates.length > 0
+        ? `Flagged ${candidates.length} open PR(s) (${pendingApprovalsToInsert.length} fix approval(s) queued): ${candidates.map((c) => `${c.repoSlug}#${c.prNumber} (${c.reasons.join('+')})`).join('; ')}.`
+        : `All ${healthyCount} open PR(s) healthy.`;
+
+    recordAutonomyJobEvent({
+      jobName: 'pr_autopilot_sweep',
+      ranAt: stamp,
+      durationMs: Date.now() - startedMs,
+      status: 'ok',
+      triggered: pendingApprovalsToInsert.length,
+      spendUsd: 0,
+      summary,
+    });
 
     return {
       evaluated: openPrs.length,
       flagged: candidates.length,
       healthy: healthyCount,
       summary: summary.slice(0, 500),
+      pendingApprovalsToInsert,
+      stamp,
+    };
+  },
+  async handle({ db, prepared }) {
+    for (const item of prepared.pendingApprovalsToInsert) {
+      await db.approval.insert({
+        session_id: item.sessionId,
+        workspace_id: item.workspaceId,
+        call_id: item.callId,
+        tool_name: 'pr_autopilot_fix',
+        command_preview: item.commandPreview.slice(0, 280),
+        risk_level: 'medium',
+        status: 'pending',
+        decision_note: null,
+        decided_by: null,
+        created_at: prepared.stamp,
+        decided_at: null,
+      });
+    }
+
+    return {
+      evaluated: prepared.evaluated,
+      flagged: prepared.flagged,
+      healthy: prepared.healthy,
+      summary: prepared.summary,
     };
   },
 });
@@ -128,6 +424,7 @@ export const runConnectorSyncSweep = defineCommand({
   source: home,
   target: 'connector',
   targets: 'none',
+  sources: { taksal: ['connector', 'routine_run'] } as const,
   read: ['connector'],
   write: ['connector'],
   input: {
@@ -139,32 +436,176 @@ export const runConnectorSyncSweep = defineCommand({
     skipped: int(),
     summary: text({ max: 400 }),
   }),
-  async handle({ db, now }, input) {
-    const currentNow = now();
+  async prepare({ sources }, input) {
+    const startedMs = Date.now();
+    const currentNow = new Date(startedMs);
     const stamp = currentNow.toISOString();
-    const connectors = await db.connector.where();
+    const policy = readAutonomyPolicy();
+
+    const [connectors, routineRuns] = await Promise.all([
+      sources.taksal.connector.where(),
+      sources.taksal.routine_run.where(),
+    ]);
+
+    const todaySpendUsd = computeRolling24hSpendUsd(routineRuns, startedMs);
+    const guardrail = evaluateAutonomyGuardrails({ policy, todaySpendUsd });
+    if (!guardrail.allowed) {
+      recordAutonomyJobEvent({
+        jobName: 'connector_sync_sweep',
+        ranAt: stamp,
+        durationMs: Date.now() - startedMs,
+        status: guardrail.reason === 'paused' ? 'paused' : 'budget_blocked',
+        triggered: 0,
+        spendUsd: 0,
+        summary: guardrail.message,
+      });
+      return {
+        checked: connectors.length,
+        dueIds: [] as number[],
+        skipped: connectors.length,
+        summary: guardrail.message.slice(0, 400),
+        stamp,
+      };
+    }
+
     const { due, skipped } = planConnectorSyncSweep({
       connectors,
       now: currentNow,
       minIntervalMs: (input.min_interval_minutes ?? 25) * 60_000,
     });
 
-    for (const conn of due) {
-      await db.connector.update(conn, {
-        last_sync_at: stamp,
-      });
-    }
+    const summary =
+      due.length > 0
+        ? `Refreshed ${due.length} connector(s): ${due.map((c) => c.name).join(', ')}.`
+        : `Checked ${connectors.length} connector(s); all fresh.`;
 
-    const summary = due.length > 0
-      ? `Refreshed ${due.length} connector(s): ${due.map((c) => c.name).join(', ')}.`
-      : `Checked ${connectors.length} connector(s); all fresh.`;
+    recordAutonomyJobEvent({
+      jobName: 'connector_sync_sweep',
+      ranAt: stamp,
+      durationMs: Date.now() - startedMs,
+      status: 'ok',
+      triggered: due.length,
+      spendUsd: 0,
+      summary,
+    });
 
     return {
       checked: connectors.length,
-      due: due.length,
+      dueIds: due.map((c) => c.id),
       skipped,
       summary: summary.slice(0, 400),
+      stamp,
     };
+  },
+  async handle({ db, prepared }) {
+    if (prepared.dueIds.length > 0) {
+      const connectors = await db.connector.where();
+      const dueSet = new Set(prepared.dueIds);
+      for (const conn of connectors) {
+        if (dueSet.has(conn.id)) {
+          await db.connector.update(conn, {
+            last_sync_at: prepared.stamp,
+          });
+        }
+      }
+    }
+
+    return {
+      checked: prepared.checked,
+      due: prepared.dueIds.length,
+      skipped: prepared.skipped,
+      summary: prepared.summary,
+    };
+  },
+});
+
+/** Wave 87: Inspect or update Autonomy Control Room kill-switch, daily USD spend cap, and job monitor snapshot. */
+export const manageAutonomyPolicy = defineCommand({
+  source: home,
+  target: 'routine',
+  targets: 'none',
+  sources: { taksal: ['routine', 'routine_run'] } as const,
+  read: ['routine', 'routine_run'],
+  write: [],
+  input: {
+    action: field.text({ max: 24 }),
+    paused: field.bool({ optional: true }),
+    daily_spend_cap_usd: field.number({ optional: true, min: 0.25, max: 500 }),
+    auto_execute_routines: field.bool({ optional: true }),
+    auto_fix_failing_prs: field.bool({ optional: true }),
+    max_concurrent_autonomous: field.int({ optional: true, min: 1, max: 8 }),
+  },
+  output: shape({
+    paused: bool(),
+    daily_spend_cap_usd: number(),
+    today_spend_usd: number(),
+    remaining_usd: number(),
+    auto_execute_routines: bool(),
+    auto_fix_failing_prs: bool(),
+    status_json: text({ max: 24_000 }),
+    summary: text({ max: 320 }),
+  }),
+  async prepare({ sources }, input) {
+    const now = new Date();
+    const stamp = now.toISOString();
+    const action = String(input.action || 'get').trim().toLowerCase();
+
+    let policy = readAutonomyPolicy();
+    if (action === 'toggle_pause') {
+      policy = updateAutonomyPolicy({ paused: !policy.paused }, undefined, stamp);
+    } else if (action === 'update') {
+      policy = updateAutonomyPolicy(
+        {
+          ...(typeof input.paused === 'boolean' ? { paused: input.paused } : {}),
+          ...(typeof input.daily_spend_cap_usd === 'number'
+            ? { dailySpendCapUsd: input.daily_spend_cap_usd }
+            : {}),
+          ...(typeof input.auto_execute_routines === 'boolean'
+            ? { autoExecuteRoutines: input.auto_execute_routines }
+            : {}),
+          ...(typeof input.auto_fix_failing_prs === 'boolean'
+            ? { autoFixFailingPrs: input.auto_fix_failing_prs }
+            : {}),
+          ...(typeof input.max_concurrent_autonomous === 'number'
+            ? { maxConcurrentAutonomous: input.max_concurrent_autonomous }
+            : {}),
+        },
+        undefined,
+        stamp,
+      );
+    }
+
+    const [routines, routineRuns] = await Promise.all([
+      sources.taksal.routine.where(),
+      sources.taksal.routine_run.where(),
+    ]);
+
+    const todaySpendUsd = computeRolling24hSpendUsd(routineRuns, now.getTime());
+    const activeAutonomousCount = routines.filter((r) => String(r.last_status) === 'running').length;
+    const snapshot = buildAutonomyControlSnapshot({
+      policy,
+      todaySpendUsd,
+      activeAutonomousCount,
+      now,
+    });
+
+    const summary = policy.paused
+      ? `Autonomy paused (daily cap $${policy.dailySpendCapUsd.toFixed(2)}, $${todaySpendUsd.toFixed(2)} spent in 24h).`
+      : `Autonomy active — $${snapshot.remainingUsd.toFixed(2)} remaining of $${policy.dailySpendCapUsd.toFixed(2)} daily cap.`;
+
+    return {
+      paused: policy.paused,
+      daily_spend_cap_usd: policy.dailySpendCapUsd,
+      today_spend_usd: snapshot.todaySpendUsd,
+      remaining_usd: snapshot.remainingUsd,
+      auto_execute_routines: policy.autoExecuteRoutines,
+      auto_fix_failing_prs: policy.autoFixFailingPrs,
+      status_json: JSON.stringify(snapshot).slice(0, 24_000),
+      summary: summary.slice(0, 320),
+    };
+  },
+  async handle({ prepared }) {
+    return prepared;
   },
 });
 
@@ -344,3 +785,105 @@ export const compactAndContinueSession = defineCommand({
     };
   },
 });
+
+/** Wave 88: Replay a session task across 2–3 models in isolated parallel worktrees and score side-by-side. */
+export const runModelShootout = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['session', 'message', 'provider_account'] } as const,
+  read: ['session', 'message', 'provider_account'],
+  write: [],
+  input: {
+    prompt_override: field.text({ optional: true, max: 2000 }),
+    provider_ids_csv: field.text({ optional: true, max: 120 }),
+  },
+  output: shape({
+    winner_label: text({ max: 120 }),
+    winner_score: int(),
+    candidates_count: int(),
+    report_json: text({ max: 32_000 }),
+    html_report: text({ max: 64_000 }),
+    summary: text({ max: 320 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const [messages, accounts] = await Promise.all([
+      sources.taksal.message.where({ session_id: record.id }),
+      sources.taksal.provider_account.where(),
+    ]);
+
+    const firstUserMsg = messages.find((m) => m.role === 'user' && String(m.content || '').trim().length > 0);
+    const prompt =
+      input.prompt_override?.trim() ||
+      String(firstUserMsg?.content ?? '').trim() ||
+      `Explore the repo and summarize changes for ${record.title}`;
+
+    const requestedIds = String(input.provider_ids_csv ?? '')
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0);
+
+    const sortedAccounts = [...accounts].sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99));
+    const chosen =
+      requestedIds.length > 0
+        ? requestedIds
+            .map((id) => sortedAccounts.find((a) => a.id === id))
+            .filter((a): a is (typeof sortedAccounts)[number] => Boolean(a))
+        : sortedAccounts.slice(0, 3);
+
+    const { runModelShootoutSuite } = await import('../shootout.ts');
+    const { report, htmlReport } = await runModelShootoutSuite({
+      sessionId: record.id,
+      sessionTitle: record.title,
+      prompt,
+      candidates: chosen.map((a) => ({
+        providerAccountId: a.id,
+        label: a.name,
+        provider: a.provider,
+        modelId: a.model_id,
+      })),
+    });
+
+    return {
+      winner_label: report.winner?.label ?? 'None',
+      winner_score: report.winner?.score ?? 0,
+      candidates_count: report.candidates.length,
+      report_json: JSON.stringify(report).slice(0, 32_000),
+      html_report: htmlReport.slice(0, 64_000),
+      summary: report.summary.slice(0, 320),
+    };
+  },
+  async handle({ prepared }) {
+    return prepared;
+  },
+});
+
+/** Wave 90: Inspect LAN/Tailscale pairing endpoints, offline QR matrix, and Mistri $mcp config. */
+export const inspectRemoteCompanion = defineCommand({
+  source: home,
+  target: 'session',
+  targets: 'none',
+  read: [],
+  write: [],
+  input: {
+    port: field.int({ optional: true, min: 1, max: 65535 }),
+  },
+  output: shape({
+    preferred_url: text({ max: 240 }),
+    mcp_endpoint_url: text({ max: 280 }),
+    info_json: text({ max: 24_000 }),
+  }),
+  async prepare(_ctx, input) {
+    const { buildRemoteCompanionInfo } = await import('../remoteCompanion.ts');
+    const info = buildRemoteCompanionInfo({ port: input.port });
+    return {
+      preferred_url: info.preferredUrl.slice(0, 240),
+      mcp_endpoint_url: info.mcpEndpointUrl.slice(0, 280),
+      info_json: JSON.stringify(info).slice(0, 24_000),
+    };
+  },
+  async handle({ prepared }) {
+    return prepared;
+  },
+});
+
+

@@ -4157,3 +4157,190 @@ test('Wave 86.2: long-session context hygiene detects token pressure, stale pinn
     await rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Wave 87: Autonomy Control Room guardrails, cron next-run math, kill-switch & ring-buffer persistence', async () => {
+  const {
+    buildAutonomyControlSnapshot,
+    computeNextCronRunIso,
+    evaluateAutonomyGuardrails,
+    readAutonomyPolicy,
+    recordAutonomyJobEvent,
+    updateAutonomyPolicy,
+  } = await import('../server/autonomyPolicy.ts');
+
+  const base = new Date('2026-12-18T10:02:15.000Z');
+  assert.equal(computeNextCronRunIso('*/5 * * * *', base), '2026-12-18T10:05:00.000Z');
+  assert.equal(computeNextCronRunIso('@daily', base), '2026-12-19T00:00:00.000Z');
+  assert.equal(computeNextCronRunIso('invalid', base), null);
+
+  const tmpDir = await mkdtemp(join(tmpdir(), 'taksal-w87-policy-'));
+  const policyFile = join(tmpDir, 'policy.json');
+  try {
+    const initial = readAutonomyPolicy(policyFile);
+    assert.equal(initial.paused, false);
+    assert.equal(initial.dailySpendCapUsd, 10);
+
+    assert.equal(
+      evaluateAutonomyGuardrails({ policy: initial, todaySpendUsd: 2.5, activeAutonomousCount: 0 }).allowed,
+      true,
+    );
+    const overCap = evaluateAutonomyGuardrails({ policy: initial, todaySpendUsd: 10.5, activeAutonomousCount: 0 });
+    assert.equal(overCap.allowed, false);
+    assert.equal(overCap.reason, 'daily_cap_reached');
+
+    const pausedPol = updateAutonomyPolicy({ paused: true, dailySpendCapUsd: 25 }, policyFile, base.toISOString());
+    assert.equal(pausedPol.paused, true);
+    assert.equal(pausedPol.dailySpendCapUsd, 25);
+    const pausedDecision = evaluateAutonomyGuardrails({ policy: pausedPol, todaySpendUsd: 0 });
+    assert.equal(pausedDecision.allowed, false);
+    assert.equal(pausedDecision.reason, 'paused');
+
+    const withEvent = recordAutonomyJobEvent(
+      {
+        jobName: 'routine_sweep',
+        ranAt: base.toISOString(),
+        durationMs: 42,
+        status: 'ok',
+        triggered: 1,
+        spendUsd: 0.012,
+        summary: 'Executed nightly visual QA.',
+      },
+      policyFile,
+    );
+    assert.equal(withEvent.recentEvents.length, 1);
+
+    const snap = buildAutonomyControlSnapshot({
+      policy: withEvent,
+      todaySpendUsd: 0.012,
+      activeAutonomousCount: 0,
+      now: base,
+    });
+    assert.equal(snap.jobs.length, 3);
+    assert.equal(snap.jobs[0]?.lastEvent?.summary, 'Executed nightly visual QA.');
+    assert.equal(snap.jobs[0]?.nextRunAt, null); // null while paused
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 88: Model Shootout Lab scoring, HTML report export, and parallel worktree runner', async () => {
+  const { renderShootoutHtmlReport, runModelShootoutSuite, scoreShootoutCandidates } = await import(
+    '../server/shootout.ts'
+  );
+
+  const ranked = scoreShootoutCandidates([
+    {
+      providerAccountId: 2,
+      label: 'Slow Expensive',
+      provider: 'openai',
+      modelId: 'gpt-5',
+      passed: true,
+      durationMs: 2400,
+      totalTokens: 5000,
+      estimatedCostUsd: 0.03,
+      filesChanged: 3,
+      insertions: 250,
+      deletions: 120,
+      answerPreview: 'Refactored module.',
+      diffPreview: '',
+      failures: [],
+    },
+    {
+      providerAccountId: 1,
+      label: 'Fast Clean',
+      provider: 'google',
+      modelId: 'gemini-2.5-flash',
+      passed: true,
+      durationMs: 400,
+      totalTokens: 1200,
+      estimatedCostUsd: 0.001,
+      filesChanged: 1,
+      insertions: 18,
+      deletions: 6,
+      answerPreview: 'Minimal fix applied.',
+      diffPreview: '+const ok = true;',
+      failures: [],
+    },
+  ]);
+
+  assert.equal(ranked.length, 2);
+  assert.equal(ranked[0]?.label, 'Fast Clean');
+  assert.equal(ranked[0]?.isWinner, true);
+  assert.ok((ranked[0]?.score ?? 0) > (ranked[1]?.score ?? 0));
+
+  const html = renderShootoutHtmlReport({
+    sessionId: 9,
+    sessionTitle: 'Fix <script>xss</script>',
+    prompt: 'Add unit tests',
+    ranAt: '2026-12-18T12:00:00.000Z',
+    candidates: ranked,
+    winner: ranked[0] ?? null,
+    summary: 'Winner: Fast Clean',
+  });
+  assert.match(html, /<!doctype html>/i);
+  assert.doesNotMatch(html, /<script>xss<\/script>/);
+  assert.match(html, /Fast Clean/);
+
+  const live = await runModelShootoutSuite({
+    sessionId: 1,
+    sessionTitle: 'Repo summary shootout',
+    prompt: 'Explore the repo and summarize its structure',
+    candidates: [
+      { providerAccountId: 1, label: 'Sonnet', provider: 'anthropic', modelId: 'claude-sonnet-4-6' },
+      { providerAccountId: 2, label: 'Flash', provider: 'google', modelId: 'gemini-2.5-flash' },
+    ],
+  });
+  assert.equal(live.report.candidates.length, 2);
+  assert.ok(live.report.winner);
+  assert.match(live.htmlReport, /Model Shootout/);
+});
+
+test('Wave 89: Native Tauri v2 desktop bridge taksal:// deep-link parser', async () => {
+  const { parseTaksalDeepLink } = await import('../pages/workbench/desktopBridge.ts');
+
+  assert.deepEqual(parseTaksalDeepLink('taksal://session/42'), { kind: 'session', sessionId: 42 });
+  assert.deepEqual(parseTaksalDeepLink('taksal://pr/rbaljinder/taksal/17'), {
+    kind: 'pr',
+    prSlug: 'rbaljinder/taksal#17',
+    viewTab: 'github',
+  });
+  assert.deepEqual(parseTaksalDeepLink('taksal://view/routines'), { kind: 'view', viewTab: 'routines' });
+  assert.deepEqual(parseTaksalDeepLink('taksal://approvals'), { kind: 'approvals', viewTab: 'cluster' });
+  assert.equal(parseTaksalDeepLink('https://example.com'), null);
+});
+
+test('Wave 90: Remote & Mobile Companion LAN/Tailscale discovery, Version 3-L QR matrix & Mistri $mcp config', async () => {
+  const { buildRemoteCompanionInfo, discoverRemoteEndpoints, encodeQrMatrixV3L, isTailscaleIpv4 } = await import(
+    '../server/remoteCompanion.ts'
+  );
+
+  assert.equal(isTailscaleIpv4('100.64.0.1'), true);
+  assert.equal(isTailscaleIpv4('100.127.255.254'), true);
+  assert.equal(isTailscaleIpv4('100.63.0.1'), false);
+  assert.equal(isTailscaleIpv4('192.168.1.42'), false);
+
+  const endpoints = discoverRemoteEndpoints(4111, {
+    interfaces: {
+      en0: [{ address: '192.168.1.25', netmask: '255.255.255.0', family: 'IPv4', mac: '00:00:00:00:00:00', internal: false, cidr: '192.168.1.25/24' }],
+      tailscale0: [{ address: '100.101.102.103', netmask: '255.255.255.255', family: 'IPv4', mac: '00:00:00:00:00:00', internal: false, cidr: '100.101.102.103/32' }],
+    },
+  });
+  assert.equal(endpoints[0]?.kind, 'tailscale');
+  assert.equal(endpoints[0]?.url, 'http://100.101.102.103:4111');
+  assert.equal(endpoints[1]?.kind, 'lan');
+
+  const qr = encodeQrMatrixV3L('http://100.101.102.103:4111/?pair=abcd1234');
+  assert.equal(qr.length, 29);
+  assert.equal(qr[0]?.length, 29);
+  // Top-left finder pattern starts with 7 dark modules
+  assert.equal(qr[0]?.slice(0, 7), '1111111');
+  // Top-right finder pattern ends with 7 dark modules
+  assert.equal(qr[0]?.slice(22, 29), '1111111');
+
+  const info = buildRemoteCompanionInfo({ port: 4111, pairingToken: 'deadbeef' });
+  assert.match(info.pairingUrl, /\?pair=deadbeef$/);
+  assert.match(info.mcpEndpointUrl, /\/api\/apps\/taksal\/v1\/\$mcp$/);
+  const parsedMcp = JSON.parse(info.mcpConfigJson) as { mcpServers: { taksal: { url: string } } };
+  assert.equal(parsedMcp.mcpServers.taksal.url, info.mcpEndpointUrl);
+});
+

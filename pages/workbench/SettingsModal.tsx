@@ -9,6 +9,10 @@ import { shortcut } from './desktopLayout.ts';
 import { useEffect, useState } from 'react';
 import { TextField } from '@mistriwork/mistri/ui';
 import { playTurnCompleteChime, type NotifyChimePref } from './audioChime.ts';
+import {
+  RemoteCompanionSection,
+  type RemoteCompanionInfoUi,
+} from './RemoteCompanionSection.tsx';
 import { UiIcon } from './uiPrimitives.tsx';
 
 export type ThemeModePref = 'system' | 'light' | 'dark';
@@ -124,6 +128,9 @@ export interface SettingsModalProps {
   readonly onOpenContext: () => void;
   readonly onOpenShortcuts: () => void;
   readonly onOpenAsApp?: () => void;
+  readonly remoteCompanionInfo?: RemoteCompanionInfoUi | null;
+  readonly remoteCompanionLoading?: boolean;
+  readonly onRefreshRemoteCompanion?: () => void;
   readonly onClose: () => void;
 }
 
@@ -135,7 +142,7 @@ const ACCENTS: readonly { readonly id: AccentPalettePref; readonly label: string
   { id: 'graphite', label: 'Graphite', swatch: '#94a3b8' },
 ];
 
-export type SettingsSectionId = 'appearance' | 'permissions' | 'hooks' | 'import' | 'sandboxes';
+export type SettingsSectionId = 'appearance' | 'permissions' | 'hooks' | 'import' | 'sandboxes' | 'remote';
 
 export function SettingsModal({
   open,
@@ -184,6 +191,9 @@ export function SettingsModal({
   onOpenContext,
   onOpenShortcuts,
   onOpenAsApp,
+  remoteCompanionInfo = null,
+  remoteCompanionLoading = false,
+  onRefreshRemoteCompanion,
   onClose,
 }: SettingsModalProps) {
   const [activeSection, setActiveSection] = useState<SettingsSectionId>('appearance');
@@ -236,6 +246,12 @@ export function SettingsModal({
       label: 'Sandboxes & SSH',
       dotTone: remoteRunners?.dockerDaemonReachable ? 'var(--status-good)' : 'var(--line-strong)',
       visible: Boolean(remoteRunners),
+    },
+    {
+      id: 'remote',
+      label: 'Remote & Mobile',
+      badge: 'QR',
+      visible: Boolean(onRefreshRemoteCompanion),
     },
   ];
 
@@ -1122,6 +1138,16 @@ export function SettingsModal({
                     {remoteRunners.lastMessage}
                   </div>
                 )}
+              </section>
+            )}
+
+            {effectiveSection === 'remote' && onRefreshRemoteCompanion && (
+              <section>
+                <RemoteCompanionSection
+                  info={remoteCompanionInfo}
+                  loading={remoteCompanionLoading}
+                  onRefresh={onRefreshRemoteCompanion}
+                />
               </section>
             )}
           </div>

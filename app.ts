@@ -153,6 +153,12 @@ const operatorCommands = [
   'generateEngineeringDigest',
   'inspectSessionHygiene',
   'compactAndContinueSession',
+  'manageAutonomyPolicy',
+  'runBackgroundRoutineSweep',
+  'runPrAutopilotSweep',
+  'runConnectorSyncSweep',
+  'runModelShootout',
+  'inspectRemoteCompanion',
 ] as const;
 
 const operatorFields = {
@@ -313,7 +319,17 @@ export default defineApp({
       scheduler_bot: {
         label: 'Background Scheduler',
         service: true,
-        read: ['routine', 'routine_run', 'repository', 'github_pr', 'connector', 'session'],
+        read: [
+          'routine',
+          'routine_run',
+          'repository',
+          'workspace',
+          'github_pr',
+          'connector',
+          'session',
+          'session_process',
+          'approval',
+        ],
         commands: ['runBackgroundRoutineSweep', 'runPrAutopilotSweep', 'runConnectorSyncSweep'],
       },
     },
@@ -453,6 +469,9 @@ export default defineApp({
       'pinExternalItemToSession',
       'inspectSessionHygiene',
       'compactAndContinueSession',
+      'manageAutonomyPolicy',
+      'runModelShootout',
+      'inspectRemoteCompanion',
     ],
   },
   resources,

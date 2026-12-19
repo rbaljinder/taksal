@@ -119,9 +119,11 @@ export interface ComposerDockProps {
     readonly utilizationPct: number;
     readonly pinnedCount: number;
     readonly skillsCount: number;
+    readonly stalePinnedCount?: number;
     readonly status: 'healthy' | 'warn' | 'critical';
   };
   readonly onOpenContextSkills?: (tab?: 'context' | 'skills' | 'plugins') => void;
+  readonly onCompactAndContinue?: () => void;
   readonly retryBanner?: {
     readonly reason: string;
     readonly lastPrompt: string;
@@ -189,6 +191,7 @@ export function ComposerDock({
   onDeny,
   contextSummary,
   onOpenContextSkills,
+  onCompactAndContinue,
   retryBanner,
   onRetryLastTurn,
   onResumeInterruptedTurn,
@@ -779,6 +782,57 @@ export function ComposerDock({
           </div>
         </div>
       )}
+
+      {activeSession &&
+        contextSummary &&
+        (contextSummary.utilizationPct >= 70 || (contextSummary.stalePinnedCount ?? 0) > 0) &&
+        onCompactAndContinue && (
+          <div
+            role="status"
+            aria-label="Context hygiene notice"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              marginBottom: 6,
+              padding: '4px 10px',
+              borderRadius: 7,
+              border: '1px solid var(--line)',
+              borderLeft: `2.5px solid ${contextSummary.status === 'critical' ? 'var(--status-critical)' : 'var(--status-warning)'}`,
+              background: 'var(--raised)',
+              fontSize: 11.5,
+            }}
+          >
+            <span style={{ color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              <span
+                className="tk-dot"
+                style={{
+                  background:
+                    contextSummary.status === 'critical' ? 'var(--status-critical)' : 'var(--status-warning)',
+                  flexShrink: 0,
+                }}
+              />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                Context at <strong style={{ color: 'var(--ink)', fontFamily: 'var(--mono)' }}>{contextSummary.utilizationPct}%</strong>
+                {(contextSummary.stalePinnedCount ?? 0) > 0
+                  ? ` · ${contextSummary.stalePinnedCount} stale pinned file${contextSummary.stalePinnedCount === 1 ? '' : 's'}`
+                  : ' — distill into a fresh linked thread before quality drifts.'}
+              </span>
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                disabled={busy}
+                style={{ color: 'var(--accent)', fontWeight: 600 }}
+                onClick={onCompactAndContinue}
+              >
+                Compact &amp; Continue →
+              </button>
+            </div>
+          </div>
+        )}
 
       {steeringNotes.filter((n) => !n.consumedAt).length > 0 && activeSession && (
         <div

@@ -10,3 +10,4 @@ taksal.db-shm
 dist/
 *.png
 !docs/media/*.png
+.taksal-autonomy-policy.json

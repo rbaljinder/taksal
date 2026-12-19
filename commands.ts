@@ -219,9 +219,12 @@ import { manageLivingSpecAndSteering } from './server/commands/wave65Commands.ts
 
 import {
   compactAndContinueSession,
+  inspectRemoteCompanion,
   inspectSessionHygiene,
+  manageAutonomyPolicy,
   runBackgroundRoutineSweep,
   runConnectorSyncSweep,
+  runModelShootout,
   runPrAutopilotSweep,
 } from './server/commands/autonomyAndHygieneCommands.ts';
 import {
@@ -240,10 +243,12 @@ export {
   findSymbolReferencesCmd,
   generateEngineeringDigest,
   importExternalSetup,
+  inspectRemoteCompanion,
   inspectScopedWorktreeDiff,
   inspectSessionHygiene,
   manageAgentMesh,
   manageAutoFixAndRunners,
+  manageAutonomyPolicy,
   manageKnowledgeBase,
   manageLivingSpecAndSteering,
   manageLspIntelligence,
@@ -254,6 +259,7 @@ export {
   renameSession,
   runBackgroundRoutineSweep,
   runConnectorSyncSweep,
+  runModelShootout,
   runPrAutopilotSweep,
   runWorktreeTestSuite,
   searchSessions,
@@ -2976,8 +2982,11 @@ export default defineCommands({
   runBackgroundRoutineSweep,
   runPrAutopilotSweep,
   runConnectorSyncSweep,
+  manageAutonomyPolicy,
   inspectSessionHygiene,
   compactAndContinueSession,
+  runModelShootout,
+  inspectRemoteCompanion,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {

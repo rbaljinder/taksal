@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { TextField } from '@mistriwork/mistri/page';
+import { isTauriDesktop, pickNativeLocalFolder } from './desktopBridge.ts';
 
 interface Directory {
   path: string;
@@ -32,6 +33,7 @@ export function LocalFolderPicker({ path, onChange, browse, busy, onBusy, error,
   const [loadingHome, setLoadingHome] = useState(!path);
   const field = useRef<HTMLDivElement>(null);
   const edited = useRef(false);
+  const desktopNative = isTauriDesktop();
   useEffect(() => {
     field.current?.querySelector('input')?.focus();
     if (path) return;
@@ -59,6 +61,13 @@ export function LocalFolderPicker({ path, onChange, browse, busy, onBusy, error,
       onBusy(false);
     }
   };
+  const openNativeDialog = async () => {
+    if (busy) return;
+    const chosen = await pickNativeLocalFolder();
+    if (chosen) {
+      await open(chosen);
+    }
+  };
   return <div className="tk-folder-picker">
     <div className="tk-folder-input">
       <div ref={field} onKeyDown={e => {
@@ -67,6 +76,11 @@ export function LocalFolderPicker({ path, onChange, browse, busy, onBusy, error,
         <TextField label="Folder path" placeholder="~/Projects/my-app" value={path} disabled={busy}
           onValueChange={value => { edited.current = true; onChange(value); onError(''); setDirectory(undefined); }}/>
       </div>
+      {desktopNative && (
+        <button type="button" className="tk-btn-secondary" disabled={busy} onClick={() => void openNativeDialog()}>
+          Choose…
+        </button>
+      )}
       <button type="button" className="tk-btn-secondary" disabled={busy} onClick={() => void open(path || '~')}>
         Browse
       </button>

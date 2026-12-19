@@ -126,6 +126,7 @@ const KNOWN_SUBCOMMANDS = new Set([
   'stats',
   'mcp',
   'mcp-config',
+  'remote',
   'help',
   'status',
   'watch',
@@ -291,8 +292,6 @@ function bootstrapFirstRun({ targetDir, demo }) {
       ? [
           '--app',
           resolve(taksalRoot, 'dist'),
-          '--commands',
-          resolve(taksalRoot, 'dist', 'server', 'commands.mjs'),
           ...(existsSync(prebuiltJobsPath) ? ['--jobs', prebuiltJobsPath] : []),
         ]
       : ['--app', '.'];
@@ -353,6 +352,41 @@ function bootstrapFirstRun({ targetDir, demo }) {
       insProv.run('Gemini CLI (ACP v1)', 'acp_gemini', 'gemini-acp', null, 'GEMINI_API_KEY', 7, 'balanced', 'ready');
     }
 
+    // Fast-path warm boots: check SQLite before spawning git subprocesses!
+    const realTarget = realpathSync(effectiveTarget);
+    let repoRow = bootDb
+      .prepare('SELECT id, name, slug, default_branch, local_path FROM repository WHERE local_path = ? LIMIT 1')
+      .get(realTarget);
+    let gitTop = repoRow?.local_path ?? realTarget;
+    let headBranch = repoRow?.default_branch ?? '';
+    let ghSlug = null;
+
+    if (!repoRow) {
+      const checkoutRoot = tryGit(effectiveTarget, ['rev-parse', '--show-toplevel']);
+      gitTop = realpathSync(checkoutRoot || effectiveTarget);
+      repoRow = bootDb
+        .prepare('SELECT id, name, slug, default_branch, local_path FROM repository WHERE local_path = ? LIMIT 1')
+        .get(gitTop);
+      if (repoRow) {
+        headBranch = repoRow.default_branch ?? '';
+      } else {
+        const remoteUrl = tryGit(gitTop, ['remote', 'get-url', 'origin']) || null;
+        headBranch = checkoutRoot ? tryGit(gitTop, ['symbolic-ref', '--short', 'HEAD']) || 'HEAD' : '';
+        ghSlug = parseGithubRemoteSlug(remoteUrl);
+        const folderName = basename(gitTop) || 'workspace';
+        const baseSlug = ghSlug || folderName.toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
+        let repoSlug = baseSlug;
+        const taken = bootDb.prepare('SELECT id FROM repository WHERE slug = ?');
+        for (let i = 2; taken.get(repoSlug); i++) repoSlug = `${baseSlug}-${i}`;
+        const insRepo = bootDb.prepare(`
+          INSERT INTO repository (name, slug, local_path, default_branch, setup_script, remote_url, active, watched)
+          VALUES (?, ?, ?, ?, NULL, ?, 1, 1)
+        `);
+        const repoId = Number(insRepo.run(folderName, repoSlug, gitTop, headBranch, remoteUrl).lastInsertRowid);
+        repoRow = { id: repoId, name: folderName, slug: repoSlug, default_branch: headBranch, local_path: gitTop };
+      }
+    }
+
     const pickInitialProvider = () => {
       const homeDir = homedir();
       const byProvider = (prov) =>
@@ -382,35 +416,6 @@ function bootstrapFirstRun({ targetDir, demo }) {
       const fallback = bootDb.prepare('SELECT id, provider, model_id FROM provider_account ORDER BY priority ASC LIMIT 1').get();
       return { row: fallback, runtime: 'native' };
     };
-    const initialPick = pickInitialProvider();
-    const primaryProviderId = Number(initialPick.row?.id ?? 1);
-    const primaryRuntime = initialPick.runtime;
-    const primaryModelOverride = String(initialPick.row?.model_id ?? 'claude-sonnet-4-6');
-
-    const checkoutRoot = tryGit(effectiveTarget, ['rev-parse', '--show-toplevel']);
-    const gitTop = realpathSync(checkoutRoot || effectiveTarget);
-    const remoteUrl = tryGit(gitTop, ['remote', 'get-url', 'origin']) || null;
-    const headBranch = checkoutRoot ? tryGit(gitTop, ['symbolic-ref', '--short', 'HEAD']) || 'HEAD' : '';
-    const ghSlug = parseGithubRemoteSlug(remoteUrl);
-    const folderName = basename(gitTop) || 'workspace';
-    const baseSlug = ghSlug || folderName.toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
-
-    let repoRow = bootDb
-      .prepare('SELECT id, name, slug, default_branch FROM repository WHERE local_path = ? LIMIT 1')
-      .get(gitTop);
-
-    if (!repoRow) {
-      let repoSlug = baseSlug;
-      const taken = bootDb.prepare('SELECT id FROM repository WHERE slug = ?');
-      for (let i = 2; taken.get(repoSlug); i++) repoSlug = `${baseSlug}-${i}`;
-      const insRepo = bootDb.prepare(`
-        INSERT INTO repository (name, slug, local_path, default_branch, setup_script, remote_url, active, watched)
-        VALUES (?, ?, ?, ?, NULL, ?, 1, 1)
-      `);
-      const repoId = Number(insRepo.run(folderName, repoSlug, gitTop, headBranch, remoteUrl).lastInsertRowid);
-      repoRow = { id: repoId, name: folderName, slug: repoSlug, default_branch: headBranch };
-    }
-
     const connCount = Number(bootDb.prepare('SELECT COUNT(*) AS n FROM connector').get()?.n ?? 0);
     if (connCount === 0) {
       bootDb
@@ -423,6 +428,10 @@ function bootstrapFirstRun({ targetDir, demo }) {
 
     const wsCount = Number(bootDb.prepare('SELECT COUNT(*) AS n FROM workspace WHERE repository_id = ?').get(repoRow.id)?.n ?? 0);
     if (wsCount === 0) {
+      const initialPick = pickInitialProvider();
+      const primaryProviderId = Number(initialPick.row?.id ?? 1);
+      const primaryRuntime = initialPick.runtime;
+      const primaryModelOverride = String(initialPick.row?.model_id ?? 'claude-sonnet-4-6');
       const wsBranch = headBranch || 'local';
       let uniqueBranch = wsBranch;
       const taken = bootDb.prepare('SELECT id FROM workspace WHERE branch = ?');
@@ -2064,6 +2073,18 @@ try {
           console.log(`    ${m.model}: ${m.tokens.toLocaleString()} tok · ${m.messages} calls · $${m.estimatedUsd.toFixed(4)}`);
         }
       }
+    });
+  } else if (cmd === 'remote') {
+    const { buildRemoteCompanionInfo } = await import('../server/remoteCompanion.ts');
+    const info = buildRemoteCompanionInfo({ port: Number(port) || 4111 });
+    print(info, (r) => {
+      console.log(`Taksal Remote & Mobile Companion (port ${r.port})`);
+      for (const ep of r.endpoints) {
+        console.log(`  [${ep.kind}] ${ep.label}: ${ep.url}`);
+      }
+      console.log(`  Pairing URL : ${r.pairingUrl}`);
+      console.log(`  Mistri $mcp : ${r.mcpEndpointUrl}`);
+      console.log(`  Tip         : Start with --host 0.0.0.0 to reach over LAN/Tailscale`);
     });
   } else {
     console.error(`Unknown command "${cmd}". Run "taksal --help" for read and control subcommands.`);

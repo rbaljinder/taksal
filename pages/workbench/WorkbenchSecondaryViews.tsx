@@ -12,9 +12,11 @@
  * Mounted lazily only when `mainTab !== 'workspace'` so coding/chatting on Tab 1
  * incurs zero secondary-tab render or allocation cost.
  */
-import { memo, useMemo, type Dispatch, type SetStateAction } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import type { CodeSelectionSnippet, RaceCandidate } from '@mistriwork/agent-ui';
 import { extractPatchFromDiffSummary } from '../workbenchHelpers.ts';
+import type { AutonomyControlSnapshotUi } from './AutonomyControlRoom.tsx';
+import type { ModelShootoutReportUi, ShootoutModelOption } from './ModelShootoutPanel.tsx';
 import type { ClusterMeshState, LivingSpecUiState } from './ClusterMeshPanel.tsx';
 import {
   ClusterStudioTab,
@@ -222,6 +224,7 @@ export interface WorkbenchSecondaryViewsProps {
   // Tab 7: Connectors
   readonly connectorList: readonly ConnectorRow[];
   readonly externalItemList: readonly ExternalItemRow[];
+  readonly providerModels?: readonly ShootoutModelOption[];
 
   // Secondary-tab commands
   readonly commands: {
@@ -232,8 +235,40 @@ export interface WorkbenchSecondaryViewsProps {
     readonly cmdAttachWorkspace: CommandRunner<{ id: number }, { repository_id: number; added_by: string }>;
     readonly cmdRunVerification: CommandRunner<{ id: number }, { spec_path: string; color_scheme: 'light' | 'dark' }>;
     readonly cmdPickRaceWinner: CommandRunner<{ id: number }, Record<string, never>>;
+    readonly cmdRunModelShootout: CommandRunner<
+      { id: number },
+      { prompt_override?: string; provider_ids_csv?: string },
+      { readonly report_json?: string; readonly html_report?: string; readonly summary?: string }
+    >;
     readonly cmdRunRoutineNow: CommandRunner<{ id: number }, { trigger_source: string }>;
     readonly cmdToggleRoutine: CommandRunner<{ id: number }, Record<string, never>>;
+    readonly cmdManageAutonomyPolicy: CommandRunner<
+      Record<string, never>,
+      {
+        action: string;
+        paused?: boolean;
+        daily_spend_cap_usd?: number;
+        auto_execute_routines?: boolean;
+        auto_fix_failing_prs?: boolean;
+        max_concurrent_autonomous?: number;
+      },
+      { readonly status_json?: string; readonly summary?: string }
+    >;
+    readonly cmdRunBackgroundRoutineSweep: CommandRunner<
+      Record<string, never>,
+      { lookback_minutes?: number; max_per_tick?: number },
+      { readonly summary?: string }
+    >;
+    readonly cmdRunPrAutopilotSweep: CommandRunner<
+      Record<string, never>,
+      { max_per_tick?: number },
+      { readonly summary?: string }
+    >;
+    readonly cmdRunConnectorSyncSweep: CommandRunner<
+      Record<string, never>,
+      { min_interval_minutes?: number },
+      { readonly summary?: string }
+    >;
     readonly cmdCreateRoutine: CommandRunner<
       { id: number },
       {
@@ -415,8 +450,31 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
     onInspectActionJob,
     connectorList,
     externalItemList,
+    providerModels = [],
     commands,
   } = props;
+
+  const [autonomySnapshot, setAutonomySnapshot] = useState<AutonomyControlSnapshotUi | null>(null);
+  const [shootoutReport, setShootoutReport] = useState<ModelShootoutReportUi | null>(null);
+  const [shootoutHtml, setShootoutHtml] = useState<string | null>(null);
+  const [shootoutRunning, setShootoutRunning] = useState(false);
+
+  const refreshAutonomy = useCallback(async () => {
+    try {
+      const out = await commands.cmdManageAutonomyPolicy.run({}, { action: 'get' });
+      if (out.status === 'applied' && out.output?.status_json) {
+        setAutonomySnapshot(JSON.parse(out.output.status_json) as AutonomyControlSnapshotUi);
+      }
+    } catch {
+      // ignore transient poll failures
+    }
+  }, [commands.cmdManageAutonomyPolicy]);
+
+  useEffect(() => {
+    if (mainTab === 'routines') {
+      void refreshAutonomy();
+    }
+  }, [mainTab, refreshAutonomy]);
 
   const raceFilesBySession = useMemo(() => {
     const map: Record<number, readonly string[]> = {};
@@ -625,6 +683,9 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
   }
 
   if (mainTab === 'race') {
+    const activeSessRow = sessionList.find((s) => s.id === activeSessionId);
+    const activeMsgs = activeSessionId != null ? messagesBySession.get(activeSessionId) ?? [] : [];
+    const firstUserPrompt = activeMsgs.find((m) => m.role === 'user')?.content ?? '';
     return (
       <RaceArenaView
         raceGroupName={raceGroupName}
@@ -633,6 +694,41 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
         filesBySession={raceFilesBySession}
         scorecards={raceScorecards}
         busy={busy}
+        shootout={{
+          activeSessionId,
+          activeSessionTitle: activeSessRow?.title,
+          defaultPrompt: firstUserPrompt,
+          models: providerModels,
+          report: shootoutReport,
+          htmlReport: shootoutHtml,
+          running: shootoutRunning,
+          onRunShootout: ({ promptOverride, providerIds }) => {
+            if (activeSessionId == null) {
+              notify('info', 'Select a session first to run a Model Shootout.');
+              return;
+            }
+            void runAction(async () => {
+              setShootoutRunning(true);
+              try {
+                const out = await commands.cmdRunModelShootout.run(
+                  { id: activeSessionId },
+                  {
+                    ...(promptOverride ? { prompt_override: promptOverride } : {}),
+                    provider_ids_csv: providerIds.join(','),
+                  },
+                );
+                if (out.status === 'applied' && out.output?.report_json) {
+                  setShootoutReport(JSON.parse(out.output.report_json) as ModelShootoutReportUi);
+                  setShootoutHtml(out.output.html_report ?? null);
+                  if (out.output.summary) notify('good', out.output.summary);
+                }
+                return out;
+              } finally {
+                setShootoutRunning(false);
+              }
+            });
+          },
+        }}
         onMergeWinner={() => {
           const winnerWs = workspaceList.find((w) => String(w.id) === raceWinnerId);
           onOpenMergeWorkspaceId(winnerWs?.id ?? focusedWorkspace?.id);
@@ -664,6 +760,56 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
         repositories={simpleRepoOptions}
         busy={busy}
         onBackToWorkspace={onBackToWorkspace}
+        autonomyControl={{
+          snapshot: autonomySnapshot,
+          onRefresh: () => void refreshAutonomy(),
+          onTogglePause: () =>
+            void runAction(async () => {
+              const out = await commands.cmdManageAutonomyPolicy.run({}, { action: 'toggle_pause' });
+              if (out.status === 'applied' && out.output?.status_json) {
+                setAutonomySnapshot(JSON.parse(out.output.status_json) as AutonomyControlSnapshotUi);
+                if (out.output.summary) notify('good', out.output.summary);
+              }
+              return out;
+            }),
+          onUpdatePolicy: (patch) =>
+            void runAction(async () => {
+              const out = await commands.cmdManageAutonomyPolicy.run(
+                {},
+                {
+                  action: 'update',
+                  ...(typeof patch.dailySpendCapUsd === 'number'
+                    ? { daily_spend_cap_usd: patch.dailySpendCapUsd }
+                    : {}),
+                  ...(typeof patch.autoExecuteRoutines === 'boolean'
+                    ? { auto_execute_routines: patch.autoExecuteRoutines }
+                    : {}),
+                  ...(typeof patch.autoFixFailingPrs === 'boolean'
+                    ? { auto_fix_failing_prs: patch.autoFixFailingPrs }
+                    : {}),
+                },
+              );
+              if (out.status === 'applied' && out.output?.status_json) {
+                setAutonomySnapshot(JSON.parse(out.output.status_json) as AutonomyControlSnapshotUi);
+                if (out.output.summary) notify('good', out.output.summary);
+              }
+              return out;
+            }),
+          onTriggerSweep: (jobName) =>
+            void runAction(async () => {
+              const out =
+                jobName === 'routine_sweep'
+                  ? await commands.cmdRunBackgroundRoutineSweep.run({}, { lookback_minutes: 60, max_per_tick: 4 })
+                  : jobName === 'pr_autopilot_sweep'
+                    ? await commands.cmdRunPrAutopilotSweep.run({}, { max_per_tick: 10 })
+                    : await commands.cmdRunConnectorSyncSweep.run({}, { min_interval_minutes: 1 });
+              if (out.status === 'applied' && out.output?.summary) {
+                notify('good', out.output.summary);
+              }
+              await refreshAutonomy();
+              return out;
+            }),
+        }}
         onRunRoutineNow={(routineId) =>
           void runAction(() => commands.cmdRunRoutineNow.run({ id: routineId }, { trigger_source: 'manual' }))
         }

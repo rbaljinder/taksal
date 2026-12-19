@@ -244,6 +244,9 @@ export interface WorkbenchModalHostProps {
   readonly hasDeferredInstallPrompt: boolean;
   readonly onOpenContextSkills: (tab?: 'context' | 'skills' | 'plugins') => Promise<void>;
   readonly onOpenAsApp: () => Promise<void>;
+  readonly remoteCompanionInfo?: SettingsModalProps['remoteCompanionInfo'];
+  readonly remoteCompanionLoading?: boolean;
+  readonly onRefreshRemoteCompanion?: () => void;
 
   // Shortcuts
   readonly shortcutsOpen: boolean;
@@ -603,6 +606,9 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
     hasDeferredInstallPrompt,
     onOpenContextSkills,
     onOpenAsApp,
+    remoteCompanionInfo,
+    remoteCompanionLoading,
+    onRefreshRemoteCompanion,
     shortcutsOpen,
     setShortcutsOpen,
     branchDrawerOpen,
@@ -939,6 +945,9 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
         onOpenContext={() => void onOpenContextSkills('context')}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenAsApp={() => void onOpenAsApp()}
+        remoteCompanionInfo={remoteCompanionInfo}
+        remoteCompanionLoading={remoteCompanionLoading}
+        onRefreshRemoteCompanion={onRefreshRemoteCompanion}
         onClose={() => setSettingsOpen(false)}
       />
 
