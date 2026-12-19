@@ -160,6 +160,7 @@ const operatorCommands = [
   'runModelShootout',
   'inspectRemoteCompanion',
   'runSwarmConductor',
+  'inspectDurableWorkflows',
 ] as const;
 
 const operatorFields = {
@@ -474,6 +475,7 @@ export default defineApp({
       'runModelShootout',
       'inspectRemoteCompanion',
       'runSwarmConductor',
+      'inspectDurableWorkflows',
     ],
   },
   resources,

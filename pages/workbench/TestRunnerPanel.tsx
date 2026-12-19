@@ -151,14 +151,33 @@ export function TestRunnerPanel({
           </button>
         )}
         {report && !report.ok && report.fixPrompt && !running && (
-          <button
-            type="button"
-            className="tk-btn-secondary"
-            style={{ height: 28, fontSize: 11.5, padding: '0 10px', color: 'var(--status-critical)' }}
-            onClick={() => onSendFailureToAgent(report.fixPrompt)}
-          >
-            Fix Failing Test →
-          </button>
+          <>
+            <button
+              type="button"
+              className="tk-btn-secondary"
+              style={{ height: 28, fontSize: 11.5, padding: '0 10px', color: 'var(--status-critical)' }}
+              onClick={() => onSendFailureToAgent(report.fixPrompt)}
+            >
+              Fix Failing Test →
+            </button>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              style={{ height: 28, fontSize: 11.5, padding: '0 9px', fontFamily: 'var(--mono)' }}
+              title="Launch bounded Verify -> Diagnose -> Patch -> Re-verify loop (max 3 attempts, checkpoint safety rollback)"
+              onClick={() => {
+                const hotspots =
+                  stackLocations.length > 0
+                    ? `\nStacktrace hotspots: ${stackLocations.map((l) => `${l.file}:${l.line}`).join(', ')}`
+                    : '';
+                onSendFailureToAgent(
+                  `[Auto-Repair Loop · max 3 attempts · checkpoint-guarded]\nVerify -> Diagnose -> Patch -> Re-verify until \`${firstFailedFile || report.command}\` passes cleanly.${hotspots}\n\n${report.fixPrompt}`,
+                );
+              }}
+            >
+              Auto-Repair (3×)
+            </button>
+          </>
         )}
       </div>
 

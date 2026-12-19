@@ -49,6 +49,7 @@ export type Commands = {
   inspectCheckpointDiff: { target: "session"; targets: "one"; input: "checkpoint_id"; output: CommandOutput<CommandModule["inspectCheckpointDiff"]> };
   inspectCommitDiff: { target: "workspace"; targets: "one"; input: "sha"; output: CommandOutput<CommandModule["inspectCommitDiff"]> };
   inspectCommitHistory: { target: "workspace"; targets: "one"; input: "limit"; output: CommandOutput<CommandModule["inspectCommitHistory"]> };
+  inspectDurableWorkflows: { target: "routine"; targets: "none"; input: "limit"; output: CommandOutput<CommandModule["inspectDurableWorkflows"]> };
   inspectEnvironmentDoctor: { target: "repository"; targets: "one"; input: "test_codex"; output: CommandOutput<CommandModule["inspectEnvironmentDoctor"]> };
   inspectGithubActionJob: { target: "repository"; targets: "one"; input: "repo_slug" | "run_id" | "job_id"; output: CommandOutput<CommandModule["inspectGithubActionJob"]> };
   inspectGithubPr: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectGithubPr"]> };
@@ -111,7 +112,7 @@ export type Commands = {
   runRoutineNow: { target: "routine"; targets: "one"; input: "trigger_source"; output: CommandOutput<CommandModule["runRoutineNow"]> };
   runSessionEvalBenchmark: { target: "session"; targets: "one"; input: "trials" | "max_cost_usd" | "save_baseline"; output: CommandOutput<CommandModule["runSessionEvalBenchmark"]> };
   runSessionVerification: { target: "session"; targets: "one"; input: "spec_path" | "seed_plan" | "color_scheme"; output: CommandOutput<CommandModule["runSessionVerification"]> };
-  runSwarmConductor: { target: "repository"; targets: "one"; input: "goal" | "parallel_coders" | "enqueue_merge"; output: CommandOutput<CommandModule["runSwarmConductor"]> };
+  runSwarmConductor: { target: "repository"; targets: "one"; input: "goal" | "parallel_coders" | "enqueue_merge" | "mode" | "parent_session_id"; output: CommandOutput<CommandModule["runSwarmConductor"]> };
   runTerminalCommand: { target: "workspace"; targets: "one"; input: "command" | "session_id" | "cwd_rel"; output: CommandOutput<CommandModule["runTerminalCommand"]> };
   runWorkflowDag: { target: "session"; targets: "one"; input: "template_slug" | "nodes_json" | "goal"; output: CommandOutput<CommandModule["runWorkflowDag"]> };
   runWorktreeBranchStashCmd: { target: "workspace"; targets: "one"; input: "op" | "branch_name" | "stash_ref" | "message"; output: CommandOutput<CommandModule["runWorktreeBranchStashCmd"]> };

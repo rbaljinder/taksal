@@ -28,6 +28,7 @@ export interface WorkbenchShortcutsHandlers {
   readonly onToggleSettings: () => void;
   readonly onTogglePalette: () => void;
   readonly onToggleQuickOpen: () => void;
+  readonly onOpenSymbolJump?: () => void;
   readonly onToggleInbox: () => void;
   readonly onApplyLayoutPreset: (preset: 'build' | 'review' | 'chat') => void;
   readonly onOpenBranchDrawer: () => void;
@@ -115,7 +116,7 @@ export function useWorkbenchShortcuts(handlers: WorkbenchShortcutsHandlers): voi
         }
         return;
       }
-      if (ev.shiftKey && !['b', 'e', 'f', 'o'].includes(ev.key.toLowerCase())) return;
+      if (ev.shiftKey && !['b', 'e', 'f', 'o', 'p'].includes(ev.key.toLowerCase())) return;
       const k = ev.key.toLowerCase();
       if (k === ';' && h.onPreviousSession) {
         ev.preventDefault();
@@ -127,6 +128,9 @@ export function useWorkbenchShortcuts(handlers: WorkbenchShortcutsHandlers): voi
         ev.preventDefault();
         ev.stopImmediatePropagation();
         h.onTogglePalette();
+      } else if (k === 'p' && ev.shiftKey && h.onOpenSymbolJump) {
+        ev.preventDefault();
+        h.onOpenSymbolJump();
       } else if (k === 'p') {
         ev.preventDefault();
         h.onToggleQuickOpen();

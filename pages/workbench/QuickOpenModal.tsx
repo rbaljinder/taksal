@@ -1,7 +1,8 @@
+import { useMemo, useState } from 'react';
 import { shortcut } from './desktopLayout.ts';
 import { DialogLayer } from './DialogLayer.tsx';
 /**
- * Quick-Open File & Symbol Modal (`⌘P`) extracted from `pages/workbench.page.tsx`.
+ * Quick-Open File & Symbol Modal (`⌘P` / `⌘⇧P` `@` Go-to-Symbol) extracted from `pages/workbench.page.tsx`.
  */
 import { TextField } from '@mistriwork/mistri/page';
 import { UiIcon } from './uiPrimitives.tsx';
@@ -42,6 +43,22 @@ export function QuickOpenModal({
   onOpenTarget,
   onPinContext,
 }: QuickOpenModalProps) {
+  const [kindFilter, setKindFilter] = useState<string>('all');
+  const symbolOnly = query.trimStart().startsWith('@');
+  const cleanNeedle = (symbolOnly ? query.trimStart().slice(1) : query).trim().toLowerCase();
+
+  const filteredSymbols = useMemo(() => {
+    return symbols.filter((sym) => {
+      if (kindFilter !== 'all' && sym.kind.toLowerCase() !== kindFilter) return false;
+      if (!cleanNeedle) return true;
+      return (
+        sym.name.toLowerCase().includes(cleanNeedle) ||
+        sym.path.toLowerCase().includes(cleanNeedle) ||
+        sym.kind.toLowerCase().includes(cleanNeedle)
+      );
+    });
+  }, [symbols, kindFilter, cleanNeedle]);
+
   return (
     <DialogLayer title="Quick open file or symbol" onDismiss={onClose}
       style={{
@@ -71,10 +88,23 @@ export function QuickOpenModal({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-          <strong style={{ fontSize: 13.5, color: 'var(--ink)' }}>{shortcut('Quick-Open File or Symbol (⌘P)')}</strong>
-          <button type="button" className="tk-ghost tk-ghost-sm" onClick={onClose} aria-label="Close Quick-Open">
-            <UiIcon name="close" size={12} />
-          </button>
+          <strong style={{ fontSize: 13.5, color: 'var(--ink)' }}>
+            {shortcut(symbolOnly ? 'Go-to-Symbol (@ · ⌘⇧P)' : 'Quick-Open File or Symbol (⌘P)')}
+          </strong>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              data-active={symbolOnly ? 'true' : undefined}
+              onClick={() => onQueryChange(symbolOnly ? cleanNeedle : `@${cleanNeedle}`)}
+              title="Toggle @ symbols-only mode"
+            >
+              @ Symbols
+            </button>
+            <button type="button" className="tk-ghost tk-ghost-sm" onClick={onClose} aria-label="Close Quick-Open">
+              <UiIcon name="close" size={12} />
+            </button>
+          </div>
         </div>
         <div className="tk-compact-field">
           <TextField
@@ -82,20 +112,34 @@ export function QuickOpenModal({
             labelHidden
             value={query}
             onValueChange={onQueryChange}
-            placeholder="Type a file path, function, command, or SQL table…"
+            placeholder="Type a file path, or prefix with @ to filter functions, types & classes…"
           />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+          {(['all', 'function', 'type', 'interface', 'class', 'const'] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              className="tk-ghost tk-ghost-xs"
+              data-active={kindFilter === k ? 'true' : undefined}
+              onClick={() => setKindFilter(k)}
+              style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}
+            >
+              {k === 'all' ? 'All Kinds' : k}
+            </button>
+          ))}
         </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '56vh', overflow: 'auto' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            Symbols ({symbols.length})
+            Symbols ({filteredSymbols.length})
           </div>
-          {symbols.length === 0 ? (
+          {filteredSymbols.length === 0 ? (
             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '2px 0' }}>
               No matching symbols.
             </div>
           ) : (
-            symbols.slice(0, 18).map((sym, idx) => (
+            filteredSymbols.slice(0, 18).map((sym, idx) => (
               <div
                 key={`${sym.workspaceId}:${sym.path}:${sym.line}:${sym.name}:${idx}`}
                 style={{
@@ -168,6 +212,7 @@ export function QuickOpenModal({
           )}
         </div>
 
+        {!symbolOnly && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
             Files ({files.length})
@@ -233,6 +278,7 @@ export function QuickOpenModal({
             ))
           )}
         </div>
+        )}
       </div>
       </section>
     </DialogLayer>

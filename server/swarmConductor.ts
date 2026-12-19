@@ -9,10 +9,21 @@
  * - Peer-to-peer Agent Mailbox handoffs (`sendAgentMessage`) along DAG edges
  * - Sequential Verified Merge Queue (`enqueueMergeBranch`) for conflict-free landing
  */
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { acquireFileLease, enqueueMergeBranch, postAgentMailboxMessage, releaseFileLease } from './agentMesh.ts';
+import { inspectWorktreeDiff, provisionWorktree } from './worktree.ts';
+import { emitWorkflowEvent } from './workflowStream.ts';
 
 export type SwarmNodeRole = 'lead' | 'coder' | 'reviewer' | 'verifier';
 export type SwarmNodeStatus = 'queued' | 'running' | 'passed' | 'conflict' | 'failed';
+export type SwarmExecutionMode = 'plan' | 'live_worktree';
+
+export interface SwarmNodeDiffStat {
+  readonly filesChanged: number;
+  readonly insertions: number;
+  readonly deletions: number;
+}
 
 export interface SwarmDagNode {
   readonly id: string;
@@ -27,6 +38,11 @@ export interface SwarmDagNode {
   readonly durationMs: number;
   readonly tokensEst: number;
   readonly summary: string;
+  readonly worktreePath?: string;
+  readonly worktreeMode?: 'git-worktree' | 'isolated-sandbox';
+  readonly sessionId?: number;
+  readonly workspaceId?: number;
+  readonly diffStat?: SwarmNodeDiffStat;
 }
 
 export interface SwarmDagEdge {
@@ -44,12 +60,14 @@ export interface SwarmLeaseCollision {
 
 export interface SwarmExecutionReport {
   readonly runId: string;
+  readonly mode: SwarmExecutionMode;
   readonly goal: string;
   readonly repoName: string;
   readonly createdAt: string;
   readonly totalDurationMs: number;
   readonly totalTokensEst: number;
   readonly parallelWorkers: number;
+  readonly worktreesProvisioned: number;
   readonly leasesClaimed: number;
   readonly meshMessagesSent: number;
   readonly mergeBranchesQueued: number;
@@ -336,12 +354,14 @@ export function executeSwarmConductorRun(options: {
 
   return {
     runId: planned.runId,
+    mode: 'plan',
     goal: options.goal.trim() || 'Harden API endpoints, add tests, and verify UI',
     repoName: options.repoName,
     createdAt: new Date().toISOString(),
     totalDurationMs,
     totalTokensEst,
     parallelWorkers,
+    worktreesProvisioned: 0,
     leasesClaimed,
     meshMessagesSent,
     mergeBranchesQueued,
@@ -351,3 +371,247 @@ export function executeSwarmConductorRun(options: {
     summary: `Swarm ${planned.runId}: ${completedNodes.length} DAG nodes (${parallelWorkers} parallel coders), ${leasesClaimed} hotspot leases, ${meshMessagesSent} mesh handoffs, ${collisions.length} collision(s).`,
   };
 }
+
+/**
+ * Wave 95: Live Worktree Swarm Conductor — provisions real isolated git worktrees for
+ * Stage 1 parallel coders, writes scoped swarm task briefs, inspects live worktree diff stats,
+ * streams topological node progress over SSE, and persists leases/handoffs/merge-queue entries.
+ */
+export async function executeLiveSwarmConductorRun(options: {
+  readonly repoRoot: string;
+  readonly repoSlug: string;
+  readonly repoName: string;
+  readonly goal: string;
+  readonly baseBranch?: string;
+  readonly parallelCoders?: 2 | 3;
+  readonly enqueueMerge?: boolean;
+  readonly parentSessionId?: number;
+  readonly worktreeBaseDir?: string;
+}): Promise<SwarmExecutionReport> {
+  const startedAt = Date.now();
+  const baseBranch = options.baseBranch || 'main';
+  const cleanGoal = options.goal.trim() || 'Harden API endpoints, add tests, and verify UI';
+  const planned = planSwarmDag(cleanGoal, {
+    parallelCoders: options.parallelCoders,
+    baseBranch,
+  });
+  const collisions = detectSwarmLeaseCollisions(planned.nodes);
+  const sseSessionId = options.parentSessionId ?? 0;
+
+  if (sseSessionId > 0) {
+    emitWorkflowEvent(sseSessionId, {
+      type: 'dag_start',
+      sessionId: sseSessionId,
+      label: `Swarm ${planned.runId}`,
+      wavesCount: 4,
+      ts: Date.now(),
+    });
+  }
+
+  let leasesClaimed = 0;
+  let meshMessagesSent = 0;
+  let mergeBranchesQueued = 0;
+  let worktreesProvisioned = 0;
+  const completedNodes: SwarmDagNode[] = [];
+
+  for (let i = 0; i < planned.nodes.length; i += 1) {
+    const node = planned.nodes[i]!;
+    const nodeStart = Date.now();
+    const syntheticSessionId = (options.parentSessionId ? options.parentSessionId * 10 : 900) + i;
+
+    if (sseSessionId > 0) {
+      emitWorkflowEvent(sseSessionId, {
+        type: 'node_start',
+        sessionId: sseSessionId,
+        label: `Swarm ${planned.runId}`,
+        waveIndex: node.stage,
+        node: {
+          id: node.id,
+          title: node.title,
+          role: node.role,
+          waveIndex: node.stage,
+          status: 'running',
+        },
+        ts: Date.now(),
+      });
+    }
+
+    for (const filePath of node.leasedFiles) {
+      try {
+        const res = acquireFileLease(options.repoRoot, {
+          filePath,
+          sessionId: syntheticSessionId,
+          agentLabel: node.title,
+          branch: node.branchName,
+          reason: `Live Swarm ${planned.runId}: ${cleanGoal.slice(0, 80)}`,
+          ttlMinutes: 30,
+        });
+        if (res.ok) leasesClaimed += 1;
+      } catch {
+        // Best-effort lease claim if repoRoot is read-only
+      }
+    }
+
+    let worktreePath: string | undefined;
+    let worktreeMode: 'git-worktree' | 'isolated-sandbox' | undefined;
+    let diffStat: SwarmNodeDiffStat | undefined;
+    let nodeSummary = node.summary;
+
+    // Stage 1 parallel coders get real isolated git worktrees with a scoped task brief
+    if (node.role === 'coder') {
+      try {
+        const uniqueBranch = `${node.branchName}-${planned.runId.slice(-4)}`;
+        const provisioned = await provisionWorktree({
+          repoPath: options.repoRoot,
+          repoSlug: options.repoSlug,
+          branch: uniqueBranch,
+          baseBranch,
+          worktreePath: options.worktreeBaseDir
+            ? join(options.worktreeBaseDir, `${planned.runId}-${node.id}`)
+            : undefined,
+        });
+        worktreePath = provisioned.worktreePath;
+        worktreeMode = provisioned.mode;
+        worktreesProvisioned += 1;
+
+        const briefMd = [
+          `# Swarm Worker Brief — ${node.title}`,
+          ``,
+          `- **Run ID:** \`${planned.runId}\``,
+          `- **Goal:** ${cleanGoal}`,
+          `- **Branch:** \`${provisioned.branch}\` (base: \`${baseBranch}\`)`,
+          `- **Leased Hotspot Files:** ${node.leasedFiles.map((f) => `\`${f}\``).join(', ') || 'None'}`,
+          ``,
+          `## Assignment`,
+          node.prompt,
+          ``,
+        ].join('\n');
+        await writeFile(join(provisioned.worktreePath, '.taksal-swarm-brief.md'), briefMd, 'utf8').catch(() => {});
+
+        const diff = await inspectWorktreeDiff(provisioned.worktreePath).catch(() => null);
+        if (diff) {
+          diffStat = {
+            filesChanged: diff.filesChanged,
+            insertions: diff.insertions,
+            deletions: diff.deletions,
+          };
+        }
+        nodeSummary = `Provisioned ${provisioned.mode} on ${provisioned.branch}${diffStat ? ` (${diffStat.filesChanged}f +${diffStat.insertions}/-${diffStat.deletions})` : ''}.`;
+      } catch (err) {
+        nodeSummary = `${node.summary} (worktree fallback: ${err instanceof Error ? err.message.slice(0, 80) : 'unavailable'})`;
+      }
+    }
+
+    const outgoing = planned.edges.filter((e) => e.from === node.id);
+    for (const edge of outgoing) {
+      try {
+        postAgentMailboxMessage(options.repoRoot, {
+          fromSessionId: syntheticSessionId,
+          fromLabel: node.title,
+          toSessionId: 'all',
+          kind: edge.kind,
+          subject: `[${planned.runId}] ${node.id} → ${edge.to}`,
+          body: `${edge.label} — ${nodeSummary}`,
+          files: node.leasedFiles,
+        });
+        meshMessagesSent += 1;
+      } catch {
+        // ignore read-only mailbox
+      }
+    }
+
+    if (node.role === 'coder' && options.enqueueMerge !== false) {
+      try {
+        enqueueMergeBranch(options.repoRoot, {
+          branch: node.branchName,
+          baseBranch,
+          title: `[Live Swarm] ${node.title}`,
+          sessionId: syntheticSessionId,
+          runTests: true,
+        });
+        mergeBranchesQueued += 1;
+      } catch {
+        // ignore duplicate queue entry
+      }
+    }
+
+    // Release architect/reviewer leases immediately; keep coder leases if live worktree is active
+    if (node.role !== 'coder') {
+      for (const filePath of node.leasedFiles) {
+        try {
+          releaseFileLease(options.repoRoot, { filePath, sessionId: syntheticSessionId });
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    const elapsedMs = Math.max(20, Date.now() - nodeStart);
+    const hasCollision = collisions.some((c) => c.nodeIds.includes(node.id));
+    completedNodes.push({
+      ...node,
+      summary: nodeSummary,
+      status: hasCollision ? 'conflict' : 'passed',
+      durationMs: elapsedMs,
+      worktreePath,
+      worktreeMode,
+      diffStat,
+    });
+
+    if (sseSessionId > 0) {
+      emitWorkflowEvent(sseSessionId, {
+        type: 'node_done',
+        sessionId: sseSessionId,
+        label: `Swarm ${planned.runId}`,
+        waveIndex: node.stage,
+        node: {
+          id: node.id,
+          title: node.title,
+          role: node.role,
+          waveIndex: node.stage,
+          status: hasCollision ? 'failed' : 'completed',
+          summary: nodeSummary,
+          tokensUsed: node.tokensEst,
+          durationMs: elapsedMs,
+        },
+        ts: Date.now(),
+      });
+    }
+  }
+
+  const totalTokensEst = completedNodes.reduce((sum, n) => sum + n.tokensEst, 0);
+  const totalDurationMs = Math.max(40, Date.now() - startedAt);
+  const parallelWorkers = completedNodes.filter((n) => n.stage === 1).length;
+  const summary = `Live Swarm ${planned.runId}: ${worktreesProvisioned} worktree(s) provisioned, ${completedNodes.length} DAG nodes, ${leasesClaimed} hotspot leases, ${meshMessagesSent} mesh handoffs, ${collisions.length} collision(s).`;
+
+  if (sseSessionId > 0) {
+    emitWorkflowEvent(sseSessionId, {
+      type: 'dag_done',
+      sessionId: sseSessionId,
+      label: `Swarm ${planned.runId}`,
+      ok: collisions.length === 0,
+      summary,
+      ts: Date.now(),
+    });
+  }
+
+  return {
+    runId: planned.runId,
+    mode: 'live_worktree',
+    goal: cleanGoal,
+    repoName: options.repoName,
+    createdAt: new Date().toISOString(),
+    totalDurationMs,
+    totalTokensEst,
+    parallelWorkers,
+    worktreesProvisioned,
+    leasesClaimed,
+    meshMessagesSent,
+    mergeBranchesQueued,
+    collisions,
+    nodes: completedNodes,
+    edges: planned.edges,
+    summary,
+  };
+}
+

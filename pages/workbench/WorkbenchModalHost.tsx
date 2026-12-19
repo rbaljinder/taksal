@@ -18,7 +18,7 @@ import type { FolderSessionActions } from './LocalFolderPicker.tsx';
  * normal coding, diffing, and streaming turns pay zero reconciliation or
  * Kanban telemetry calculation overhead.
  */
-import { memo, useMemo, type Dispatch, type SetStateAction } from 'react';
+import { memo, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import {
   AnalyticsModal,
   type AnalyticsModalProps,
@@ -790,6 +790,8 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
     };
   }, [modal, repoList, workspaceList, activeAttached, providerList, sessionList]);
 
+  const [forkingCheckpointId, setForkingCheckpointId] = useState<string | null>(null);
+
   const kanbanImportCandidates = useMemo(() => {
     if (!worklistOpen) return [];
     return buildKanbanImportCandidates(
@@ -985,7 +987,32 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
           selectedCheckpointId={selectedCheckpointId}
           checkpointDiff={checkpointDiff}
           loadingDiff={loadingCheckpointDiff}
+          forkingId={forkingCheckpointId}
           onInspectDiff={(id) => void onInspectCheckpointDiff(id)}
+          onForkFromCheckpoint={(cp) => {
+            void runAction(async () => {
+              setForkingCheckpointId(cp.id);
+              try {
+                const res = await commands.cmdForkSession.run(
+                  { id: activeSession.id },
+                  {
+                    title: `${activeSession.title} (turn #${cp.turnNumber})`.slice(0, 120),
+                    create_worktree: true,
+                    branch_name: `fork/turn-${cp.turnNumber}-${cp.treeOid.slice(0, 6)}`,
+                    runtime_kind: (forkRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini') || 'native',
+                    permission_mode: (forkMode as 'plan' | 'ask' | 'auto') || 'ask',
+                  },
+                );
+                if (res.status === 'applied' && res.output?.session_id) {
+                  setSessionParam(res.output.session_id);
+                  setCheckpointsOpen(false);
+                }
+                return res;
+              } finally {
+                setForkingCheckpointId(null);
+              }
+            });
+          }}
           onClose={() => setCheckpointsOpen(false)}
           onRefresh={() => void onOpenCheckpoints()}
           onRewind={(id) => void onRewindCheckpoint(id)}

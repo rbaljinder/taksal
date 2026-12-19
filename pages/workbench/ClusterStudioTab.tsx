@@ -21,6 +21,7 @@ import {
 import { ObservedSessionCard } from './ObservedSessionCard.tsx';
 import {
   SwarmConductorPanel,
+  type DurableWorkflowSnapshotUi,
   type SwarmExecutionReportUi,
 } from './SwarmConductorPanel.tsx';
 import {
@@ -131,7 +132,10 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
   onToggleSpecCheck,
   swarmReport,
   swarmRunning = false,
+  workflowsSnapshot,
+  workflowsLoading = false,
   onLaunchSwarm,
+  onRefreshWorkflows,
 }: {
   readonly observeViewMode: ObserveViewMode;
   readonly onChangeViewMode: (mode: ObserveViewMode) => void;
@@ -185,7 +189,10 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
   readonly onToggleSpecCheck?: (itemId: string, done: boolean) => void;
   readonly swarmReport?: SwarmExecutionReportUi | null;
   readonly swarmRunning?: boolean;
-  readonly onLaunchSwarm?: (input: { goal: string; parallelCoders: 2 | 3 }) => void;
+  readonly workflowsSnapshot?: DurableWorkflowSnapshotUi | null;
+  readonly workflowsLoading?: boolean;
+  readonly onLaunchSwarm?: (input: { goal: string; parallelCoders: 2 | 3; mode: 'plan' | 'live_worktree' }) => void;
+  readonly onRefreshWorkflows?: () => void;
 }) {
   const activeSessions = sessionList.filter((s) => !s.archived);
   const count = (status: string) => activeSessions.filter(s => s.status === status).length;
@@ -344,7 +351,12 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
           repoName={repoName}
           running={swarmRunning}
           report={swarmReport ?? null}
+          workflowsSnapshot={workflowsSnapshot ?? null}
+          workflowsLoading={workflowsLoading}
           onLaunchSwarm={(input) => onLaunchSwarm?.(input)}
+          onOpenSession={(sid) => onFocusSession(sid)}
+          onRunMergeQueue={(dryRun) => onRunMergeQueue?.(dryRun)}
+          onRefreshWorkflows={() => onRefreshWorkflows?.()}
           onOpenMeshTab={() => {
             onRefreshMesh?.();
             onChangeViewMode('mesh');

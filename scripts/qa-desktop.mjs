@@ -23,6 +23,7 @@ export async function runDesktopChecks(browser, url, shots) {
     const composer = page.locator('.tk-composer-card');
     async function measure() {
       await patch.waitFor();
+      await composer.waitFor();
       const data = await page.evaluate(() => {
         const box = selector => document.querySelector(selector).getBoundingClientRect();
         const diffHeader = document.querySelector('.tk-diff-card > div:first-child');

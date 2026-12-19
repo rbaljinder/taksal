@@ -17,7 +17,7 @@ import type { CodeSelectionSnippet, RaceCandidate } from '@mistriwork/agent-ui';
 import { extractPatchFromDiffSummary } from '../workbenchHelpers.ts';
 import type { AutonomyControlSnapshotUi } from './AutonomyControlRoom.tsx';
 import type { ModelShootoutReportUi, ShootoutModelOption } from './ModelShootoutPanel.tsx';
-import type { SwarmExecutionReportUi } from './SwarmConductorPanel.tsx';
+import type { DurableWorkflowSnapshotUi, SwarmExecutionReportUi } from './SwarmConductorPanel.tsx';
 import type { ClusterMeshState, LivingSpecUiState } from './ClusterMeshPanel.tsx';
 import {
   ClusterStudioTab,
@@ -243,8 +243,13 @@ export interface WorkbenchSecondaryViewsProps {
     >;
     readonly cmdRunSwarmConductor: CommandRunner<
       { id: number },
-      { goal: string; parallel_coders?: number; enqueue_merge?: boolean },
+      { goal: string; parallel_coders?: number; enqueue_merge?: boolean; mode?: string; parent_session_id?: number },
       { readonly report_json?: string; readonly summary?: string }
+    >;
+    readonly cmdInspectDurableWorkflows: CommandRunner<
+      Record<string, never>,
+      { limit?: number },
+      { readonly snapshot_json?: string }
     >;
     readonly cmdRunRoutineNow: CommandRunner<{ id: number }, { trigger_source: string }>;
     readonly cmdToggleRoutine: CommandRunner<{ id: number }, Record<string, never>>;
@@ -466,6 +471,8 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
   const [shootoutRunning, setShootoutRunning] = useState(false);
   const [swarmReport, setSwarmReport] = useState<SwarmExecutionReportUi | null>(null);
   const [swarmRunning, setSwarmRunning] = useState(false);
+  const [workflowsSnapshot, setWorkflowsSnapshot] = useState<DurableWorkflowSnapshotUi | null>(null);
+  const [workflowsLoading, setWorkflowsLoading] = useState(false);
 
   const refreshAutonomy = useCallback(async () => {
     try {
@@ -478,11 +485,28 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
     }
   }, [commands.cmdManageAutonomyPolicy]);
 
+  const refreshWorkflows = useCallback(async () => {
+    setWorkflowsLoading(true);
+    try {
+      const out = await commands.cmdInspectDurableWorkflows.run({}, { limit: 20 });
+      if (out.status === 'applied' && out.output?.snapshot_json) {
+        setWorkflowsSnapshot(JSON.parse(out.output.snapshot_json) as DurableWorkflowSnapshotUi);
+      }
+    } catch {
+      // ignore transient poll failures
+    } finally {
+      setWorkflowsLoading(false);
+    }
+  }, [commands.cmdInspectDurableWorkflows]);
+
   useEffect(() => {
     if (mainTab === 'routines') {
       void refreshAutonomy();
     }
-  }, [mainTab, refreshAutonomy]);
+    if (mainTab === 'observe') {
+      void refreshWorkflows();
+    }
+  }, [mainTab, refreshAutonomy, refreshWorkflows]);
 
   const raceFilesBySession = useMemo(() => {
     const map: Record<number, readonly string[]> = {};
@@ -607,7 +631,10 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
         }
         swarmReport={swarmReport}
         swarmRunning={swarmRunning}
-        onLaunchSwarm={({ goal, parallelCoders }) => {
+        workflowsSnapshot={workflowsSnapshot}
+        workflowsLoading={workflowsLoading}
+        onRefreshWorkflows={() => void refreshWorkflows()}
+        onLaunchSwarm={({ goal, parallelCoders, mode }) => {
           const repoId = focusedRepo?.id ?? repoList[0]?.id;
           if (!repoId) {
             notify('info', 'Attach a repository first to launch a Swarm DAG.');
@@ -618,12 +645,19 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
             try {
               const out = await commands.cmdRunSwarmConductor.run(
                 { id: repoId },
-                { goal, parallel_coders: parallelCoders, enqueue_merge: true },
+                {
+                  goal,
+                  parallel_coders: parallelCoders,
+                  enqueue_merge: true,
+                  mode,
+                  parent_session_id: activeSessionId ?? undefined,
+                },
               );
               if (out.status === 'applied' && out.output?.report_json) {
                 setSwarmReport(JSON.parse(out.output.report_json) as SwarmExecutionReportUi);
                 if (out.output.summary) notify('good', out.output.summary);
                 void onRunAgentMesh({ action: 'snapshot' });
+                void refreshWorkflows();
               }
               return out;
             } finally {

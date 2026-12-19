@@ -7,7 +7,7 @@ import { shortcut } from './desktopLayout.ts';
  *   rich Markdown/Mermaid/SVG/JSON previews, git blame, LSP outline/diagnostics,
  *   and `⌘I` inline code edit UI from the main workbench coordinator.
  */
-import { memo, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { memo, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   CodeSurface,
   type CodeAnnotation,
@@ -151,6 +151,13 @@ export const WorkspaceCodeEditorPane = memo(function WorkspaceCodeEditorPane(
     onDispatchScopedEdit,
   } = props;
 
+  const [pinnedRef, setPinnedRef] = useState<{
+    readonly path: string;
+    readonly repoAlias: string;
+    readonly content: string;
+  } | null>(null);
+  const [copiedPinnedRef, setCopiedPinnedRef] = useState(false);
+
   const richKind = loadedFile ? detectRichPreviewKind(loadedFile.path, loadedFile.language) : null;
   const effectiveView: 'preview' | 'split' | 'source' = richKind ? codeViewMode : 'source';
   const activeCodeText = editingFile
@@ -251,6 +258,25 @@ export const WorkspaceCodeEditorPane = memo(function WorkspaceCodeEditorPane(
               title="Ask assistant to refactor this file"
             >
               Refactor
+            </button>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              data-active={pinnedRef ? 'true' : undefined}
+              onClick={() => {
+                if (pinnedRef && pinnedRef.path === loadedFile.path) {
+                  setPinnedRef(null);
+                } else {
+                  setPinnedRef({
+                    path: loadedFile.path,
+                    repoAlias: loadedFile.repoAlias,
+                    content: activeCodeText,
+                  });
+                }
+              }}
+              title="Pin this file side-by-side as a read-only reference while viewing or editing other files"
+            >
+              {pinnedRef ? (pinnedRef.path === loadedFile.path ? 'Unpin Ref' : 'Pin Ref ✓') : 'Pin Ref'}
             </button>
             <button
               type="button"
@@ -469,16 +495,96 @@ export const WorkspaceCodeEditorPane = memo(function WorkspaceCodeEditorPane(
               onClose={() => onSetInlineEditState(null)}
             />
           )}
-          <div data-tk-code-surface tabIndex={0} role="region" aria-label="Source code" onKeyDownCapture={onCodeSurfaceKeyDown} onClick={onCodeSurfaceClick}>
-            <CodeSurface
-              path={loadedFile?.path ?? 'server/worktree.ts'}
-              content={activeCodeText}
-              language={loadedFile?.language}
-              editable={editingFile}
-              onChange={onChangeDraftContent}
-              annotations={activeFileAnnotations}
-              onAddToChat={onAddToChat}
-            />
+          <div
+            style={
+              pinnedRef
+                ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(240px, 40%)', gap: 10, alignItems: 'start' }
+                : undefined
+            }
+          >
+            <div data-tk-code-surface tabIndex={0} role="region" aria-label="Source code" onKeyDownCapture={onCodeSurfaceKeyDown} onClick={onCodeSurfaceClick}>
+              <CodeSurface
+                path={loadedFile?.path ?? 'server/worktree.ts'}
+                content={activeCodeText}
+                language={loadedFile?.language}
+                editable={editingFile}
+                onChange={onChangeDraftContent}
+                annotations={activeFileAnnotations}
+                onAddToChat={onAddToChat}
+              />
+            </div>
+            {pinnedRef && (
+              <aside
+                aria-label={`Pinned reference: ${pinnedRef.path}`}
+                style={{
+                  border: '1px solid var(--line)',
+                  borderRadius: 'var(--radius)',
+                  background: 'var(--raised)',
+                  overflow: 'hidden',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  maxHeight: 560,
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                    padding: '6px 9px',
+                    borderBottom: '1px solid var(--line)',
+                    background: 'var(--surface)',
+                    fontSize: 11,
+                    fontFamily: 'var(--mono)',
+                  }}
+                >
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ink)' }}>
+                    PINNED · {pinnedRef.path}
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-xs"
+                      onClick={() => {
+                        try {
+                          void navigator.clipboard?.writeText(pinnedRef.content);
+                          setCopiedPinnedRef(true);
+                          window.setTimeout(() => setCopiedPinnedRef(false), 1500);
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                    >
+                      {copiedPinnedRef ? 'Copied ✓' : 'Copy'}
+                    </button>
+                    <button
+                      type="button"
+                      className="tk-ghost tk-ghost-xs"
+                      onClick={() => setPinnedRef(null)}
+                      aria-label="Unpin reference file"
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+                <pre
+                  style={{
+                    margin: 0,
+                    padding: '8px 10px',
+                    overflow: 'auto',
+                    fontFamily: 'var(--mono)',
+                    fontSize: 11,
+                    lineHeight: 1.5,
+                    color: 'var(--ink)',
+                    whiteSpace: 'pre',
+                    flex: 1,
+                  }}
+                >
+                  {pinnedRef.content.slice(0, 18_000)}
+                </pre>
+              </aside>
+            )}
           </div>
         </div>
       )}

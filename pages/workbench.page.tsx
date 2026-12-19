@@ -123,6 +123,7 @@ import { useWorkbenchCommandPalette } from './workbench/useWorkbenchCommandPalet
 import { useWorkbenchIntelligenceState } from './workbench/useWorkbenchIntelligence.ts';
 import { useWorkbenchCodeIntelActions } from './workbench/useWorkbenchCodeIntelActions.ts';
 import { useWorkbenchGovernanceActions } from './workbench/useWorkbenchGovernanceActions.ts';
+import { useWorkbenchCheckpointsAndGitOps } from './workbench/useWorkbenchCheckpointsAndGitOps.ts';
 import { WorkbenchBottomDrawer } from './workbench/WorkbenchBottomDrawer.tsx';
 import { PierreDiffReviewList } from './workbench/PierreDiffReviewList.tsx';
 import { WorkspaceCodeEditorPane } from './workbench/WorkspaceCodeEditorPane.tsx';
@@ -423,6 +424,7 @@ const page = definePage({
     'runModelShootout',
     'inspectRemoteCompanion',
     'runSwarmConductor',
+    'inspectDurableWorkflows',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -1276,6 +1278,7 @@ function TaksalIDE() {
   const cmdRunModelShootout = page.useCommand('runModelShootout');
   const cmdInspectRemoteCompanion = page.useCommand('inspectRemoteCompanion');
   const cmdRunSwarmConductor = page.useCommand('runSwarmConductor');
+  const cmdInspectDurableWorkflows = page.useCommand('inspectDurableWorkflows');
   const [remoteCompanionInfo, setRemoteCompanionInfo] = useState<RemoteCompanionInfoUi | null>(null);
   const [remoteCompanionLoading, setRemoteCompanionLoading] = useState(false);
   function handleRefreshRemoteCompanion() {
@@ -2006,6 +2009,11 @@ function TaksalIDE() {
         if (next) void handleOpenQuickOpen('');
         return next;
       }),
+    onOpenSymbolJump: () => {
+      setQuickOpenOpen(true);
+      setQuickOpenQuery('@');
+      void handleOpenQuickOpen('');
+    },
     onToggleInbox: () => setInboxOpen((v) => !v),
     onApplyLayoutPreset: applyLayoutPreset,
     onOpenBranchDrawer: () => void handleOpenBranchDrawer(),
@@ -3066,9 +3074,11 @@ function TaksalIDE() {
 
   async function handleOpenQuickOpen(queryText: string) {
     if (!activeSession) return;
+    const trimmed = queryText.trim();
+    const cleaned = trimmed.startsWith('@') ? trimmed.slice(1).trim() : trimmed;
     const outcome = await cmdSearchSymbolsAndFiles.run(
       { id: activeSession.id },
-      queryText.trim() ? { query: queryText.trim() } : {},
+      cleaned ? { query: cleaned } : {},
     );
     if (outcome.status === 'applied' && outcome.output) {
       try {
@@ -4146,74 +4156,7 @@ function TaksalIDE() {
     },
   });
 
-  async function handleInspectCheckpointDiff(checkpointId: string) {
-    if (!activeSession || !checkpointId) return;
-    setSelectedCheckpointId(checkpointId);
-    setLoadingCheckpointDiff(true);
-    try {
-      const res = await cmdInspectCheckpointDiff.run({ id: activeSession.id }, { checkpoint_id: checkpointId });
-      if (res.status === 'applied' && res.output) {
-        let files: string[] = [];
-        try {
-          const parsed = JSON.parse(res.output.files_json) as unknown;
-          if (Array.isArray(parsed)) files = parsed.map(String);
-        } catch {
-          files = [];
-        }
-        setCheckpointDiff({
-          ok: Boolean(res.output.ok),
-          checkpointId: res.output.checkpoint_id,
-          undoCheckpointId: res.output.undo_checkpoint_id,
-          label: res.output.label,
-          files,
-          insertions: res.output.insertions,
-          deletions: res.output.deletions,
-          patch: res.output.patch,
-          summary: res.output.summary,
-        });
-      }
-    } finally {
-      setLoadingCheckpointDiff(false);
-    }
-  }
-
-  async function handleOpenCheckpoints(initialCheckpointId?: string) {
-    if (!activeSession) return;
-    setCheckpointsOpen(true);
-    setCheckpointsLoading(true);
-    try {
-      const res = await cmdListCheckpoints.run({ id: activeSession.id }, {});
-      let loadedList: WorktreeCheckpointView[] = [];
-      if (res.status === 'applied' && res.output) {
-        try {
-          const parsed = JSON.parse(res.output.checkpoints_json) as WorktreeCheckpointView[];
-          loadedList = Array.isArray(parsed) ? parsed : [];
-          setCheckpointsList(loadedList);
-        } catch {
-          setCheckpointsList([]);
-        }
-        try {
-          const rawStep = res.output.interrupted_step_json;
-          const stepParsed = rawStep ? JSON.parse(rawStep) : null;
-          setInterruptedStepBySession((prev) => ({
-            ...prev,
-            [activeSession.id]: stepParsed && typeof stepParsed.stepNumber === 'number' ? stepParsed : null,
-          }));
-        } catch {
-          // ignore
-        }
-      }
-      const focusId = initialCheckpointId || selectedCheckpointId || loadedList[0]?.id || null;
-      if (focusId) {
-        void handleInspectCheckpointDiff(focusId);
-      } else {
-        setSelectedCheckpointId(null);
-        setCheckpointDiff(null);
-      }
-    } finally {
-      setCheckpointsLoading(false);
-    }
-  }
+  // Checkpoint inspection, rewind, branch/stash, handoff, PR proof, multi-repo sync & PR draft review extracted to `useWorkbenchCheckpointsAndGitOps` (Wave 98).
 
   async function handleSavePromptTemplate(input: { readonly name: string; readonly description: string; readonly body: string }) {
     const targetRepoId = focusedWorkspace?.repository_id ?? focusedRepo?.id ?? repoList[0]?.id;
@@ -4287,132 +4230,59 @@ function TaksalIDE() {
     isEditing: Boolean(composerText.trim() || pendingComment),
   });
 
-  async function handleRunBranchStashOp(
-    op:
-      | 'list'
-      | 'checkout'
-      | 'create_branch'
-      | 'stash_push'
-      | 'stash_pop'
-      | 'stash_drop'
-      | 'stash_show'
-      | 'rebase_base',
-    opts?: { readonly branchName?: string; readonly stashRef?: string; readonly message?: string; readonly silent?: boolean },
-  ) {
-    if (!focusedWorkspace) return;
-    const wsId = focusedWorkspace.id;
-    if (op === 'list') setBranchDrawerLoading(true);
-    else setBranchBusyOp(op);
-    try {
-      const res = await cmdWorktreeBranchStash.run(
-        { id: wsId },
-        {
-          op,
-          ...(opts?.branchName ? { branch_name: opts.branchName } : {}),
-          ...(opts?.stashRef ? { stash_ref: opts.stashRef } : {}),
-          ...(opts?.message ? { message: opts.message } : {}),
-        },
-      );
-      if (res.status === 'applied' && res.output) {
-        try {
-          const snap = JSON.parse(res.output.snapshot_json) as WorktreeBranchStashSnapshot;
-          setBranchSnapshotByWs((prev) => ({ ...prev, [wsId]: snap }));
-        } catch {
-          // ignore snapshot parse error
-        }
-        if (op === 'stash_show') {
-          setPreviewStashRef(opts?.stashRef ?? 'stash@{0}');
-          setPreviewStashDiff(res.output.diff_preview || '(empty stash diff)');
-        }
-        if (!opts?.silent && op !== 'list' && op !== 'stash_show') {
-          notify(res.output.ok ? 'good' : 'bad', res.output.message);
-        }
-        if (op === 'rebase_base' && !res.output.ok) {
-          let conflicts: string[] = [];
-          try {
-            const parsed = JSON.parse(res.output.conflicts_json) as unknown;
-            if (Array.isArray(parsed)) conflicts = parsed.map(String);
-          } catch {
-            conflicts = [];
-          }
-          if (conflicts.length > 0 && activeSession) {
-            const conflictPrompt = `Rebase of \`${focusedWorkspace.branch}\` onto \`${focusedWorkspace.base_branch}\` hit conflicts in: ${conflicts.map((f) => `\`${f}\``).join(', ')}. Please rebase onto \`${focusedWorkspace.base_branch}\`, resolve those conflict hunks cleanly preserving both intents, and verify tests pass.`;
-            setComposerText(conflictPrompt);
-            notify('info', `Pre-filled rebase conflict resolution prompt for ${conflicts.length} file(s) in composer.`);
-          }
-        }
-        if (op !== 'list' && op !== 'stash_show' && res.output.ok) {
-          void cmdRefreshDiff.run({ id: wsId }, {});
-        }
-      }
-    } finally {
-      setBranchDrawerLoading(false);
-      setBranchBusyOp(null);
-    }
-  }
-
-  async function handleOpenBranchDrawer() {
-    if (!focusedWorkspace) {
-      notify('info', 'Select a worktree session first to inspect branches & stashes.');
-      return;
-    }
-    setBranchDrawerOpen(true);
-    setPreviewStashRef(null);
-    setPreviewStashDiff('');
-    await handleRunBranchStashOp('list', { silent: true });
-  }
-
-  async function handleHandoffSession() {
-    if (!activeSession) return;
-    await runAction(async () => {
-      const out = await cmdHandoffSession.run({ id: activeSession.id }, {});
-      if (out.status === 'applied' && out.output) {
-        setSessionParam(out.output.new_session_id);
-        notify('good', out.output.message);
-      }
-      return out;
-    });
-  }
-
-  async function handleSyncPrProof(prId: number) {
-    await runAction(async () => {
-      const out = await cmdSyncPrProofBody.run({ id: prId }, {});
-      if (out.status === 'applied' && out.output) {
-        notify(out.output.ok ? 'good' : 'info', out.output.message);
-      }
-      return out;
-    });
-  }
-
-  async function handleMultiRepoGitSync(
-    op: 'commit_all' | 'branch_all',
-    opts: { readonly commitMessage?: string; readonly branchName?: string },
-  ) {
-    if (!activeSession) return;
-    setBranchBusyOp(op === 'commit_all' ? 'multi_commit_all' : 'multi_branch_all');
-    try {
-      await runAction(async () => {
-        const out = await cmdMultiRepoGitSync.run(
-          { id: activeSession.id },
-          {
-            op,
-            commit_message: opts.commitMessage,
-            branch_name: opts.branchName,
-          },
-        );
-        if (out.status === 'applied' && out.output) {
-          notify(out.output.ok ? 'good' : 'bad', out.output.message);
-          if (focusedWorkspace) {
-            void handleRunBranchStashOp('list', { silent: true });
-            void cmdRefreshDiff.run({ id: focusedWorkspace.id }, {});
-          }
-        }
-        return out;
-      });
-    } finally {
-      setBranchBusyOp(null);
-    }
-  }
+  const {
+    handleInspectCheckpointDiff,
+    handleOpenCheckpoints,
+    handleRewindCheckpoint,
+    handleRunBranchStashOp,
+    handleOpenBranchDrawer,
+    handleHandoffSession,
+    handleSyncPrProof,
+    handleMultiRepoGitSync,
+    handleSubmitLocalPrReviewDraft,
+  } = useWorkbenchCheckpointsAndGitOps({
+    activeSession,
+    focusedWorkspace,
+    selectedCheckpointId,
+    rewindingCheckpointId,
+    setSelectedCheckpointId,
+    setLoadingCheckpointDiff,
+    setCheckpointDiff,
+    setCheckpointsOpen,
+    setCheckpointsLoading,
+    setCheckpointsList,
+    setRewindingCheckpointId,
+    setInterruptedStepBySession,
+    setBranchDrawerLoading,
+    setBranchBusyOp,
+    setBranchSnapshotByWs,
+    setPreviewStashRef,
+    setPreviewStashDiff,
+    setBranchDrawerOpen,
+    setComposerText,
+    setSessionParam,
+    prDraftComments,
+    submittingPrDraft,
+    matchingOpenPrForBranch,
+    prDraftEvent,
+    prDraftSummary,
+    setSubmittingPrDraft,
+    setPrDraftComments,
+    setPrDraftSummary,
+    notify,
+    runAction,
+    commands: {
+      cmdInspectCheckpointDiff,
+      cmdListCheckpoints,
+      cmdRewindCheckpoint,
+      cmdWorktreeBranchStash,
+      cmdRefreshDiff,
+      cmdHandoffSession,
+      cmdSyncPrProofBody,
+      cmdMultiRepoGitSync,
+      cmdSubmitBatchedPrReview,
+    },
+  });
 
   const relatedImportFiles = useMemo(() => {
     if (!loadedFile?.content || !loadedFile?.path) return [];
@@ -4495,55 +4365,7 @@ function TaksalIDE() {
     };
   }, [focusedWorkspace?.id, focusedWorkspace?.branch]);
 
-  async function handleSubmitLocalPrReviewDraft() {
-    if (prDraftComments.length === 0 || submittingPrDraft) return;
-    const targetPr = matchingOpenPrForBranch;
-    if (!targetPr) {
-      notify('bad', 'No open GitHub PR matched this branch yet — sync GitHub Cockpit or open a PR first.');
-      return;
-    }
-    setSubmittingPrDraft(true);
-    try {
-      const payloadComments = prDraftComments.map((c) => ({
-        path: c.file,
-        line: c.line,
-        body: c.body,
-      }));
-      const res = await cmdSubmitBatchedPrReview.run(
-        { id: targetPr.id },
-        {
-          event: prDraftEvent,
-          ...(prDraftSummary.trim() ? { body: prDraftSummary.trim() } : {}),
-          comments_json: JSON.stringify(payloadComments),
-        },
-      );
-      if (res.status === 'applied' && res.output) {
-        notify('good', res.output.message || `Submitted ${prDraftEvent} review on PR #${targetPr.pr_number}.`);
-        setPrDraftComments([]);
-        setPrDraftSummary('');
-      } else if (res.status === 'refused') {
-        notify('bad', res.message || 'Could not submit PR review.');
-      }
-    } finally {
-      setSubmittingPrDraft(false);
-    }
-  }
-
-  async function handleRewindCheckpoint(checkpointId: string) {
-    if (!activeSession || rewindingCheckpointId) return;
-    setRewindingCheckpointId(checkpointId);
-    try {
-      const res = await cmdRewindCheckpoint.run({ id: activeSession.id }, { checkpoint_id: checkpointId });
-      if (res.status === 'applied' && res.output) {
-        notify('good', res.output.message);
-        await handleOpenCheckpoints();
-      } else if (res.status === 'refused') {
-        notify('bad', res.message || 'Could not rewind checkpoint.');
-      }
-    } finally {
-      setRewindingCheckpointId(null);
-    }
-  }
+  // `handleSubmitLocalPrReviewDraft` and `handleRewindCheckpoint` provided by `useWorkbenchCheckpointsAndGitOps` above.
 
   // Auto-refresh Pierre diff mid-turn when a mutating tool completes on the live SSE stream (debounced 2.5s).
   useEffect(() => {
@@ -6440,6 +6262,7 @@ function TaksalIDE() {
                   cmdPickRaceWinner,
                   cmdRunModelShootout,
                   cmdRunSwarmConductor,
+                  cmdInspectDurableWorkflows,
                   cmdRunRoutineNow,
                   cmdToggleRoutine,
                   cmdManageAutonomyPolicy,

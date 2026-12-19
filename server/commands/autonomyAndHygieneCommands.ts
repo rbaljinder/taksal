@@ -39,6 +39,8 @@ import {
   planRoutineSweep,
 } from '../jobsRuntime.ts';
 import { executeRoutineRun, type RoutineKind } from '../routines.ts';
+import { executeLiveSwarmConductorRun, executeSwarmConductorRun } from '../swarmConductor.ts';
+import { inspectDurableWorkflowsSnapshot } from '../durableWorkflowInspector.ts';
 import { home, isoNow } from './shared.ts';
 
 function computeRolling24hSpendUsd(
@@ -901,46 +903,178 @@ export const inspectRemoteCompanion = defineCommand({
   },
 });
 
-/** Wave 92: Plan & execute an Autonomous Multi-Agent Swarm DAG with hotspot leases, mesh handoffs & merge queue. */
+/** Wave 92 + 95: Plan or execute a Live Worktree Autonomous Multi-Agent Swarm DAG with hotspot leases, mesh handoffs & merge queue. */
 export const runSwarmConductor = defineCommand({
   source: home,
   target: 'repository',
-  read: ['repository'],
-  write: [],
+  sources: { taksal: ['provider_account'] } as const,
+  read: ['repository', 'provider_account'],
+  write: ['workspace', 'session', 'session_workspace', 'message'],
   input: {
     goal: field.text({ min: 3, max: 600 }),
     parallel_coders: field.int({ optional: true, min: 2, max: 3 }),
     enqueue_merge: field.bool({ optional: true }),
+    mode: field.text({ optional: true, max: 32 }),
+    parent_session_id: field.int({ optional: true }),
   },
   output: shape({
     run_id: text({ max: 80 }),
     nodes_count: int(),
     collisions_count: int(),
+    worktrees_provisioned: int(),
     report_json: text({ max: 32_000 }),
     summary: text({ max: 320 }),
   }),
-  async prepare({ record }, input) {
-    const { executeSwarmConductorRun } = await import('../swarmConductor.ts');
-    const report = executeSwarmConductorRun({
-      repoRoot: record.local_path,
-      repoName: record.name,
-      goal: input.goal,
-      baseBranch: record.default_branch || 'main',
-      parallelCoders: input.parallel_coders === 3 ? 3 : 2,
-      enqueueMerge: input.enqueue_merge !== false,
-    });
+  async prepare({ record, sources }, input) {
+    const mode = input.mode === 'live_worktree' ? 'live_worktree' : 'plan';
+    const providers = await sources.taksal.provider_account.where();
+    const defaultProvider =
+      providers.find((p) => p.status === 'ready') ?? providers[0] ?? null;
+
+    const report =
+      mode === 'live_worktree'
+        ? await executeLiveSwarmConductorRun({
+            repoRoot: record.local_path,
+            repoSlug: record.slug,
+            repoName: record.name,
+            goal: input.goal,
+            baseBranch: record.default_branch || 'main',
+            parallelCoders: input.parallel_coders === 3 ? 3 : 2,
+            enqueueMerge: input.enqueue_merge !== false,
+            parentSessionId: input.parent_session_id,
+          })
+        : executeSwarmConductorRun({
+            repoRoot: record.local_path,
+            repoName: record.name,
+            goal: input.goal,
+            baseBranch: record.default_branch || 'main',
+            parallelCoders: input.parallel_coders === 3 ? 3 : 2,
+            enqueueMerge: input.enqueue_merge !== false,
+          });
+
     return {
-      run_id: report.runId.slice(0, 80),
-      nodes_count: report.nodes.length,
-      collisions_count: report.collisions.length,
-      report_json: JSON.stringify(report).slice(0, 32_000),
-      summary: report.summary.slice(0, 320),
+      mode,
+      report,
+      defaultProviderId: defaultProvider?.id ?? null,
+      defaultModelId: defaultProvider?.model_id ?? null,
+      parentSessionId: input.parent_session_id ?? null,
+      repoId: record.id,
+      repoSlug: record.slug,
+      baseBranch: record.default_branch || 'main',
+    };
+  },
+  async handle({ db, prepared, now }) {
+    const stamp = isoNow(now);
+    let finalReport = prepared.report;
+
+    if (prepared.mode === 'live_worktree') {
+      const updatedNodes = [];
+      for (const node of prepared.report.nodes) {
+        if (node.role === 'coder' && node.worktreePath) {
+          const ws = await db.workspace.insert({
+            repository_id: prepared.repoId,
+            name: `${prepared.report.runId} · ${node.id}`,
+            branch: node.branchName,
+            base_branch: prepared.baseBranch,
+            worktree_path: node.worktreePath,
+            status: 'ready',
+            files_changed: node.diffStat?.filesChanged ?? 0,
+            insertions: node.diffStat?.insertions ?? 0,
+            deletions: node.diffStat?.deletions ?? 0,
+            diff_summary: node.summary.slice(0, 240),
+            pr_url: null,
+            is_race_winner: false,
+            created_at: stamp,
+          });
+          const sess = await db.session.insert({
+            workspace_id: ws.id,
+            parent_session_id: prepared.parentSessionId,
+            provider_account_id: prepared.defaultProviderId,
+            title: `[Swarm] ${node.title}`,
+            agent_role: 'coder',
+            runtime_kind: 'native',
+            permission_mode: 'ask',
+            model_override: prepared.defaultModelId,
+            race_group: prepared.report.runId,
+            acp_session_id: null,
+            checkpoint_json: null,
+            status: 'idle',
+            turns_count: 0,
+            tokens_used: node.tokensEst,
+            last_error: null,
+            pinned: false,
+            archived: false,
+            full_access: false,
+            created_at: stamp,
+            updated_at: stamp,
+          });
+          await db.session_workspace.insert({
+            session_id: sess.id,
+            workspace_id: ws.id,
+            role: 'primary',
+            alias: prepared.repoSlug,
+            added_by: 'auto',
+            created_at: stamp,
+          });
+          await db.message.insert({
+            session_id: sess.id,
+            role: 'system',
+            content: `Swarm worker provisioned in isolated worktree \`${node.worktreePath}\` on branch \`${node.branchName}\`.\n\n**Leased files:** ${node.leasedFiles.join(', ') || 'none'}\n**Assignment:** ${node.prompt}`,
+            model_used: prepared.defaultModelId,
+            tokens: 0,
+            created_at: stamp,
+          });
+          updatedNodes.push({ ...node, workspaceId: ws.id, sessionId: sess.id });
+        } else {
+          updatedNodes.push(node);
+        }
+      }
+      finalReport = { ...prepared.report, nodes: updatedNodes };
+    }
+
+    return {
+      run_id: finalReport.runId.slice(0, 80),
+      nodes_count: finalReport.nodes.length,
+      collisions_count: finalReport.collisions.length,
+      worktrees_provisioned: finalReport.worktreesProvisioned,
+      report_json: JSON.stringify(finalReport).slice(0, 32_000),
+      summary: finalReport.summary.slice(0, 320),
+    };
+  },
+});
+
+/** Wave 95: Inspect Mistri 1.16.0 durable workflow runs (`pr_ci_healing_workflow`) and scheduled jobs from SQLite. */
+export const inspectDurableWorkflows = defineCommand({
+  source: home,
+  target: 'routine',
+  targets: 'none',
+  read: [],
+  write: [],
+  input: {
+    limit: field.int({ optional: true, min: 1, max: 50 }),
+  },
+  output: shape({
+    store_ready: bool(),
+    waiting_approvals: int(),
+    running_count: int(),
+    recent_jobs_count: int(),
+    snapshot_json: text({ max: 28_000 }),
+  }),
+  async prepare(_ctx, input) {
+    const snap = inspectDurableWorkflowsSnapshot({ limit: input.limit ?? 20 });
+    return {
+      store_ready: snap.storeReady,
+      waiting_approvals: snap.counts.waitingApproval,
+      running_count: snap.counts.running,
+      recent_jobs_count: snap.counts.recentJobRuns,
+      snapshot_json: JSON.stringify(snap).slice(0, 28_000),
     };
   },
   async handle({ prepared }) {
     return prepared;
   },
 });
+
 
 
 

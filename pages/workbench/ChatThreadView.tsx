@@ -22,6 +22,7 @@ import {
   type CodeSelectionSnippet,
 } from '@mistriwork/agent-ui';
 import { sanitizePreviewHref } from '../workbenchHelpers.ts';
+import { extractFencedFileCodeBlocks } from './chatPatchHelpers.ts';
 import { AgentCodeBlockRenderer } from './RichPreviewSurface.tsx';
 import { TurnElapsedLabel } from './TurnElapsedLabel.tsx';
 
@@ -279,12 +280,80 @@ const MarkdownProseBlock = memo(function MarkdownProseBlock({
   readonly streaming: boolean;
   readonly onOpenFileRef: (rawRef: string) => void;
 }) {
+  const [copiedFp, setCopiedFp] = useState<string | null>(null);
   const tokens = useMemo(() => {
     const prepared = streaming ? normalizeStreamingMarkdown(text) : text;
     return marked.lexer(prepared, { gfm: true, breaks: true });
   }, [text, streaming]);
 
-  return <div className="tk-md">{renderBlockTokens(tokens, onOpenFileRef, 'md')}</div>;
+  const fileBlocks = useMemo(
+    () => (streaming ? [] : extractFencedFileCodeBlocks(text)),
+    [text, streaming],
+  );
+
+  return (
+    <div className="tk-md">
+      {renderBlockTokens(tokens, onOpenFileRef, 'md')}
+      {fileBlocks.length > 0 && (
+        <div
+          style={{
+            marginTop: 8,
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 6,
+            paddingTop: 6,
+            borderTop: '1px solid var(--line)',
+          }}
+        >
+          {fileBlocks.slice(0, 4).map((blk) => (
+            <div
+              key={`${blk.filePath}:${blk.snippetFingerprint}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '2px 7px',
+                borderRadius: 6,
+                border: '1px solid var(--line)',
+                background: 'var(--raised)',
+                fontSize: 11,
+                fontFamily: 'var(--mono)',
+              }}
+            >
+              <span style={{ color: 'var(--ink)' }}>{blk.filePath}</span>
+              <span style={{ color: 'var(--ink-muted)', fontSize: 10 }}>
+                {blk.lineCount}L · #{blk.snippetFingerprint.slice(0, 6)}
+              </span>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-xs"
+                onClick={() => onOpenFileRef(blk.filePath)}
+                title={`Open ${blk.filePath} in code editor`}
+              >
+                Open
+              </button>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-xs"
+                onClick={() => {
+                  try {
+                    void navigator.clipboard?.writeText(blk.content);
+                    setCopiedFp(blk.snippetFingerprint);
+                    window.setTimeout(() => setCopiedFp(null), 1600);
+                  } catch {
+                    // ignore clipboard errors
+                  }
+                }}
+                title="Copy verified snippet content"
+              >
+                {copiedFp === blk.snippetFingerprint ? 'Copied ✓' : 'Copy'}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 });
 
 interface TurnToolItem {

@@ -56,6 +56,7 @@
     "check": "mistri check --app .",
     "check:design": "mistri check --app . --design --security --indexes --warnings --brief",
     "check:all": "mistri check --app . --design --security --indexes --warnings --brief",
+    "check:perf": "node scripts/check-perf-budget.mjs",
     "migrate": "mistri migrate up --app .",
     "seed:domain": "node scripts/seed-domain.mjs",
     "test": "node --test --test-concurrency=1 'tests/*.test.ts'",

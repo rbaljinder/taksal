@@ -1,9 +1,12 @@
 /**
- * Wave 92: Autonomous Multi-Agent Swarm Conductor UI (`pages/workbench/SwarmConductorPanel.tsx`).
+ * Wave 92 + 95: Autonomous Multi-Agent Swarm Conductor & Mistri 1.16.0 Durable Workflow Inspector
+ * (`pages/workbench/SwarmConductorPanel.tsx`).
  *
  * Visualizes a 4-stage parallel worktree DAG inside Live Cluster Studio:
  *   Stage 0 (Architect) -> Stage 1 (Parallel Coders) -> Stage 2 (Reviewer) -> Stage 3 (Merge Queue Verifier)
- * Shows live hotspot file leases, Agent Mesh edge handoffs, collision status, and 1-click launch.
+ * Supports both Dry-Run Plan & Mesh mode and Live Worktrees mode (provisions real isolated git
+ * worktrees + child sessions with clickable Open Session -> drilldowns) plus a live Mistri 1.16.0
+ * Durable Workflows & Scheduled Jobs inspector.
  */
 import { useState } from 'react';
 import { TextField } from '@mistriwork/mistri/page';
@@ -21,6 +24,15 @@ export interface SwarmDagNodeUi {
   readonly durationMs: number;
   readonly tokensEst: number;
   readonly summary: string;
+  readonly worktreePath?: string;
+  readonly worktreeMode?: 'git-worktree' | 'isolated-sandbox';
+  readonly sessionId?: number;
+  readonly workspaceId?: number;
+  readonly diffStat?: {
+    readonly filesChanged: number;
+    readonly insertions: number;
+    readonly deletions: number;
+  };
 }
 
 export interface SwarmDagEdgeUi {
@@ -32,12 +44,14 @@ export interface SwarmDagEdgeUi {
 
 export interface SwarmExecutionReportUi {
   readonly runId: string;
+  readonly mode?: 'plan' | 'live_worktree';
   readonly goal: string;
   readonly repoName: string;
   readonly createdAt: string;
   readonly totalDurationMs: number;
   readonly totalTokensEst: number;
   readonly parallelWorkers: number;
+  readonly worktreesProvisioned?: number;
   readonly leasesClaimed: number;
   readonly meshMessagesSent: number;
   readonly mergeBranchesQueued: number;
@@ -47,12 +61,61 @@ export interface SwarmExecutionReportUi {
   readonly summary: string;
 }
 
+export interface DurableWorkflowSnapshotUi {
+  readonly storeReady: boolean;
+  readonly inspectedAt: string;
+  readonly registeredWorkflows: readonly {
+    readonly name: string;
+    readonly version: number;
+    readonly triggerEvent: string;
+    readonly approvalGate: string;
+    readonly runAs: string;
+    readonly description: string;
+  }[];
+  readonly registeredJobs: readonly {
+    readonly name: string;
+    readonly schedule: string;
+    readonly command: string;
+    readonly runAs: string;
+  }[];
+  readonly instances: readonly {
+    readonly id: string;
+    readonly workflow: string;
+    readonly key: string;
+    readonly state: string;
+    readonly currentStep: string | null;
+    readonly waitEvent: string | null;
+    readonly updatedAt: string;
+  }[];
+  readonly recentJobs: readonly {
+    readonly id: string;
+    readonly job: string;
+    readonly state: string;
+    readonly attempts: number;
+    readonly maxAttempts: number;
+    readonly lastCode: string | null;
+    readonly updatedAt: string;
+  }[];
+  readonly counts: {
+    readonly running: number;
+    readonly waitingApproval: number;
+    readonly completed: number;
+    readonly failed: number;
+    readonly recentJobRuns: number;
+  };
+}
+
 export interface SwarmConductorPanelProps {
   readonly repoName: string;
   readonly running: boolean;
   readonly report: SwarmExecutionReportUi | null;
-  readonly onLaunchSwarm: (input: { goal: string; parallelCoders: 2 | 3 }) => void;
+  readonly workflowsSnapshot?: DurableWorkflowSnapshotUi | null;
+  readonly workflowsLoading?: boolean;
+  readonly onLaunchSwarm: (input: { goal: string; parallelCoders: 2 | 3; mode: 'plan' | 'live_worktree' }) => void;
   readonly onOpenMeshTab: () => void;
+  readonly onOpenSession?: (sessionId: number) => void;
+  readonly onRunMergeQueue?: (dryRun: boolean) => void;
+  readonly onRefreshWorkflows?: () => void;
 }
 
 const PRESET_GOALS = [
@@ -72,11 +135,17 @@ export function SwarmConductorPanel({
   repoName,
   running,
   report,
+  workflowsSnapshot,
+  workflowsLoading,
   onLaunchSwarm,
   onOpenMeshTab,
+  onOpenSession,
+  onRunMergeQueue,
+  onRefreshWorkflows,
 }: SwarmConductorPanelProps) {
   const [goal, setGoal] = useState<string>(PRESET_GOALS[0]);
   const [parallelCoders, setParallelCoders] = useState<2 | 3>(2);
+  const [mode, setMode] = useState<'plan' | 'live_worktree'>('live_worktree');
 
   return (
     <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 14, overflow: 'auto', flex: 1 }}>
@@ -96,10 +165,38 @@ export function SwarmConductorPanel({
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <strong style={{ fontSize: 13.5, color: 'var(--ink)' }}>Autonomous Swarm Conductor</strong>
             <Badge dot tone={running ? 'info' : report ? 'good' : 'neutral'}>
-              {running ? 'Conducting DAG…' : report ? `${report.nodes.length} nodes · ${report.collisions.length} conflicts` : repoName}
+              {running
+                ? mode === 'live_worktree'
+                  ? 'Provisioning Worktrees…'
+                  : 'Conducting DAG…'
+                : report
+                  ? `${report.nodes.length} nodes · ${report.collisions.length} conflicts${
+                      (report.worktreesProvisioned ?? 0) > 0 ? ` · ${report.worktreesProvisioned} worktrees` : ''
+                    }`
+                  : repoName}
             </Badge>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <div className="tk-seg-track">
+              <button
+                type="button"
+                className="tk-seg"
+                data-active={mode === 'plan' ? 'true' : undefined}
+                onClick={() => setMode('plan')}
+                title="Dry-run DAG planning + Agent Mesh leases without spawning disk worktrees"
+              >
+                Plan &amp; Mesh
+              </button>
+              <button
+                type="button"
+                className="tk-seg"
+                data-active={mode === 'live_worktree' ? 'true' : undefined}
+                onClick={() => setMode('live_worktree')}
+                title="Provision real isolated git worktrees and child sessions for each parallel coder"
+              >
+                Live Worktrees
+              </button>
+            </div>
             {([2, 3] as const).map((n) => (
               <button
                 key={n}
@@ -121,10 +218,14 @@ export function SwarmConductorPanel({
               type="button"
               className="tk-btn-primary"
               disabled={running || !goal.trim()}
-              onClick={() => onLaunchSwarm({ goal: goal.trim(), parallelCoders })}
+              onClick={() => onLaunchSwarm({ goal: goal.trim(), parallelCoders, mode })}
               style={{ height: 28, padding: '0 12px', fontSize: 12 }}
             >
-              {running ? 'Running Swarm…' : 'Launch Swarm DAG'}
+              {running
+                ? 'Running Swarm…'
+                : mode === 'live_worktree'
+                  ? 'Launch Live Swarm'
+                  : 'Launch Swarm DAG'}
             </button>
           </div>
         </div>
@@ -171,13 +272,34 @@ export function SwarmConductorPanel({
             }}
           >
             <span>
-              <strong style={{ color: 'var(--ink)' }}>{report.runId}</strong> · {report.leasesClaimed} leases ·{' '}
-              {report.meshMessagesSent} mesh handoffs · {report.mergeBranchesQueued} branches queued ·{' '}
-              {(report.totalTokensEst / 1000).toFixed(1)}k est tok
+              <strong style={{ color: 'var(--ink)' }}>{report.runId}</strong> ·{' '}
+              {report.mode === 'live_worktree'
+                ? `${report.worktreesProvisioned ?? 0} worktrees · `
+                : 'plan mode · '}
+              {report.leasesClaimed} leases · {report.meshMessagesSent} mesh handoffs ·{' '}
+              {report.mergeBranchesQueued} branches queued · {(report.totalTokensEst / 1000).toFixed(1)}k est tok
             </span>
-            <button type="button" className="tk-btn-secondary" onClick={onOpenMeshTab} style={{ height: 24, padding: '0 9px', fontSize: 11 }}>
-              Inspect Mesh &amp; Merge Queue →
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              {onRunMergeQueue && report.mergeBranchesQueued > 0 && (
+                <button
+                  type="button"
+                  className="tk-btn-secondary"
+                  onClick={() => onRunMergeQueue(true)}
+                  style={{ height: 24, padding: '0 9px', fontSize: 11 }}
+                  title="Dry-run Sequential Merge Queue conflict check across queued branches"
+                >
+                  Verify Merge Queue
+                </button>
+              )}
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                onClick={onOpenMeshTab}
+                style={{ height: 24, padding: '0 9px', fontSize: 11 }}
+              >
+                Inspect Mesh &amp; Merge Queue →
+              </button>
+            </div>
           </div>
 
           <div
@@ -231,6 +353,42 @@ export function SwarmConductorPanel({
                           {node.branchName} · {node.durationMs}ms · {(node.tokensEst / 1000).toFixed(1)}k tok
                         </div>
                         <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{node.summary}</div>
+                        {(node.worktreeMode || node.diffStat || node.sessionId) && (
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+                              {node.worktreeMode && (
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    fontFamily: 'var(--mono)',
+                                    padding: '1px 6px',
+                                    borderRadius: 5,
+                                    border: '1px solid var(--line)',
+                                    background: 'color-mix(in srgb, var(--status-good) 10%, var(--raised))',
+                                    color: 'var(--status-good)',
+                                  }}
+                                >
+                                  {node.worktreeMode}
+                                </span>
+                              )}
+                              {node.diffStat && (
+                                <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                                  {node.diffStat.filesChanged}f +{node.diffStat.insertions}/-{node.diffStat.deletions}
+                                </span>
+                              )}
+                            </div>
+                            {node.sessionId && onOpenSession && (
+                              <button
+                                type="button"
+                                className="tk-ghost tk-ghost-sm"
+                                style={{ height: 21, padding: '0 7px', fontSize: 10.5, fontFamily: 'var(--mono)' }}
+                                onClick={() => onOpenSession(node.sessionId!)}
+                              >
+                                Open Session →
+                              </button>
+                            )}
+                          </div>
+                        )}
                         {node.leasedFiles.length > 0 && (
                           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                             {node.leasedFiles.map((fp) => (
@@ -269,15 +427,145 @@ export function SwarmConductorPanel({
           style={{
             border: '1px dashed var(--line-strong)',
             borderRadius: 10,
-            padding: 24,
+            padding: 20,
             textAlign: 'center',
             color: 'var(--ink-muted)',
             fontSize: 12.5,
           }}
         >
-          Click <strong style={{ color: 'var(--ink)' }}>Launch Swarm DAG</strong> to decompose a goal into parallel isolated worktrees with disjoint hotspot file leases, live Agent Mesh handoffs, and Sequential Merge Queue landing.
+          Click <strong style={{ color: 'var(--ink)' }}>{mode === 'live_worktree' ? 'Launch Live Swarm' : 'Launch Swarm DAG'}</strong> to decompose a goal into parallel isolated worktrees with disjoint hotspot file leases, live Agent Mesh handoffs, and Sequential Merge Queue landing.
         </div>
       )}
+
+      {/* Wave 95: Mistri 1.16.0 Durable Workflows & Scheduled Jobs Inspector */}
+      <div
+        style={{
+          border: '1px solid var(--line)',
+          borderRadius: 10,
+          background: 'var(--surface)',
+          padding: 12,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 10,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: 12.5, color: 'var(--ink)' }}>Mistri 1.16.0 Durable Workflows &amp; Jobs</strong>
+            <Badge dot tone={workflowsSnapshot?.storeReady ? 'good' : 'neutral'}>
+              {workflowsSnapshot
+                ? workflowsSnapshot.storeReady
+                  ? `${workflowsSnapshot.counts.waitingApproval} waiting · ${workflowsSnapshot.counts.running} running · ${workflowsSnapshot.counts.recentJobRuns} jobs`
+                  : 'Store initializing'
+                : 'pr_ci_healing_workflow@1'}
+            </Badge>
+          </div>
+          {onRefreshWorkflows && (
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              disabled={workflowsLoading}
+              onClick={onRefreshWorkflows}
+              style={{ height: 22, padding: '0 8px', fontSize: 11 }}
+            >
+              {workflowsLoading ? 'Refreshing…' : 'Refresh Store'}
+            </button>
+          )}
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10 }}>
+          {(workflowsSnapshot?.registeredWorkflows ?? [
+            {
+              name: 'pr_ci_healing_workflow',
+              version: 1,
+              triggerEvent: 'taksal.pr_ci_attention@1',
+              approvalGate: 'approve_pr_ci_fix',
+              runAs: 'taksal-scheduler',
+              description: 'Suspends durably at w.waitForApproval() until operator approval, then dispatches CI triage.',
+            },
+          ]).map((wf) => (
+            <div
+              key={wf.name}
+              style={{
+                border: '1px solid var(--line)',
+                borderRadius: 8,
+                background: 'var(--raised)',
+                padding: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <code style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink)' }}>
+                  {wf.name}@{wf.version}
+                </code>
+                <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--accent)' }}>
+                  gate: {wf.approvalGate}
+                </span>
+              </div>
+              <div style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                trigger: {wf.triggerEvent} · principal: {wf.runAs}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{wf.description}</div>
+            </div>
+          ))}
+
+          <div
+            style={{
+              border: '1px solid var(--line)',
+              borderRadius: 8,
+              background: 'var(--raised)',
+              padding: 10,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 5,
+            }}
+          >
+            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--ink-muted)' }}>
+              Active Runs &amp; Scheduled Jobs
+            </div>
+            {workflowsSnapshot && workflowsSnapshot.instances.length > 0 ? (
+              workflowsSnapshot.instances.slice(0, 4).map((inst) => (
+                <div
+                  key={inst.id}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 11, fontFamily: 'var(--mono)' }}
+                >
+                  <span style={{ color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {inst.workflow} · {inst.key}
+                  </span>
+                  <Badge dot tone={inst.state === 'waiting' ? 'warning' : inst.state === 'completed' ? 'good' : 'info'}>
+                    {inst.state}
+                  </Badge>
+                </div>
+              ))
+            ) : (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {(workflowsSnapshot?.registeredJobs ?? [
+                  { name: 'routine_sweep', schedule: '*/5 * * * *', command: 'runBackgroundRoutineSweep', runAs: 'taksal-scheduler' },
+                  { name: 'pr_autopilot_sweep', schedule: '*/15 * * * *', command: 'runPrAutopilotSweep', runAs: 'taksal-scheduler' },
+                  { name: 'connector_sync_sweep', schedule: '*/30 * * * *', command: 'runConnectorSyncSweep', runAs: 'taksal-scheduler' },
+                ]).map((job) => (
+                  <span
+                    key={job.name}
+                    style={{
+                      fontSize: 10.5,
+                      fontFamily: 'var(--mono)',
+                      padding: '2px 7px',
+                      borderRadius: 6,
+                      border: '1px solid var(--line)',
+                      background: 'var(--surface)',
+                      color: 'var(--ink)',
+                    }}
+                  >
+                    {job.name} ({job.schedule})
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

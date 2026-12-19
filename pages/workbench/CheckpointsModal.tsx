@@ -41,6 +41,8 @@ export interface CheckpointsModalProps {
   readonly checkpointDiff?: TurnCheckpointDiffView | null;
   readonly loadingDiff?: boolean;
   readonly onInspectDiff?: (checkpointId: string) => void;
+  readonly onForkFromCheckpoint?: (checkpoint: WorktreeCheckpointView) => void;
+  readonly forkingId?: string | null;
   readonly onClose: () => void;
   readonly onRefresh: () => void;
   readonly onRewind: (checkpointId: string) => void;
@@ -56,6 +58,8 @@ export function CheckpointsModal({
   checkpointDiff,
   loadingDiff,
   onInspectDiff,
+  onForkFromCheckpoint,
+  forkingId,
   onClose,
   onRefresh,
   onRewind,
@@ -183,7 +187,7 @@ export function CheckpointsModal({
                       <span>{cp.treeOid.slice(0, 7)}</span>
                       <span>{cp.filesChanged} dirty</span>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 2, flexWrap: 'wrap' }}>
                       {onInspectDiff && (
                         <button
                           type="button"
@@ -192,6 +196,17 @@ export function CheckpointsModal({
                           onClick={() => onInspectDiff(cp.id)}
                         >
                           Inspect Diff
+                        </button>
+                      )}
+                      {onForkFromCheckpoint && (
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-xs"
+                          disabled={Boolean(forkingId || rewindingId)}
+                          onClick={() => onForkFromCheckpoint(cp)}
+                          title="Branch a parallel session in a new isolated worktree from this checkpoint"
+                        >
+                          {forkingId === cp.id ? 'Forking…' : 'Fork Here'}
                         </button>
                       )}
                       <button

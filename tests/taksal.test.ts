@@ -4498,4 +4498,141 @@ test('Wave 94: taksal doctor --fix safe local workspace auto-remediation', async
   }
 });
 
+test('Wave 95: Live Worktree Swarm Conductor provisions worktrees, streams SSE & inspects Mistri durable workflows', async () => {
+  const { existsSync } = await import('node:fs');
+  const { executeLiveSwarmConductorRun } = await import('../server/swarmConductor.ts');
+  const { inspectDurableWorkflowsSnapshot } = await import('../server/durableWorkflowInspector.ts');
+  const { subscribeSessionWorkflow } = await import('../server/workflowStream.ts');
+
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-live-swarm-'));
+  const wtBase = join(dir, 'wts');
+  try {
+    const events: string[] = [];
+    const unsub = subscribeSessionWorkflow(9595, (ev) => events.push(ev.type));
+    const report = await executeLiveSwarmConductorRun({
+      repoRoot: dir,
+      repoSlug: 'demo-app',
+      repoName: 'Demo App',
+      goal: 'Ship isolated live worktrees with tests',
+      parallelCoders: 2,
+      parentSessionId: 9595,
+      worktreeBaseDir: wtBase,
+    });
+    unsub();
+
+    assert.equal(report.mode, 'live_worktree');
+    assert.equal(report.worktreesProvisioned, 2);
+    assert.equal(report.collisions.length, 0);
+    const coders = report.nodes.filter((n) => n.role === 'coder');
+    assert.equal(coders.length, 2);
+    for (const c of coders) {
+      assert.ok(c.worktreePath && existsSync(join(c.worktreePath, '.taksal-swarm-brief.md')));
+    }
+    assert.equal(events[0], 'dag_start');
+    assert.equal(events[events.length - 1], 'dag_done');
+
+    const wfSnap = inspectDurableWorkflowsSnapshot({ dbPath: join(process.cwd(), 'taksal.db'), limit: 10 });
+    assert.ok(wfSnap.registeredWorkflows.some((w) => w.name === 'pr_ci_healing_workflow'));
+    assert.equal(wfSnap.registeredJobs.length, 3);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 96: Bounded Auto-Repair Loop repairs failures, enforces spend cap & rolls back safety checkpoint', async () => {
+  const { buildAutoRepairDiagnosticPrompt, runBoundedAutoRepairLoop } = await import('../server/autoRepairLoop.ts');
+
+  const prompt = buildAutoRepairDiagnosticPrompt({
+    attempt: 2,
+    maxAttempts: 3,
+    targetFile: 'tests/auth.test.ts',
+    failureExcerpt: 'AssertionError: expected 200 got 401',
+    stackLocations: [{ file: 'server/auth.ts', line: 42 }],
+    lspDiagnostics: [{ file: 'server/auth.ts', line: 42, message: 'Type string is not assignable to number' }],
+    priorAttemptSummaries: ['Attempt 1: tried header tweak -> still 401'],
+  });
+  assert.ok(prompt.includes('Attempt 2/3'));
+  assert.ok(prompt.includes('server/auth.ts:42'));
+  assert.ok(prompt.includes('Prior unsuccessful attempts'));
+
+  // Case 1: succeeds on attempt 2
+  let verifyCalls = 0;
+  const repaired = await runBoundedAutoRepairLoop({
+    maxAttempts: 3,
+    spendCapUsd: 0.5,
+    createSafetyCheckpoint: () => 'cp-safe-1',
+    verify: async () => {
+      verifyCalls += 1;
+      return verifyCalls >= 3
+        ? { ok: true, summary: '12/12 passed' }
+        : { ok: false, summary: '1 failed', failureExcerpt: 'boom' };
+    },
+    applyRepair: async (attempt) => ({ summary: `patched attempt ${attempt}`, spendUsd: 0.04 }),
+  });
+  assert.equal(repaired.status, 'repaired');
+  assert.equal(repaired.attemptsUsed, 2);
+  assert.equal(repaired.rolledBack, false);
+
+  // Case 2: exhausts maxAttempts and rolls back automatically
+  let rolledBackId: string | null = null;
+  const rolled = await runBoundedAutoRepairLoop({
+    maxAttempts: 2,
+    spendCapUsd: 1.0,
+    createSafetyCheckpoint: () => 'cp-safe-2',
+    rollbackToCheckpoint: (id) => {
+      rolledBackId = id;
+      return true;
+    },
+    verify: async () => ({ ok: false, summary: 'still failing', failureExcerpt: 'err' }),
+    applyRepair: async (attempt) => ({ summary: `attempt ${attempt}`, spendUsd: 0.05 }),
+  });
+  assert.equal(rolled.status, 'rolled_back');
+  assert.equal(rolled.rolledBack, true);
+  assert.equal(rolledBackId, 'cp-safe-2');
+});
+
+test('Wave 97: Safe chat file code-block extractor & exact base content fingerprint verification', async () => {
+  const {
+    computeContentFingerprint,
+    extractFencedFileCodeBlocks,
+    verifyExactBaseFingerprint,
+  } = await import('../pages/workbench/chatPatchHelpers.ts');
+
+  const md = [
+    'Updated both files:',
+    '```ts:server/auth.ts',
+    'export const ok = true;',
+    '```',
+    '```tsx',
+    '// path: pages/Home.tsx',
+    'export function Home() { return null; }',
+    '```',
+    '```ts:../etc/passwd',
+    'should be ignored',
+    '```',
+  ].join('\n');
+
+  const blocks = extractFencedFileCodeBlocks(md);
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[0]!.filePath, 'server/auth.ts');
+  assert.equal(blocks[1]!.filePath, 'pages/Home.tsx');
+
+  const base = 'const x = 1;\n';
+  const fp = computeContentFingerprint(base);
+  assert.equal(verifyExactBaseFingerprint(base, fp).matched, true);
+  assert.equal(verifyExactBaseFingerprint('const x = 2;\n', fp).matched, false);
+});
+
+test('Wave 98: Bundle & source monolith performance budget gate passes', async () => {
+  const res = await execFileAsync(process.execPath, [join(process.cwd(), 'scripts', 'check-perf-budget.mjs'), '--json'], {
+    cwd: process.cwd(),
+    timeout: 20_000,
+  });
+  const parsed = JSON.parse(res.stdout.trim()) as { ok: boolean; checks: { name: string; ok: boolean }[] };
+  assert.equal(parsed.ok, true);
+  assert.ok(parsed.checks.some((c) => c.name.includes('workbench.page.tsx') && c.ok));
+  assert.ok(parsed.checks.some((c) => c.name.includes('commands.ts') && c.ok));
+});
+
+
 
