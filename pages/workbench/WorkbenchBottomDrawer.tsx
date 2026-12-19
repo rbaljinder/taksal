@@ -107,6 +107,9 @@ export interface WorkbenchBottomDrawerProps {
   readonly onSendPromptToAgent: (prompt: string, toastMessage: string, switchToWorkspace?: boolean) => void;
   readonly onTestTargetFileChange: (val: string) => void;
   readonly onRunTestSuite: (targetFile?: string) => void;
+  readonly onRunAutoRepairLoop?: (targetFile?: string) => void;
+  readonly autoRepairRunning?: boolean;
+  readonly autoRepairDigest?: string | null;
   readonly onStopTerminal: () => void;
   readonly onSwitchWorkspace: (wsId: number) => void;
   readonly onTermCommandChange: (val: string) => void;
@@ -398,6 +401,9 @@ export function WorkbenchBottomDrawer(props: WorkbenchBottomDrawerProps) {
           onTargetFileChange={props.onTestTargetFileChange}
           onRunTests={props.onRunTestSuite}
           onStopTests={props.onStopTerminal}
+          onRunAutoRepairLoop={props.onRunAutoRepairLoop}
+          autoRepairRunning={props.autoRepairRunning}
+          autoRepairDigest={props.autoRepairDigest}
           onSendFailureToAgent={(prompt) =>
             props.onSendPromptToAgent(
               prompt,

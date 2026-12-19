@@ -161,6 +161,8 @@ const operatorCommands = [
   'inspectRemoteCompanion',
   'runSwarmConductor',
   'inspectDurableWorkflows',
+  'runAutoRepairLoop',
+  'applyVerifiedChatPatch',
 ] as const;
 
 const operatorFields = {
@@ -476,6 +478,8 @@ export default defineApp({
       'inspectRemoteCompanion',
       'runSwarmConductor',
       'inspectDurableWorkflows',
+      'runAutoRepairLoop',
+      'applyVerifiedChatPatch',
     ],
   },
   resources,

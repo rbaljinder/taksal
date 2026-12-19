@@ -136,6 +136,7 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
   workflowsLoading = false,
   onLaunchSwarm,
   onRefreshWorkflows,
+  onWorkflowMaintenance,
 }: {
   readonly observeViewMode: ObserveViewMode;
   readonly onChangeViewMode: (mode: ObserveViewMode) => void;
@@ -193,6 +194,11 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
   readonly workflowsLoading?: boolean;
   readonly onLaunchSwarm?: (input: { goal: string; parallelCoders: 2 | 3; mode: 'plan' | 'live_worktree' }) => void;
   readonly onRefreshWorkflows?: () => void;
+  readonly onWorkflowMaintenance?: (input: {
+    readonly action: 'prune' | 'cancel' | 'retry' | 'redrive_job';
+    readonly targetId?: string;
+    readonly olderThanDays?: number;
+  }) => void;
 }) {
   const activeSessions = sessionList.filter((s) => !s.archived);
   const count = (status: string) => activeSessions.filter(s => s.status === status).length;
@@ -357,6 +363,7 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
           onOpenSession={(sid) => onFocusSession(sid)}
           onRunMergeQueue={(dryRun) => onRunMergeQueue?.(dryRun)}
           onRefreshWorkflows={() => onRefreshWorkflows?.()}
+          onWorkflowMaintenance={(input) => onWorkflowMaintenance?.(input)}
           onOpenMeshTab={() => {
             onRefreshMesh?.();
             onChangeViewMode('mesh');

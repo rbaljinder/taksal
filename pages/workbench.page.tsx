@@ -124,6 +124,8 @@ import { useWorkbenchIntelligenceState } from './workbench/useWorkbenchIntellige
 import { useWorkbenchCodeIntelActions } from './workbench/useWorkbenchCodeIntelActions.ts';
 import { useWorkbenchGovernanceActions } from './workbench/useWorkbenchGovernanceActions.ts';
 import { useWorkbenchCheckpointsAndGitOps } from './workbench/useWorkbenchCheckpointsAndGitOps.ts';
+import { useWorkbenchPreviewAndOps } from './workbench/useWorkbenchPreviewAndOps.ts';
+import { useWorkbenchDiffKeyboard } from './workbench/useWorkbenchDiffKeyboard.ts';
 import { WorkbenchBottomDrawer } from './workbench/WorkbenchBottomDrawer.tsx';
 import { PierreDiffReviewList } from './workbench/PierreDiffReviewList.tsx';
 import { WorkspaceCodeEditorPane } from './workbench/WorkspaceCodeEditorPane.tsx';
@@ -425,6 +427,8 @@ const page = definePage({
     'inspectRemoteCompanion',
     'runSwarmConductor',
     'inspectDurableWorkflows',
+    'runAutoRepairLoop',
+    'applyVerifiedChatPatch',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -1279,6 +1283,61 @@ function TaksalIDE() {
   const cmdInspectRemoteCompanion = page.useCommand('inspectRemoteCompanion');
   const cmdRunSwarmConductor = page.useCommand('runSwarmConductor');
   const cmdInspectDurableWorkflows = page.useCommand('inspectDurableWorkflows');
+  const cmdRunAutoRepairLoop = page.useCommand('runAutoRepairLoop');
+  const cmdApplyVerifiedChatPatch = page.useCommand('applyVerifiedChatPatch');
+  const [autoRepairRunning, setAutoRepairRunning] = useState(false);
+  const [autoRepairDigest, setAutoRepairDigest] = useState<string | null>(null);
+  async function handleRunAutoRepairLoop(targetFile?: string) {
+    if (!activeSession) return;
+    setAutoRepairRunning(true);
+    setAutoRepairDigest(null);
+    try {
+      const out = await cmdRunAutoRepairLoop.run(
+        { id: activeSession.id },
+        {
+          ...(targetFile ? { target_file: targetFile } : {}),
+          max_attempts: 3,
+          auto_rollback: true,
+        },
+        { quiet: true },
+      );
+      if (out.status === 'applied' && out.output) {
+        setAutoRepairDigest(out.output.digest);
+        notify(out.output.status === 'passed' ? 'good' : 'info', out.output.digest);
+        void handleRunTestSuite(targetFile);
+      } else {
+        notify('bad', out.status === 'refused' ? out.message : 'Auto-Repair loop failed.');
+      }
+    } finally {
+      setAutoRepairRunning(false);
+    }
+  }
+  async function handleApplyVerifiedChatPatch(block: {
+    readonly filePath: string;
+    readonly content: string;
+    readonly snippetFingerprint: string;
+  }): Promise<boolean> {
+    if (!focusedWorkspace) return false;
+    const out = await cmdApplyVerifiedChatPatch.run(
+      { id: focusedWorkspace.id },
+      {
+        file_path: block.filePath,
+        new_content: block.content,
+        ...(activeSession ? { session_id: activeSession.id } : {}),
+      },
+      { quiet: true },
+    );
+    if (out.status === 'applied' && out.output) {
+      notify('good', out.output.message);
+      void cmdRefreshDiff.run({ id: focusedWorkspace.id }, {}, { quiet: true });
+      if (loadedFile?.path === block.filePath) {
+        void loadWorkspaceFile(focusedWorkspace.id, block.filePath);
+      }
+      return true;
+    }
+    notify('bad', out.status === 'refused' ? out.message : `Failed to apply patch to ${block.filePath}.`);
+    return false;
+  }
   const [remoteCompanionInfo, setRemoteCompanionInfo] = useState<RemoteCompanionInfoUi | null>(null);
   const [remoteCompanionLoading, setRemoteCompanionLoading] = useState(false);
   function handleRefreshRemoteCompanion() {
@@ -3057,214 +3116,99 @@ function TaksalIDE() {
     void handleInspectSymbolDefinition(sym);
   }
 
-  async function handleInspectPrompt() {
-    if (!activeSession) return;
-    await runAction(async () => {
-      const out = await cmdInspectSessionPrompt.run({ id: activeSession.id }, {});
-      if (out.status === 'applied' && out.output?.report_json) {
-        try {
-          setPromptInspector(JSON.parse(out.output.report_json) as PromptInspectorViewData);
-        } catch {
-          // ignore malformed json
-        }
-      }
-      return out;
-    });
-  }
-
-  async function handleOpenQuickOpen(queryText: string) {
-    if (!activeSession) return;
-    const trimmed = queryText.trim();
-    const cleaned = trimmed.startsWith('@') ? trimmed.slice(1).trim() : trimmed;
-    const outcome = await cmdSearchSymbolsAndFiles.run(
-      { id: activeSession.id },
-      cleaned ? { query: cleaned } : {},
-    );
-    if (outcome.status === 'applied' && outcome.output) {
-      try {
-        setQuickOpenFiles(JSON.parse(outcome.output.files_json) as typeof quickOpenFiles);
-        setQuickOpenSymbols(JSON.parse(outcome.output.symbols_json) as typeof quickOpenSymbols);
-      } catch {
-        // ignore malformed json
-      }
-    }
-  }
-
-  async function handleInspectPr(prId: number) {
-    await runAction(async () => {
-      const out = await cmdInspectGithubPr.run({ id: prId }, {});
-      if (out.status === 'applied' && out.output?.detail_json) {
-        try {
-          const detail = JSON.parse(out.output.detail_json) as PrDetailViewData;
-          setPrDetailById((prev) => ({ ...prev, [prId]: detail }));
-        } catch {
-          // ignore malformed detail
-        }
-      }
-      return out;
-    });
-  }
-
-  async function handleListActionsRuns(repoId: number, repoSlug?: string, branch?: string) {
-    await runAction(async () => {
-      const input: { repo_slug?: string; branch?: string; limit?: number } = { limit: 15 };
-      if (repoSlug) input.repo_slug = repoSlug;
-      if (branch) input.branch = branch;
-      const out = await cmdListGithubActionsRuns.run({ id: repoId }, input);
-      if (out.status === 'applied' && out.output?.runs_json) {
-        try {
-          const runs = JSON.parse(out.output.runs_json) as WorkflowRunViewItem[];
-          setActionsRuns(runs);
-          if (out.output.workflows_json) {
-            setWorkflowDispatches(JSON.parse(out.output.workflows_json) as typeof workflowDispatches);
-          }
-          if (runs[0] && repoSlug) {
-            void handleInspectActionJob(repoId, repoSlug, runs[0].runId);
-          }
-        } catch {
-          // ignore
-        }
-      }
-      return out;
-    });
-  }
-
-  async function handleInspectActionJob(repoId: number, repoSlug: string, runId: number, jobId?: number) {
-    await runAction(async () => {
-      const input: { repo_slug: string; run_id: number; job_id?: number } = {
-        repo_slug: repoSlug,
-        run_id: runId,
-      };
-      if (jobId != null) input.job_id = jobId;
-      const out = await cmdInspectGithubActionJob.run({ id: repoId }, input);
-      if (out.status === 'applied' && out.output?.detail_json) {
-        try {
-          const detail = JSON.parse(out.output.detail_json) as ActionRunDetailViewData;
-          setActiveActionDetail(detail);
-          if (out.output.artifacts_json) {
-            setActiveActionArtifacts(JSON.parse(out.output.artifacts_json) as typeof activeActionArtifacts);
-          }
-        } catch {
-          // ignore
-        }
-      }
-      return out;
-    });
-  }
-
-  async function handleDiscoverServices() {
-    if (!activeSession) return;
-    await runAction(async () => {
-      const out = await cmdDiscoverSessionServices.run({ id: activeSession.id }, {});
-      if (out.status === 'applied' && out.output?.presets_json) {
-        try {
-          setServicePresets(JSON.parse(out.output.presets_json) as typeof servicePresets);
-          if (out.output.db_hooks_json) {
-            setDiscoveredDbHooks(JSON.parse(out.output.db_hooks_json) as typeof discoveredDbHooks);
-          }
-          if (out.output.discovered_ports_json) {
-            setDiscoveredPorts(JSON.parse(out.output.discovered_ports_json) as typeof discoveredPorts);
-          }
-          if (out.output.telemetry_json) {
-            setProcTelemetry(JSON.parse(out.output.telemetry_json) as typeof procTelemetry);
-          }
-        } catch {
-          // ignore
-        }
-      }
-      return out;
-    });
-  }
-
-  async function handleInteractPreview(opts: {
-    action: 'navigate' | 'click' | 'fill' | 'scroll' | 'reload';
-    x?: number;
-    y?: number;
-    selector?: string;
-    value?: string;
-    viewportWidth?: number;
-  }) {
-    if (!activeSession) return;
-    const activeProc = preferredPreview(sessionProcessList, selectedProcessId);
-    const url = activeProc?.preview_url || (activeProc?.port ? `http://127.0.0.1:${activeProc.port}` : undefined);
-    setPreviewLoading(true);
-    try {
-      const payload: {
-        url?: string;
-        path?: string;
-        action: string;
-        x?: number;
-        y?: number;
-        selector?: string;
-        value?: string;
-        viewport_width?: number;
-      } = { action: opts.action };
-      if (url) payload.url = url;
-      if (previewPath.trim()) payload.path = previewPath.trim();
-      if (typeof opts.x === 'number') payload.x = opts.x;
-      if (typeof opts.y === 'number') payload.y = opts.y;
-      if (opts.selector) payload.selector = opts.selector;
-      if (opts.value !== undefined) payload.value = opts.value;
-      if (opts.viewportWidth) payload.viewport_width = opts.viewportWidth;
-
-      const out = await cmdInteractPreviewApp.run({ id: activeSession.id }, payload);
-      if (out.status === 'applied' && out.output) {
-        let consoleEntries: { level: string; text: string }[] = [];
-        let networkEntries: { method: string; url: string; status: number; failed: boolean }[] = [];
-        try {
-          consoleEntries = JSON.parse(out.output.console_json) as typeof consoleEntries;
-        } catch {
-          consoleEntries = [];
-        }
-        try {
-          networkEntries = JSON.parse(out.output.network_json) as typeof networkEntries;
-        } catch {
-          networkEntries = [];
-        }
-        setPreviewSnapshot((prev) => ({
-          url: out.output.url,
-          ok: out.output.ok,
-          statusCode: out.output.status_code,
-          title: out.output.title,
-          html: prev?.html ?? '',
-          elapsedMs: out.output.elapsed_ms,
-          consoleErrors: out.output.console_errors,
-          failedRequests: out.output.failed_requests,
-          consoleEntries,
-          networkEntries,
-          screenshotDataUrl: out.output.screenshot_data_url || prev?.screenshotDataUrl || null,
-        }));
-      } else if (out.status === 'refused') {
-        notify('bad', out.message);
-      }
-    } finally {
-      setPreviewLoading(false);
-    }
-  }
-
-  async function handleRevertFile(workspaceId: number, filePath: string) {
-    await runAction(async () => {
-      const outcome = await cmdRevertFile.run({ id: workspaceId }, { file_path: filePath });
-      if (outcome.status === 'applied' && loadedFile?.workspaceId === workspaceId && loadedFile.path === filePath) {
-        void loadWorkspaceFile(workspaceId, filePath);
-      }
-      return outcome;
-    });
-  }
-
-  async function handleCopyPatch() {
-    const combined = multiRepoFilePatches.map((f) => f.patch).join('\n');
-    if (!combined.trim()) {
-      notify('info', 'No uncommitted diff lines to copy.');
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(combined);
-      notify('good', `Copied unified patch (${multiRepoFilePatches.length} file(s)) to clipboard.`);
-    } catch {
-      notify('info', `Patch ready (${combined.length} bytes).`);
-    }
-  }
+  // Wave 102: Preview, GitHub inspection, Doctor, CLI sign-in, git ops, terminal & bulk actions hook.
+  const {
+    handleInspectPrompt,
+    handleOpenQuickOpen,
+    handleInspectPr,
+    handleListActionsRuns,
+    handleInspectActionJob,
+    handleDiscoverServices,
+    handleInteractPreview,
+    handleRevertFile,
+    handleCopyPatch,
+    handleRunDoctor,
+    handleLaunchCliSignIn,
+    handleGitWorktreeOp,
+    handleSubmitLineComment,
+    handleRunTerminal,
+    handleStopTerminal,
+    handleBulkArchiveSessions,
+    handleBulkGitStageOp,
+    handleEditAndForkMessage,
+    handleInspectConflicts,
+  } = useWorkbenchPreviewAndOps({
+    activeSession,
+    focusedWorkspace,
+    focusedRepo,
+    repoList,
+    loadedFile,
+    multiRepoFilePatches,
+    sessionProcessList,
+    selectedProcessId,
+    previewPath,
+    pendingComment,
+    commentBody,
+    termCwdByWs,
+    selectedSessionIds,
+    selectedFileKeys,
+    setPromptInspector,
+    setQuickOpenFiles,
+    setQuickOpenSymbols,
+    setPrDetailById,
+    setActionsRuns,
+    setWorkflowDispatches,
+    setActiveActionDetail,
+    setActiveActionArtifacts,
+    setServicePresets,
+    setDiscoveredDbHooks,
+    setDiscoveredPorts,
+    setProcTelemetry,
+    setPreviewLoading,
+    setPreviewSnapshot,
+    setDoctorLoading,
+    setDoctorReport,
+    setSetupAccount,
+    setSigningInTarget,
+    setStagedFilesByWs,
+    setStashCountByWs,
+    setPendingComment,
+    setCommentBody,
+    setTermCommand,
+    setTerminalRunning,
+    setTermCwdByWs,
+    setTermLocationsByWs,
+    setSelectedSessionIds,
+    setBulkSessionMode,
+    setSelectedFileKeys,
+    setBulkFileMode,
+    setWorktreeConflicts,
+    setSessionParam,
+    loadWorkspaceFile,
+    notify,
+    runAction,
+    commands: {
+      cmdInspectSessionPrompt,
+      cmdSearchSymbolsAndFiles,
+      cmdInspectGithubPr,
+      cmdListGithubActionsRuns,
+      cmdInspectGithubActionJob,
+      cmdDiscoverSessionServices,
+      cmdInteractPreviewApp,
+      cmdRevertFile,
+      cmdInspectEnvironmentDoctor,
+      cmdLaunchSignIn,
+      cmdRunGitOp,
+      cmdAddDiffComment,
+      cmdRunTerminal,
+      cmdCancelTerminal,
+      bulkArchiveSession,
+      bulkGitOp,
+      cmdForkSession,
+      cmdSendPrompt,
+      cmdInspectConflicts,
+    },
+  });
 
   const isStreamingTurn =
     Boolean(optimisticTurn) || stream.turnStatus === 'streaming' ||
@@ -3464,76 +3408,6 @@ function TaksalIDE() {
     }
   }
 
-  async function handleRunDoctor(silent = false, testCodex = false) {
-    const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!targetRepoId) return;
-    setDoctorLoading(true);
-    try {
-      const out = await cmdInspectEnvironmentDoctor.run({ id: targetRepoId }, { test_codex: testCodex });
-      if (out.status === 'applied' && out.output?.report_json) {
-        try {
-          const report = JSON.parse(out.output.report_json) as EnvironmentDoctorViewReport;
-          setDoctorReport(report);
-          if (testCodex && activeSession?.runtime_kind === 'acp_codex') {
-            setSetupAccount(report.items.some(item => item.connection === 'verified') ? null : activeSession.provider_account_id);
-          }
-          if (!silent && out.output.message) notify('info', out.output.message);
-        } catch {
-          // ignore malformed JSON
-        }
-      }
-    } finally {
-      setDoctorLoading(false);
-    }
-  }
-
-  async function handleLaunchCliSignIn(target: 'acp_claude' | 'acp_codex' | 'acp_gemini' | 'tool_gh') {
-    const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!targetRepoId) return;
-    setSigningInTarget(target);
-    try {
-      const out = await cmdLaunchSignIn.run({ id: targetRepoId }, { target });
-      if (out.status === 'applied' && out.output) {
-        if (!out.output.launched && out.output.command) {
-          void navigator.clipboard?.writeText(out.output.command);
-        }
-        notify('info', out.output.message);
-      }
-    } finally {
-      setSigningInTarget(null);
-    }
-  }
-
-  async function handleGitWorktreeOp(
-    workspaceId: number,
-    op: 'inspect' | 'stage' | 'unstage' | 'stash' | 'stash_pop' | 'amend' | 'rebase',
-    opts?: { readonly filePath?: string; readonly message?: string; readonly baseBranch?: string; readonly silent?: boolean },
-  ) {
-    const out = await cmdRunGitOp.run(
-      { id: workspaceId },
-      {
-        op,
-        ...(opts?.filePath ? { file_path: opts.filePath } : {}),
-        ...(opts?.message ? { message: opts.message } : {}),
-        ...(opts?.baseBranch ? { base_branch: opts.baseBranch } : {}),
-      },
-    );
-    if (out.status === 'applied' && out.output) {
-      try {
-        const parsedStaged = JSON.parse(out.output.staged_json) as string[];
-        if (Array.isArray(parsedStaged)) {
-          setStagedFilesByWs((prev) => ({ ...prev, [workspaceId]: parsedStaged }));
-        }
-      } catch {
-        // ignore malformed staged_json
-      }
-      setStashCountByWs((prev) => ({ ...prev, [workspaceId]: out.output?.stash_count ?? 0 }));
-      if (!opts?.silent && out.output.message) {
-        notify(out.output.ok ? 'good' : 'bad', out.output.message);
-      }
-    }
-  }
-
   useEffect(() => {
     if (!autoWatchDiff || !focusedWorkspace?.id || busy) return;
     const wsId = focusedWorkspace.id;
@@ -3551,89 +3425,6 @@ function TaksalIDE() {
     doctorAutoCheckedRef.current = true;
     void handleRunDoctor(true);
   }, [repoList[0]?.id]);
-
-  async function handleSubmitLineComment(sendImmediately: boolean) {
-    if (!pendingComment || !commentBody.trim()) return;
-    const target = pendingComment;
-    const body = commentBody.trim();
-    setPendingComment(null);
-    setCommentBody('');
-    await runAction(async () => {
-      const outcome = await cmdAddDiffComment.run(
-        { id: target.workspaceId },
-        {
-          file_path: target.file,
-          line_number: target.line,
-          body,
-          session_id: activeSession?.id,
-          dispatch_immediately: sendImmediately,
-        },
-      );
-      return outcome;
-    });
-  }
-
-  async function handleRunTerminal(commandText: string) {
-    if (!focusedWorkspace || !commandText.trim()) return;
-    const wsId = focusedWorkspace.id;
-    const currentCwd = termCwdByWs[wsId] ?? '';
-    setTermCommand('');
-    setTerminalRunning(true);
-    try {
-      await runAction(async () => {
-        const outcome = await cmdRunTerminal.run(
-          { id: wsId },
-          { command: commandText.trim(), session_id: activeSession?.id, cwd_rel: currentCwd || undefined },
-        );
-        if (outcome.status === 'applied' && outcome.output) {
-          setTermCwdByWs((prev) => ({ ...prev, [wsId]: outcome.output!.cwd_rel ?? '' }));
-          try {
-            const locs = JSON.parse(outcome.output.locations_json || '[]') as ParsedTerminalLocation[];
-            setTermLocationsByWs((prev) => ({ ...prev, [wsId]: Array.isArray(locs) ? locs : [] }));
-          } catch {
-            setTermLocationsByWs((prev) => ({ ...prev, [wsId]: [] }));
-          }
-        }
-        return outcome;
-      });
-    } finally {
-      setTerminalRunning(false);
-    }
-  }
-
-  async function handleStopTerminal() {
-    if (!focusedWorkspace) return;
-    const res = await cmdCancelTerminal.run({ id: focusedWorkspace.id }, {});
-    if (res.status === 'applied' && res.output) {
-      notify(res.output.cancelled ? 'info' : 'bad', res.output.message);
-    }
-  }
-
-  async function handleBulkArchiveSessions() {
-    if (selectedSessionIds.length === 0) return;
-    const rows = selectedSessionIds.map((id) => ({ id }));
-    const summary = await bulkArchiveSession.run(rows, () => ({}));
-    setSelectedSessionIds([]);
-    setBulkSessionMode(false);
-    notify(
-      summary.failed === 0 ? 'good' : 'info',
-      `Archived ${summary.succeeded}/${summary.total} selected session(s).`,
-    );
-  }
-
-  async function handleBulkGitStageOp(op: 'stage' | 'unstage') {
-    if (selectedFileKeys.length === 0) return;
-    const selectedFiles = multiRepoFilePatches.filter((f) => selectedFileKeys.includes(f.key));
-    if (selectedFiles.length === 0) return;
-    const rows = selectedFiles.map((f) => ({ id: f.workspaceId, path: f.path }));
-    const summary = await bulkGitOp.run(rows, (row) => ({ op, file_path: row.path }));
-    setSelectedFileKeys([]);
-    setBulkFileMode(false);
-    notify(
-      summary.failed === 0 ? 'good' : 'info',
-      `${op === 'stage' ? 'Staged' : 'Unstaged'} ${summary.succeeded}/${summary.total} file(s).`,
-    );
-  }
 
   // Wave 90: Commit history, blame, hunk ops & replay/patch export hook.
   const {
@@ -3669,213 +3460,6 @@ function TaksalIDE() {
       cmdExportSessionReplay,
     },
   });
-
-  // Wave 14 + Daily-Driver Hunk Review: Keyboard-first Diff Review navigation
-  // (j/k cycle files, [/] step hunks, a accept/stage, x revert hunk, c inline comment, v Viewed, s Stage, r Pre-PR Review).
-  useEffect(() => {
-    const onDiffKey = (ev: KeyboardEvent) => {
-      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-      if (mainTab !== 'workspace' || !showDiffPane || reviewPane !== 'diff') return;
-      if (paletteOpen || modal || doctorOpen || quickOpenOpen || shortcutsOpen || inboxOpen) return;
-      const el = ev.target as HTMLElement | null;
-      if (
-        el &&
-        (el.tagName === 'INPUT' ||
-          el.tagName === 'TEXTAREA' ||
-          el.tagName === 'SELECT' ||
-          el.isContentEditable)
-      ) {
-        return;
-      }
-      const key = ev.key.toLowerCase();
-      if (key === 'j' || key === 'k') {
-        if (multiRepoFilePatches.length === 0) return;
-        ev.preventDefault();
-        const curIdx = multiRepoFilePatches.findIndex(
-          (f) => f.key === selectedDiffFile || f.path === selectedDiffFile,
-        );
-        const nextIdx =
-          key === 'j'
-            ? curIdx < 0 || curIdx >= multiRepoFilePatches.length - 1
-              ? 0
-              : curIdx + 1
-            : curIdx <= 0
-              ? multiRepoFilePatches.length - 1
-              : curIdx - 1;
-        const target = multiRepoFilePatches[nextIdx];
-        if (target) {
-          setSelectedDiffFile(target.key);
-          setActiveHunkCursor(null);
-          const cardEl = document.getElementById(`tk-diff-file-${target.key.replace(/[^a-zA-Z0-9_-]/g, '_')}`);
-          cardEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
-      } else if (ev.key === ']' || ev.key === '[') {
-        if (flatDiffHunks.length === 0) return;
-        ev.preventDefault();
-        const nextHunk = stepHunkCursor(flatDiffHunks, activeHunkCursor, ev.key === ']' ? 1 : -1);
-        if (nextHunk) {
-          setSelectedDiffFile(nextHunk.fileKey);
-          setActiveHunkCursor({ fileKey: nextHunk.fileKey, hunkIndex: nextHunk.hunkIndex });
-          setCollapsedDiffFiles((prev) => ({ ...prev, [nextHunk.fileKey]: false }));
-          setExpandedHunksByFile((prev) => ({ ...prev, [nextHunk.fileKey]: true }));
-          const domId = `tk-hunk-${nextHunk.fileKey.replace(/[^a-zA-Z0-9_-]/g, '_')}-${nextHunk.hunkIndex}`;
-          setTimeout(() => {
-            document.getElementById(domId)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-          }, 30);
-        }
-      } else if (key === 'a' && !busy) {
-        const activeHunk = activeHunkCursor
-          ? flatDiffHunks.find(
-              (h) => h.fileKey === activeHunkCursor.fileKey && h.hunkIndex === activeHunkCursor.hunkIndex,
-            )
-          : undefined;
-        if (activeHunk) {
-          ev.preventDefault();
-          void handleGitHunkOp(activeHunk.workspaceId, 'stage_hunk', activeHunk.patch).then((out) => {
-            if (out?.ok) notify('good', `Accepted hunk ${activeHunk.hunkIndex + 1} in ${activeHunk.filePath}`);
-          });
-        } else {
-          const cur =
-            multiRepoFilePatches.find((f) => f.key === selectedDiffFile || f.path === selectedDiffFile) ??
-            multiRepoFilePatches[0];
-          if (cur) {
-            ev.preventDefault();
-            void handleGitWorktreeOp(cur.workspaceId, 'stage', { filePath: cur.path });
-          }
-        }
-      } else if (key === 'x' && !busy) {
-        const activeHunk = activeHunkCursor
-          ? flatDiffHunks.find(
-              (h) => h.fileKey === activeHunkCursor.fileKey && h.hunkIndex === activeHunkCursor.hunkIndex,
-            )
-          : undefined;
-        if (activeHunk) {
-          ev.preventDefault();
-          const ok = typeof window === 'undefined' || window.confirm(`Revert hunk ${activeHunk.hunkIndex + 1} in ${activeHunk.filePath}?`);
-          if (ok) {
-            void handleGitHunkOp(activeHunk.workspaceId, 'revert_hunk', activeHunk.patch).then((out) => {
-              if (out?.ok) notify('info', `Reverted hunk ${activeHunk.hunkIndex + 1} in ${activeHunk.filePath}`);
-            });
-          }
-        }
-      } else if (key === 'c') {
-        const activeHunk = activeHunkCursor
-          ? flatDiffHunks.find(
-              (h) => h.fileKey === activeHunkCursor.fileKey && h.hunkIndex === activeHunkCursor.hunkIndex,
-            )
-          : undefined;
-        if (activeHunk) {
-          ev.preventDefault();
-          setPendingComment({
-            workspaceId: activeHunk.workspaceId,
-            file: activeHunk.filePath,
-            line: activeHunk.newStart,
-            code: activeHunk.header,
-          });
-          setCommentBody('');
-        } else {
-          const cur =
-            multiRepoFilePatches.find((f) => f.key === selectedDiffFile || f.path === selectedDiffFile) ??
-            multiRepoFilePatches[0];
-          if (cur) {
-            ev.preventDefault();
-            setPendingComment({ workspaceId: cur.workspaceId, file: cur.path, line: 1, code: '' });
-            setCommentBody('');
-          }
-        }
-      } else if (key === 'v') {
-        const cur =
-          multiRepoFilePatches.find((f) => f.key === selectedDiffFile || f.path === selectedDiffFile) ??
-          multiRepoFilePatches[0];
-        if (cur) {
-          ev.preventDefault();
-          toggleViewedFile(cur.key);
-        }
-      } else if (key === 's' && !busy) {
-        const cur =
-          multiRepoFilePatches.find((f) => f.key === selectedDiffFile || f.path === selectedDiffFile) ??
-          multiRepoFilePatches[0];
-        if (cur) {
-          ev.preventDefault();
-          const isStaged = (stagedFilesByWs[cur.workspaceId] ?? []).includes(cur.path);
-          void handleGitWorktreeOp(cur.workspaceId, isStaged ? 'unstage' : 'stage', { filePath: cur.path });
-        }
-      } else if (key === 'r' && !busy && !runningAiReview && focusedWorkspace) {
-        ev.preventDefault();
-        void handleRunAiDiffReview();
-      }
-    };
-    window.addEventListener('keydown', onDiffKey);
-    return () => window.removeEventListener('keydown', onDiffKey);
-  }, [
-    mainTab,
-    showDiffPane,
-    reviewPane,
-    paletteOpen,
-    modal,
-    doctorOpen,
-    quickOpenOpen,
-    shortcutsOpen,
-    inboxOpen,
-    multiRepoFilePatches,
-    flatDiffHunks,
-    activeHunkCursor,
-    selectedDiffFile,
-    stagedFilesByWs,
-    busy,
-    runningAiReview,
-    focusedWorkspace?.id,
-  ]);
-
-  async function handleEditAndForkMessage(
-    messageId: number,
-    editedPrompt: string,
-    createWorktree: boolean,
-  ) {
-    if (!activeSession || !editedPrompt.trim()) return;
-    await runAction(async () => {
-      const outcome = await cmdForkSession.run(
-        { id: activeSession.id },
-        {
-          title: `${activeSession.title} (fork)`.slice(0, 120),
-          create_worktree: createWorktree,
-          before_message_id: messageId,
-          runtime_kind: (activeSession.runtime_kind || 'native') as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini' | 'acp_custom',
-          permission_mode: (activeSession.permission_mode || 'ask') as 'plan' | 'ask' | 'auto',
-        },
-      );
-      if (outcome.status === 'applied' && outcome.output?.session_id) {
-        const forkedSessionId = outcome.output.session_id;
-        setSessionParam(forkedSessionId);
-        notify('good', `Forked session #${forkedSessionId} — running edited prompt…`);
-        await cmdSendPrompt.run(
-          { id: forkedSessionId },
-          {
-            prompt: editedPrompt.trim(),
-          },
-        );
-      }
-      return outcome;
-    });
-  }
-
-  async function handleInspectConflicts() {
-    if (!focusedWorkspace) return;
-    const out = await cmdInspectConflicts.run({ id: focusedWorkspace.id }, {});
-    if (out.status === 'applied') {
-      try {
-        setWorktreeConflicts(JSON.parse(out.output.conflicts_json) as ConflictedFileView[]);
-      } catch {
-        // ignore parse error
-      }
-      notify(
-        out.output.hunk_count > 0 ? 'info' : 'good',
-        out.output.hunk_count > 0
-          ? `Found ${out.output.hunk_count} conflict hunk(s) across ${out.output.file_count} file(s).`
-          : 'No merge conflict markers found in this worktree.',
-      );
-    }
-  }
 
   // Wave 1: Correlate assistant turns with captured worktree checkpoints for clickable per-turn diff chips.
   const turnDiffByMessageId = useMemo(
@@ -4461,6 +4045,33 @@ function TaksalIDE() {
       return { ...prev, [fileKey]: nextViewed };
     });
   };
+
+  // Wave 102: Keyboard-first Diff Review navigation (j/k, [/], a, x, c, v, s, r) extracted hook.
+  useWorkbenchDiffKeyboard({
+    mainTab,
+    showDiffPane,
+    reviewPane,
+    modalOpen: Boolean(paletteOpen || modal || doctorOpen || quickOpenOpen || shortcutsOpen || inboxOpen),
+    multiRepoFilePatches,
+    flatDiffHunks,
+    activeHunkCursor,
+    selectedDiffFile,
+    stagedFilesByWs,
+    busy,
+    runningAiReview,
+    focusedWorkspaceId: focusedWorkspace?.id,
+    setSelectedDiffFile,
+    setActiveHunkCursor,
+    setCollapsedDiffFiles,
+    setExpandedHunksByFile,
+    setPendingComment,
+    setCommentBody,
+    toggleViewedFile,
+    handleGitHunkOp,
+    handleGitWorktreeOp,
+    handleRunAiDiffReview,
+    notify,
+  });
 
   const toggleCollapsedDiffFile = (fileKey: string) => {
     setCollapsedDiffFiles((prev) => ({ ...prev, [fileKey]: !prev[fileKey] }));
@@ -5994,6 +5605,7 @@ function TaksalIDE() {
                           }
                         : undefined
                     }
+                    onApplyVerifiedPatch={focusedWorkspace ? handleApplyVerifiedChatPatch : undefined}
                     promptTemplates={promptTemplates}
                     activeDiffFile={selectedDiffFile ? selectedDiffFile.split(':').slice(1).join(':') : loadedFile?.path ?? null}
                     planViewSteps={planViewSteps}
@@ -6465,6 +6077,9 @@ function TaksalIDE() {
           }}
           onTestTargetFileChange={setTestTargetFile}
           onRunTestSuite={(tf) => void handleRunTestSuite(tf)}
+          onRunAutoRepairLoop={activeSession ? (tf) => void handleRunAutoRepairLoop(tf) : undefined}
+          autoRepairRunning={autoRepairRunning}
+          autoRepairDigest={autoRepairDigest}
           onStopTerminal={() => void handleStopTerminal()}
           onSwitchWorkspace={(wsId) => setScopedWorkspaceId(wsId)}
           onTermCommandChange={setTermCommand}

@@ -12,6 +12,7 @@ export type Commands = {
   addDiffComment: { target: "workspace"; targets: "one"; input: "file_path" | "line_number" | "body" | "session_id" | "dispatch_immediately"; output: CommandOutput<CommandModule["addDiffComment"]> };
   adoptDiscoveredPort: { target: "session"; targets: "one"; input: "port" | "name" | "pid"; output: CommandOutput<CommandModule["adoptDiscoveredPort"]> };
   applySessionContextPack: { target: "session"; targets: "one"; input: "slug"; output: CommandOutput<CommandModule["applySessionContextPack"]> };
+  applyVerifiedChatPatch: { target: "workspace"; targets: "one"; input: "file_path" | "new_content" | "expected_base_fingerprint" | "session_id"; output: CommandOutput<CommandModule["applyVerifiedChatPatch"]> };
   approveRequest: { target: "approval"; targets: "one"; input: "decision_note" | "always_allow" | "edited_command"; output: CommandOutput<CommandModule["approveRequest"]> };
   archiveSession: { target: "session"; targets: "one"; input: "archived"; output: CommandOutput<CommandModule["archiveSession"]> };
   archiveWorkspace: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["archiveWorkspace"]> };
@@ -49,7 +50,7 @@ export type Commands = {
   inspectCheckpointDiff: { target: "session"; targets: "one"; input: "checkpoint_id"; output: CommandOutput<CommandModule["inspectCheckpointDiff"]> };
   inspectCommitDiff: { target: "workspace"; targets: "one"; input: "sha"; output: CommandOutput<CommandModule["inspectCommitDiff"]> };
   inspectCommitHistory: { target: "workspace"; targets: "one"; input: "limit"; output: CommandOutput<CommandModule["inspectCommitHistory"]> };
-  inspectDurableWorkflows: { target: "routine"; targets: "none"; input: "limit"; output: CommandOutput<CommandModule["inspectDurableWorkflows"]> };
+  inspectDurableWorkflows: { target: "routine"; targets: "none"; input: "limit" | "maintenance_action" | "target_id" | "older_than_days"; output: CommandOutput<CommandModule["inspectDurableWorkflows"]> };
   inspectEnvironmentDoctor: { target: "repository"; targets: "one"; input: "test_codex"; output: CommandOutput<CommandModule["inspectEnvironmentDoctor"]> };
   inspectGithubActionJob: { target: "repository"; targets: "one"; input: "repo_slug" | "run_id" | "job_id"; output: CommandOutput<CommandModule["inspectGithubActionJob"]> };
   inspectGithubPr: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["inspectGithubPr"]> };
@@ -101,6 +102,7 @@ export type Commands = {
   revertWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path"; output: CommandOutput<CommandModule["revertWorktreeFile"]> };
   rewindWorktreeCheckpoint: { target: "session"; targets: "one"; input: "checkpoint_id"; output: CommandOutput<CommandModule["rewindWorktreeCheckpoint"]> };
   runAiDiffReview: { target: "workspace"; targets: "one"; input: "session_id" | "pin_comments" | "mode"; output: CommandOutput<CommandModule["runAiDiffReview"]> };
+  runAutoRepairLoop: { target: "session"; targets: "one"; input: "target_file" | "max_attempts" | "spend_cap_usd" | "auto_rollback"; output: CommandOutput<CommandModule["runAutoRepairLoop"]> };
   runBackgroundRoutineSweep: { target: "routine"; targets: "none"; input: "lookback_minutes" | "max_per_tick"; output: CommandOutput<CommandModule["runBackgroundRoutineSweep"]> };
   runCommitOp: { target: "workspace"; targets: "one"; input: "op" | "sha" | "count" | "message"; output: CommandOutput<CommandModule["runCommitOp"]> };
   runConnectorSyncSweep: { target: "connector"; targets: "none"; input: "min_interval_minutes"; output: CommandOutput<CommandModule["runConnectorSyncSweep"]> };

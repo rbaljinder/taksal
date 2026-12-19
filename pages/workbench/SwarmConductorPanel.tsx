@@ -116,6 +116,11 @@ export interface SwarmConductorPanelProps {
   readonly onOpenSession?: (sessionId: number) => void;
   readonly onRunMergeQueue?: (dryRun: boolean) => void;
   readonly onRefreshWorkflows?: () => void;
+  readonly onWorkflowMaintenance?: (input: {
+    readonly action: 'prune' | 'cancel' | 'retry' | 'redrive_job';
+    readonly targetId?: string;
+    readonly olderThanDays?: number;
+  }) => void;
 }
 
 const PRESET_GOALS = [
@@ -142,6 +147,7 @@ export function SwarmConductorPanel({
   onOpenSession,
   onRunMergeQueue,
   onRefreshWorkflows,
+  onWorkflowMaintenance,
 }: SwarmConductorPanelProps) {
   const [goal, setGoal] = useState<string>(PRESET_GOALS[0]);
   const [parallelCoders, setParallelCoders] = useState<2 | 3>(2);
@@ -281,15 +287,26 @@ export function SwarmConductorPanel({
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               {onRunMergeQueue && report.mergeBranchesQueued > 0 && (
-                <button
-                  type="button"
-                  className="tk-btn-secondary"
-                  onClick={() => onRunMergeQueue(true)}
-                  style={{ height: 24, padding: '0 9px', fontSize: 11 }}
-                  title="Dry-run Sequential Merge Queue conflict check across queued branches"
-                >
-                  Verify Merge Queue
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="tk-btn-secondary"
+                    onClick={() => onRunMergeQueue(true)}
+                    style={{ height: 24, padding: '0 9px', fontSize: 11 }}
+                    title="Dry-run Sequential Merge Queue conflict check across queued branches"
+                  >
+                    Verify Merge Queue
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-btn-secondary"
+                    onClick={() => onRunMergeQueue(false)}
+                    style={{ height: 24, padding: '0 9px', fontSize: 11, color: 'var(--status-good)' }}
+                    title="Execute Sequential Merge Queue to land all conflict-free branches"
+                  >
+                    Land All Clean
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -437,7 +454,7 @@ export function SwarmConductorPanel({
         </div>
       )}
 
-      {/* Wave 95: Mistri 1.16.0 Durable Workflows & Scheduled Jobs Inspector */}
+      {/* Wave 95 + 99: Mistri 1.17.0 Durable Workflows & Scheduled Jobs Inspector */}
       <div
         style={{
           border: '1px solid var(--line)',
@@ -451,7 +468,7 @@ export function SwarmConductorPanel({
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <strong style={{ fontSize: 12.5, color: 'var(--ink)' }}>Mistri 1.16.0 Durable Workflows &amp; Jobs</strong>
+            <strong style={{ fontSize: 12.5, color: 'var(--ink)' }}>Mistri 1.17.0 Durable Workflows &amp; Jobs</strong>
             <Badge dot tone={workflowsSnapshot?.storeReady ? 'good' : 'neutral'}>
               {workflowsSnapshot
                 ? workflowsSnapshot.storeReady
@@ -460,17 +477,31 @@ export function SwarmConductorPanel({
                 : 'pr_ci_healing_workflow@1'}
             </Badge>
           </div>
-          {onRefreshWorkflows && (
-            <button
-              type="button"
-              className="tk-ghost tk-ghost-sm"
-              disabled={workflowsLoading}
-              onClick={onRefreshWorkflows}
-              style={{ height: 22, padding: '0 8px', fontSize: 11 }}
-            >
-              {workflowsLoading ? 'Refreshing…' : 'Refresh Store'}
-            </button>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {onWorkflowMaintenance && (
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                disabled={workflowsLoading}
+                onClick={() => onWorkflowMaintenance({ action: 'prune', olderThanDays: 7 })}
+                style={{ height: 22, padding: '0 8px', fontSize: 11 }}
+                title="Prune completed Mistri 1.17.0 workflows & succeeded jobs older than 7 days"
+              >
+                Prune 7d
+              </button>
+            )}
+            {onRefreshWorkflows && (
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                disabled={workflowsLoading}
+                onClick={onRefreshWorkflows}
+                style={{ height: 22, padding: '0 8px', fontSize: 11 }}
+              >
+                {workflowsLoading ? 'Refreshing…' : 'Refresh Store'}
+              </button>
+            )}
+          </div>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10 }}>
@@ -534,9 +565,29 @@ export function SwarmConductorPanel({
                   <span style={{ color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {inst.workflow} · {inst.key}
                   </span>
-                  <Badge dot tone={inst.state === 'waiting' ? 'warning' : inst.state === 'completed' ? 'good' : 'info'}>
-                    {inst.state}
-                  </Badge>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                    <Badge dot tone={inst.state === 'waiting' ? 'warning' : inst.state === 'completed' ? 'good' : 'info'}>
+                      {inst.state}
+                    </Badge>
+                    {onWorkflowMaintenance && (inst.state === 'failed' || inst.state === 'diverged') && (
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-xs"
+                        onClick={() => onWorkflowMaintenance({ action: 'retry', targetId: inst.id })}
+                      >
+                        Retry
+                      </button>
+                    )}
+                    {onWorkflowMaintenance && (inst.state === 'running' || inst.state === 'waiting') && (
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-xs"
+                        onClick={() => onWorkflowMaintenance({ action: 'cancel', targetId: inst.id })}
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))
             ) : (

@@ -1,14 +1,32 @@
 /**
- * Wave 95: Mistri 1.16.0 Durable Workflow & Scheduled Job Inspector
+ * Wave 95 + Wave 99 (Mistri 1.17.0 `@mistriwork/mistri/maintenance`):
+ * Native Durable Workflow & Scheduled Job Inspector + Maintenance Engine
  * (`server/durableWorkflowInspector.ts`).
  *
- * Reads live durable workflow instances (`__mistri_workflow_instance`) and scheduled job
- * executions (`__mistri_job_job`) directly from the local Mistri SQLite database in
- * read-only mode, returning a structured snapshot for Cluster Studio / Routines.
+ * Uses Mistri 1.17.0's official `@mistriwork/mistri/maintenance` APIs:
+ * - `inspectWorkflows` / `inspectJobs`
+ * - `cancelWorkflow` / `retryWorkflow` / `redriveJobs`
+ * - `pruneJobs` / `pruneWorkflows` (bounded retention cleanup)
+ * with graceful fallback if the target SQLite database has not been bootstrapped yet.
  */
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import {
+  cancelWorkflow,
+  inspectJobs,
+  inspectWorkflows,
+  pruneJobs,
+  pruneWorkflows,
+  redriveJobs,
+  retryWorkflow,
+} from '@mistriwork/mistri/maintenance';
+
+export const TAKSAL_JOB_POLICY = {
+  namespace: 'taksal_jobs',
+  maxAttempts: 3,
+  leaseMs: 60_000,
+  maxInFlight: 1,
+} as const;
 
 export interface RegisteredWorkflowSpec {
   readonly name: string;
@@ -53,6 +71,7 @@ export interface DurableJobRunRow {
 
 export interface DurableWorkflowSnapshot {
   readonly dbPath: string;
+  readonly mistriVersion: string;
   readonly storeReady: boolean;
   readonly inspectedAt: string;
   readonly registeredWorkflows: readonly RegisteredWorkflowSpec[];
@@ -68,6 +87,16 @@ export interface DurableWorkflowSnapshot {
   };
 }
 
+export interface DurableMaintenanceResult {
+  readonly ok: boolean;
+  readonly action: 'prune' | 'cancel' | 'retry' | 'redrive_job';
+  readonly prunedJobs?: number;
+  readonly prunedWorkflows?: number;
+  readonly targetId?: string;
+  readonly outcome?: string;
+  readonly summary: string;
+}
+
 export const TAKSAL_REGISTERED_WORKFLOWS: readonly RegisteredWorkflowSpec[] = [
   {
     name: 'pr_ci_healing_workflow',
@@ -75,7 +104,8 @@ export const TAKSAL_REGISTERED_WORKFLOWS: readonly RegisteredWorkflowSpec[] = [
     triggerEvent: 'taksal.pr_ci_attention@1',
     approvalGate: 'approve_pr_ci_fix',
     runAs: 'taksal-scheduler',
-    description: 'Suspends durably at w.waitForApproval() until an operator approves CI remediation, then dispatches triage.',
+    description:
+      'Suspends durably at w.waitForApproval() until an operator approves CI remediation, then dispatches triage.',
   },
 ];
 
@@ -98,10 +128,10 @@ export function resolveMistriDbPath(explicitPath?: string): string {
   return resolve(process.cwd(), 'taksal.db');
 }
 
-export function inspectDurableWorkflowsSnapshot(options?: {
+export async function inspectDurableWorkflowsSnapshot(options?: {
   readonly dbPath?: string;
   readonly limit?: number;
-}): DurableWorkflowSnapshot {
+}): Promise<DurableWorkflowSnapshot> {
   const dbPath = resolveMistriDbPath(options?.dbPath);
   const limit = Math.max(1, Math.min(50, options?.limit ?? 20));
   const inspectedAt = new Date().toISOString();
@@ -109,6 +139,7 @@ export function inspectDurableWorkflowsSnapshot(options?: {
   if (!existsSync(dbPath)) {
     return {
       dbPath,
+      mistriVersion: '1.17.0',
       storeReady: false,
       inspectedAt,
       registeredWorkflows: TAKSAL_REGISTERED_WORKFLOWS,
@@ -119,78 +150,57 @@ export function inspectDurableWorkflowsSnapshot(options?: {
     };
   }
 
-  let db: DatabaseSync | null = null;
   try {
-    db = new DatabaseSync(dbPath, { readOnly: true });
-    const tables = new Set(
-      (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name),
-    );
-    const hasWorkflowTable = tables.has('__mistri_workflow_instance');
-    const hasJobTable = tables.has('__mistri_job_job');
+    const where = { sqlite: dbPath } as const;
+    const [wfPage, jobPage] = await Promise.all([
+      inspectWorkflows(where, TAKSAL_JOB_POLICY, { limit }),
+      inspectJobs(where, TAKSAL_JOB_POLICY, { limit }),
+    ]);
 
-    const instances: DurableWorkflowInstanceRow[] = [];
-    if (hasWorkflowTable) {
-      const rows = db
-        .prepare(
-          `SELECT id, workflow, version, key, state, current_step, wait_event, wake_at, problem, created_at, updated_at
-           FROM "__mistri_workflow_instance"
-           ORDER BY updated_at DESC
-           LIMIT ?`,
-        )
-        .all(limit) as Record<string, unknown>[];
-      for (const r of rows) {
-        const rawState = String(r.state || 'running');
-        const state: DurableWorkflowInstanceRow['state'] =
-          rawState === 'waiting' ||
-          rawState === 'completed' ||
-          rawState === 'failed' ||
-          rawState === 'diverged' ||
-          rawState === 'cancelled'
-            ? rawState
-            : 'running';
-        instances.push({
-          id: String(r.id),
-          workflow: String(r.workflow),
-          version: Number(r.version) || 1,
-          key: String(r.key),
-          state,
-          currentStep: r.current_step != null ? String(r.current_step) : null,
-          waitEvent: r.wait_event != null ? String(r.wait_event) : null,
-          wakeAt: r.wake_at != null ? msToIso(r.wake_at) : null,
-          problem: r.problem != null ? String(r.problem) : null,
-          createdAt: msToIso(r.created_at),
-          updatedAt: msToIso(r.updated_at),
-        });
-      }
-    }
+    const instances: DurableWorkflowInstanceRow[] = wfPage.rows.map((r) => {
+      const rec = r as unknown as Record<string, unknown>;
+      const rawState = String(rec.state || 'running');
+      const state: DurableWorkflowInstanceRow['state'] =
+        rawState === 'waiting' ||
+        rawState === 'completed' ||
+        rawState === 'failed' ||
+        rawState === 'diverged' ||
+        rawState === 'cancelled'
+          ? rawState
+          : 'running';
+      return {
+        id: String(rec.id),
+        workflow: String(rec.workflow),
+        version: Number(rec.version) || 1,
+        key: String(rec.key ?? ''),
+        state,
+        currentStep: rec.currentStep != null ? String(rec.currentStep) : null,
+        waitEvent: rec.waitEvent != null ? String(rec.waitEvent) : null,
+        wakeAt: rec.wakeAt != null ? msToIso(rec.wakeAt) : null,
+        problem: rec.problem != null ? String(rec.problem) : null,
+        createdAt: msToIso(rec.createdAt),
+        updatedAt: msToIso(rec.updatedAt),
+      };
+    });
 
-    const recentJobs: DurableJobRunRow[] = [];
-    if (hasJobTable) {
-      const rows = db
-        .prepare(
-          `SELECT id, job, state, attempts, max_attempts, last_code, run_at, updated_at
-           FROM "__mistri_job_job"
-           ORDER BY updated_at DESC
-           LIMIT ?`,
-        )
-        .all(limit) as Record<string, unknown>[];
-      for (const r of rows) {
-        recentJobs.push({
-          id: String(r.id),
-          job: String(r.job),
-          state: String(r.state || 'scheduled'),
-          attempts: Number(r.attempts) || 0,
-          maxAttempts: Number(r.max_attempts) || 3,
-          lastCode: r.last_code != null ? String(r.last_code) : null,
-          runAt: msToIso(r.run_at),
-          updatedAt: msToIso(r.updated_at),
-        });
-      }
-    }
+    const recentJobs: DurableJobRunRow[] = jobPage.rows.map((r) => {
+      const rec = r as unknown as Record<string, unknown>;
+      return {
+        id: String(rec.id),
+        job: String(rec.job),
+        state: String(rec.state || 'scheduled'),
+        attempts: Number(rec.attempts) || 0,
+        maxAttempts: Number(rec.maxAttempts) || 3,
+        lastCode: rec.lastCode != null ? String(rec.lastCode) : null,
+        runAt: msToIso(rec.runAt),
+        updatedAt: msToIso(rec.updatedAt),
+      };
+    });
 
     return {
       dbPath,
-      storeReady: hasWorkflowTable && hasJobTable,
+      mistriVersion: '1.17.0',
+      storeReady: true,
       inspectedAt,
       registeredWorkflows: TAKSAL_REGISTERED_WORKFLOWS,
       registeredJobs: TAKSAL_REGISTERED_JOBS,
@@ -207,6 +217,7 @@ export function inspectDurableWorkflowsSnapshot(options?: {
   } catch {
     return {
       dbPath,
+      mistriVersion: '1.17.0',
       storeReady: false,
       inspectedAt,
       registeredWorkflows: TAKSAL_REGISTERED_WORKFLOWS,
@@ -215,11 +226,107 @@ export function inspectDurableWorkflowsSnapshot(options?: {
       recentJobs: [],
       counts: { running: 0, waitingApproval: 0, completed: 0, failed: 0, recentJobRuns: 0 },
     };
-  } finally {
-    try {
-      db?.close();
-    } catch {
-      // ignore
+  }
+}
+
+/**
+ * Execute bounded Mistri 1.17.0 maintenance operations (`prune`, `cancel`, `retry`, `redrive_job`)
+ * against the local SQLite durable workflow & job store.
+ */
+export async function runDurableWorkflowMaintenance(options: {
+  readonly action: 'prune' | 'cancel' | 'retry' | 'redrive_job';
+  readonly targetId?: string;
+  readonly olderThanDays?: number;
+  readonly operator?: string;
+  readonly dbPath?: string;
+}): Promise<DurableMaintenanceResult> {
+  const dbPath = resolveMistriDbPath(options.dbPath);
+  const operator = options.operator?.trim() || 'local-operator';
+  if (!existsSync(dbPath)) {
+    return {
+      ok: false,
+      action: options.action,
+      summary: `Mistri SQLite store not found at ${dbPath}.`,
+    };
+  }
+  const where = { sqlite: dbPath } as const;
+
+  try {
+    if (options.action === 'prune') {
+      const days = Math.max(1, Math.min(365, options.olderThanDays ?? 7));
+      const olderThanMs = days * 24 * 60 * 60 * 1000;
+      const [jobsRes, wfRes] = await Promise.all([
+        pruneJobs(where, TAKSAL_JOB_POLICY, { olderThanMs, batch: 200 }),
+        pruneWorkflows(where, TAKSAL_JOB_POLICY, { olderThanMs, batch: 200 }),
+      ]);
+      return {
+        ok: true,
+        action: 'prune',
+        prunedJobs: jobsRes.pruned,
+        prunedWorkflows: wfRes.pruned,
+        summary: `Mistri 1.17.0 maintenance pruned ${jobsRes.pruned} old job(s) and ${wfRes.pruned} completed workflow(s) older than ${days}d.`,
+      };
     }
+
+    if (options.action === 'cancel') {
+      if (!options.targetId?.trim()) {
+        return { ok: false, action: 'cancel', summary: 'Workflow instance ID is required to cancel.' };
+      }
+      const res = await cancelWorkflow(where, TAKSAL_JOB_POLICY, {
+        id: options.targetId.trim(),
+        operator,
+      });
+      return {
+        ok: true,
+        action: 'cancel',
+        targetId: options.targetId.trim(),
+        outcome: res.outcome,
+        summary: `Workflow ${options.targetId.trim()}: ${res.outcome} (state: ${res.state}).`,
+      };
+    }
+
+    if (options.action === 'retry') {
+      if (!options.targetId?.trim()) {
+        return { ok: false, action: 'retry', summary: 'Workflow instance ID is required to retry.' };
+      }
+      const res = await retryWorkflow(where, TAKSAL_JOB_POLICY, {
+        id: options.targetId.trim(),
+        operator,
+        appId: 'taksal',
+      });
+      return {
+        ok: true,
+        action: 'retry',
+        targetId: options.targetId.trim(),
+        outcome: String((res as unknown as Record<string, unknown>).state ?? 'retried'),
+        summary: `Re-queued workflow ${options.targetId.trim()} from its last good step.`,
+      };
+    }
+
+    if (options.action === 'redrive_job') {
+      if (!options.targetId?.trim()) {
+        return { ok: false, action: 'redrive_job', summary: 'Job ID is required to redrive.' };
+      }
+      const res = await redriveJobs(where, TAKSAL_JOB_POLICY, {
+        ids: [options.targetId.trim()],
+        operator,
+      });
+      return {
+        ok: true,
+        action: 'redrive_job',
+        targetId: options.targetId.trim(),
+        outcome: `${res.length} redriven`,
+        summary: `Redrove ${res.length} failed job(s) with a fresh retry budget.`,
+      };
+    }
+
+    return { ok: false, action: options.action, summary: 'Unsupported maintenance action.' };
+  } catch (err) {
+    return {
+      ok: false,
+      action: options.action,
+      targetId: options.targetId,
+      summary: `Maintenance ${options.action} failed: ${err instanceof Error ? err.message : String(err)}`,
+    };
   }
 }

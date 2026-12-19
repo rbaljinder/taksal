@@ -701,6 +701,7 @@ export const resources = {
       inspectSessionHygiene: action('Inspect context hygiene & stale pins', { command: 'inspectSessionHygiene' }),
       compactAndContinueSession: action('Compact & continue into fresh session', { command: 'compactAndContinueSession' }),
       runModelShootout: action('Run parallel Model Shootout Lab', { command: 'runModelShootout' }),
+      runAutoRepairLoop: action('Run bounded Auto-Repair Loop', { command: 'runAutoRepairLoop' }),
     },
   },
 
@@ -813,6 +814,7 @@ export const resources = {
       runAiDiffReview: action('Run pre-PR diff review', { command: 'runAiDiffReview' }),
       runGitHunkOp: action('Stage/revert diff hunk or apply patch', { command: 'runGitHunkOp' }),
       cancelTerminalCommand: action('Stop running terminal command', { command: 'cancelTerminalCommand' }),
+      applyVerifiedChatPatch: action('Apply verified chat patch', { command: 'applyVerifiedChatPatch' }),
     },
   },
 } satisfies Resources;

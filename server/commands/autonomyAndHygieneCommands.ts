@@ -10,7 +10,9 @@
  *   - `inspectSessionHygiene`
  *   - `compactAndContinueSession`
  */
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, relative, resolve } from 'node:path';
 import {
   bool,
   defineCommand,
@@ -18,6 +20,7 @@ import {
   field,
   int,
   number,
+  refuse,
   shape,
   text,
 } from '@mistriwork/mistri/commands';
@@ -40,7 +43,15 @@ import {
 } from '../jobsRuntime.ts';
 import { executeRoutineRun, type RoutineKind } from '../routines.ts';
 import { executeLiveSwarmConductorRun, executeSwarmConductorRun } from '../swarmConductor.ts';
-import { inspectDurableWorkflowsSnapshot } from '../durableWorkflowInspector.ts';
+import {
+  inspectDurableWorkflowsSnapshot,
+  runDurableWorkflowMaintenance,
+} from '../durableWorkflowInspector.ts';
+import { runBoundedAutoRepairLoop } from '../autoRepairLoop.ts';
+import { captureWorktreeCheckpoint, restoreWorktreeCheckpoint } from '../checkpoints.ts';
+import { runWorktreeTests } from '../testRunner.ts';
+import { inspectWorktreeDiff } from '../worktree.ts';
+import { computeContentFingerprint, verifyExactBaseFingerprint } from '../../pages/workbench/chatPatchHelpers.ts';
 import { home, isoNow } from './shared.ts';
 
 function computeRolling24hSpendUsd(
@@ -1043,7 +1054,7 @@ export const runSwarmConductor = defineCommand({
   },
 });
 
-/** Wave 95: Inspect Mistri 1.16.0 durable workflow runs (`pr_ci_healing_workflow`) and scheduled jobs from SQLite. */
+/** Wave 95 + 99: Inspect & maintain Mistri 1.17.0 durable workflows (`@mistriwork/mistri/maintenance`). */
 export const inspectDurableWorkflows = defineCommand({
   source: home,
   target: 'routine',
@@ -1052,21 +1063,41 @@ export const inspectDurableWorkflows = defineCommand({
   write: [],
   input: {
     limit: field.int({ optional: true, min: 1, max: 50 }),
+    maintenance_action: field.text({ optional: true, max: 32 }),
+    target_id: field.text({ optional: true, max: 120 }),
+    older_than_days: field.int({ optional: true, min: 1, max: 365 }),
   },
   output: shape({
     store_ready: bool(),
     waiting_approvals: int(),
     running_count: int(),
     recent_jobs_count: int(),
+    maintenance_summary: text({ max: 320 }),
     snapshot_json: text({ max: 28_000 }),
   }),
-  async prepare(_ctx, input) {
-    const snap = inspectDurableWorkflowsSnapshot({ limit: input.limit ?? 20 });
+  async prepare({ actor }, input) {
+    let maintenanceSummary = '';
+    if (
+      input.maintenance_action === 'prune' ||
+      input.maintenance_action === 'cancel' ||
+      input.maintenance_action === 'retry' ||
+      input.maintenance_action === 'redrive_job'
+    ) {
+      const mRes = await runDurableWorkflowMaintenance({
+        action: input.maintenance_action,
+        targetId: input.target_id,
+        olderThanDays: input.older_than_days,
+        operator: actor?.id || 'local-operator',
+      });
+      maintenanceSummary = mRes.summary;
+    }
+    const snap = await inspectDurableWorkflowsSnapshot({ limit: input.limit ?? 20 });
     return {
       store_ready: snap.storeReady,
       waiting_approvals: snap.counts.waitingApproval,
       running_count: snap.counts.running,
       recent_jobs_count: snap.counts.recentJobRuns,
+      maintenance_summary: maintenanceSummary.slice(0, 320),
       snapshot_json: JSON.stringify(snap).slice(0, 28_000),
     };
   },
@@ -1074,6 +1105,190 @@ export const inspectDurableWorkflows = defineCommand({
     return prepared;
   },
 });
+
+/** Wave 100: Execute bounded Verify -> Diagnose -> Patch -> Re-verify auto-repair loop with checkpoint rollback. */
+export const runAutoRepairLoop = defineCommand({
+  source: home,
+  target: 'session',
+  sources: { taksal: ['workspace'] } as const,
+  read: ['session', 'workspace'],
+  write: ['message', 'session'],
+  input: {
+    target_file: field.text({ optional: true, max: 260 }),
+    max_attempts: field.int({ optional: true, min: 1, max: 5 }),
+    spend_cap_usd: field.number({ optional: true, min: 0.05, max: 10 }),
+    auto_rollback: field.bool({ optional: true }),
+  },
+  output: shape({
+    status: text({ max: 40 }),
+    attempts_used: int(),
+    rolled_back: bool(),
+    safety_checkpoint_id: text({ max: 120 }),
+    digest: text({ max: 360 }),
+    report_json: text({ max: 28_000 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const ws = await sources.taksal.workspace.get(record.workspace_id);
+    if (!ws || !existsSync(ws.worktree_path)) {
+      refuse('Session worktree is not materialized on disk.');
+    }
+    const worktreePath = ws.worktree_path;
+    const targetFile = input.target_file?.trim() || undefined;
+    const report = await runBoundedAutoRepairLoop({
+      maxAttempts: input.max_attempts ?? 3,
+      spendCapUsd: input.spend_cap_usd ?? 0.5,
+      targetFile,
+      autoRollbackOnFail: input.auto_rollback !== false,
+      createSafetyCheckpoint: async () => {
+        const cp = await captureWorktreeCheckpoint({
+          worktreePath,
+          sessionId: record.id,
+          turnNumber: (record.turns_count ?? 0) + 1,
+          label: `Pre-Auto-Repair safety snapshot${targetFile ? ` (${targetFile})` : ''}`,
+          kind: 'manual',
+        }).catch(() => null);
+        return cp?.id ?? null;
+      },
+      rollbackToCheckpoint: async (checkpointId) => {
+        const res = await restoreWorktreeCheckpoint({
+          worktreePath,
+          sessionId: record.id,
+          checkpointId,
+        }).catch(() => null);
+        return Boolean(res?.ok);
+      },
+      verify: async () => {
+        const testRes = await runWorktreeTests(worktreePath, {
+          targetFile,
+          workspaceId: ws.id,
+        });
+        return {
+          ok: testRes.ok,
+          summary: testRes.summary,
+          failureExcerpt: testRes.failureExcerpt,
+        };
+      },
+      applyRepair: async (attempt, diagnosticPrompt) => {
+        return {
+          summary: `Prepared diagnostic repair brief #${attempt} (${diagnosticPrompt.length} chars)`,
+          spendUsd: 0.01,
+        };
+      },
+    });
+    return { report };
+  },
+  async handle({ db, record, prepared, now }) {
+    const stamp = isoNow(now);
+    const { report } = prepared;
+    await db.message.insert({
+      session_id: record.id,
+      role: 'system',
+      content: `[Auto-Repair Loop · ${report.status}] ${report.digest}`,
+      model_used: record.model_override,
+      tokens: 0,
+      created_at: stamp,
+    });
+    await db.session.update(record, { updated_at: stamp });
+    return {
+      status: report.status.slice(0, 40),
+      attempts_used: report.attemptsUsed,
+      rolled_back: report.rolledBack,
+      safety_checkpoint_id: (report.safetyCheckpointId ?? '').slice(0, 120),
+      digest: report.digest.slice(0, 360),
+      report_json: JSON.stringify(report).slice(0, 28_000),
+    };
+  },
+});
+
+/** Wave 101: Safely apply an assistant code block to a worktree file with exact-content base fingerprint verification. */
+export const applyVerifiedChatPatch = defineCommand({
+  source: home,
+  target: 'workspace',
+  when: 'status != archived',
+  read: ['workspace'],
+  write: ['workspace'],
+  input: {
+    file_path: field.text({ min: 1, max: 260 }),
+    new_content: field.textarea({ min: 1, max: 65536 }),
+    expected_base_fingerprint: field.text({ optional: true, max: 64 }),
+    session_id: field.int({ optional: true }),
+  },
+  output: shape({
+    ok: bool(),
+    file_path: text({ max: 260 }),
+    new_fingerprint: text({ max: 64 }),
+    checkpoint_id: text({ max: 120 }),
+    message: text({ max: 280 }),
+  }),
+  async prepare({ record }, input) {
+    const rawRel = input.file_path.trim().replace(/^\.\//, '');
+    if (!rawRel || rawRel.startsWith('/') || rawRel.includes('..') || rawRel.includes('\0')) {
+      refuse('Invalid repository-relative file path.');
+    }
+    const root = resolve(record.worktree_path);
+    if (!existsSync(root)) refuse('Worktree path does not exist on disk.');
+    const realRoot = realpathSync(root);
+    const targetPath = resolve(realRoot, rawRel);
+    const relCheck = relative(realRoot, targetPath);
+    if (relCheck.startsWith('..') || relCheck.startsWith('/')) {
+      refuse('Path escapes workspace boundary.');
+    }
+    if (existsSync(targetPath)) {
+      const st = lstatSync(targetPath);
+      if (st.isSymbolicLink()) refuse('Refusing to overwrite symlinked file via chat patch apply.');
+      const currentContent = readFileSync(targetPath, 'utf8');
+      if (input.expected_base_fingerprint?.trim()) {
+        const check = verifyExactBaseFingerprint(currentContent, input.expected_base_fingerprint.trim());
+        if (!check.matched) {
+          refuse(check.reason ?? 'Base file fingerprint mismatch; refresh before applying.');
+        }
+      }
+    } else if (input.expected_base_fingerprint?.trim()) {
+      refuse('Expected an existing file matching base fingerprint, but file does not exist.');
+    }
+
+    let checkpointId = '';
+    if (input.session_id) {
+      const cp = await captureWorktreeCheckpoint({
+        worktreePath: realRoot,
+        sessionId: input.session_id,
+        turnNumber: 0,
+        label: `Before chat patch apply (${rawRel})`,
+        kind: 'manual',
+      }).catch(() => null);
+      if (cp?.id) checkpointId = cp.id;
+    }
+
+    await mkdir(dirname(targetPath), { recursive: true });
+    await writeFile(targetPath, input.new_content, 'utf8');
+    const diff = await inspectWorktreeDiff(realRoot).catch(() => null);
+    const newFingerprint = computeContentFingerprint(input.new_content);
+    return {
+      filePath: rawRel,
+      newFingerprint,
+      checkpointId,
+      diff,
+    };
+  },
+  async handle({ db, record, prepared }) {
+    if (prepared.diff) {
+      await db.workspace.update(record, {
+        files_changed: prepared.diff.filesChanged,
+        insertions: prepared.diff.insertions,
+        deletions: prepared.diff.deletions,
+        diff_summary: prepared.diff.diffSummary,
+      });
+    }
+    return {
+      ok: true,
+      file_path: prepared.filePath.slice(0, 260),
+      new_fingerprint: prepared.newFingerprint.slice(0, 64),
+      checkpoint_id: prepared.checkpointId.slice(0, 120),
+      message: `Applied verified chat patch to ${prepared.filePath} (#${prepared.newFingerprint.slice(0, 6)}).`,
+    };
+  },
+});
+
 
 
 

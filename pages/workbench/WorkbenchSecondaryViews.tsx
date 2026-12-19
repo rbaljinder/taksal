@@ -248,8 +248,8 @@ export interface WorkbenchSecondaryViewsProps {
     >;
     readonly cmdInspectDurableWorkflows: CommandRunner<
       Record<string, never>,
-      { limit?: number },
-      { readonly snapshot_json?: string }
+      { limit?: number; maintenance_action?: string; target_id?: string; older_than_days?: number },
+      { readonly snapshot_json?: string; readonly maintenance_summary?: string }
     >;
     readonly cmdRunRoutineNow: CommandRunner<{ id: number }, { trigger_source: string }>;
     readonly cmdToggleRoutine: CommandRunner<{ id: number }, Record<string, never>>;
@@ -634,6 +634,29 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
         workflowsSnapshot={workflowsSnapshot}
         workflowsLoading={workflowsLoading}
         onRefreshWorkflows={() => void refreshWorkflows()}
+        onWorkflowMaintenance={({ action, targetId, olderThanDays }) => {
+          void runAction(async () => {
+            setWorkflowsLoading(true);
+            try {
+              const out = await commands.cmdInspectDurableWorkflows.run(
+                {},
+                {
+                  limit: 20,
+                  maintenance_action: action,
+                  ...(targetId ? { target_id: targetId } : {}),
+                  ...(olderThanDays != null ? { older_than_days: olderThanDays } : {}),
+                },
+              );
+              if (out.status === 'applied' && out.output?.snapshot_json) {
+                setWorkflowsSnapshot(JSON.parse(out.output.snapshot_json) as DurableWorkflowSnapshotUi);
+                if (out.output.maintenance_summary) notify('good', out.output.maintenance_summary);
+              }
+              return out;
+            } finally {
+              setWorkflowsLoading(false);
+            }
+          });
+        }}
         onLaunchSwarm={({ goal, parallelCoders, mode }) => {
           const repoId = focusedRepo?.id ?? repoList[0]?.id;
           if (!repoId) {

@@ -4531,7 +4531,7 @@ test('Wave 95: Live Worktree Swarm Conductor provisions worktrees, streams SSE &
     assert.equal(events[0], 'dag_start');
     assert.equal(events[events.length - 1], 'dag_done');
 
-    const wfSnap = inspectDurableWorkflowsSnapshot({ dbPath: join(process.cwd(), 'taksal.db'), limit: 10 });
+    const wfSnap = await inspectDurableWorkflowsSnapshot({ dbPath: join(process.cwd(), 'taksal.db'), limit: 10 });
     assert.ok(wfSnap.registeredWorkflows.some((w) => w.name === 'pr_ci_healing_workflow'));
     assert.equal(wfSnap.registeredJobs.length, 3);
   } finally {
@@ -4632,6 +4632,85 @@ test('Wave 98: Bundle & source monolith performance budget gate passes', async (
   assert.equal(parsed.ok, true);
   assert.ok(parsed.checks.some((c) => c.name.includes('workbench.page.tsx') && c.ok));
   assert.ok(parsed.checks.some((c) => c.name.includes('commands.ts') && c.ok));
+});
+
+test('Wave 99: Mistri 1.17.0 maintenance APIs (inspect, prune, doctor store hygiene)', async () => {
+  const { inspectDurableWorkflowsSnapshot, runDurableWorkflowMaintenance, TAKSAL_JOB_POLICY } = await import(
+    '../server/durableWorkflowInspector.ts'
+  );
+  const { runDoctorAutoRemediation } = await import('../server/doctorFix.ts');
+
+  assert.equal(TAKSAL_JOB_POLICY.leaseMs, 60_000);
+  const snap = await inspectDurableWorkflowsSnapshot({ limit: 25 });
+  assert.ok(snap.inspectedAt.length > 0);
+  assert.ok(Array.isArray(snap.instances));
+  assert.ok(Array.isArray(snap.recentJobs));
+
+  const pruneOut = await runDurableWorkflowMaintenance({ action: 'prune', olderThanDays: 7 });
+  assert.equal(pruneOut.action, 'prune');
+  assert.equal(typeof pruneOut.summary, 'string');
+
+  const doctor = runDoctorAutoRemediation(process.cwd(), { dryRun: true });
+  assert.ok(doctor.steps.some((s) => s.id === 'mistri-store-hygiene'));
+});
+
+test('Wave 100: Live Auto-Repair Loop command and Swarm Conductor landing controls are registered', async () => {
+  const cmds = await import('../commands.ts');
+  const { readFileSync } = await import('node:fs');
+  assert.ok(cmds.runAutoRepairLoop, 'runAutoRepairLoop command exported');
+  const panelSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'SwarmConductorPanel.tsx'), 'utf8');
+  assert.ok(panelSrc.includes('Land All Clean'));
+  assert.ok(panelSrc.includes('Prune 7d'));
+  const runnerSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'TestRunnerPanel.tsx'), 'utf8');
+  assert.ok(runnerSrc.includes('onRunAutoRepairLoop'));
+  assert.ok(runnerSrc.includes('autoRepairDigest'));
+});
+
+test('Wave 101: Verified Chat Patch apply command enforces base fingerprint & path containment and InlineCodeEditBar supports Split diff', async () => {
+  const { computeContentFingerprint, verifyExactBaseFingerprint } = await import('../pages/workbench/chatPatchHelpers.ts');
+  const { applyLineRangeReplacement } = await import('../pages/workbench/editorTabsHelpers.ts');
+  const cmds = await import('../commands.ts');
+  const { readFileSync } = await import('node:fs');
+
+  assert.ok(cmds.applyVerifiedChatPatch, 'applyVerifiedChatPatch command exported');
+  const original = 'export const v = 1;\n';
+  const fp = computeContentFingerprint(original);
+  assert.equal(verifyExactBaseFingerprint(original, fp).matched, true);
+  assert.equal(verifyExactBaseFingerprint('export const v = 2;\n', fp).matched, false);
+
+  const replaced = applyLineRangeReplacement('line1\nline2\nline3', 2, 2, 'line2_updated');
+  assert.deepEqual(replaced.removedLines, ['line2']);
+  assert.deepEqual(replaced.addedLines, ['line2_updated']);
+
+  const inlineSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'InlineCodeEditBar.tsx'), 'utf8');
+  assert.ok(inlineSrc.includes("diffLayout === 'split'"));
+  const chatSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'ChatThreadView.tsx'), 'utf8');
+  assert.ok(chatSrc.includes('Apply to Worktree'));
+});
+
+test('Wave 102: Monolith Diet Round 2 extraction and Tauri desktop tray/deep-link helpers', async () => {
+  const { readFileSync, existsSync } = await import('node:fs');
+  const sessionLaunch = await import('../server/commands/sessionLaunchCommands.ts');
+  assert.ok(sessionLaunch.createWorkspace);
+  assert.ok(sessionLaunch.launchRace);
+  assert.ok(sessionLaunch.startSession);
+  assert.ok(sessionLaunch.startFolderSession);
+  assert.ok(sessionLaunch.browseLocalFolders);
+
+  assert.equal(existsSync(join(process.cwd(), 'pages', 'workbench', 'useWorkbenchPreviewAndOps.ts')), true);
+  assert.equal(existsSync(join(process.cwd(), 'pages', 'workbench', 'useWorkbenchDiffKeyboard.ts')), true);
+
+  const wbLines = readFileSync(join(process.cwd(), 'pages', 'workbench.page.tsx'), 'utf8').split('\n').length;
+  const cmdLines = readFileSync(join(process.cwd(), 'commands.ts'), 'utf8').split('\n').length;
+  assert.ok(wbLines <= 6550, `Expected workbench.page.tsx <= 6550 lines, got ${wbLines}`);
+  assert.ok(cmdLines <= 2350, `Expected commands.ts <= 2350 lines, got ${cmdLines}`);
+
+  const tauriSrc = readFileSync(join(process.cwd(), 'desktop', 'src-tauri', 'src', 'main.rs'), 'utf8');
+  assert.ok(tauriSrc.includes('fn format_tray_status_tooltip('));
+  assert.ok(tauriSrc.includes('fn build_approval_notification_payload('));
+  assert.ok(tauriSrc.includes('taksal://workspace/'));
+  assert.ok(tauriSrc.includes('taksal://file/'));
+  assert.ok(tauriSrc.includes('TrayIconBuilder::with_id("taksal-tray")'));
 });
 
 

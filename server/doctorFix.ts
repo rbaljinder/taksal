@@ -143,16 +143,34 @@ export function runDoctorAutoRemediation(
   if (existsSync(distAppPath)) {
     steps.push({
       id: 'prebuilt-dist',
-      label: 'Prebuilt Mistri dist/ bundle',
+      label: 'Prebuilt Mistri 1.17.0 dist/ bundle',
       status: 'ok',
       detail: 'dist/app.json is present for fast prebuilt startup.',
     });
   } else {
     steps.push({
       id: 'prebuilt-dist',
-      label: 'Prebuilt Mistri dist/ bundle',
+      label: 'Prebuilt Mistri 1.17.0 dist/ bundle',
       status: 'warning',
       detail: 'dist/app.json not found. Run `npm run build` for fast prebuilt launches.',
+    });
+  }
+
+  // 5. Mistri 1.17.0 durable SQLite store presence check
+  const dbPath = join(root, 'taksal.db');
+  if (existsSync(dbPath)) {
+    steps.push({
+      id: 'mistri-store-hygiene',
+      label: 'Mistri 1.17.0 durable SQLite store',
+      status: 'ok',
+      detail: 'taksal.db present (supports @mistriwork/mistri/maintenance job & workflow pruning).',
+    });
+  } else {
+    steps.push({
+      id: 'mistri-store-hygiene',
+      label: 'Mistri 1.17.0 durable SQLite store',
+      status: 'ok',
+      detail: 'No local taksal.db yet; stores will be auto-provisioned on first `taksal start`.',
     });
   }
 
@@ -172,3 +190,4 @@ export function runDoctorAutoRemediation(
       : `Doctor --fix complete: ${fixedCount} remediated, ${okCount} already ok, ${warningCount} warning(s).`,
   };
 }
+

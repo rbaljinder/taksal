@@ -22,8 +22,8 @@ const BUDGETS = {
   workbenchJsGzipKb: 950,
   workbenchCssGzipKb: 120,
   serverCommandsRawKb: 2600,
-  workbenchPageLines: 6900,
-  commandsTsLines: 2850,
+  workbenchPageLines: 6550,
+  commandsTsLines: 2350,
 };
 
 function countLines(relPath) {

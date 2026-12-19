@@ -40,6 +40,9 @@ export interface TestRunnerPanelProps {
   readonly onRunTests: (targetFile?: string) => void;
   readonly onStopTests?: () => void;
   readonly onSendFailureToAgent: (prompt: string) => void;
+  readonly onRunAutoRepairLoop?: (targetFile?: string) => void;
+  readonly autoRepairRunning?: boolean;
+  readonly autoRepairDigest?: string | null;
   readonly onOpenSourceFile?: (filePath: string, line?: number) => void;
 }
 
@@ -53,6 +56,9 @@ export function TestRunnerPanel({
   onRunTests,
   onStopTests,
   onSendFailureToAgent,
+  onRunAutoRepairLoop,
+  autoRepairRunning = false,
+  autoRepairDigest = null,
   onOpenSourceFile,
 }: TestRunnerPanelProps) {
   const [liveOutput, setLiveOutput] = useState('');
@@ -121,7 +127,7 @@ export function TestRunnerPanel({
           type="button"
           className="tk-primary-cta"
           style={{ height: 28, fontSize: 11.5, padding: '0 11px' }}
-          disabled={disabled || running}
+          disabled={disabled || running || autoRepairRunning}
           onClick={() => onRunTests(targetFile.trim() || undefined)}
         >
           {running ? `Running… ${elapsedSec.toFixed(1)}s` : targetFile.trim() ? 'Run Target File' : 'Run Test Suite'}
@@ -131,7 +137,7 @@ export function TestRunnerPanel({
             type="button"
             className="tk-btn-secondary"
             style={{ height: 28, fontSize: 11.5, padding: '0 10px' }}
-            disabled={disabled}
+            disabled={disabled || autoRepairRunning}
             onClick={() => {
               onTargetFileChange(firstFailedFile);
               onRunTests(firstFailedFile);
@@ -156,6 +162,7 @@ export function TestRunnerPanel({
               type="button"
               className="tk-btn-secondary"
               style={{ height: 28, fontSize: 11.5, padding: '0 10px', color: 'var(--status-critical)' }}
+              disabled={autoRepairRunning}
               onClick={() => onSendFailureToAgent(report.fixPrompt)}
             >
               Fix Failing Test →
@@ -164,8 +171,13 @@ export function TestRunnerPanel({
               type="button"
               className="tk-ghost tk-ghost-sm"
               style={{ height: 28, fontSize: 11.5, padding: '0 9px', fontFamily: 'var(--mono)' }}
+              disabled={disabled || autoRepairRunning}
               title="Launch bounded Verify -> Diagnose -> Patch -> Re-verify loop (max 3 attempts, checkpoint safety rollback)"
               onClick={() => {
+                if (onRunAutoRepairLoop) {
+                  onRunAutoRepairLoop(firstFailedFile || targetFile.trim() || undefined);
+                  return;
+                }
                 const hotspots =
                   stackLocations.length > 0
                     ? `\nStacktrace hotspots: ${stackLocations.map((l) => `${l.file}:${l.line}`).join(', ')}`
@@ -175,11 +187,28 @@ export function TestRunnerPanel({
                 );
               }}
             >
-              Auto-Repair (3×)
+              {autoRepairRunning ? 'Auto-Repairing…' : 'Auto-Repair (3×)'}
             </button>
           </>
         )}
       </div>
+
+      {autoRepairDigest && (
+        <div
+          style={{
+            padding: '6px 10px',
+            borderRadius: 'var(--radius)',
+            border: '1px solid color-mix(in srgb, var(--accent) 40%, var(--line))',
+            background: 'color-mix(in srgb, var(--accent) 7%, var(--raised))',
+            fontSize: 11.5,
+            fontFamily: 'var(--mono)',
+            color: 'var(--ink)',
+            whiteSpace: 'pre-wrap',
+          }}
+        >
+          {autoRepairDigest}
+        </div>
+      )}
 
       {running && (
         <pre

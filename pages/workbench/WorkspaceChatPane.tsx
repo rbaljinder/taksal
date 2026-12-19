@@ -103,6 +103,11 @@ export interface WorkspaceChatPaneProps {
   readonly onEditAndForkMessage: (messageId: number, editedPrompt: string, createWorktree: boolean) => Promise<void>;
   readonly turnDiffByMessageId: Readonly<Record<string, TurnDiffBadge>>;
   readonly onApplyPatchBlock?: (patchText: string) => void;
+  readonly onApplyVerifiedPatch?: (block: {
+    readonly filePath: string;
+    readonly content: string;
+    readonly snippetFingerprint: string;
+  }) => Promise<boolean> | void;
   readonly promptTemplates: readonly PromptTemplateUiItem[];
   readonly activeDiffFile: string | null;
   readonly planViewSteps: readonly PlanStep[];
@@ -521,6 +526,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
               turnDiffByMessageId={turnDiffByMessageId}
               onInspectTurnDiff={(cpId) => onOpenCheckpoints(cpId)}
               onApplyPatchBlock={onApplyPatchBlock}
+              onApplyVerifiedPatch={props.onApplyVerifiedPatch}
               emptyContext={{
                 repoName: focusedRepoName,
                 branch: focusedWorkspace?.branch,

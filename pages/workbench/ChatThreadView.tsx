@@ -722,6 +722,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   turnDiffBadge,
   onInspectTurnDiff,
   onApplyPatchBlock,
+  onApplyVerifiedPatch,
 }: {
   readonly msg: AgentThreadMessage;
   readonly themeMode: 'dark' | 'light';
@@ -741,14 +742,26 @@ const ChatMessageRow = memo(function ChatMessageRow({
   readonly turnDiffBadge?: { readonly checkpointId: string; readonly filesChanged: number; readonly label: string } | null;
   readonly onInspectTurnDiff?: (checkpointId: string) => void;
   readonly onApplyPatchBlock?: (patchText: string) => void;
+  readonly onApplyVerifiedPatch?: (block: {
+    readonly filePath: string;
+    readonly content: string;
+    readonly snippetFingerprint: string;
+  }) => Promise<boolean> | void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [copiedFileFp, setCopiedFileFp] = useState<string | null>(null);
+  const [applyingFileFp, setApplyingFileFp] = useState<string | null>(null);
+  const [appliedFileFp, setAppliedFileFp] = useState<string | null>(null);
   const [editingFork, setEditingFork] = useState(false);
   const [forkDraft, setForkDraft] = useState('');
   const [forkWorktree, setForkWorktree] = useState(true);
   const [forkSubmitting, setForkSubmitting] = useState(false);
   const isStreaming = Boolean(msg.streaming);
   const segments = useMemo(() => parseStreamingMarkdownSegments(msg.content || ''), [msg.content]);
+  const fencedFileBlocks = useMemo(
+    () => (isStreaming ? [] : extractFencedFileCodeBlocks(msg.content || '')),
+    [msg.content, isStreaming],
+  );
 
   const handleCopy = () => {
     if (!msg.content || !navigator.clipboard) return;
@@ -1000,6 +1013,95 @@ const ChatMessageRow = memo(function ChatMessageRow({
             ),
           )}
           {isStreaming && <span className="tk-stream-caret" aria-hidden="true" />}
+          {!isStreaming && fencedFileBlocks.length > 0 && (
+            <div
+              style={{
+                marginTop: 8,
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: 6,
+                paddingTop: 6,
+                borderTop: '1px solid var(--line)',
+              }}
+            >
+              {fencedFileBlocks.slice(0, 4).map((blk) => (
+                <div
+                  key={`${blk.filePath}:${blk.snippetFingerprint}`}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '2px 7px',
+                    borderRadius: 6,
+                    border: '1px solid var(--line)',
+                    background: 'var(--raised)',
+                    fontSize: 11,
+                    fontFamily: 'var(--mono)',
+                  }}
+                >
+                  <span style={{ color: 'var(--ink)' }}>{blk.filePath}</span>
+                  <span style={{ color: 'var(--ink-muted)', fontSize: 10 }}>
+                    {blk.lineCount}L · #{blk.snippetFingerprint.slice(0, 6)}
+                  </span>
+                  {onApplyVerifiedPatch && (
+                    <button
+                      type="button"
+                      className="tk-btn-secondary"
+                      style={{ height: 20, fontSize: 10.5, padding: '0 6px' }}
+                      disabled={applyingFileFp === blk.snippetFingerprint}
+                      onClick={async () => {
+                        setApplyingFileFp(blk.snippetFingerprint);
+                        try {
+                          const ok = await onApplyVerifiedPatch({
+                            filePath: blk.filePath,
+                            content: blk.content,
+                            snippetFingerprint: blk.snippetFingerprint,
+                          });
+                          if (ok !== false) {
+                            setAppliedFileFp(blk.snippetFingerprint);
+                            window.setTimeout(() => setAppliedFileFp(null), 2400);
+                          }
+                        } finally {
+                          setApplyingFileFp(null);
+                        }
+                      }}
+                      title={`Checkpoint worktree & safely apply verified snippet to ${blk.filePath}`}
+                    >
+                      {applyingFileFp === blk.snippetFingerprint
+                        ? 'Applying…'
+                        : appliedFileFp === blk.snippetFingerprint
+                          ? 'Applied ✓'
+                          : 'Apply to Worktree'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-xs"
+                    onClick={() => onOpenFileRef(blk.filePath)}
+                    title={`Open ${blk.filePath} in code editor`}
+                  >
+                    Open
+                  </button>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-xs"
+                    onClick={() => {
+                      try {
+                        void navigator.clipboard?.writeText(blk.content);
+                        setCopiedFileFp(blk.snippetFingerprint);
+                        window.setTimeout(() => setCopiedFileFp(null), 1600);
+                      } catch {
+                        // ignore clipboard errors
+                      }
+                    }}
+                    title="Copy verified snippet content"
+                  >
+                    {copiedFileFp === blk.snippetFingerprint ? 'Copied ✓' : 'Copy'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1069,6 +1171,7 @@ export function ChatThreadView({
   turnDiffByMessageId,
   onInspectTurnDiff,
   onApplyPatchBlock,
+  onApplyVerifiedPatch,
   emptyContext,
   onPickStarter,
 }: {
@@ -1093,6 +1196,11 @@ export function ChatThreadView({
   >;
   readonly onInspectTurnDiff?: (checkpointId: string) => void;
   readonly onApplyPatchBlock?: (patchText: string) => void;
+  readonly onApplyVerifiedPatch?: (block: {
+    readonly filePath: string;
+    readonly content: string;
+    readonly snippetFingerprint: string;
+  }) => Promise<boolean> | void;
   readonly emptyContext?: {
     readonly repoName?: string;
     readonly branch?: string;
@@ -1245,6 +1353,7 @@ export function ChatThreadView({
             turnDiffBadge={turnDiffByMessageId?.[String(msg.id)] ?? null}
             onInspectTurnDiff={onInspectTurnDiff}
             onApplyPatchBlock={onApplyPatchBlock}
+            onApplyVerifiedPatch={onApplyVerifiedPatch}
           />
         ))}
       </div>

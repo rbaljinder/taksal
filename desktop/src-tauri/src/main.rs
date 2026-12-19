@@ -73,6 +73,9 @@ fn parse_taksal_deep_link(raw_url: &str, port: u16) -> Option<String> {
         ["session", id] if id.chars().all(|c| c.is_ascii_digit()) => {
             Some(format!("http://127.0.0.1:{port}/?session={id}"))
         }
+        ["workspace", id] if id.chars().all(|c| c.is_ascii_digit()) => {
+            Some(format!("http://127.0.0.1:{port}/?workspace={id}"))
+        }
         ["pr", owner, repo, num] if num.chars().all(|c| c.is_ascii_digit()) => Some(format!(
             "http://127.0.0.1:{port}/?view=github&pr={owner}/{repo}%23{num}"
         )),
@@ -87,9 +90,46 @@ fn parse_taksal_deep_link(raw_url: &str, port: u16) -> Option<String> {
                 Some(format!("http://127.0.0.1:{port}/?view={safe}"))
             }
         }
+        ["file", rest_parts @ ..] if !rest_parts.is_empty() => {
+            let joined = rest_parts.join("/");
+            if joined.contains("..") || joined.contains('\0') {
+                return None;
+            }
+            let encoded = joined.replace(' ', "%20");
+            Some(format!("http://127.0.0.1:{port}/?file={encoded}"))
+        }
         ["approvals"] => Some(format!("http://127.0.0.1:{port}/?view=cluster&focus=approvals")),
         _ => Some(format!("http://127.0.0.1:{port}/")),
     }
+}
+
+/// Format live system tray tooltip summarizing pending `Needs You` approvals & autonomy state.
+fn format_tray_status_tooltip(pending_approvals: usize, active_runs: usize, paused: bool) -> String {
+    let state = if paused { "Autonomy Paused" } else { "Autonomy Active" };
+    if pending_approvals > 0 {
+        format!("Taksal · {pending_approvals} Needs You · {active_runs} active · {state}")
+    } else if active_runs > 0 {
+        format!("Taksal · {active_runs} active · {state}")
+    } else {
+        format!("Taksal — Multi-Agent Coding Workbench ({state})")
+    }
+}
+
+/// Build clean, bounded native OS notification title & body for a `Needs You` approval event.
+fn build_approval_notification_payload(tool: &str, preview: &str) -> (String, String) {
+    let clean_tool = tool.trim();
+    let label = if clean_tool.is_empty() { "tool" } else { clean_tool };
+    let title = format!("Taksal · Needs You ({label})");
+    let collapsed: String = preview.split_whitespace().collect::<Vec<_>>().join(" ");
+    let body = if collapsed.is_empty() {
+        "An agent action requires your approval.".to_string()
+    } else if collapsed.chars().count() > 140 {
+        let clipped: String = collapsed.chars().take(137).collect();
+        format!("{clipped}...")
+    } else {
+        collapsed
+    };
+    (title, body)
 }
 
 fn focus_and_navigate(app_handle: &AppHandle, target_url: Option<&str>) {
@@ -147,6 +187,10 @@ fn spawn_approval_notification_poller(app_handle: AppHandle, port: u16) {
                     .or_else(|| json.get("data"))
                     .and_then(|v| v.as_array());
                 if let Some(list) = items {
+                    if let Some(tray) = app_handle.tray_by_id("taksal-tray") {
+                        let tooltip = format_tray_status_tooltip(list.len(), 0, false);
+                        let _ = tray.set_tooltip(Some(tooltip));
+                    }
                     for item in list {
                         let id = item.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
                         if id <= 0 {
@@ -162,11 +206,12 @@ fn spawn_approval_notification_poller(app_handle: AppHandle, port: u16) {
                                 .get("command_preview")
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("An agent action requires your approval.");
+                            let (title, body) = build_approval_notification_payload(tool, preview);
                             let _ = app_handle
                                 .notification()
                                 .builder()
-                                .title(format!("Taksal · Needs You ({tool})"))
-                                .body(preview)
+                                .title(title)
+                                .body(body)
                                 .show();
                         }
                     }
@@ -251,8 +296,8 @@ fn main() {
                 &[&show, &approvals, &toggle_autonomy, &open_browser, &sep, &quit],
             )?;
 
-            let _tray = TrayIconBuilder::new()
-                .tooltip("Taksal — Multi-Agent Coding Workbench")
+            let _tray = TrayIconBuilder::with_id("taksal-tray")
+                .tooltip(format_tray_status_tooltip(0, 0, false))
                 .menu(&menu)
                 .on_menu_event(move |app_handle, event| match event.id.as_ref() {
                     "show" => focus_and_navigate(app_handle, None),
@@ -313,13 +358,19 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_taksal_deep_link;
+    use super::{
+        build_approval_notification_payload, format_tray_status_tooltip, parse_taksal_deep_link,
+    };
 
     #[test]
     fn routes_taksal_deep_links() {
         assert_eq!(
             parse_taksal_deep_link("taksal://session/42", 4111).as_deref(),
             Some("http://127.0.0.1:4111/?session=42")
+        );
+        assert_eq!(
+            parse_taksal_deep_link("taksal://workspace/9", 4111).as_deref(),
+            Some("http://127.0.0.1:4111/?workspace=9")
         );
         assert_eq!(
             parse_taksal_deep_link("taksal://pr/rbaljinder/taksal/12", 4111).as_deref(),
@@ -330,8 +381,28 @@ mod tests {
             Some("http://127.0.0.1:4111/?view=routines")
         );
         assert_eq!(
+            parse_taksal_deep_link("taksal://file/server/agent.ts", 4111).as_deref(),
+            Some("http://127.0.0.1:4111/?file=server/agent.ts")
+        );
+        assert_eq!(parse_taksal_deep_link("taksal://file/../etc/passwd", 4111), None);
+        assert_eq!(
             parse_taksal_deep_link("taksal://approvals", 4111).as_deref(),
             Some("http://127.0.0.1:4111/?view=cluster&focus=approvals")
         );
+    }
+
+    #[test]
+    fn formats_tray_tooltip_and_approval_notification() {
+        assert_eq!(
+            format_tray_status_tooltip(2, 1, false),
+            "Taksal · 2 Needs You · 1 active · Autonomy Active"
+        );
+        assert_eq!(
+            format_tray_status_tooltip(0, 0, true),
+            "Taksal — Multi-Agent Coding Workbench (Autonomy Paused)"
+        );
+        let (title, body) = build_approval_notification_payload("run_command", "  npm   run\nbuild  ");
+        assert_eq!(title, "Taksal · Needs You (run_command)");
+        assert_eq!(body, "npm run build");
     }
 }

@@ -42,6 +42,7 @@ export function InlineCodeEditBar({
   );
   const [instruction, setInstruction] = useState(initialInstruction);
   const [directMode, setDirectMode] = useState(false);
+  const [diffLayout, setDiffLayout] = useState<'unified' | 'split'>('unified');
   const initialSlice = useMemo(() => {
     const lines = content.split('\n');
     return lines.slice(Math.max(0, startLine - 1), Math.min(lines.length, endLine)).join('\n');
@@ -53,6 +54,8 @@ export function InlineCodeEditBar({
     const applied = applyLineRangeReplacement(content, startLine, endLine, replacementText);
     return {
       nextContent: applied.nextContent,
+      removedLines: applied.removedLines,
+      addedLines: applied.addedLines,
       diff: buildInlineEditUnifiedDiff({
         path,
         startLine,
@@ -128,6 +131,28 @@ export function InlineCodeEditBar({
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {directMode && (
+            <div className="tk-seg-track" style={{ height: 24 }}>
+              <button
+                type="button"
+                className="tk-seg"
+                data-active={diffLayout === 'unified' ? 'true' : undefined}
+                onClick={() => setDiffLayout('unified')}
+                style={{ fontSize: 10.5, padding: '0 7px' }}
+              >
+                Unified
+              </button>
+              <button
+                type="button"
+                className="tk-seg"
+                data-active={diffLayout === 'split' ? 'true' : undefined}
+                onClick={() => setDiffLayout('split')}
+                style={{ fontSize: 10.5, padding: '0 7px' }}
+              >
+                Split
+              </button>
+            </div>
+          )}
           <button
             type="button"
             className="tk-ghost tk-ghost-sm"
@@ -186,7 +211,7 @@ export function InlineCodeEditBar({
             onValueChange={setReplacementText}
             rows={5}
           />
-          {preview && (
+          {preview && diffLayout === 'unified' && (
             <pre
               style={{
                 margin: 0,
@@ -202,6 +227,80 @@ export function InlineCodeEditBar({
             >
               {preview.diff}
             </pre>
+          )}
+          {preview && diffLayout === 'split' && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: 6,
+                maxHeight: 165,
+                overflow: 'auto',
+              }}
+            >
+              <div
+                style={{
+                  borderRadius: 7,
+                  border: '1px solid color-mix(in srgb, var(--status-critical) 30%, var(--line))',
+                  background: 'color-mix(in srgb, var(--status-critical) 5%, var(--bg))',
+                  overflow: 'auto',
+                }}
+              >
+                <div
+                  style={{
+                    padding: '3px 8px',
+                    fontSize: 10,
+                    fontFamily: 'var(--mono)',
+                    color: 'var(--status-critical)',
+                    borderBottom: '1px solid var(--line)',
+                  }}
+                >
+                  Before (L{startLine}–{endLine}, −{preview.removedLines.length})
+                </div>
+                <pre
+                  style={{
+                    margin: 0,
+                    padding: '6px 8px',
+                    fontFamily: 'var(--mono)',
+                    fontSize: 10.5,
+                    lineHeight: 1.45,
+                  }}
+                >
+                  {preview.removedLines.join('\n') || '(empty)'}
+                </pre>
+              </div>
+              <div
+                style={{
+                  borderRadius: 7,
+                  border: '1px solid color-mix(in srgb, var(--status-good) 32%, var(--line))',
+                  background: 'color-mix(in srgb, var(--status-good) 5%, var(--bg))',
+                  overflow: 'auto',
+                }}
+              >
+                <div
+                  style={{
+                    padding: '3px 8px',
+                    fontSize: 10,
+                    fontFamily: 'var(--mono)',
+                    color: 'var(--status-good)',
+                    borderBottom: '1px solid var(--line)',
+                  }}
+                >
+                  After (+{preview.addedLines.length})
+                </div>
+                <pre
+                  style={{
+                    margin: 0,
+                    padding: '6px 8px',
+                    fontFamily: 'var(--mono)',
+                    fontSize: 10.5,
+                    lineHeight: 1.45,
+                  }}
+                >
+                  {preview.addedLines.join('\n') || '(empty)'}
+                </pre>
+              </div>
+            </div>
           )}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
             <button type="button" className="tk-ghost tk-ghost-sm" onClick={onClose}>
