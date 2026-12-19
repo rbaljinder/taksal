@@ -7,11 +7,13 @@
  * - Uses Mistri 1.14 native `<Badge dot />` status pills, highlights the slowest span,
  *   and flags consecutive-tool thrashing loops.
  */
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Badge } from '@mistriwork/mistri/primitives';
 import {
+  buildGenAiOtelExport,
   buildTurnTraceWaterfall,
   formatSpanDuration,
+  genAiOperationName,
   type TraceSpanInput,
   type TraceSpanKind,
 } from './traceWaterfallHelpers.ts';
@@ -20,6 +22,9 @@ export interface TraceWaterfallPanelProps {
   readonly title?: string;
   readonly spans: readonly TraceSpanInput[];
   readonly maxVisible?: number;
+  readonly sessionId?: number;
+  readonly model?: string | null;
+  readonly costUsd?: number | null;
 }
 
 function spanBarColor(kind: TraceSpanKind, status: 'ok' | 'running' | 'error'): string {
@@ -42,8 +47,26 @@ export function TraceWaterfallPanel({
   title = 'Turn & Tool Latency Waterfall',
   spans,
   maxVisible = 16,
+  sessionId,
+  model,
+  costUsd,
 }: TraceWaterfallPanelProps) {
+  const [copiedOtel, setCopiedOtel] = useState(false);
   const summary = useMemo(() => buildTurnTraceWaterfall(spans.slice(-maxVisible)), [spans, maxVisible]);
+  const chatSpanCount = useMemo(
+    () => summary.spans.filter((sp) => genAiOperationName(sp.kind) === 'gen_ai.chat').length,
+    [summary.spans],
+  );
+  const toolSpanCount = summary.spanCount - chatSpanCount;
+
+  function handleCopyOtel() {
+    const payload = JSON.stringify(buildGenAiOtelExport(summary, { sessionId, model, costUsd }), null, 2);
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(payload).catch(() => {});
+    }
+    setCopiedOtel(true);
+    window.setTimeout(() => setCopiedOtel(false), 1800);
+  }
 
   return (
     <div
@@ -74,17 +97,34 @@ export function TraceWaterfallPanel({
               ? `${summary.spanCount} spans · ${formatSpanDuration(summary.totalDurationMs)}`
               : 'Idle · 0 spans'}
           </Badge>
+          {summary.spanCount > 0 && (
+            <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+              OTel: {chatSpanCount} gen_ai.chat · {toolSpanCount} gen_ai.tool
+            </span>
+          )}
         </div>
-        {summary.slowestSpan ? (
-          <span style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-            Bottleneck: <strong style={{ color: 'var(--ink)' }}>{summary.slowestSpan.label}</strong> (
-            {formatSpanDuration(summary.slowestSpan.durationMs)})
-          </span>
-        ) : (
-          <span style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-            Run a turn or tool call to record proportional span latencies
-          </span>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {summary.slowestSpan ? (
+            <span style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+              Bottleneck: <strong style={{ color: 'var(--ink)' }}>{summary.slowestSpan.label}</strong> (
+              {formatSpanDuration(summary.slowestSpan.durationMs)})
+            </span>
+          ) : (
+            <span style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+              Run a turn or tool call to record proportional span latencies
+            </span>
+          )}
+          {summary.spanCount > 0 && (
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              onClick={handleCopyOtel}
+              style={{ height: 22, padding: '0 7px', fontSize: 10.5, fontFamily: 'var(--mono)' }}
+            >
+              {copiedOtel ? 'Copied OTel ✓' : 'Copy OTel JSON'}
+            </button>
+          )}
+        </div>
       </div>
 
       {summary.thrashingAlert && (

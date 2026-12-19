@@ -509,6 +509,7 @@ export const resources = {
       openDesktopAppWindow: action('Open as Standalone App Window', { command: 'openDesktopAppWindow' }),
       inspectEnvironmentDoctor: action('Environment & Provider Doctor', { command: 'inspectEnvironmentDoctor' }),
       launchCliSignIn: action('Launch CLI Sign-In', { command: 'launchCliSignIn' }),
+      runSwarmConductor: action('Launch Autonomous Swarm DAG', { command: 'runSwarmConductor' }),
     },
   },
 

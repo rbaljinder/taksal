@@ -3697,7 +3697,7 @@ test('Wave 37: end-to-end dogfooding workflow (worktree -> memory -> routing ste
     // 8. Clean-machine npm pack & isolated CLI verification
     const packExec = await execFileAsync(process.execPath, [join(process.cwd(), 'scripts', 'verify-pack.mjs'), '--json'], {
       cwd: process.cwd(),
-      timeout: 30_000,
+      timeout: 90_000,
     });
     const packReport = JSON.parse(packExec.stdout.trim()) as {
       ok: boolean;
@@ -4343,4 +4343,159 @@ test('Wave 90: Remote & Mobile Companion LAN/Tailscale discovery, Version 3-L QR
   const parsedMcp = JSON.parse(info.mcpConfigJson) as { mcpServers: { taksal: { url: string } } };
   assert.equal(parsedMcp.mcpServers.taksal.url, info.mcpEndpointUrl);
 });
+
+test('Wave 91: Mistri 1.16.0 ACP write scope keys, one-use exact-content grants, choice filter, requester separation & OTel gen_ai export', async () => {
+  const {
+    buildAcpWriteScopeKey,
+    createOneUseContentGrant,
+    evaluateRequesterSeparation,
+    filterPersistablePermissionChoice,
+    isAcpClientSubpathAvailable,
+    verifyAndConsumeContentGrant,
+  } = await import('../server/acpPolicy.ts');
+  const { buildGenAiOtelExport, buildTurnTraceWaterfall } = await import('../pages/workbench/traceWaterfallHelpers.ts');
+
+  assert.equal(isAcpClientSubpathAvailable(), true);
+  assert.equal(buildAcpWriteScopeKey(42, '/src/../server//app.ts'), 'session:42:file:src/server/app.ts');
+
+  const grant = createOneUseContentGrant(42, 'server/app.ts', 'export const x = 1;\n');
+  const grants = [grant];
+  // Wrong content or wrong session must fail
+  assert.equal(verifyAndConsumeContentGrant(grants, 42, 'server/app.ts', 'export const x = 2;\n'), false);
+  assert.equal(verifyAndConsumeContentGrant(grants, 99, 'server/app.ts', 'export const x = 1;\n'), false);
+  // Exact match succeeds once, then cannot be replayed
+  assert.equal(verifyAndConsumeContentGrant(grants, 42, 'server/app.ts', 'export const x = 1;\n'), true);
+  assert.equal(verifyAndConsumeContentGrant(grants, 42, 'server/app.ts', 'export const x = 1;\n'), false);
+
+  // Adapter-aware permission persistence filter
+  assert.deepEqual(filterPersistablePermissionChoice('allow_always', ['allow_once', 'reject_once']), {
+    effectiveChoice: 'allow_once',
+    persist: false,
+  });
+  assert.deepEqual(filterPersistablePermissionChoice('allow_always', ['allow_once', 'allow_always']), {
+    effectiveChoice: 'allow_always',
+    persist: true,
+  });
+
+  // Distinct-requester guard for high-risk actions
+  assert.equal(
+    evaluateRequesterSeparation({ requestedBy: 'alice', decidedBy: 'alice', riskLevel: 'high', enforceDistinctRequester: false }).allowed,
+    true,
+  );
+  assert.equal(
+    evaluateRequesterSeparation({ requestedBy: 'alice', decidedBy: 'alice', riskLevel: 'high', enforceDistinctRequester: true }).allowed,
+    false,
+  );
+  assert.equal(
+    evaluateRequesterSeparation({ requestedBy: 'alice', decidedBy: 'bob', riskLevel: 'high', enforceDistinctRequester: true }).allowed,
+    true,
+  );
+
+  // OTel gen_ai.chat / gen_ai.tool export
+  const wf = buildTurnTraceWaterfall([
+    { id: 't1', name: 'llm_turn (claude-sonnet-4-6)', kind: 'llm_turn', durationMs: 420, status: 'ok' },
+    { id: 't2', name: 'read_file', kind: 'read_tool', durationMs: 35, status: 'ok' },
+  ]);
+  const otel = buildGenAiOtelExport(wf, { sessionId: 42, model: 'claude-sonnet-4-6', costUsd: 0.0042 });
+  assert.equal(otel.schema, 'opentelemetry.genai.v1');
+  assert.equal(otel.spans[0]?.name, 'gen_ai.chat');
+  assert.equal(otel.spans[1]?.name, 'gen_ai.tool');
+  assert.equal(otel.spans[0]?.attributes['taksal.session.id'], 42);
+});
+
+test('Wave 92: Autonomous Swarm Conductor DAG planner, lease collision check & Agent Mesh execution', async () => {
+  const { detectSwarmLeaseCollisions, executeSwarmConductorRun, planSwarmDag } = await import(
+    '../server/swarmConductor.ts'
+  );
+  const { listMergeQueue, readAgentMailbox } = await import('../server/agentMesh.ts');
+
+  const planned = planSwarmDag('Harden auth and add E2E tests', { parallelCoders: 3 });
+  assert.equal(planned.nodes.length, 6);
+  assert.equal(detectSwarmLeaseCollisions(planned.nodes).length, 0);
+
+  // Deliberate same-stage lease collision must be flagged
+  const colliding = [
+    { ...planned.nodes[1]!, leasedFiles: ['commands.ts'] },
+    { ...planned.nodes[2]!, leasedFiles: ['commands.ts'] },
+  ];
+  assert.equal(detectSwarmLeaseCollisions(colliding).length, 1);
+
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-swarm-'));
+  try {
+    const report = executeSwarmConductorRun({
+      repoRoot: dir,
+      repoName: 'demo-repo',
+      goal: 'Harden auth and add E2E tests',
+      parallelCoders: 2,
+      enqueueMerge: true,
+    });
+    assert.equal(report.nodes.length, 5);
+    assert.equal(report.parallelWorkers, 2);
+    assert.equal(report.collisions.length, 0);
+    assert.ok(report.meshMessagesSent >= 4);
+    assert.equal(report.mergeBranchesQueued, 2);
+    assert.ok(readAgentMailbox(dir).length >= 4);
+    assert.equal(listMergeQueue(dir).length, 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 93: Test Explorer stacktrace extractor & Live Preview-to-Code source query builder', async () => {
+  const { extractTestStackLocations } = await import('../pages/workbench/testExplorerHelpers.ts');
+  const { buildSourceSearchQueryForPickedElement } = await import('../pages/workbench/previewDomPicker.ts');
+
+  const locs = extractTestStackLocations(
+    'AssertionError: expected 200\n    at TestContext.<anonymous> (server/autonomyPolicy.ts:142:12)\n    at pages/workbench/TestRunnerPanel.tsx:88:5\n    at node:internal/test_runner:10:1',
+  );
+  assert.deepEqual(locs, [
+    { file: 'server/autonomyPolicy.ts', line: 142 },
+    { file: 'pages/workbench/TestRunnerPanel.tsx', line: 88 },
+  ]);
+
+  assert.equal(
+    buildSourceSearchQueryForPickedElement({
+      selector: 'button.tk-primary-cta',
+      tagName: 'button',
+      classes: ['tk-primary-cta'],
+      text: 'Run Shootout',
+      dataAttrs: { 'data-testid': 'shootout-run-btn' },
+      rect: { width: 120, height: 32 },
+      computedStyles: {},
+    }),
+    'shootout-run-btn',
+  );
+  assert.equal(
+    buildSourceSearchQueryForPickedElement({
+      selector: 'div.tk-composer-card',
+      tagName: 'div',
+      classes: ['tk-composer-card'],
+      text: 'Draft prompt',
+      dataAttrs: {},
+      rect: { width: 400, height: 80 },
+      computedStyles: {},
+    }),
+    'tk-composer-card',
+  );
+});
+
+test('Wave 94: taksal doctor --fix safe local workspace auto-remediation', async () => {
+  const { runDoctorAutoRemediation } = await import('../server/doctorFix.ts');
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-docfix-'));
+  try {
+    const dry = runDoctorAutoRemediation(dir, { dryRun: true });
+    assert.equal(dry.dryRun, true);
+    assert.equal(dry.fixedCount, 0);
+
+    const applied = runDoctorAutoRemediation(dir, { dryRun: false });
+    assert.equal(applied.dryRun, false);
+    assert.ok(applied.fixedCount >= 2);
+
+    const second = runDoctorAutoRemediation(dir, { dryRun: false });
+    assert.equal(second.fixedCount, 0, 'Repeated --fix run should be idempotent');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 

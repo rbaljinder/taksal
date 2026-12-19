@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import { layoutPoint, TextField } from '@mistriwork/mistri/page';
 import {
   buildPickedElementPrompt,
+  buildSourceSearchQueryForPickedElement,
   injectDomPickerIntoHtml,
   parseDomPickMessage,
   type PickedDomElement,
@@ -105,6 +106,7 @@ export interface AppPreviewPaneProps {
   readonly onStopService: (id: number) => void;
   readonly onSendErrorsToAgent: (summary: string) => void;
   readonly onOpenProcessesDrawer: () => void;
+  readonly onJumpToSourceQuery?: (query: string) => void;
 }
 
 export function AppPreviewPane({
@@ -126,6 +128,7 @@ export function AppPreviewPane({
   onStopService,
   onSendErrorsToAgent,
   onOpenProcessesDrawer,
+  onJumpToSourceQuery,
 }: AppPreviewPaneProps) {
   const [renderMode, setRenderMode] = useState<'html' | 'screenshot' | 'gallery'>('html');
   const [galleryFilter, setGalleryFilter] = useState<'all' | 'desktop' | 'tablet' | 'mobile'>('all');
@@ -431,6 +434,21 @@ export function AppPreviewPane({
             )}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {pickedElement && onJumpToSourceQuery && (
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                style={{ padding: '3px 9px', fontSize: 11 }}
+                disabled={busy}
+                onClick={() => {
+                  const query = buildSourceSearchQueryForPickedElement(pickedElement);
+                  onJumpToSourceQuery(query);
+                  setPickElementMode(false);
+                }}
+              >
+                Jump to Source
+              </button>
+            )}
             {pickedElement && (
               <button
                 type="button"

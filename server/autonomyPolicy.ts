@@ -29,6 +29,7 @@ export interface AutonomyPolicy {
   readonly dailySpendCapUsd: number;
   readonly autoExecuteRoutines: boolean;
   readonly autoFixFailingPrs: boolean;
+  readonly enforceDistinctRequester: boolean;
   readonly maxConcurrentAutonomous: number;
   readonly updatedAt: string;
   readonly recentEvents: readonly AutonomyJobEvent[];
@@ -70,6 +71,7 @@ export function defaultAutonomyPolicy(nowIso = new Date().toISOString()): Autono
     dailySpendCapUsd: 10,
     autoExecuteRoutines: true,
     autoFixFailingPrs: true,
+    enforceDistinctRequester: false,
     maxConcurrentAutonomous: 2,
     updatedAt: nowIso,
     recentEvents: [],
@@ -131,6 +133,7 @@ export function sanitizeAutonomyPolicy(raw: unknown): AutonomyPolicy {
     dailySpendCapUsd: Number(clampNumber(obj.dailySpendCapUsd, base.dailySpendCapUsd, 0.25, 500).toFixed(2)),
     autoExecuteRoutines: obj.autoExecuteRoutines !== false,
     autoFixFailingPrs: obj.autoFixFailingPrs !== false,
+    enforceDistinctRequester: Boolean(obj.enforceDistinctRequester),
     maxConcurrentAutonomous: Math.round(clampNumber(obj.maxConcurrentAutonomous, base.maxConcurrentAutonomous, 1, 8)),
     updatedAt: typeof obj.updatedAt === 'string' && obj.updatedAt ? obj.updatedAt : base.updatedAt,
     recentEvents,
@@ -360,6 +363,7 @@ export function buildAutonomyControlSnapshot(params: {
       dailySpendCapUsd: params.policy.dailySpendCapUsd,
       autoExecuteRoutines: params.policy.autoExecuteRoutines,
       autoFixFailingPrs: params.policy.autoFixFailingPrs,
+      enforceDistinctRequester: params.policy.enforceDistinctRequester,
       maxConcurrentAutonomous: params.policy.maxConcurrentAutonomous,
       updatedAt: params.policy.updatedAt,
     },

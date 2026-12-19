@@ -17,6 +17,7 @@ import type { CodeSelectionSnippet, RaceCandidate } from '@mistriwork/agent-ui';
 import { extractPatchFromDiffSummary } from '../workbenchHelpers.ts';
 import type { AutonomyControlSnapshotUi } from './AutonomyControlRoom.tsx';
 import type { ModelShootoutReportUi, ShootoutModelOption } from './ModelShootoutPanel.tsx';
+import type { SwarmExecutionReportUi } from './SwarmConductorPanel.tsx';
 import type { ClusterMeshState, LivingSpecUiState } from './ClusterMeshPanel.tsx';
 import {
   ClusterStudioTab,
@@ -240,6 +241,11 @@ export interface WorkbenchSecondaryViewsProps {
       { prompt_override?: string; provider_ids_csv?: string },
       { readonly report_json?: string; readonly html_report?: string; readonly summary?: string }
     >;
+    readonly cmdRunSwarmConductor: CommandRunner<
+      { id: number },
+      { goal: string; parallel_coders?: number; enqueue_merge?: boolean },
+      { readonly report_json?: string; readonly summary?: string }
+    >;
     readonly cmdRunRoutineNow: CommandRunner<{ id: number }, { trigger_source: string }>;
     readonly cmdToggleRoutine: CommandRunner<{ id: number }, Record<string, never>>;
     readonly cmdManageAutonomyPolicy: CommandRunner<
@@ -458,6 +464,8 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
   const [shootoutReport, setShootoutReport] = useState<ModelShootoutReportUi | null>(null);
   const [shootoutHtml, setShootoutHtml] = useState<string | null>(null);
   const [shootoutRunning, setShootoutRunning] = useState(false);
+  const [swarmReport, setSwarmReport] = useState<SwarmExecutionReportUi | null>(null);
+  const [swarmRunning, setSwarmRunning] = useState(false);
 
   const refreshAutonomy = useCallback(async () => {
     try {
@@ -597,6 +605,32 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
         onToggleSpecCheck={(itemId, done) =>
           void onLivingSpecSteering({ action: 'toggle_check', item_id: itemId, done })
         }
+        swarmReport={swarmReport}
+        swarmRunning={swarmRunning}
+        onLaunchSwarm={({ goal, parallelCoders }) => {
+          const repoId = focusedRepo?.id ?? repoList[0]?.id;
+          if (!repoId) {
+            notify('info', 'Attach a repository first to launch a Swarm DAG.');
+            return;
+          }
+          void runAction(async () => {
+            setSwarmRunning(true);
+            try {
+              const out = await commands.cmdRunSwarmConductor.run(
+                { id: repoId },
+                { goal, parallel_coders: parallelCoders, enqueue_merge: true },
+              );
+              if (out.status === 'applied' && out.output?.report_json) {
+                setSwarmReport(JSON.parse(out.output.report_json) as SwarmExecutionReportUi);
+                if (out.output.summary) notify('good', out.output.summary);
+                void onRunAgentMesh({ action: 'snapshot' });
+              }
+              return out;
+            } finally {
+              setSwarmRunning(false);
+            }
+          });
+        }}
       />
     );
   }

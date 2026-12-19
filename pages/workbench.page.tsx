@@ -198,6 +198,7 @@ import { useWorkbenchGitHistoryAndExport } from './workbench/useWorkbenchGitHist
 import { useWorkbenchInboxAlerts } from './workbench/useWorkbenchInboxAlerts.ts';
 import { useWorkbenchPreviewAndContext } from './workbench/useWorkbenchPreviewAndContext.ts';
 import { triggerTextDownload, useWorkbenchPwaAndResize } from './workbench/useWorkbenchPwaAndResize.ts';
+import { useWorkbenchWorktreeLifecycle } from './workbench/useWorkbenchWorktreeLifecycle.ts';
 import { useWorkbenchShortcuts } from './workbench/useWorkbenchShortcuts.ts';
 import {
   fireDesktopTurnAlert,
@@ -421,6 +422,7 @@ const page = definePage({
     'runConnectorSyncSweep',
     'runModelShootout',
     'inspectRemoteCompanion',
+    'runSwarmConductor',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -1051,7 +1053,7 @@ function TaksalIDE() {
     limit: 60,
     enabled: fleetActive || (!bottomCollapsed && bottomTab === 'processes'),
   });
-  const [observeViewMode, setObserveViewMode] = useState<'split' | 'forge' | 'stream' | 'cards' | 'mesh'>('split');
+  const [observeViewMode, setObserveViewMode] = useState<'split' | 'forge' | 'stream' | 'cards' | 'mesh' | 'swarm'>('split');
 
   const messageList = useMemo(() => mergeById(messages.data).filter(m => m.session_id === sid)
     .sort((a, b) => a.id - b.id), [messages.data, sid]);
@@ -1273,6 +1275,7 @@ function TaksalIDE() {
   const cmdRunConnectorSyncSweep = page.useCommand('runConnectorSyncSweep');
   const cmdRunModelShootout = page.useCommand('runModelShootout');
   const cmdInspectRemoteCompanion = page.useCommand('inspectRemoteCompanion');
+  const cmdRunSwarmConductor = page.useCommand('runSwarmConductor');
   const [remoteCompanionInfo, setRemoteCompanionInfo] = useState<RemoteCompanionInfoUi | null>(null);
   const [remoteCompanionLoading, setRemoteCompanionLoading] = useState(false);
   function handleRefreshRemoteCompanion() {
@@ -4097,84 +4100,51 @@ function TaksalIDE() {
     notify('good', `Pinned ${frames.length} traceback file reference(s) to composer context.`);
   };
 
-  async function handleOpenInExternalEditor(
-    editor: 'vscode' | 'cursor' | 'zed' | 'terminal',
-    filePath?: string,
-    line?: number,
-  ) {
-    if (!focusedWorkspace) {
-      notify('info', 'No active worktree selected.');
-      return;
-    }
-    await runAction(async () => {
-      const payload: {
-        editor: 'vscode' | 'cursor' | 'zed' | 'terminal';
-        file_path?: string;
-        line?: number;
-      } = { editor };
-      if (filePath) payload.file_path = filePath;
-      if (typeof line === 'number' && line > 0) payload.line = line;
-      const out = await cmdOpenInExternalEditor.run({ id: focusedWorkspace.id }, payload);
-      if (out.status === 'applied' && out.output) {
-        notify(out.output.ok ? 'good' : 'info', out.output.message);
-      }
-      return out;
-    });
-  }
-
-  async function handleShipPr() {
-    if (!focusedWorkspace || shippingPr) return;
-    setShippingPr(true);
-    try {
-      const proofRes = await cmdDraftPrProofBody.run({ id: focusedWorkspace.id }, {});
-      if (proofRes.status === 'applied' && proofRes.output?.markdown) {
-        setPrBody(proofRes.output.markdown);
-      }
-      setPrAutoCommit(true);
-      openPrModal(isMultiRepoSession);
-      notify('good', 'PR proof bundle & auto-commit prepared — review and click Push & Open PR.');
-    } finally {
-      setShippingPr(false);
-    }
-  }
-
-  async function handleScanWorktrees() {
-    const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!targetRepoId) return;
-    setHygieneLoading(true);
-    try {
-      const res = await cmdInspectAndSweepWorktrees.run({ id: targetRepoId }, { sweep: false });
-      if (res.status === 'applied' && res.output) {
-        try {
-          setWorktreeHygiene(JSON.parse(res.output.report_json) as WorktreeHygieneReportView);
-        } catch {
-          // ignore parse error
-        }
-        notify('info', res.output.message);
-      }
-    } finally {
-      setHygieneLoading(false);
-    }
-  }
-
-  async function handleSweepSafeWorktrees() {
-    const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!targetRepoId) return;
-    setHygieneSweeping(true);
-    try {
-      const res = await cmdInspectAndSweepWorktrees.run({ id: targetRepoId }, { sweep: true });
-      if (res.status === 'applied' && res.output) {
-        try {
-          setWorktreeHygiene(JSON.parse(res.output.report_json) as WorktreeHygieneReportView);
-        } catch {
-          // ignore parse error
-        }
-        notify('good', res.output.message);
-      }
-    } finally {
-      setHygieneSweeping(false);
-    }
-  }
+  const {
+    handleOpenInExternalEditor,
+    handleShipPr,
+    handleScanWorktrees,
+    handleSweepSafeWorktrees,
+    handleSwitchDiffScope,
+    handleRunTestSuite,
+    handleDownloadDigest,
+    handleRunAiDiffReview,
+  } = useWorkbenchWorktreeLifecycle({
+    focusedWorkspace,
+    focusedRepoId: focusedRepo?.id,
+    fallbackRepoId: repoList[0]?.id,
+    activeSessionId: activeSession?.id,
+    isMultiRepoSession,
+    shippingPr,
+    runningAiReview,
+    notify,
+    runAction,
+    openPrModal,
+    setPrBody,
+    setPrAutoCommit,
+    setShippingPr,
+    setHygieneLoading,
+    setHygieneSweeping,
+    setWorktreeHygiene,
+    setDiffScope,
+    setScopedDiffOverride,
+    setTestRunning,
+    setTestRunReport,
+    setRunningAiReview,
+    setAiReviewByWs,
+    setMainTab: (tab) => setMainTab(tab),
+    setShowDiffPane,
+    setReviewPane: (pane) => setReviewPane(pane),
+    commands: {
+      cmdOpenInExternalEditor,
+      cmdDraftPrProofBody,
+      cmdInspectAndSweepWorktrees,
+      cmdInspectScopedDiff,
+      cmdRunWorktreeTests,
+      cmdGenerateDigest,
+      cmdRunAiDiffReview,
+    },
+  });
 
   async function handleInspectCheckpointDiff(checkpointId: string) {
     if (!activeSession || !checkpointId) return;
@@ -4508,75 +4478,6 @@ function TaksalIDE() {
     cmdManageWorklistTasks,
   });
 
-  async function handleSwitchDiffScope(scope: 'working' | 'staged' | 'branch_base') {
-    setDiffScope(scope);
-    if (!focusedWorkspace) return;
-    if (scope === 'working') {
-      setScopedDiffOverride(null);
-      return;
-    }
-    const out = await cmdInspectScopedDiff.run({ id: focusedWorkspace.id }, { scope });
-    if (out.status === 'applied' && out.output) {
-      setScopedDiffOverride({
-        workspaceId: focusedWorkspace.id,
-        scope,
-        patch: out.output.unified_diff,
-      });
-      notify('info', out.output.message);
-    }
-  }
-
-  async function handleRunTestSuite(targetFile?: string) {
-    if (!focusedWorkspace) return;
-    setTestRunning(true);
-    try {
-      await runAction(async () => {
-        const out = await cmdRunWorktreeTests.run(
-          { id: focusedWorkspace.id },
-          targetFile ? { target_file: targetFile } : {},
-        );
-        if (out.status === 'applied' && out.output) {
-          let cases: TestRunReportView['cases'] = [];
-          try {
-            cases = JSON.parse(out.output.cases_json || '[]') as TestRunReportView['cases'];
-          } catch {
-            cases = [];
-          }
-          setTestRunReport({
-            ok: out.output.ok,
-            framework: out.output.framework,
-            command: out.output.command,
-            passedCount: out.output.passed_count,
-            failedCount: out.output.failed_count,
-            skippedCount: out.output.skipped_count,
-            durationMs: out.output.duration_ms,
-            cases,
-            failureExcerpt: out.output.failure_excerpt,
-            fixPrompt: out.output.fix_prompt,
-            summary: out.output.summary,
-          });
-          notify(out.output.ok ? 'good' : 'bad', out.output.summary);
-        }
-        return out;
-      });
-    } finally {
-      setTestRunning(false);
-    }
-  }
-
-  async function handleDownloadDigest(windowDays: number) {
-    const repoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!repoId) return;
-    await runAction(async () => {
-      const out = await cmdGenerateDigest.run({ id: repoId }, { window_days: windowDays });
-      if (out.status === 'applied' && out.output) {
-        triggerTextDownload(`taksal-digest-${windowDays}d.md`, out.output.markdown, 'text/markdown;charset=utf-8');
-        notify('good', out.output.message);
-      }
-      return out;
-    });
-  }
-
   useEffect(() => {
     if (!focusedWorkspace?.id) return;
     let cancelled = false;
@@ -4641,34 +4542,6 @@ function TaksalIDE() {
       }
     } finally {
       setRewindingCheckpointId(null);
-    }
-  }
-
-  async function handleRunAiDiffReview(mode: 'fast' | 'deep' = 'fast') {
-    if (!focusedWorkspace || runningAiReview) return;
-    const wsId = focusedWorkspace.id;
-    setRunningAiReview(true);
-    try {
-      const res = await cmdRunAiDiffReview.run(
-        { id: wsId },
-        { session_id: activeSession?.id, pin_comments: true, mode },
-      );
-      if (res.status === 'applied' && res.output) {
-        try {
-          const parsed = JSON.parse(res.output.report_json) as (typeof aiReviewByWs)[number];
-          setAiReviewByWs((prev) => ({ ...prev, [wsId]: parsed }));
-        } catch {
-          // ignore parse error
-        }
-        setMainTab('workspace');
-        setShowDiffPane(true);
-        setReviewPane('diff');
-        notify(res.output.high_count > 0 ? 'bad' : 'good', res.output.message);
-      } else if (res.status === 'refused') {
-        notify('bad', res.message || 'Pre-PR Diff Review failed.');
-      }
-    } finally {
-      setRunningAiReview(false);
     }
   }
 
@@ -6003,6 +5876,11 @@ function TaksalIDE() {
                               setBottomTab('processes');
                               setBottomCollapsed(false);
                             }}
+                            onJumpToSourceQuery={(query) => {
+                              setSearchQuery(query);
+                              setMainTab('search');
+                              notify('info', `Searching workspace source for "${query}"…`);
+                            }}
                           />
                         ) : (
                           <WorkspaceCodeEditorPane
@@ -6561,6 +6439,7 @@ function TaksalIDE() {
                   cmdRunVerification,
                   cmdPickRaceWinner,
                   cmdRunModelShootout,
+                  cmdRunSwarmConductor,
                   cmdRunRoutineNow,
                   cmdToggleRoutine,
                   cmdManageAutonomyPolicy,

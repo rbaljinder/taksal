@@ -1,6 +1,9 @@
 node_modules/
 .taksal/worktrees/
 .taksal/code-index.json
+.taksal/locks.json
+.taksal/mailbox.json
+.taksal/merge-queue.json
 .mistri/
 taksal.db
 taksal.db-wal

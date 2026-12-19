@@ -14,12 +14,14 @@ import { existsSync } from 'node:fs';
 import {
   bool,
   defineCommand,
+  defineEventProjection,
   field,
   int,
   number,
   shape,
   text,
 } from '@mistriwork/mistri/commands';
+import { PrCiAttentionEvent } from '../events.ts';
 import {
   buildAutonomyControlSnapshot,
   evaluateAutonomyGuardrails,
@@ -36,7 +38,7 @@ import {
   planPrAutopilotSweep,
   planRoutineSweep,
 } from '../jobsRuntime.ts';
-import type { RoutineKind } from '../routines.ts';
+import { executeRoutineRun, type RoutineKind } from '../routines.ts';
 import { home, isoNow } from './shared.ts';
 
 function computeRolling24hSpendUsd(
@@ -149,7 +151,7 @@ export const runBackgroundRoutineSweep = defineCommand({
     }> = [];
 
     let totalTickSpend = 0;
-    const routinesMod = due.length > 0 && policy.autoExecuteRoutines ? await import('../routines.ts') : null;
+    const canExecuteWorktree = due.length > 0 && policy.autoExecuteRoutines;
 
     for (const rt of due) {
       const repo = repoById.get(rt.repository_id);
@@ -165,7 +167,7 @@ export const runBackgroundRoutineSweep = defineCommand({
       const targetSession = wsSessions[0] ?? null;
       const worktreePath = activeWs?.worktree_path ?? repo?.local_path ?? '';
 
-      if (routinesMod && repo && worktreePath && existsSync(worktreePath)) {
+      if (canExecuteWorktree && repo && worktreePath && existsSync(worktreePath)) {
         const sessProcs = targetSession
           ? processes.filter((p) => p.session_id === targetSession.id)
           : [];
@@ -175,7 +177,7 @@ export const runBackgroundRoutineSweep = defineCommand({
         const previewUrl =
           activeProc?.preview_url || (activeProc?.port ? `http://127.0.0.1:${activeProc.port}` : null);
 
-        const exec = await routinesMod.executeRoutineRun({
+        const exec = await executeRoutineRun({
           kind: rt.kind as RoutineKind,
           name: rt.name,
           repoPath: repo.local_path,
@@ -287,6 +289,19 @@ export const runPrAutopilotSweep = defineCommand({
     healthy: int(),
     summary: text({ max: 500 }),
   }),
+  events: {
+    pr_ci_attention: defineEventProjection(
+      PrCiAttentionEvent,
+      (out: { readonly evaluated: number; readonly flagged: number; readonly healthy: number; readonly summary: string }) =>
+        out.flagged > 0
+          ? {
+              pr_number: out.flagged,
+              repo_slug: 'taksal',
+              summary: out.summary.slice(0, 320),
+            }
+          : null,
+    ),
+  },
   async prepare({ sources }, input) {
     const startedMs = Date.now();
     const stamp = new Date(startedMs).toISOString();
@@ -885,5 +900,47 @@ export const inspectRemoteCompanion = defineCommand({
     return prepared;
   },
 });
+
+/** Wave 92: Plan & execute an Autonomous Multi-Agent Swarm DAG with hotspot leases, mesh handoffs & merge queue. */
+export const runSwarmConductor = defineCommand({
+  source: home,
+  target: 'repository',
+  read: ['repository'],
+  write: [],
+  input: {
+    goal: field.text({ min: 3, max: 600 }),
+    parallel_coders: field.int({ optional: true, min: 2, max: 3 }),
+    enqueue_merge: field.bool({ optional: true }),
+  },
+  output: shape({
+    run_id: text({ max: 80 }),
+    nodes_count: int(),
+    collisions_count: int(),
+    report_json: text({ max: 32_000 }),
+    summary: text({ max: 320 }),
+  }),
+  async prepare({ record }, input) {
+    const { executeSwarmConductorRun } = await import('../swarmConductor.ts');
+    const report = executeSwarmConductorRun({
+      repoRoot: record.local_path,
+      repoName: record.name,
+      goal: input.goal,
+      baseBranch: record.default_branch || 'main',
+      parallelCoders: input.parallel_coders === 3 ? 3 : 2,
+      enqueueMerge: input.enqueue_merge !== false,
+    });
+    return {
+      run_id: report.runId.slice(0, 80),
+      nodes_count: report.nodes.length,
+      collisions_count: report.collisions.length,
+      report_json: JSON.stringify(report).slice(0, 32_000),
+      summary: report.summary.slice(0, 320),
+    };
+  },
+  async handle({ prepared }) {
+    return prepared;
+  },
+});
+
 
 

@@ -405,6 +405,7 @@ export function WorkbenchBottomDrawer(props: WorkbenchBottomDrawerProps) {
               true,
             )
           }
+          onOpenSourceFile={(fp, line) => props.onOpenCodeFile(fp, line)}
         />
       ) : activeTab === 'data' ? (
         <Suspense

@@ -159,6 +159,7 @@ const operatorCommands = [
   'runConnectorSyncSweep',
   'runModelShootout',
   'inspectRemoteCompanion',
+  'runSwarmConductor',
 ] as const;
 
 const operatorFields = {
@@ -472,6 +473,7 @@ export default defineApp({
       'manageAutonomyPolicy',
       'runModelShootout',
       'inspectRemoteCompanion',
+      'runSwarmConductor',
     ],
   },
   resources,

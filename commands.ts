@@ -10,6 +10,8 @@
  * - `intelligenceCommands.ts` (Workflow DAGs, Memory, Personas, Conflicts, Visual Baselines, Analytics, Diagnostics)
  */
 import { inspectLocalFolder, listLocalFolders } from './server/localFolders.ts';
+import { readAutonomyPolicy } from './server/autonomyPolicy.ts';
+import { evaluateRequesterSeparation } from './server/acpPolicy.ts';
 import { runtimeForProvider } from './shared/providerRuntime.ts';
 import { existsSync, statSync } from 'node:fs';
 import {
@@ -226,6 +228,7 @@ import {
   runConnectorSyncSweep,
   runModelShootout,
   runPrAutopilotSweep,
+  runSwarmConductor,
 } from './server/commands/autonomyAndHygieneCommands.ts';
 import {
   archiveSession,
@@ -261,6 +264,7 @@ export {
   runConnectorSyncSweep,
   runModelShootout,
   runPrAutopilotSweep,
+  runSwarmConductor,
   runWorktreeTestSuite,
   searchSessions,
   togglePinSession,
@@ -2173,6 +2177,15 @@ export const approveRequest = defineCommand({
   output: shape({ message: text({ max: 240 }) }),
   async prepare({ record, sources, actor, now }, input) {
     if (record.status !== 'pending') refuse('Approval request is no longer pending.');
+    const sepCheck = evaluateRequesterSeparation({
+      requestedBy: record.tool_name === 'pr_autopilot_fix' ? 'taksal-scheduler' : actor?.id,
+      decidedBy: actor?.id,
+      riskLevel: record.risk_level,
+      enforceDistinctRequester: readAutonomyPolicy().enforceDistinctRequester,
+    });
+    if (!sepCheck.allowed) {
+      refuse(sepCheck.reason ?? 'High-risk approval requires a distinct reviewer.');
+    }
 
     const ws = await sources.taksal.workspace.get(record.workspace_id);
     const sess = await sources.taksal.session.get(record.session_id);
@@ -2987,6 +3000,7 @@ export default defineCommands({
   compactAndContinueSession,
   runModelShootout,
   inspectRemoteCompanion,
+  runSwarmConductor,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {

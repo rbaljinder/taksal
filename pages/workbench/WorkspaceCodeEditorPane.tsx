@@ -283,6 +283,77 @@ export const WorkspaceCodeEditorPane = memo(function WorkspaceCodeEditorPane(
         )}
       </div>
 
+      {/* Wave 93: Symbol Breadcrumb & LSP Diagnostic Quick-Fix Strip */}
+      {loadedFile && !fileLoading && (() => {
+        const symMatches = Array.from(
+          activeCodeText.matchAll(/^(?:export\s+)?(?:async\s+)?(?:function|class|interface|type|const)\s+([A-Za-z_][A-Za-z0-9_]*)/gm),
+        )
+          .map((m) => m[1]!)
+          .filter((s, idx, arr) => arr.indexOf(s) === idx)
+          .slice(0, 6);
+        const topDiag = activeFileDiagnostics[0] ?? null;
+        if (symMatches.length === 0 && !topDiag) return null;
+        return (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '4px 12px',
+              borderBottom: '1px solid var(--line)',
+              background: 'var(--raised)',
+              fontSize: 11,
+              fontFamily: 'var(--mono)',
+              flexWrap: 'wrap',
+              flexShrink: 0,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', minWidth: 0 }}>
+              <span style={{ color: 'var(--ink-muted)' }}>{loadedFile.repoAlias} ›</span>
+              {symMatches.map((sym) => (
+                <button
+                  key={sym}
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  style={{ height: 20, padding: '0 6px', fontSize: 10.5, fontFamily: 'var(--mono)' }}
+                  onClick={() => onInspectSymbol(sym)}
+                  title={`Inspect symbol ${sym}`}
+                >
+                  {sym}
+                </button>
+              ))}
+            </div>
+            {topDiag && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                <span
+                  style={{
+                    color: topDiag.severity === 'error' ? 'var(--status-critical)' : 'var(--status-warning)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    maxWidth: 320,
+                  }}
+                  title={topDiag.message}
+                >
+                  L{topDiag.line}: {topDiag.message}
+                </span>
+                {onQuickFixDiagnostic && (
+                  <button
+                    type="button"
+                    className="tk-btn-secondary"
+                    style={{ height: 20, padding: '0 7px', fontSize: 10.5 }}
+                    onClick={() => onQuickFixDiagnostic(topDiag)}
+                  >
+                    Quick-Fix →
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {richKind && loadedFile && effectiveView === 'preview' ? (
         <div
           style={{

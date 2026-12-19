@@ -193,3 +193,57 @@ export function buildSessionTraceSpans(
   return out;
 }
 
+export interface GenAiOtelSpan {
+  readonly spanId: string;
+  readonly name: 'gen_ai.chat' | 'gen_ai.tool';
+  readonly startOffsetMs: number;
+  readonly durationMs: number;
+  readonly status: 'OK' | 'ERROR' | 'UNSET';
+  readonly attributes: Readonly<Record<string, string | number | boolean>>;
+}
+
+export interface GenAiOtelExport {
+  readonly schema: 'opentelemetry.genai.v1';
+  readonly serviceName: string;
+  readonly exportedAt: string;
+  readonly totalDurationMs: number;
+  readonly spanCount: number;
+  readonly spans: readonly GenAiOtelSpan[];
+}
+
+/** Map Taksal trace span kinds onto Mistri 1.16.0 / OTel GenAI semantic conventions. */
+export function genAiOperationName(kind: TraceSpanKind): 'gen_ai.chat' | 'gen_ai.tool' {
+  return kind === 'llm_turn' ? 'gen_ai.chat' : 'gen_ai.tool';
+}
+
+/** Export a computed trace waterfall as OTel GenAI JSON (`gen_ai.chat` / `gen_ai.tool`). */
+export function buildGenAiOtelExport(
+  summary: TraceWaterfallSummary,
+  meta?: { readonly sessionId?: number; readonly model?: string | null; readonly costUsd?: number | null },
+): GenAiOtelExport {
+  return {
+    schema: 'opentelemetry.genai.v1',
+    serviceName: 'taksal-workbench',
+    exportedAt: new Date().toISOString(),
+    totalDurationMs: summary.totalDurationMs,
+    spanCount: summary.spanCount,
+    spans: summary.spans.map((sp, i) => ({
+      spanId: `${sp.id}-${i}`,
+      name: genAiOperationName(sp.kind),
+      startOffsetMs: sp.startMs,
+      durationMs: sp.durationMs,
+      status: sp.status === 'error' ? 'ERROR' : sp.status === 'ok' ? 'OK' : 'UNSET',
+      attributes: {
+        'gen_ai.operation.name': sp.kind === 'llm_turn' ? 'chat' : 'execute_tool',
+        'gen_ai.tool.name': sp.kind === 'llm_turn' ? '' : sp.label,
+        'gen_ai.response.model': meta?.model ?? 'auto',
+        'taksal.span.kind': sp.kind,
+        'taksal.span.bottleneck': sp.isSlowest,
+        ...(meta?.sessionId != null ? { 'taksal.session.id': meta.sessionId } : {}),
+        ...(typeof meta?.costUsd === 'number' ? { 'gen_ai.usage.cost_usd': Number(meta.costUsd.toFixed(5)) } : {}),
+      },
+    })),
+  };
+}
+
+

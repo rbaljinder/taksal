@@ -597,18 +597,32 @@ Control commands (HTTP against --url / TAKSAL_URL, default http://127.0.0.1:4111
 if (cmd === 'doctor') {
   const { runEnvironmentDoctor } = await import(new URL('../server/doctor.ts', import.meta.url).href);
   const report = await runEnvironmentDoctor();
+  const wantFix = process.argv.includes('--fix');
+  const dryRun = process.argv.includes('--dry-run');
+  let fixReport = null;
+  if (wantFix) {
+    const { runDoctorAutoRemediation } = await import(new URL('../server/doctorFix.ts', import.meta.url).href);
+    fixReport = runDoctorAutoRemediation(process.cwd(), { dryRun });
+  }
   if (asJson) {
-    console.log(JSON.stringify(report, null, 2));
+    console.log(JSON.stringify(fixReport ? { ...report, autoFix: fixReport } : report, null, 2));
   } else {
     console.log(`Taksal Environment Doctor: ${report.readyCount}/${report.totalCount} ready · Live AI: ${report.canRunLiveAi ? 'yes' : 'offline fallback'}`);
     for (const item of report.items) {
       const icon = item.status === 'ready' ? '✓' : item.status === 'warning' ? '!' : '✕';
-      console.log(`  ${icon} [${item.category}] ${item.label}: ${item.detail}`);
+      console.log(`  ${icon} [${item.category}] ${item.name ?? item.label}: ${item.detail}`);
     }
     if (report.deployReadiness) {
-      console.log(`Deploy Readiness (Mistri 1.11.0): ${report.deployReadiness.readyCount}/${report.deployReadiness.totalCount} ready`);
+      console.log(`Deploy Readiness (Mistri 1.16.0): ${report.deployReadiness.readyCount}/${report.deployReadiness.totalCount} ready`);
       for (const chk of report.deployReadiness.checks) {
         console.log(`  ${chk.ok ? '✓' : '!'} ${chk.label}: ${chk.detail}`);
+      }
+    }
+    if (fixReport) {
+      console.log(`\n${fixReport.summary}`);
+      for (const st of fixReport.steps) {
+        const icon = st.status === 'fixed' ? '✓' : st.status === 'ok' ? '·' : st.status === 'skipped' ? '○' : '!';
+        console.log(`  ${icon} [${st.status}] ${st.label}: ${st.detail}`);
       }
     }
   }

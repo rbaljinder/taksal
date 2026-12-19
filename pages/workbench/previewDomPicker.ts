@@ -246,3 +246,22 @@ export function buildPickedElementPrompt(
   lines.push('', 'Describe the change you want here: ');
   return lines.join('\n');
 }
+
+/**
+ * Wave 93: Compute a high-precision source search token for a picked DOM element
+ * so clicking "Jump to Source" in Live Preview locates the matching JSX/TSX component.
+ */
+export function buildSourceSearchQueryForPickedElement(el: PickedDomElement): string {
+  const testId = el.dataAttrs['data-testid'] || el.dataAttrs['data-test-id'] || el.dataAttrs['data-component'];
+  if (testId && testId.trim()) return testId.trim();
+  if (el.id && el.id.trim()) return el.id.trim();
+  const specificClass = el.classes.find(
+    (cls) => cls.startsWith('tk-') || cls.startsWith('aui-') || /^[a-z]+-[a-z0-9-]+$/i.test(cls),
+  );
+  if (specificClass) return specificClass;
+  const cleanText = el.text.replace(/\s+/g, ' ').trim();
+  if (cleanText.length >= 3 && cleanText.length <= 48) return cleanText;
+  if (cleanText.length > 48) return cleanText.slice(0, 36).trim();
+  return el.tagName;
+}
+

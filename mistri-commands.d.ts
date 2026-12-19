@@ -111,6 +111,7 @@ export type Commands = {
   runRoutineNow: { target: "routine"; targets: "one"; input: "trigger_source"; output: CommandOutput<CommandModule["runRoutineNow"]> };
   runSessionEvalBenchmark: { target: "session"; targets: "one"; input: "trials" | "max_cost_usd" | "save_baseline"; output: CommandOutput<CommandModule["runSessionEvalBenchmark"]> };
   runSessionVerification: { target: "session"; targets: "one"; input: "spec_path" | "seed_plan" | "color_scheme"; output: CommandOutput<CommandModule["runSessionVerification"]> };
+  runSwarmConductor: { target: "repository"; targets: "one"; input: "goal" | "parallel_coders" | "enqueue_merge"; output: CommandOutput<CommandModule["runSwarmConductor"]> };
   runTerminalCommand: { target: "workspace"; targets: "one"; input: "command" | "session_id" | "cwd_rel"; output: CommandOutput<CommandModule["runTerminalCommand"]> };
   runWorkflowDag: { target: "session"; targets: "one"; input: "template_slug" | "nodes_json" | "goal"; output: CommandOutput<CommandModule["runWorkflowDag"]> };
   runWorktreeBranchStashCmd: { target: "workspace"; targets: "one"; input: "op" | "branch_name" | "stash_ref" | "message"; output: CommandOutput<CommandModule["runWorktreeBranchStashCmd"]> };

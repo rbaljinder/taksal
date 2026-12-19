@@ -5,8 +5,9 @@
  * lets operators run the full suite or a single target test file, and offers a 1-click
  * "Fix failing test" handoff directly into the chat composer.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { TextField } from '@mistriwork/mistri/ui';
+import { extractTestStackLocations } from './testExplorerHelpers.ts';
 
 export interface TestCaseResultView {
   readonly name: string;
@@ -39,6 +40,7 @@ export interface TestRunnerPanelProps {
   readonly onRunTests: (targetFile?: string) => void;
   readonly onStopTests?: () => void;
   readonly onSendFailureToAgent: (prompt: string) => void;
+  readonly onOpenSourceFile?: (filePath: string, line?: number) => void;
 }
 
 export function TestRunnerPanel({
@@ -51,9 +53,11 @@ export function TestRunnerPanel({
   onRunTests,
   onStopTests,
   onSendFailureToAgent,
+  onOpenSourceFile,
 }: TestRunnerPanelProps) {
   const [liveOutput, setLiveOutput] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'failed' | 'passed' | 'skipped'>('all');
 
   useEffect(() => {
     if (!running) {
@@ -85,6 +89,22 @@ export function TestRunnerPanel({
     return () => es.close();
   }, [running, workspaceId]);
 
+  const filteredCases = useMemo(() => {
+    if (!report) return [];
+    if (statusFilter === 'all') return report.cases;
+    return report.cases.filter((c) => c.status === statusFilter);
+  }, [report, statusFilter]);
+
+  const stackLocations = useMemo(
+    () => (report?.failureExcerpt ? extractTestStackLocations(report.failureExcerpt) : []),
+    [report?.failureExcerpt],
+  );
+
+  const firstFailedFile = useMemo(
+    () => report?.cases.find((c) => c.status === 'failed' && c.file)?.file,
+    [report?.cases],
+  );
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -94,7 +114,7 @@ export function TestRunnerPanel({
             labelHidden
             value={targetFile}
             onValueChange={onTargetFileChange}
-            placeholder="Optional single test file (e.g. tests/wave44-46-handoff-sync-frecency.test.ts)…"
+            placeholder="Optional single test file (e.g. tests/taksal.test.ts)…"
           />
         </div>
         <button
@@ -106,6 +126,20 @@ export function TestRunnerPanel({
         >
           {running ? `Running… ${elapsedSec.toFixed(1)}s` : targetFile.trim() ? 'Run Target File' : 'Run Test Suite'}
         </button>
+        {report && !report.ok && !running && firstFailedFile && (
+          <button
+            type="button"
+            className="tk-btn-secondary"
+            style={{ height: 28, fontSize: 11.5, padding: '0 10px' }}
+            disabled={disabled}
+            onClick={() => {
+              onTargetFileChange(firstFailedFile);
+              onRunTests(firstFailedFile);
+            }}
+          >
+            Re-run Failed
+          </button>
+        )}
         {running && onStopTests && (
           <button
             type="button"
@@ -170,7 +204,7 @@ export function TestRunnerPanel({
               flexWrap: 'wrap',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
               <span
                 className="tk-dot"
                 style={{ background: report.ok ? 'var(--status-good)' : 'var(--status-critical)' }}
@@ -178,14 +212,41 @@ export function TestRunnerPanel({
               <strong>{report.summary}</strong>
               <code style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>{report.command}</code>
             </div>
-            <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
-              {report.passedCount} passed · {report.failedCount} failed · {(report.durationMs / 1000).toFixed(1)}s
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              {(
+                [
+                  ['all', `All (${report.cases.length})`],
+                  ['failed', `Failed (${report.failedCount})`],
+                  ['passed', `Passed (${report.passedCount})`],
+                  ...(report.skippedCount > 0 ? [['skipped', `Skipped (${report.skippedCount})`]] : []),
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  onClick={() => setStatusFilter(id as 'all' | 'failed' | 'passed' | 'skipped')}
+                  style={{
+                    height: 21,
+                    padding: '0 7px',
+                    fontSize: 10.5,
+                    fontFamily: 'var(--mono)',
+                    color: statusFilter === id ? 'var(--accent)' : 'var(--ink-muted)',
+                    fontWeight: statusFilter === id ? 600 : 400,
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+              <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
+                {(report.durationMs / 1000).toFixed(1)}s
+              </span>
+            </div>
           </div>
 
-          {report.cases.length > 0 && (
+          {filteredCases.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              {report.cases.slice(0, 40).map((c, idx) => (
+              {filteredCases.slice(0, 40).map((c, idx) => (
                 <div
                   key={`${c.name}-${idx}`}
                   style={{
@@ -217,12 +278,59 @@ export function TestRunnerPanel({
                     />
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
                   </div>
-                  {c.durationMs != null && (
-                    <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)', flexShrink: 0 }}>
-                      {c.durationMs}ms
-                    </span>
-                  )}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    {c.file && (
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        style={{ height: 20, padding: '0 6px', fontSize: 10.5, fontFamily: 'var(--mono)' }}
+                        disabled={disabled || running}
+                        onClick={() => {
+                          onTargetFileChange(c.file!);
+                          onRunTests(c.file!);
+                        }}
+                      >
+                        Re-run
+                      </button>
+                    )}
+                    {c.status === 'failed' && (
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        style={{ height: 20, padding: '0 6px', fontSize: 10.5, color: 'var(--status-critical)' }}
+                        onClick={() =>
+                          onSendFailureToAgent(
+                            `Fix failing test case "${c.name}"${c.file ? ` in \`${c.file}\`` : ''}.\n\nFailure output:\n\`\`\`\n${report.failureExcerpt.slice(0, 1200)}\n\`\`\``,
+                          )
+                        }
+                      >
+                        Fix →
+                      </button>
+                    )}
+                    {c.durationMs != null && (
+                      <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                        {c.durationMs}ms
+                      </span>
+                    )}
+                  </div>
                 </div>
+              ))}
+            </div>
+          )}
+
+          {stackLocations.length > 0 && onOpenSourceFile && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11 }}>
+              <span style={{ color: 'var(--ink-muted)' }}>Stack trace files:</span>
+              {stackLocations.map((loc) => (
+                <button
+                  key={`${loc.file}:${loc.line}`}
+                  type="button"
+                  className="tk-btn-secondary"
+                  style={{ height: 22, padding: '0 7px', fontSize: 10.5, fontFamily: 'var(--mono)' }}
+                  onClick={() => onOpenSourceFile(loc.file, loc.line)}
+                >
+                  {loc.file}:{loc.line}
+                </button>
               ))}
             </div>
           )}

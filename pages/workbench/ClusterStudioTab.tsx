@@ -20,12 +20,16 @@ import {
 } from './FleetClusterView.tsx';
 import { ObservedSessionCard } from './ObservedSessionCard.tsx';
 import {
+  SwarmConductorPanel,
+  type SwarmExecutionReportUi,
+} from './SwarmConductorPanel.tsx';
+import {
   EMPTY_LIVE_STREAM_SNAPSHOT,
   UiIcon,
   type LiveStreamSnapshot,
 } from './uiPrimitives.tsx';
 
-export type ObserveViewMode = 'split' | 'forge' | 'stream' | 'cards' | 'mesh';
+export type ObserveViewMode = 'split' | 'forge' | 'stream' | 'cards' | 'mesh' | 'swarm';
 
 export interface ClusterStudioSessionItem {
   readonly id: number;
@@ -125,6 +129,9 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
   onAddSpecContract,
   onAddSpecCheck,
   onToggleSpecCheck,
+  swarmReport,
+  swarmRunning = false,
+  onLaunchSwarm,
 }: {
   readonly observeViewMode: ObserveViewMode;
   readonly onChangeViewMode: (mode: ObserveViewMode) => void;
@@ -176,6 +183,9 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
   readonly onAddSpecContract?: (contract: string) => void;
   readonly onAddSpecCheck?: (text: string) => void;
   readonly onToggleSpecCheck?: (itemId: string, done: boolean) => void;
+  readonly swarmReport?: SwarmExecutionReportUi | null;
+  readonly swarmRunning?: boolean;
+  readonly onLaunchSwarm?: (input: { goal: string; parallelCoders: 2 | 3 }) => void;
 }) {
   const activeSessions = sessionList.filter((s) => !s.archived);
   const count = (status: string) => activeSessions.filter(s => s.status === status).length;
@@ -280,6 +290,7 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
                   'mesh',
                   `Mesh & Locks${mesh && (mesh.leases.length + mesh.mailbox.length + mesh.mergeQueue.length) > 0 ? ` (${mesh.leases.length + mesh.mailbox.length})` : ''}`,
                 ],
+                ['swarm', 'Swarm Conductor'],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -328,7 +339,18 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
         </div>
       </div>
 
-      {observeViewMode === 'mesh' ? (
+      {observeViewMode === 'swarm' ? (
+        <SwarmConductorPanel
+          repoName={repoName}
+          running={swarmRunning}
+          report={swarmReport ?? null}
+          onLaunchSwarm={(input) => onLaunchSwarm?.(input)}
+          onOpenMeshTab={() => {
+            onRefreshMesh?.();
+            onChangeViewMode('mesh');
+          }}
+        />
+      ) : observeViewMode === 'mesh' ? (
         <ClusterMeshPanel
           repoName={repoName}
           activeSessions={activeSessions.map((s) => {
