@@ -55,7 +55,7 @@ export interface SessionTreeSidebarProps<T extends SidebarSessionRecord = Sideba
   readonly inlineRenameId: number | null;
   readonly inlineRenameText: string;
   readonly onSidebarQueryChange: (value: string) => void;
-  readonly onDeepSearchSubmit: () => void;
+  readonly onDeepSearchSubmit: (query?: string) => void;
   readonly onSelectSession: (id: number) => void;
   readonly onToggleTreeNode: (key: string) => void;
   readonly onNewSession: () => void;
@@ -693,13 +693,12 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 4,
-            padding: '0 10px',
-            height: 36,
-            borderBottom: '1px solid var(--line)',
+            padding: '4px 10px 0',
+            height: 32,
             flexShrink: 0,
           }}
         >
-          <span style={{ fontSize: 10.5, fontWeight: 650, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--ink-muted)' }}>
+          <span style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--ink-muted)' }}>
             Sessions
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
@@ -807,7 +806,8 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              onDeepSearchSubmit();
+              const liveValue = e.currentTarget.querySelector('input')?.value;
+              onDeepSearchSubmit(typeof liveValue === 'string' ? liveValue : sidebarQuery);
             }}
           >
             <TextField

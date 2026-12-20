@@ -525,12 +525,11 @@ export function ComposerDock({
           className="tk-approval-banner"
           style={{
             marginBottom: 8,
-            border: '1px solid color-mix(in srgb, var(--status-warning) 30%, var(--line-strong))',
-            borderLeft: '3px solid var(--status-warning)',
-            borderRadius: 9,
-            background: 'color-mix(in srgb, var(--status-warning) 4%, var(--raised))',
+            border: '1px solid color-mix(in srgb, var(--status-warning) 26%, var(--line))',
+            borderRadius: 13,
+            background: 'color-mix(in srgb, var(--status-warning) 7%, var(--surface))',
             boxShadow: 'var(--tk-shadow-sm)',
-            padding: '8px 11px',
+            padding: '9px 12px',
             display: 'flex',
             flexDirection: 'column',
             gap: 6,
@@ -595,7 +594,7 @@ export function ComposerDock({
                     <button
                       type="button"
                       className="tk-primary-cta"
-                      style={{ padding: '0 11px', height: 25, fontSize: 11.5 }}
+                      style={{ padding: '0 12px', height: 26, borderRadius: 999, fontSize: 11.5 }}
                       disabled={busy || (isEditing && !editedApprovalText.trim())}
                       onClick={() => {
                         const numId = Number(ap.id);

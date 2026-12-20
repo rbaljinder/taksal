@@ -420,43 +420,50 @@ export function GithubCockpitView({
         </div>
       </div>
 
-      {/* Architectural KPI Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
-        {[
-          { label: 'My Open PRs', value: String(outboundPrs.filter((p) => p.state === 'open').length), sub: null as string | null, subTone: 'var(--ink-muted)' },
-          {
-            label: 'Review Queue (In)',
-            value: String(inboundPrs.filter((p) => p.state === 'open').length),
-            sub: null as string | null,
-            subTone: 'var(--ink-muted)',
-          },
-          {
-            label: 'Needs Attention',
-            value: String(failingCiCount),
-            sub: null as string | null,
-            subTone: 'var(--status-warning)',
-          },
-          {
-            label: 'Watched / Inbox',
-            value: String(watchedRepos.length),
-            sub: unreadNotifs.length > 0 ? `· ${unreadNotifs.length} alert${unreadNotifs.length === 1 ? '' : 's'}` : null,
-            subTone: unreadNotifs.length > 0 ? 'var(--status-critical)' : 'var(--ink-muted)',
-          },
-        ].map((stat) => (
-          <div key={stat.label} className="tk-kpi-card">
-            <span className="tk-kpi-label">{stat.label}</span>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-              <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
-                {stat.value}
-              </strong>
-              {stat.sub && (
-                <span className="tk-num" style={{ fontSize: 11, fontFamily: 'var(--mono)', fontWeight: 500, color: stat.subTone }}>
-                  {stat.sub}
-                </span>
-              )}
-            </div>
-          </div>
-        ))}
+      {/* Compact Inline Metric-Filter Strip (Wave 106) */}
+      <div className="tk-metric-strip" role="region" aria-label="GitHub Cockpit summary">
+        <button
+          type="button"
+          className="tk-metric-pill"
+          data-active={subTab === 'outbound' ? 'true' : undefined}
+          onClick={() => setSubTab('outbound')}
+        >
+          <span>My Open PRs</span>
+          <strong className="tk-num">{outboundPrs.filter((p) => p.state === 'open').length}</strong>
+        </button>
+        <button
+          type="button"
+          className="tk-metric-pill"
+          data-active={subTab === 'inbound' ? 'true' : undefined}
+          onClick={() => setSubTab('inbound')}
+        >
+          <span>Review Queue</span>
+          <strong className="tk-num">{inboundPrs.filter((p) => p.state === 'open').length}</strong>
+        </button>
+        <div className="tk-metric-pill">
+          <span
+            className="tk-dot"
+            style={{ background: failingCiCount > 0 ? 'var(--status-warning)' : 'var(--status-good)' }}
+          />
+          <span>Needs Attention</span>
+          <strong className="tk-num" style={{ color: failingCiCount > 0 ? 'var(--status-warning)' : 'var(--ink)' }}>
+            {failingCiCount}
+          </strong>
+        </div>
+        <button
+          type="button"
+          className="tk-metric-pill"
+          data-active={subTab === 'notifications' ? 'true' : undefined}
+          onClick={() => setSubTab('notifications')}
+        >
+          <span>Watched Repos</span>
+          <strong className="tk-num">{watchedRepos.length}</strong>
+          {unreadNotifs.length > 0 && (
+            <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--status-critical)' }}>
+              · {unreadNotifs.length} alert{unreadNotifs.length === 1 ? '' : 's'}
+            </span>
+          )}
+        </button>
       </div>
 
       {/* Crisp Underline Sub-Tab Strip */}

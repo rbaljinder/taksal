@@ -514,7 +514,7 @@ function TaksalIDE() {
   }, []);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [accentPalette, setAccentPalette] = useState<AccentPalettePref>(savedPrefs?.accentPalette ?? 'cobalt');
+  const [accentPalette, setAccentPalette] = useState<AccentPalettePref>(savedPrefs?.accentPalette ?? 'mono');
   const [compactChatMeta, setCompactChatMeta] = useState<boolean>(savedPrefs?.compactChatMeta ?? true);
   const [expandReasoningByDefault, setExpandReasoningByDefault] = useState<boolean>(
     savedPrefs?.expandReasoningByDefault ?? false,
@@ -529,7 +529,7 @@ function TaksalIDE() {
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
     const root = document.documentElement;
-    if (accentPalette === 'cobalt') root.removeAttribute('data-tk-accent');
+    if (accentPalette === 'mono') root.removeAttribute('data-tk-accent');
     else root.setAttribute('data-tk-accent', accentPalette);
 
     try {
@@ -4710,7 +4710,7 @@ function TaksalIDE() {
         className="tk-shell"
         data-theme={resolvedTheme}
         data-density={densityPref}
-        data-tk-accent={accentPalette !== 'cobalt' ? accentPalette : undefined}
+        data-tk-accent={accentPalette !== 'mono' ? accentPalette : undefined}
         style={{
           position: 'fixed',
           top: 0,
@@ -4825,7 +4825,7 @@ function TaksalIDE() {
             onSidebarQueryChange={(v) => {
               setSidebarQuery(v);
             }}
-            onDeepSearchSubmit={() => setTaskQuery(sidebarQuery)}
+            onDeepSearchSubmit={(submitted) => setTaskQuery(typeof submitted === 'string' ? submitted : sidebarQuery)}
             onSelectSession={id => focusSession(id, activity.some(a => a.id === id) ? { openChat: true, compose: true } : {})}
             onToggleTreeNode={toggleTreeNode}
             onNewSession={() => openNewSession()}

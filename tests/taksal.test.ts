@@ -4713,5 +4713,28 @@ test('Wave 102: Monolith Diet Round 2 extraction and Tauri desktop tray/deep-lin
   assert.ok(tauriSrc.includes('TrayIconBuilder::with_id("taksal-tray")'));
 });
 
+test('Wave 103-106: Monochrome Precision UI/UX redesign tokens, quiet topbar, floating composer, and inline metric strips', async () => {
+  const { readFileSync } = await import('node:fs');
+  const cssSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'workbenchCss.ts'), 'utf8');
+  const settingsSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'SettingsModal.tsx'), 'utf8');
+  const wbSrc = readFileSync(join(process.cwd(), 'pages', 'workbench.page.tsx'), 'utf8');
+  const topbarSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'TopNavBar.tsx'), 'utf8');
+  const ghSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'GithubCockpitView.tsx'), 'utf8');
+  const routinesSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'RoutinesView.tsx'), 'utf8');
+  const connSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'ConnectorsView.tsx'), 'utf8');
+
+  assert.ok(cssSrc.includes('--tk-cta-bg'), 'Monochrome CTA tokens present');
+  assert.ok(cssSrc.includes('--tk-cta-ink'), 'Monochrome CTA ink tokens present');
+  assert.ok(cssSrc.includes('.tk-metric-strip'), 'Inline metric-filter strip CSS present');
+  assert.ok(cssSrc.includes('.tk-brand-mark'), 'Monochrome T brand monogram CSS present');
+  assert.ok(settingsSrc.includes("id: 'mono'"), 'Monochrome preset in Settings Appearance');
+  assert.ok(settingsSrc.includes("id: 'warm'"), 'Warm Editorial preset in Settings Appearance');
+  assert.ok(wbSrc.includes("savedPrefs?.accentPalette ?? 'mono'"), 'Monochrome default accent in workbench.page.tsx');
+  assert.ok(topbarSrc.includes('tk-brand-mark'), 'Brand monogram rendered in TopNavBar');
+  assert.ok(ghSrc.includes('tk-metric-strip'), 'GitHub Cockpit uses compact inline metric strip');
+  assert.ok(routinesSrc.includes('tk-metric-strip') && routinesSrc.includes('Review {flaggedRuns} flagged'), 'Routines uses inline metric strip while preserving flagged review action');
+  assert.ok(connSrc.includes('tk-metric-strip'), 'Connectors uses compact inline metric strip');
+});
+
 
 

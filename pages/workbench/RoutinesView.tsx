@@ -209,41 +209,32 @@ export function RoutinesView({
         </div>
       </div>
 
-      {/* Compact Architectural Metrics Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
-        {[
-          { label: 'Active Routines', value: `${enabledCount} / ${routines.length}`, sub: enabledCount === routines.length ? 'all enabled' : undefined, subTone: 'var(--status-good)' },
-          { label: 'Flagged Runs', value: String(flaggedRuns), sub: flaggedRuns > 0 ? 'needs review' : 'all passing', subTone: flaggedRuns > 0 ? 'var(--status-warning)' : 'var(--ink-muted)' },
-          { label: 'Routine Tokens', value: formatTokens(totalTokens), sub: undefined, subTone: 'var(--ink-muted)' },
-          { label: 'Routine Spend', value: `$${totalCost.toFixed(4)}`, sub: '24h budget safe', subTone: 'var(--ink-muted)' },
-        ].map((stat) => (
-          <div key={stat.label} className="tk-kpi-card">
-            <span className="tk-kpi-label">{stat.label}</span>
-            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
-                  {stat.value}
-                </strong>
-                {stat.label !== 'Flagged Runs' && stat.sub && (
-                  <span style={{ fontSize: 11, color: stat.subTone, fontFamily: 'var(--mono)' }}>
-                    {stat.sub}
-                  </span>
-                )}
-              </div>
-              {stat.label === 'Flagged Runs' && (
-                <button
-                  type="button"
-                  className="tk-ghost tk-ghost-sm"
-                  style={{ height: 22, padding: '0 7px', fontSize: 11, color: flaggedRuns > 0 ? 'var(--status-warning)' : 'var(--ink-muted)' }}
-                  disabled={!flaggedRuns}
-                  onClick={() => showRuns('flagged')}
-                >
-                  Review {flaggedRuns} flagged
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
+      {/* Compact Inline Metric-Filter Strip (Wave 106) */}
+      <div className="tk-metric-strip" role="region" aria-label="Routines summary">
+        <div className="tk-metric-pill">
+          <span className="tk-dot" style={{ background: enabledCount > 0 ? 'var(--status-good)' : 'var(--ink-muted)' }} />
+          <span>Active Routines</span>
+          <strong className="tk-num">{enabledCount} / {routines.length}</strong>
+        </div>
+        <button
+          type="button"
+          className="tk-metric-pill"
+          data-active={filter === 'flagged' ? 'true' : undefined}
+          disabled={!flaggedRuns}
+          onClick={() => showRuns('flagged')}
+          style={{ color: flaggedRuns > 0 ? 'var(--status-warning)' : undefined }}
+        >
+          <span className="tk-dot" style={{ background: flaggedRuns > 0 ? 'var(--status-warning)' : 'var(--status-good)' }} />
+          <span>Review {flaggedRuns} flagged</span>
+        </button>
+        <div className="tk-metric-pill">
+          <span>Tokens</span>
+          <strong className="tk-num">{formatTokens(totalTokens)}</strong>
+        </div>
+        <div className="tk-metric-pill">
+          <span>24h Spend</span>
+          <strong className="tk-num">${totalCost.toFixed(4)}</strong>
+        </div>
       </div>
 
       {autonomyControl && (

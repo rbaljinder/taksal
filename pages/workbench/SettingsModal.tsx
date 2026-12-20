@@ -16,7 +16,7 @@ import {
 import { UiIcon } from './uiPrimitives.tsx';
 
 export type ThemeModePref = 'system' | 'light' | 'dark';
-export type AccentPalettePref = 'cobalt' | 'emerald' | 'amber' | 'rose' | 'graphite';
+export type AccentPalettePref = 'mono' | 'warm' | 'cobalt' | 'emerald' | 'amber' | 'rose' | 'graphite';
 export type DensityPref = 'compact' | 'comfortable' | 'spacious';
 
 export interface SpendCapSettingsPref {
@@ -135,6 +135,8 @@ export interface SettingsModalProps {
 }
 
 const ACCENTS: readonly { readonly id: AccentPalettePref; readonly label: string; readonly swatch: string }[] = [
+  { id: 'mono', label: 'Monochrome', swatch: '#141413' },
+  { id: 'warm', label: 'Warm Editorial', swatch: '#b85432' },
   { id: 'cobalt', label: 'Cobalt', swatch: '#4c82f7' },
   { id: 'emerald', label: 'Emerald', swatch: '#3fb950' },
   { id: 'amber', label: 'Amber', swatch: '#e3a008' },

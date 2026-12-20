@@ -184,26 +184,29 @@ export function ConnectorsView({
         </button>
       </div>
 
-      {/* Compact Architectural Metrics Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
-        {[
-          { label: 'Connected', value: `${connectedCount} / ${connectors.length}`, sub: `${configured} configured`, subTone: 'var(--status-good)' },
-          { label: 'Tickets & Threads', value: String(nonGithubItems.length - docCount), sub: 'synced', subTone: 'var(--ink-muted)' },
-          { label: 'Confluence RFCs', value: String(docCount), sub: 'specs', subTone: 'var(--ink-muted)' },
-          { label: 'Slack / Teams Routes', value: String(alertRouteCount), sub: 'active', subTone: 'var(--ink-muted)' },
-        ].map((stat) => (
-          <div key={stat.label} className="tk-kpi-card">
-            <span className="tk-kpi-label">{stat.label}</span>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 7 }}>
-              <strong className="tk-kpi-value" style={{ color: 'var(--ink)' }}>
-                {stat.value}
-              </strong>
-              <span style={{ fontSize: 11, fontFamily: 'var(--mono)', color: stat.subTone }}>
-                {stat.sub}
-              </span>
-            </div>
-          </div>
-        ))}
+      {/* Compact Inline Metric-Filter Strip (Wave 106) */}
+      <div className="tk-metric-strip" role="region" aria-label="Connectors summary">
+        <div className="tk-metric-pill">
+          <span className="tk-dot" style={{ background: connectedCount > 0 ? 'var(--status-good)' : 'var(--ink-muted)' }} />
+          <span>Connected</span>
+          <strong className="tk-num">{connectedCount} / {connectors.length}</strong>
+          <span aria-hidden="true" style={{ color: 'var(--ink-muted)' }}>·</span>
+          <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--status-good)' }}>
+            {configured} configured
+          </span>
+        </div>
+        <div className="tk-metric-pill">
+          <span>Tickets &amp; Threads</span>
+          <strong className="tk-num">{nonGithubItems.length - docCount}</strong>
+        </div>
+        <div className="tk-metric-pill">
+          <span>Confluence RFCs</span>
+          <strong className="tk-num">{docCount}</strong>
+        </div>
+        <div className="tk-metric-pill">
+          <span>Slack / Teams Routes</span>
+          <strong className="tk-num">{alertRouteCount}</strong>
+        </div>
       </div>
 
       {/* Inline Configure Connector Form */}

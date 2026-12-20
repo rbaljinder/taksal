@@ -103,11 +103,12 @@ export function TopNavBar({
         <button
           type="button"
           className="tk-ghost"
-          style={{ padding: '2px 5px', fontWeight: 700, fontSize: 12, letterSpacing: '0.09em', color: 'var(--ink)' }}
+          style={{ padding: '2px 6px 2px 3px', gap: 7, fontWeight: 650, fontSize: 13, letterSpacing: '-0.02em', color: 'var(--ink)' }}
           onClick={() => onSelectTab('workspace')}
           title="Return to Workspace"
         >
-          <strong>TAKSAL</strong>
+          <span className="tk-brand-mark" aria-hidden="true">T</span>
+          <strong>Taksal</strong>
         </button>
 
         {activeContextLabel && (
@@ -174,17 +175,16 @@ export function TopNavBar({
         )}
       </div>
 
-      {/* Center Zone: Calm Segmented Workspace Navigation */}
+      {/* Center Zone: Calm Soft-Pill Workspace Navigation */}
       <nav
         aria-label="Primary views"
         style={{
           display: 'flex',
           alignItems: 'center',
-          gap: 2,
-          padding: 2,
-          borderRadius: 9,
-          background: 'color-mix(in srgb, var(--raised) 80%, transparent)',
-          border: '1px solid color-mix(in srgb, var(--line) 75%, transparent)',
+          gap: 3,
+          padding: 0,
+          background: 'transparent',
+          border: 'none',
           flexShrink: 0,
         }}
       >
@@ -348,7 +348,7 @@ export function TopNavBar({
         <button
           type="button"
           className="tk-btn-secondary tk-topbar-kbd-btn"
-          style={{ fontFamily: 'var(--mono)', fontSize: 11, height: 26, padding: '0 8px', color: 'var(--ink-muted)' }}
+          style={{ fontFamily: 'var(--mono)', fontSize: 11, height: 26, padding: '0 9px', borderRadius: 999, color: 'var(--ink-muted)' }}
           onClick={onOpenPalette}
           title={shortcut("Command Palette (⌘K) · Quick Open File (⌘P)")}
         >

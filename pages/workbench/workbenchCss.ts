@@ -32,69 +32,107 @@ export const TAKSAL_CSS = `
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
   .tk-shell[data-theme="dark"] {
-    --bg: #08090d;
-    --ground: #08090d;
-    --surface: #0e1016;
-    --raised: #151720;
-    --line: #20232e;
-    --line-strong: #2f3342;
-    --ink: #f4f5f7;
-    --ink-muted: #8b909e;
-    --accent: #528bff;
-    --tk-action: #295ecc;
-    --tk-chrome-bg: #0c0e13;
-    --tk-canvas-bg: #090a0e;
-    --tk-sidebar-bg: #0b0d12;
-    --tk-diff-bar-bg: #13151d;
-    --tk-chip-bg: #181b25;
-    --tk-composer-bg: #11131b;
-    --tk-hunk-accept-bg: #2ea043;
+    --bg: #0b0c0e;
+    --ground: #0b0c0e;
+    --surface: #101114;
+    --raised: #17191e;
+    --line: rgba(255, 255, 255, 0.075);
+    --line-strong: rgba(255, 255, 255, 0.14);
+    --ink: #f3f4f6;
+    --ink-muted: #8f95a3;
+    --accent: #e5e7eb;
+    --tk-action: #f3f4f6;
+    --tk-cta-bg: #f3f4f6;
+    --tk-cta-ink: #0e1013;
+    --status-good: #4ade80;
+    --status-warning: #fbbf24;
+    --status-critical: #f87171;
+    --status-info: #93c5fd;
+    --tk-chrome-bg: #0b0c0e;
+    --tk-canvas-bg: #101114;
+    --tk-sidebar-bg: #0b0c0e;
+    --tk-diff-bar-bg: #13151a;
+    --tk-chip-bg: #181b22;
+    --tk-composer-bg: #15171c;
+    --tk-hunk-accept-bg: #16a34a;
     --tk-hunk-accept-ink: #ffffff;
-    --tk-approve-bg: #2563eb;
-    --tk-approve-ink: #ffffff;
-    --tk-send-bg: #3b82f6;
-    --tk-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.34), 0 1px 1px rgba(0, 0, 0, 0.24);
-    --tk-shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
-    --tk-shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.54);
+    --tk-approve-bg: #f3f4f6;
+    --tk-approve-ink: #0e1013;
+    --tk-send-bg: #f3f4f6;
+    --tk-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.34);
+    --tk-shadow-md: 0 14px 40px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --tk-shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.56);
   }
-  .tk-shell[data-theme="dark"][data-tk-accent="emerald"] { --accent: #3fb950; --tk-action: #1f7a4c; }
-  .tk-shell[data-theme="dark"][data-tk-accent="amber"] { --accent: #e3a008; --tk-action: #9a6012; }
-  .tk-shell[data-theme="dark"][data-tk-accent="rose"] { --accent: #f43f5e; --tk-action: #be294e; }
-  .tk-shell[data-theme="dark"][data-tk-accent="graphite"] { --accent: #94a3b8; --tk-action: #475569; }
+  .tk-shell[data-theme="dark"][data-tk-accent="warm"] {
+    --bg: #141210;
+    --ground: #141210;
+    --surface: #1a1815;
+    --raised: #24201c;
+    --tk-chrome-bg: #141210;
+    --tk-canvas-bg: #1a1815;
+    --tk-sidebar-bg: #141210;
+    --tk-composer-bg: #221f1b;
+    --accent: #d97757;
+    --tk-action: #d97757;
+    --tk-cta-bg: #d97757;
+    --tk-cta-ink: #1a1411;
+  }
+  .tk-shell[data-theme="dark"][data-tk-accent="cobalt"] { --accent: #528bff; --tk-action: #295ecc; --tk-cta-bg: #3b82f6; --tk-cta-ink: #ffffff; }
+  .tk-shell[data-theme="dark"][data-tk-accent="emerald"] { --accent: #3fb950; --tk-action: #1f7a4c; --tk-cta-bg: #2ea043; --tk-cta-ink: #ffffff; }
+  .tk-shell[data-theme="dark"][data-tk-accent="amber"] { --accent: #e3a008; --tk-action: #9a6012; --tk-cta-bg: #d97706; --tk-cta-ink: #ffffff; }
+  .tk-shell[data-theme="dark"][data-tk-accent="rose"] { --accent: #f43f5e; --tk-action: #be294e; --tk-cta-bg: #e11d48; --tk-cta-ink: #ffffff; }
+  .tk-shell[data-theme="dark"][data-tk-accent="graphite"] { --accent: #94a3b8; --tk-action: #475569; --tk-cta-bg: #e2e8f0; --tk-cta-ink: #0f172a; }
   .tk-shell[data-theme="light"] {
-    --bg: #f3f1ec;
-    --ground: #f3f1ec;
+    --bg: #f7f7f6;
+    --ground: #f7f7f6;
     --surface: #ffffff;
-    --raised: #f5f2ed;
-    --line: #e6e2da;
-    --line-strong: #d2ccc1;
-    --ink: #161614;
-    --ink-muted: #5e5d57;
-    --accent: #245494;
-    --tk-action: #1f4d94;
-    --status-good: #2f7d4f;
-    --status-warning: #8f5c28;
-    --status-critical: #b9382c;
-    --status-info: #245494;
-    --tk-chrome-bg: #faf8f5;
-    --tk-canvas-bg: #f3f1ec;
-    --tk-sidebar-bg: #fbf9f6;
-    --tk-diff-bar-bg: #f7f4ef;
-    --tk-chip-bg: #f0ede7;
+    --raised: #f1f1ef;
+    --line: rgba(17, 17, 16, 0.08);
+    --line-strong: rgba(17, 17, 16, 0.14);
+    --ink: #111110;
+    --ink-muted: #61615c;
+    --accent: #141413;
+    --tk-action: #141413;
+    --tk-cta-bg: #141413;
+    --tk-cta-ink: #ffffff;
+    --status-good: #15803d;
+    --status-warning: #b45309;
+    --status-critical: #b91c1c;
+    --status-info: #1d4ed8;
+    --tk-chrome-bg: #f7f7f6;
+    --tk-canvas-bg: #ffffff;
+    --tk-sidebar-bg: #f7f7f6;
+    --tk-diff-bar-bg: #fafaf9;
+    --tk-chip-bg: #f1f1ef;
     --tk-composer-bg: #ffffff;
-    --tk-hunk-accept-bg: #2f7d4f;
+    --tk-hunk-accept-bg: #15803d;
     --tk-hunk-accept-ink: #ffffff;
-    --tk-approve-bg: #1d4272;
+    --tk-approve-bg: #141413;
     --tk-approve-ink: #ffffff;
-    --tk-send-bg: #245494;
-    --tk-shadow-sm: 0 1px 2px rgba(22, 22, 20, 0.05), 0 1px 3px rgba(22, 22, 20, 0.04);
-    --tk-shadow-md: 0 10px 28px rgba(22, 22, 20, 0.09);
-    --tk-shadow-lg: 0 20px 50px rgba(22, 22, 20, 0.14);
+    --tk-send-bg: #141413;
+    --tk-shadow-sm: 0 1px 2px rgba(17, 17, 16, 0.04);
+    --tk-shadow-md: 0 10px 30px rgba(17, 17, 16, 0.07), 0 1px 2px rgba(17, 17, 16, 0.04);
+    --tk-shadow-lg: 0 22px 52px rgba(17, 17, 16, 0.12);
   }
-  .tk-shell[data-theme="light"][data-tk-accent="emerald"] { --accent: #2d7a4d; --tk-action: #176744; }
-  .tk-shell[data-theme="light"][data-tk-accent="amber"] { --accent: #8f643a; --tk-action: #855114; }
-  .tk-shell[data-theme="light"][data-tk-accent="rose"] { --accent: #b8324a; --tk-action: #a3284a; }
-  .tk-shell[data-theme="light"][data-tk-accent="graphite"] { --accent: #334155; --tk-action: #455266; }
+  .tk-shell[data-theme="light"][data-tk-accent="warm"] {
+    --bg: #f6f3ec;
+    --ground: #f6f3ec;
+    --surface: #fdfcf9;
+    --raised: #efeae0;
+    --tk-chrome-bg: #f6f3ec;
+    --tk-canvas-bg: #fdfcf9;
+    --tk-sidebar-bg: #f6f3ec;
+    --tk-chip-bg: #efeae0;
+    --accent: #b85432;
+    --tk-action: #b85432;
+    --tk-cta-bg: #b85432;
+    --tk-cta-ink: #fffdf9;
+  }
+  .tk-shell[data-theme="light"][data-tk-accent="cobalt"] { --accent: #245494; --tk-action: #1f4d94; --tk-cta-bg: #1f4d94; --tk-cta-ink: #ffffff; }
+  .tk-shell[data-theme="light"][data-tk-accent="emerald"] { --accent: #15803d; --tk-action: #166534; --tk-cta-bg: #15803d; --tk-cta-ink: #ffffff; }
+  .tk-shell[data-theme="light"][data-tk-accent="amber"] { --accent: #b45309; --tk-action: #92400e; --tk-cta-bg: #b45309; --tk-cta-ink: #ffffff; }
+  .tk-shell[data-theme="light"][data-tk-accent="rose"] { --accent: #be123c; --tk-action: #9f1239; --tk-cta-bg: #be123c; --tk-cta-ink: #ffffff; }
+  .tk-shell[data-theme="light"][data-tk-accent="graphite"] { --accent: #334155; --tk-action: #1e293b; --tk-cta-bg: #1e293b; --tk-cta-ink: #ffffff; }
   .tk-shell *, .tk-shell *::before, .tk-shell *::after {
     box-sizing: border-box;
   }
@@ -179,30 +217,55 @@ export const TAKSAL_CSS = `
     flex-direction: column;
     gap: 14px;
   }
+  .tk-metric-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .tk-metric-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--raised);
+    font-size: 11.5px;
+    line-height: 1.3;
+    color: var(--ink-muted);
+  }
+  .tk-metric-pill strong {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-weight: 650;
+    color: var(--ink);
+    font-size: 12px;
+  }
   .tk-kpi-card {
     border: 1px solid var(--line);
-    border-radius: 9px;
-    background: var(--surface);
-    padding: 9px 13px;
+    border-radius: 10px;
+    background: var(--raised);
+    padding: 7px 12px;
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    box-shadow: var(--tk-shadow-sm);
+    gap: 1px;
   }
   .tk-kpi-label {
     font-size: 10px;
     font-weight: 600;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--ink-muted);
     line-height: 1.3;
   }
   .tk-kpi-value {
-    font-size: 19px;
+    font-size: 17px;
     font-weight: 650;
     font-family: var(--mono);
     font-variant-numeric: tabular-nums;
-    letter-spacing: -0.028em;
+    letter-spacing: -0.025em;
     line-height: 1.2;
   }
   .tk-kbd {
@@ -213,14 +276,13 @@ export const TAKSAL_CSS = `
     height: 20px;
     padding: 0 5px;
     border-radius: 5px;
-    border: 1px solid color-mix(in srgb, var(--line-strong) 85%, transparent);
+    border: none;
     background: var(--raised);
-    color: var(--ink);
+    color: var(--ink-muted);
     font-family: var(--mono);
     font-size: 10.5px;
-    font-weight: 600;
+    font-weight: 500;
     line-height: 1;
-    box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--ink) 8%, transparent);
   }
   .tk-num {
     font-variant-numeric: tabular-nums;
@@ -229,14 +291,14 @@ export const TAKSAL_CSS = `
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 1px 6px;
-    border-radius: 5px;
-    border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-    background: var(--raised);
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    background: var(--tk-chip-bg);
     color: var(--ink-muted);
     font-size: 10.5px;
     font-weight: 500;
-    line-height: 1.45;
+    line-height: 1.35;
     white-space: nowrap;
   }
   .tk-chrome-rail {
@@ -255,7 +317,7 @@ export const TAKSAL_CSS = `
     border: 1px solid transparent;
     background: transparent;
     color: var(--ink-muted);
-    border-radius: 6px;
+    border-radius: 7px;
     height: 26px;
     padding: 0 8px;
     font-size: 11.5px;
@@ -284,24 +346,24 @@ export const TAKSAL_CSS = `
   }
   .tk-ghost-sm {
     height: 24px;
-    padding: 0 6px;
+    padding: 0 7px;
     font-size: 11px;
-    border-radius: 5px;
+    border-radius: 6px;
     gap: 4px;
   }
   .tk-ghost-xs {
     height: 22px;
-    padding: 0 5px;
+    padding: 0 6px;
     font-size: 10.5px;
-    border-radius: 5px;
+    border-radius: 6px;
     gap: 3px;
   }
   .tk-btn-secondary {
-    height: 26px;
-    padding: 0 9px;
-    border-radius: 6px;
-    border: 1px solid var(--line);
-    background: var(--surface);
+    height: 27px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: var(--raised);
     color: var(--ink);
     font-size: 11.5px;
     font-weight: 500;
@@ -325,20 +387,20 @@ export const TAKSAL_CSS = `
   .tk-seg-track {
     display: inline-flex;
     align-items: center;
-    height: 26px;
-    padding: 2px;
+    height: 27px;
+    padding: 2.5px;
     gap: 1px;
     background: var(--raised);
-    border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-    border-radius: 7px;
+    border: none;
+    border-radius: 8px;
   }
   .tk-seg {
     border: none;
     background: transparent;
     color: var(--ink-muted);
-    border-radius: 5px;
-    height: 20px;
-    padding: 0 7px;
+    border-radius: 6px;
+    height: 22px;
+    padding: 0 8px;
     font-size: 11px;
     font-weight: 500;
     letter-spacing: -0.005em;
@@ -355,7 +417,7 @@ export const TAKSAL_CSS = `
     background: var(--surface);
     color: var(--ink);
     font-weight: 600;
-    box-shadow: 0 1px 2px color-mix(in srgb, #000 10%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--line) 90%, transparent);
+    box-shadow: var(--tk-shadow-sm);
   }
   .tk-seg:active:not(:disabled) {
     transform: scale(0.97);
@@ -363,20 +425,20 @@ export const TAKSAL_CSS = `
   .tk-sep {
     width: 1px;
     height: 13px;
-    background: color-mix(in srgb, var(--line) 80%, transparent);
+    background: var(--line);
     flex-shrink: 0;
     margin: 0 3px;
   }
   .tk-primary-cta {
-    background: var(--accent);
-    color: #ffffff;
-    border: 1px solid color-mix(in srgb, var(--accent) 85%, #fff);
-    border-radius: 6px;
-    height: 26px;
-    padding: 0 11px;
+    background: var(--tk-cta-bg, var(--accent));
+    color: var(--tk-cta-ink, #ffffff);
+    border: 1px solid transparent;
+    border-radius: 8px;
+    height: 27px;
+    padding: 0 12px;
     font-size: 11.5px;
     font-weight: 600;
-    letter-spacing: -0.005em;
+    letter-spacing: -0.008em;
     line-height: 1;
     cursor: pointer;
     display: inline-flex;
@@ -384,14 +446,14 @@ export const TAKSAL_CSS = `
     justify-content: center;
     gap: 5px;
     white-space: nowrap;
-    box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 16%, transparent);
-    transition: filter 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
+    box-shadow: var(--tk-shadow-sm);
+    transition: opacity 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
   }
   .tk-primary-cta:active:not(:disabled) {
     transform: scale(0.97);
   }
   .tk-primary-cta:disabled {
-    opacity: 0.45;
+    opacity: 0.4;
     cursor: not-allowed;
   }
   .tk-subtle-accent-btn {
@@ -463,12 +525,12 @@ export const TAKSAL_CSS = `
     transition: background 140ms var(--tk-ease-out), box-shadow 140ms var(--tk-ease-out);
   }
   .tk-session-row[data-selected="true"] {
-    background: color-mix(in srgb, var(--accent) 9%, var(--surface));
-    box-shadow: inset 2px 0 0 var(--accent);
+    background: var(--surface);
+    box-shadow: var(--tk-shadow-sm);
   }
   [data-theme="dark"] .tk-session-row[data-selected="true"] {
-    background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-    box-shadow: inset 2px 0 0 var(--accent);
+    background: var(--raised);
+    box-shadow: none;
   }
   .tk-row-actions {
     position:absolute; right:6px; background:var(--surface); border-radius:5px; pointer-events:none;
@@ -965,42 +1027,42 @@ export const TAKSAL_CSS = `
     background: color-mix(in srgb, var(--status-warning) 16%, var(--surface));
     border-color: color-mix(in srgb, var(--status-warning) 55%, var(--line));
   }
-  /* Unified single-card Composer Dock */
+  /* Unified flagship floating Composer Dock (Wave 105 Monochrome Precision) */
   .tk-composer-shell {
-    padding: 7px 14px 11px;
+    padding: 8px 18px 14px;
     background: var(--surface);
     flex-shrink: 0;
     position: relative;
   }
   .tk-composer-card {
     border: 1px solid var(--line-strong);
-    border-radius: 11px;
+    border-radius: 15px;
     background: var(--tk-composer-bg);
-    box-shadow: var(--tk-shadow-sm);
-    padding: 6px 10px 6px;
+    box-shadow: var(--tk-shadow-md);
+    padding: 9px 13px 8px;
     transition: border-color 150ms var(--tk-ease-out), box-shadow 150ms var(--tk-ease-out), background 150ms var(--tk-ease-out);
   }
   .tk-composer-card:focus-within {
-    border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+    border-color: color-mix(in srgb, var(--ink) 32%, var(--line-strong));
+    box-shadow: var(--tk-shadow-md), 0 0 0 3px color-mix(in srgb, var(--ink) 7%, transparent);
   }
   .tk-composer-card .kit-agent-composer {
     border: none !important;
     background: transparent !important;
     padding: 0 !important;
     box-shadow: none !important;
-    gap: 5px !important;
+    gap: 6px !important;
   }
   .tk-composer-card .kit-agent-composer textarea {
     border: none !important;
     background: transparent !important;
     box-shadow: none !important;
-    padding: 3px 2px !important;
-    min-height: 40px !important;
-    max-height: 140px !important;
-    font-size: 13px !important;
-    line-height: 1.48 !important;
-    letter-spacing: -0.005em !important;
+    padding: 4px 2px !important;
+    min-height: 44px !important;
+    max-height: 148px !important;
+    font-size: 13.5px !important;
+    line-height: 1.52 !important;
+    letter-spacing: -0.008em !important;
     resize: none !important;
   }
   .tk-composer-card .kit-agent-composer textarea:focus {
@@ -1008,39 +1070,49 @@ export const TAKSAL_CSS = `
     box-shadow: none !important;
   }
   .tk-composer-card .kit-agent-composer-foot {
-    padding-top: 6px;
-    border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+    padding-top: 7px;
+    border-top: 1px solid var(--line);
     gap: 6px;
   }
   .tk-composer-card .kit-agent-composer-slots {
     flex: 1;
     min-width: 0;
-    gap: 4px;
+    gap: 3px;
   }
   .tk-composer-card .kit-agent-composer-slots button[aria-haspopup="listbox"],
   .tk-composer-card .kit-agent-composer-slots select {
-    min-height: 24px !important;
-    height: 24px !important;
-    padding: 0 7px !important;
-    font-size: 11px !important;
+    min-height: 25px !important;
+    height: 25px !important;
+    padding: 0 8px !important;
+    font-size: 11.5px !important;
     font-weight: 500 !important;
-    border-radius: 5px !important;
+    border-radius: 999px !important;
     border-color: transparent !important;
+    background: transparent !important;
+    color: var(--ink-muted) !important;
+  }
+  .tk-composer-card .kit-agent-composer-slots button[aria-haspopup="listbox"]:hover,
+  .tk-composer-card .kit-agent-composer-slots select:hover {
     background: var(--raised) !important;
+    color: var(--ink) !important;
   }
   .tk-composer-card .kit-agent-composer-foot > button[type="submit"],
   .tk-composer-card [data-slot="button"] {
-    min-height: 26px !important;
-    height: 26px !important;
-    padding: 0 10px !important;
+    min-height: 27px !important;
+    height: 27px !important;
+    padding: 0 12px !important;
     font-size: 11.5px !important;
-    border-radius: 6px !important;
+    font-weight: 600 !important;
+    border-radius: 999px !important;
+    background: var(--tk-cta-bg, var(--accent)) !important;
+    color: var(--tk-cta-ink, #ffffff) !important;
+    border-color: transparent !important;
   }
   .tk-composer-card .kit-agent-composer-foot > button[type="submit"]:disabled {
     background: var(--raised) !important;
     color: var(--ink-muted) !important;
-    border: 1px solid var(--line) !important;
-    opacity: 0.85 !important;
+    border: 1px solid transparent !important;
+    opacity: 0.72 !important;
   }
   .tk-welcome-chip {
     border: 1px solid var(--line);
@@ -1107,19 +1179,20 @@ export const TAKSAL_CSS = `
   .tk-folder-heading strong { font-size:13px; font-weight:600; color:var(--ink); }
   .tk-folder-heading small { font-size:11px; direction:rtl; text-align:left; }
   .tk-folder-group[data-active=true] .tk-folder-heading svg:not(.tk-chevron) { color:var(--accent); }
-  .tk-folder-group .tk-session-row[data-selected=true] { background:color-mix(in srgb,var(--accent) 10%,var(--surface)); box-shadow:inset 2px 0 var(--accent); }
+  .tk-folder-group .tk-session-row[data-selected=true] { background:var(--surface); box-shadow:var(--tk-shadow-sm); }
+  [data-theme="dark"] .tk-folder-group .tk-session-row[data-selected=true] { background:var(--raised); box-shadow:none; }
   .tk-folder-group .tk-session-row[data-compact=true] { padding:3px 5px !important; gap:0 !important; }
   .tk-folder-group .tk-session-row[data-compact=true] button[aria-current],
   .tk-folder-group .tk-session-row[data-compact=true] button[title] { min-height:26px; }
   .tk-session-more.tk-ghost { width:23px; padding:0; height:24px; }
   .tk-folder-actions { margin-left:auto; }
   .tk-draft-tag { padding:1px 4px; font-size:10px; font-weight:500; color:var(--accent); }
-  .tk-session-actions { display:flex; flex-wrap:wrap; padding:7px 8px 4px; gap:5px; }
+  .tk-session-actions { display:flex; flex-wrap:wrap; padding:8px 8px 5px; gap:6px; }
   .tk-session-actions > * { flex:1 1 auto; min-width:0; }
-  .tk-session-actions button { height:27px; padding-inline:7px; font-size:11.5px; white-space:nowrap; }
+  .tk-session-actions button { height:28px; padding-inline:8px; font-size:11.5px; white-space:nowrap; }
   .tk-new-session { display:flex; flex:1.15 1 auto; }
-  .tk-new-session button:first-child { flex:1; border-radius:6px 0 0 6px; border-right:none; }
-  .tk-new-session button + button { padding:0 6px; border-radius:0 6px 6px 0; border-left:1px solid #ffffff44; }
+  .tk-new-session button:first-child { flex:1; border-radius:8px 0 0 8px; border-right:none; }
+  .tk-new-session button + button { padding:0 7px; border-radius:0 8px 8px 0; border-left:1px solid color-mix(in srgb, var(--tk-cta-ink, #ffffff) 20%, transparent); }
   .tk-modal-card:has(.tk-session-settings) { gap:14px !important; padding:20px !important; width:min(560px,100%) !important; }
   .tk-modal-card:has(.tk-session-settings) > * { flex-shrink:0; min-width:0; }
   .tk-modal-card:has(.tk-session-settings) > div:first-child strong { font-size:17px !important; }
@@ -1185,12 +1258,12 @@ export const TAKSAL_CSS = `
     border: none;
     background: transparent;
     color: var(--ink-muted);
-    height: 26px;
-    padding: 0 9px;
-    border-radius: 6px;
-    font-size: 11.5px;
+    height: 27px;
+    padding: 0 11px;
+    border-radius: 999px;
+    font-size: 12px;
     font-weight: 500;
-    letter-spacing: -0.006em;
+    letter-spacing: -0.008em;
     line-height: 1;
     cursor: pointer;
     display: inline-flex;
@@ -1201,12 +1274,13 @@ export const TAKSAL_CSS = `
   }
   .tk-nav-tab:hover {
     color: var(--ink);
-    background: color-mix(in srgb, var(--raised) 75%, transparent);
+    background: color-mix(in srgb, var(--raised) 70%, transparent);
   }
   .tk-nav-tab[data-active="true"] {
     color: var(--ink);
-    background: var(--surface);
-    box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 7%, transparent), inset 0 0 0 1px var(--line);
+    font-weight: 600;
+    background: var(--raised);
+    box-shadow: none;
   }
   .tk-modal-backdrop {
     backdrop-filter: blur(6px);
@@ -1354,58 +1428,58 @@ export const TAKSAL_CSS = `
   [data-theme="light"] .tk-composer-card {
     background: var(--tk-composer-bg);
     border-color: var(--line-strong);
-    box-shadow: 0 2px 8px rgba(22, 22, 20, 0.05), 0 1px 2px rgba(22, 22, 20, 0.04);
+    box-shadow: var(--tk-shadow-md);
   }
   [data-theme="light"] .tk-composer-card:focus-within {
     background: var(--surface);
-    border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong));
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
+    border-color: color-mix(in srgb, var(--ink) 28%, var(--line-strong));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 6%, transparent), var(--tk-shadow-md);
   }
   [data-theme="light"] .tk-modal-card {
-    box-shadow: 0 20px 50px rgba(23, 23, 21, 0.14), 0 0 0 1px var(--line);
+    box-shadow: 0 20px 50px rgba(20, 20, 19, 0.14), 0 0 0 1px var(--line);
   }
   [data-theme="light"] .tk-jump-latest {
-    box-shadow: 0 6px 18px rgba(23, 23, 21, 0.1);
+    box-shadow: 0 6px 18px rgba(20, 20, 19, 0.09);
   }
   [data-theme="light"] .tk-chat-user-bubble {
-    background: #f3f1ec;
-    border-color: var(--line);
+    background: var(--raised);
+    border: none;
   }
   [data-theme="light"] .tk-chat-steer .tk-chat-user-bubble {
-    background: #f8f6f2;
-    border-color: var(--line);
-    border-left-color: color-mix(in srgb, var(--accent) 52%, var(--line));
+    background: var(--raised);
+    border: none;
+    border-left: 2.5px solid color-mix(in srgb, var(--ink) 45%, var(--line));
   }
   [data-theme="light"] .tk-chat-body .tk-md {
-    color: color-mix(in srgb, var(--ink) 88%, var(--ink-muted));
+    color: color-mix(in srgb, var(--ink) 90%, var(--ink-muted));
   }
   [data-theme="light"] .tk-chat-body .tk-md code {
     background: var(--tk-chip-bg);
-    border-color: var(--line);
+    border-color: transparent;
   }
   [data-theme="light"] .tk-file-ref-btn {
     background: var(--tk-chip-bg);
-    border-color: color-mix(in srgb, var(--line-strong) 72%, var(--line));
+    border-color: transparent;
     color: var(--ink);
   }
   [data-theme="light"] .tk-file-ref-btn:hover {
-    background: color-mix(in srgb, var(--accent) 9%, var(--tk-chip-bg));
-    border-color: color-mix(in srgb, var(--accent) 42%, var(--line-strong));
-    color: var(--accent);
+    background: color-mix(in srgb, var(--ink) 9%, var(--tk-chip-bg));
+    border-color: transparent;
+    color: var(--ink);
   }
   [data-theme="light"] .tk-chat-approval-bar {
     border-color: var(--line-strong);
     background: var(--tk-chrome-bg);
   }
   [data-theme="light"] .tk-needs-help-pill {
-    background: #f8f1e9;
-    border-color: color-mix(in srgb, #8f5c28 32%, var(--line));
-    color: #8f5c28;
+    background: color-mix(in srgb, var(--status-warning) 10%, var(--surface));
+    border-color: color-mix(in srgb, var(--status-warning) 28%, transparent);
+    color: var(--status-warning);
   }
   .tk-diff-card {
     container-type: inline-size;
-    border-radius: 9px !important;
-    box-shadow: var(--tk-shadow-sm);
+    border-radius: 10px !important;
+    box-shadow: none;
     transition: border-color 140ms var(--tk-ease-out);
   }
   .tk-diff-card-actions {
@@ -1729,10 +1803,10 @@ export const TAKSAL_CSS = `
   }
   .tk-chat-user-bubble {
     max-width: 90%;
-    padding: 9px 13px;
-    border-radius: 11px;
-    background: color-mix(in srgb, var(--accent) 9%, var(--raised));
-    border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));
+    padding: 9px 14px;
+    border-radius: 14px 14px 4px 14px;
+    background: var(--raised);
+    border: none;
     color: var(--ink);
     font-size: 13.5px;
     line-height: 1.56;
@@ -1745,9 +1819,9 @@ export const TAKSAL_CSS = `
   }
   .tk-chat-steer .tk-chat-user-bubble {
     max-width: 100%;
-    border-radius: 9px;
-    background: color-mix(in srgb, var(--raised) 82%, var(--surface));
-    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--raised);
+    border: none;
     border-left: 2.5px solid color-mix(in srgb, var(--accent) 55%, var(--line));
     padding: 8px 12px;
     color: var(--ink);
@@ -2598,7 +2672,7 @@ export const TAKSAL_CSS = `
   .tk-shell[data-density="comfortable"] { --tk-step: 3px; --tk-bar-height: 50px; }
   .tk-shell[data-density="spacious"] { --tk-step: 6px; --tk-bar-height: 56px; }
   .tk-shell :is(.tk-primary-cta, .tk-composer-card button[type=submit], .aui-approval-queue .kit-agent-approval-actions button:first-child):enabled {
-    background: var(--tk-action) !important; color: white !important;
+    background: var(--tk-cta-bg, var(--tk-action)) !important; color: var(--tk-cta-ink, #ffffff) !important;
   }
   .tk-shell :is(.tk-primary-cta, .tk-composer-card button[type=submit]):enabled:hover { filter: brightness(.94); }
   .tk-shell :is(button, select, input, textarea, [role=separator]):focus-visible {
@@ -2631,12 +2705,32 @@ export const TAKSAL_CSS = `
   .tk-composer-access-select [data-slot="field-box"] {
     min-height: 25px !important;
     height: 25px !important;
+    border-color: transparent !important;
     background: transparent !important;
+  }
+  .tk-composer-access-select [data-slot="field-box"]:hover {
+    border-color: transparent !important;
+    background: var(--raised) !important;
   }
   .tk-composer-access-select button[aria-haspopup="listbox"] {
     min-height: 23px !important;
     height: 23px !important;
-    font-size: 11px !important;
+    font-size: 11.5px !important;
+    color: var(--ink-muted) !important;
+  }
+  .tk-brand-mark {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    background: var(--tk-cta-bg, var(--ink));
+    color: var(--tk-cta-ink, var(--surface));
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    flex-shrink: 0;
   }
   .tk-layout { width: 98px; flex-shrink: 0; }
   .tk-repo-select { display: none; width: 108px; flex-shrink: 0; }
@@ -2664,10 +2758,10 @@ export const TAKSAL_CSS = `
     .tk-topbar nav[aria-label="Primary views"] {
       background: transparent !important; border-color: transparent !important;
     }
-    .tk-shell .tk-nav-tab { font-size: 12.5px; height: calc(30px + var(--tk-step)); }
+    .tk-shell .tk-nav-tab { font-size: 12.5px; height: calc(28px + var(--tk-step)); padding: 0 11px; border-radius: 999px; }
     .tk-shell .tk-nav-tab[data-active=true] {
-      background: transparent; border-color: transparent; border-radius: 0;
-      box-shadow: inset 0 -2px var(--accent); color: var(--ink);
+      background: var(--raised); border-color: transparent; border-radius: 999px;
+      box-shadow: none; color: var(--ink); font-weight: 600;
     }
     .tk-chat-title, .tk-review-header > div:first-child {
       min-height: calc(44px + var(--tk-step)) !important;
