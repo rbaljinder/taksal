@@ -1126,10 +1126,7 @@ export const TAKSAL_CSS = `
     box-shadow: none;
   }
   .tk-composer-card .kit-agent-composer {
-    border: none !important;
-    background: transparent !important;
     padding: 0 !important;
-    box-shadow: none !important;
     gap: 6px !important;
   }
   .tk-composer-card .kit-agent-composer textarea {
@@ -1152,6 +1149,41 @@ export const TAKSAL_CSS = `
     padding-top: 7px;
     border-top: 1px solid var(--line);
     gap: 6px;
+  }
+  /* Wave 110: Mistri 1.20.3 <AgentDagView> & <PatchReviewBar> Monochrome Precision harmony */
+  .tk-shell .aui-dag,
+  .tk-shell .aui-patch-review {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    padding: 12px 14px;
+    gap: 10px;
+  }
+  .tk-shell .aui-dag-node,
+  .tk-shell .aui-patch-review-hunk {
+    border-radius: 8px;
+    background: var(--raised);
+    border-color: var(--line);
+    transition: border-color 140ms var(--tk-ease-out), background 140ms var(--tk-ease-out);
+  }
+  .tk-shell .aui-dag-node[data-selected="true"] {
+    border-color: var(--ink);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent);
+  }
+  .tk-shell .aui-dag-layer-label {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
+  }
+  .tk-shell .aui-patch-review {
+    margin: 8px 14px 10px;
+    box-shadow: var(--tk-shadow-sm);
+  }
+  .tk-shell .aui-patch-review-hunk-info code {
+    font-family: var(--mono);
+    font-size: 11px;
   }
   .tk-composer-card .kit-agent-composer-slots {
     flex: 1;

@@ -65,6 +65,7 @@ import {
   type ViewportName,
 } from './verify.ts';
 import { buildAcpSelfMcpConfig, callTaksalMcpTool, listTaksalMcpTools } from './selfMcp.ts';
+import { recordAcpTurnToStore, replayAcpSessionHistory } from './acpSessionStore.ts';
 import { callExternalMcpTool, loadExternalMcpConfigs } from './mcpClient.ts';
 import { runRepoLifecycleHooks } from './hooks.ts';
 import { resolveSymbolDefinition, searchCodebaseSemantic } from './codeIndex.ts';
@@ -1958,9 +1959,21 @@ export async function executeCodingTurn(options: {
         touchPooledEntry(entry);
         turnHandle.runtime = entry.runtime;
 
+        let effectiveHistory = options.history;
+        if (isColdStart && (!effectiveHistory || effectiveHistory.length === 0) && options.context.sessionId != null) {
+          try {
+            const replayed = await replayAcpSessionHistory(options.context.sessionId);
+            if (replayed.history.length > 0) {
+              effectiveHistory = replayed.history as RunAgentOptions['history'];
+            }
+          } catch {
+            // Non-fatal: continue with direct prompt if SQLite store is unavailable
+          }
+        }
+
         const effectivePrompt =
-          isColdStart && options.history && options.history.length > 0
-            ? buildAcpPromptWithHistory(options.prompt, options.history)
+          isColdStart && effectiveHistory && effectiveHistory.length > 0
+            ? buildAcpPromptWithHistory(options.prompt, effectiveHistory)
             : options.prompt;
 
         try {
@@ -1974,6 +1987,21 @@ export async function executeCodingTurn(options: {
           });
           entry.turnsCompleted += 1;
           touchPooledEntry(entry);
+          if (options.context.sessionId != null) {
+            void recordAcpTurnToStore({
+              sessionId: options.context.sessionId,
+              title: options.context.workspaceName || `Session #${options.context.sessionId}`,
+              agentId: options.context.runtimeKind,
+              model: options.context.modelId,
+              cwd: options.context.worktreePath,
+              branch: options.context.branch,
+              prompt: options.prompt,
+              assistantText: typeof acpResult.text === 'string' ? acpResult.text : '',
+              inputTokens: acpResult.usage?.input,
+              outputTokens: acpResult.usage?.output,
+              status: 'active',
+            }).catch(() => undefined);
+          }
           return acpResult;
         } catch (err) {
           await evictPooledEntry(poolKey);

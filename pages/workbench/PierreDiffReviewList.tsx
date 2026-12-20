@@ -1,16 +1,7 @@
-import { useEffect, useState } from 'react';
-/**
- * Memoized Pierre Diff Review List (`pages/workbench/PierreDiffReviewList.tsx`).
- *
- * Extracted in Wave 75 out of `pages/workbench.page.tsx` (-870 lines):
- * - Auto-Rebase Drift Banner & Spend Cap Alert Banner
- * - Batched Local Diff -> GitHub PR Review Draft Tray & Inline Line Comment Composer
- * - Empty Clean Worktree Action Cards
- * - Per-File Pierre `<DiffSurface />` Cards with Change-Density Minimap, Overlap Warnings,
- *   Per-Hunk Accept / Revert / Explain / Test / Comment controls, and Inline PR Review Threads.
- */
-import { memo, type Dispatch, type SetStateAction } from 'react';
+import { memo, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import { DiffSurface, type CodeSelectionSnippet, type DiffAnnotation } from '@mistriwork/agent-ui';
+import { extractPatchHunks, PatchReviewBar, type PatchHunkDecision } from '@mistriwork/agent-ui/agent-dag';
+import { parseUnifiedDiff } from '@mistriwork/agent-ui/diff-parser';
 import { Select, TextArea, TextField } from '@mistriwork/mistri/page';
 import { splitFilePatchIntoHunks } from '../workbenchHelpers.ts';
 import { buildHunkAiPrompt } from './dailyWorkflowHelpers.ts';
@@ -183,7 +174,16 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
 
   const [currentThread, setCurrentThread] = useState<number>();
   const [staleLine, setStaleLine] = useState(false);
+  const [hunkDecisions, setHunkDecisions] = useState<Record<string, PatchHunkDecision>>({});
   const open = scopedComments.filter(c => c.status === 'open');
+  const parsedFilesByKey = useMemo(() => {
+    const out = new Map<string, ReturnType<typeof parseUnifiedDiff>>();
+    for (const item of visiblePatches) {
+      if (!expandedHunksByFile[item.key]) continue;
+      out.set(item.key, parseUnifiedDiff(item.patch));
+    }
+    return out;
+  }, [visiblePatches, expandedHunksByFile]);
   const reveal = (comment: DiffCommentRowUi) => {
     setCurrentThread(comment.id);
     onRevealComment(comment);
@@ -784,6 +784,48 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
                     background: 'var(--ground)',
                   }}
                 >
+                  {(parsedFilesByKey.get(fileItem.key)?.length ?? 0) > 0 && (
+                    <PatchReviewBar
+                      files={parsedFilesByKey.get(fileItem.key)!}
+                      decisions={hunkDecisions}
+                      onDecisionChange={(hunkId, decision) =>
+                        setHunkDecisions((prev) => ({ ...prev, [hunkId]: decision }))
+                      }
+                      onBulkDecision={(decision) => {
+                        const parsed = parsedFilesByKey.get(fileItem.key) ?? [];
+                        setHunkDecisions((prev) => {
+                          const next = { ...prev };
+                          for (const h of extractPatchHunks(parsed)) {
+                            next[h.id] = decision;
+                          }
+                          return next;
+                        });
+                      }}
+                      onApply={({ accepted, rejected }) => {
+                        const acceptedIdx = new Set(
+                          accepted
+                            .map((id) => Number(id.split('#').pop()))
+                            .filter((n) => Number.isInteger(n)),
+                        );
+                        const rejectedIdx = new Set(
+                          rejected
+                            .map((id) => Number(id.split('#').pop()))
+                            .filter((n) => Number.isInteger(n)),
+                        );
+                        for (const hk of fileHunks) {
+                          if (acceptedIdx.has(hk.index)) onStageHunk(fileItem.workspaceId, hk.patch);
+                          else if (rejectedIdx.has(hk.index)) onRevertHunk(fileItem.workspaceId, hk.patch);
+                        }
+                        setHunkDecisions({});
+                      }}
+                      labels={{
+                        title: `Batch Hunk Review · ${fileItem.path}`,
+                        acceptHunk: 'Keep',
+                        rejectHunk: 'Drop',
+                        applyReviewed: 'Apply Reviewed Hunks',
+                      }}
+                    />
+                  )}
                   {fileHunks.map((hk) => {
                     const isHunkFocused =
                       activeHunkCursor?.fileKey === fileItem.key && activeHunkCursor?.hunkIndex === hk.index;

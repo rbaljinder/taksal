@@ -1,16 +1,31 @@
 /**
- * Workspace Knowledge Base & Bounded PDF/Markdown Citation Index (`server/knowledgeBase.ts`).
+ * Workspace Knowledge Base & Hybrid Lexical + Float32 Vector RRF Citation Index (`server/knowledgeBase.ts`).
  *
- * Wave 55.2 (Mistri 1.12.0 alignment):
+ * Wave 55.2 + Wave 112 (Mistri 1.20.3 `@mistriwork/mistri/search`):
  * - Stores repo-native knowledge docs (`.md`, `.txt`, `.pdf`) inside `.taksal/knowledge/`
  *   with strict path containment, filename sanitization, and size caps.
  * - Extracts searchable plain text from `.md`, `.txt`, and `.pdf` files (including bounded
  *   `FlateDecode` zlib streams) with zero external PDF dependencies.
- * - Supports keyword search with verifiable numbered citations (`[1] doc.pdf — excerpt`).
+ * - Encodes compact IEEE-754 `Float32Array` document vectors via `@mistriwork/mistri/search`
+ *   (`documentEmbeddingText`, `encodeFloat32Vector`, `decodeFloat32Vector`, `cosineSimilarity`)
+ *   and fuses lexical + semantic rankings with Reciprocal Rank Fusion (`fuseReciprocalRank`).
+ * - Supports pluggable OpenAI/Google/custom embedders via `createEmbeddingProvider` in
+ *   `searchKnowledgeDocsAsync`, with a deterministic offline Float32 character-trigram + token
+ *   projection fallback.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, extname, resolve } from 'node:path';
 import { inflateSync } from 'node:zlib';
+import {
+  cosineSimilarity,
+  createEmbeddingProvider,
+  decodeFloat32Vector,
+  documentEmbeddingText,
+  encodeFloat32Vector,
+  fuseReciprocalRank,
+  type EmbeddingProviderConfig,
+  type SearchHit,
+} from '@mistriwork/mistri/search';
 
 export interface KnowledgeDocEntry {
   readonly id: string;
@@ -28,11 +43,23 @@ export interface KnowledgeCitation {
   readonly score: number;
   readonly excerpt: string;
   readonly citationTag: string;
+  readonly matchMode?: 'hybrid' | 'lexical' | 'semantic';
+  readonly similarity?: number;
 }
 
 const MAX_DOC_BYTES = 2 * 1024 * 1024;
 const MAX_DOCS_PER_REPO = 60;
 const ALLOWED_EXTS = new Set(['.md', '.txt', '.pdf']);
+const LOCAL_VECTOR_DIMS = 192;
+const VECTOR_INDEX_FILE = '.vectors.json';
+
+interface VectorCacheEntry {
+  readonly mtimeMs: number;
+  readonly dims: number;
+  readonly vectorB64: string;
+}
+
+type VectorCacheMap = Record<string, VectorCacheEntry>;
 
 function knowledgeDir(repoRoot: string): { readonly root: string; readonly dir: string } {
   const root = resolve(repoRoot);
@@ -41,6 +68,97 @@ function knowledgeDir(repoRoot: string): { readonly root: string; readonly dir: 
     throw new Error('Knowledge base path escapes repository root.');
   }
   return { root, dir };
+}
+
+/** Deterministic offline 192-dim L2-normalized token + char-trigram vector for zero-key hybrid search. */
+export function computeLocalProjectionVector(text: string, dims = LOCAL_VECTOR_DIMS): number[] {
+  const vec = new Float64Array(dims);
+  const normalized = text.toLowerCase().replace(/[^a-z0-9_./-]+/g, ' ').trim();
+  if (!normalized) return Array.from(vec);
+
+  const hashAdd = (feature: string, weight: number) => {
+    let h1 = 2166136261;
+    let h2 = 0x811c9dc5;
+    for (let i = 0; i < feature.length; i += 1) {
+      const ch = feature.charCodeAt(i);
+      h1 ^= ch;
+      h1 = Math.imul(h1, 16777619);
+      h2 = Math.imul(h2 ^ ch, 0x01000193);
+    }
+    const idx = (h1 >>> 0) % dims;
+    const sign = (h2 & 1) === 0 ? 1 : -1;
+    vec[idx] = (vec[idx] ?? 0) + sign * weight;
+  };
+
+  const tokens = normalized.split(/\s+/).filter((t) => t.length >= 2).slice(0, 1200);
+  for (const tok of tokens) {
+    hashAdd(`w:${tok}`, 2.0);
+    if (tok.length >= 5) {
+      hashAdd(`p:${tok.slice(0, 4)}`, 1.2);
+    }
+    const padded = `^${tok}$`;
+    for (let i = 0; i <= padded.length - 3; i += 1) {
+      hashAdd(`g:${padded.slice(i, i + 3)}`, 0.75);
+    }
+  }
+
+  let normSq = 0;
+  for (let i = 0; i < dims; i += 1) normSq += vec[i]! * vec[i]!;
+  const norm = Math.sqrt(normSq);
+  if (norm > 0) {
+    for (let i = 0; i < dims; i += 1) vec[i] = vec[i]! / norm;
+  }
+  return Array.from(vec);
+}
+
+function loadVectorCache(dir: string): VectorCacheMap {
+  const path = resolve(dir, VECTOR_INDEX_FILE);
+  if (!path.startsWith(`${dir}/`) || !existsSync(path)) return {};
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as VectorCacheMap;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveVectorCache(dir: string, cache: VectorCacheMap): void {
+  const path = resolve(dir, VECTOR_INDEX_FILE);
+  if (!path.startsWith(`${dir}/`)) return;
+  try {
+    writeFileSync(path, JSON.stringify(cache), 'utf8');
+  } catch {
+    // Non-fatal: cache is purely an accelerator over source docs
+  }
+}
+
+function getOrComputeDocVector(
+  dir: string,
+  cache: VectorCacheMap,
+  filename: string,
+  mtimeMs: number,
+  fullText: string,
+): { readonly vector: Float32Array; readonly mutated: boolean } {
+  const cached = cache[filename];
+  if (cached && cached.mtimeMs === mtimeMs && cached.dims === LOCAL_VECTOR_DIMS && cached.vectorB64) {
+    try {
+      const bytes = new Uint8Array(Buffer.from(cached.vectorB64, 'base64'));
+      const decoded = decodeFloat32Vector(bytes);
+      if (decoded.length === LOCAL_VECTOR_DIMS) {
+        return { vector: decoded, mutated: false };
+      }
+    } catch {
+      // recompute cleanly
+    }
+  }
+  const embedInput = documentEmbeddingText({ id: filename, filename, content: fullText }, ['filename', 'content']);
+  const encoded = encodeFloat32Vector(computeLocalProjectionVector(embedInput, LOCAL_VECTOR_DIMS));
+  cache[filename] = {
+    mtimeMs,
+    dims: LOCAL_VECTOR_DIMS,
+    vectorB64: Buffer.from(encoded).toString('base64'),
+  };
+  return { vector: decodeFloat32Vector(encoded), mutated: true };
 }
 
 export function sanitizeKnowledgeFilename(rawName: string): { readonly ok: boolean; readonly filename: string; readonly ext: '.md' | '.txt' | '.pdf'; readonly reason?: string } {
@@ -198,6 +316,18 @@ export function saveKnowledgeDoc(
     throw new Error('Target knowledge file escapes .taksal/knowledge/.');
   }
   writeFileSync(abs, buf);
+
+  // Eagerly refresh Float32 vector cache entry on write
+  try {
+    const st = statSync(abs);
+    const fullText = readDocText(abs, check.ext);
+    const cache = loadVectorCache(dir);
+    getOrComputeDocVector(dir, cache, check.filename, st.mtimeMs, fullText);
+    saveVectorCache(dir, cache);
+  } catch {
+    // non-fatal vector cache warmup
+  }
+
   const docs = listKnowledgeDocs(repoRoot);
   const saved = docs.find((d) => d.filename === check.filename) ?? docs[0]!;
   return { saved, docs };
@@ -210,11 +340,35 @@ export function removeKnowledgeDoc(repoRoot: string, filename: string): Knowledg
   const abs = resolve(dir, check.filename);
   if (abs.startsWith(`${dir}/`) && existsSync(abs)) {
     unlinkSync(abs);
+    const cache = loadVectorCache(dir);
+    if (cache[check.filename]) {
+      delete cache[check.filename];
+      saveVectorCache(dir, cache);
+    }
   }
   return listKnowledgeDocs(repoRoot);
 }
 
-/** Search `.taksal/knowledge/` docs and return ranked, verifiable numbered citations `[1]`, `[2]`, ... */
+function buildExcerpt(fullText: string, terms: readonly string[]): string {
+  const lower = fullText.toLowerCase();
+  let firstHit = -1;
+  for (const term of terms) {
+    const idx = lower.indexOf(term);
+    if (idx >= 0 && (firstHit < 0 || idx < firstHit)) firstHit = idx;
+    else if (term.length >= 4) {
+      const stemIdx = lower.indexOf(term.slice(0, 4));
+      if (stemIdx >= 0 && (firstHit < 0 || stemIdx < firstHit)) firstHit = stemIdx;
+    }
+  }
+  const start = firstHit >= 0 ? Math.max(0, firstHit - 70) : 0;
+  return fullText.slice(start, start + 220).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Search `.taksal/knowledge/` docs using Mistri 1.20.3 hybrid lexical + Float32 cosine RRF
+ * (`cosineSimilarity`, `encodeFloat32Vector`, `decodeFloat32Vector`, `fuseReciprocalRank`),
+ * returning ranked, verifiable numbered citations `[1]`, `[2]`, ...
+ */
 export function searchKnowledgeDocs(repoRoot: string, query: string, limit = 6): KnowledgeCitation[] {
   const { dir } = knowledgeDir(repoRoot);
   if (!existsSync(dir)) return [];
@@ -225,37 +379,180 @@ export function searchKnowledgeDocs(repoRoot: string, query: string, limit = 6):
     .filter((t) => t.length >= 2);
   if (terms.length === 0) return [];
 
-  const scored: { readonly filename: string; readonly score: number; readonly excerpt: string }[] = [];
-  for (const doc of listKnowledgeDocs(repoRoot)) {
+  const docs = listKnowledgeDocs(repoRoot);
+  if (docs.length === 0) return [];
+
+  const cache = loadVectorCache(dir);
+  let cacheMutated = false;
+  const queryVec = decodeFloat32Vector(encodeFloat32Vector(computeLocalProjectionVector(query, LOCAL_VECTOR_DIMS)));
+
+  const lexicalHits: SearchHit[] = [];
+  const vectorHits: SearchHit[] = [];
+  const excerptByFile = new Map<string, string>();
+  const similarityByFile = new Map<string, number>();
+  const lexicalSet = new Set<string>();
+  const semanticSet = new Set<string>();
+
+  for (const doc of docs) {
     const abs = resolve(dir, doc.filename);
     const fullText = readDocText(abs, doc.ext);
     if (!fullText) continue;
+    const st = statSync(abs);
     const lower = fullText.toLowerCase();
-    let score = 0;
-    let firstHit = -1;
+
+    let lexScore = 0;
     for (const term of terms) {
       const idx = lower.indexOf(term);
       if (idx >= 0) {
-        score += 3;
-        if (firstHit < 0 || idx < firstHit) firstHit = idx;
-        if (doc.filename.toLowerCase().includes(term)) score += 2;
+        lexScore += 3;
+        if (doc.filename.toLowerCase().includes(term)) lexScore += 2;
       }
     }
-    if (score > 0) {
-      const start = Math.max(0, firstHit - 70);
-      const excerpt = fullText.slice(start, start + 220).replace(/\s+/g, ' ').trim();
-      scored.push({ filename: doc.filename, score, excerpt });
+    const { vector: docVec, mutated } = getOrComputeDocVector(dir, cache, doc.filename, st.mtimeMs, fullText);
+    if (mutated) cacheMutated = true;
+    const sim = cosineSimilarity(queryVec, docVec);
+    similarityByFile.set(doc.filename, sim);
+
+    const snippet = buildExcerpt(fullText, terms);
+    excerptByFile.set(doc.filename, snippet);
+
+    if (lexScore > 0) {
+      lexicalSet.add(doc.filename);
+      lexicalHits.push({ id: doc.filename, score: lexScore, snippet });
+    }
+    if (sim >= 0.14) {
+      semanticSet.add(doc.filename);
+      vectorHits.push({ id: doc.filename, score: sim, snippet });
     }
   }
 
-  return scored
-    .sort((a, b) => b.score - a.score || a.filename.localeCompare(b.filename))
-    .slice(0, Math.max(1, Math.min(20, limit)))
-    .map((hit, idx) => ({
+  if (cacheMutated) saveVectorCache(dir, cache);
+
+  lexicalHits.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  vectorHits.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+
+  const cappedLimit = Math.max(1, Math.min(20, limit));
+  const fused = fuseReciprocalRank(lexicalHits, vectorHits, {
+    lexicalWeight: 1.15,
+    vectorWeight: 1.0,
+    rrfK: 60,
+    limit: cappedLimit,
+  });
+
+  return fused.map((hit, idx) => {
+    const inLex = lexicalSet.has(hit.id);
+    const inVec = semanticSet.has(hit.id);
+    const sim = similarityByFile.get(hit.id) ?? 0;
+    return {
       index: idx + 1,
-      filename: hit.filename,
-      score: hit.score,
-      excerpt: hit.excerpt,
-      citationTag: `[${idx + 1}] .taksal/knowledge/${hit.filename}`,
-    }));
+      filename: hit.id,
+      score: Number((hit.score * 1000).toFixed(2)),
+      excerpt: hit.snippet ?? excerptByFile.get(hit.id) ?? '',
+      citationTag: `[${idx + 1}] .taksal/knowledge/${hit.id}`,
+      matchMode: inLex && inVec ? 'hybrid' : inLex ? 'lexical' : 'semantic',
+      similarity: Number(sim.toFixed(3)),
+    };
+  });
 }
+
+/**
+ * Async hybrid Knowledge Base search with optional pluggable Mistri 1.20.3 `createEmbeddingProvider`
+ * (OpenAI, Google Gemini, or custom local embedding model) fused with lexical ranking via RRF.
+ */
+export async function searchKnowledgeDocsAsync(
+  repoRoot: string,
+  query: string,
+  options?: {
+    readonly limit?: number;
+    readonly embeddingConfig?: EmbeddingProviderConfig;
+  },
+): Promise<KnowledgeCitation[]> {
+  const limit = options?.limit ?? 6;
+  if (!options?.embeddingConfig) {
+    return searchKnowledgeDocs(repoRoot, query, limit);
+  }
+  const { dir } = knowledgeDir(repoRoot);
+  if (!existsSync(dir)) return [];
+  const terms = query
+    .toLowerCase()
+    .split(/[^a-z0-9_.-]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+  if (terms.length === 0) return [];
+
+  const docs = listKnowledgeDocs(repoRoot);
+  if (docs.length === 0) return [];
+
+  const loaded = docs
+    .map((doc) => ({
+      doc,
+      fullText: readDocText(resolve(dir, doc.filename), doc.ext),
+    }))
+    .filter((x) => x.fullText.length > 0);
+  if (loaded.length === 0) return [];
+
+  const embedder = createEmbeddingProvider(options.embeddingConfig);
+  const texts = [
+    query,
+    ...loaded.map(({ doc, fullText }) =>
+      documentEmbeddingText({ id: doc.filename, filename: doc.filename, content: fullText }, ['filename', 'content']),
+    ),
+  ];
+  const vectors = await embedder(texts);
+  const queryVec = decodeFloat32Vector(encodeFloat32Vector(vectors[0] ?? []));
+
+  const lexicalHits: SearchHit[] = [];
+  const vectorHits: SearchHit[] = [];
+  const lexicalSet = new Set<string>();
+  const semanticSet = new Set<string>();
+  const similarityByFile = new Map<string, number>();
+
+  loaded.forEach(({ doc, fullText }, i) => {
+    const lower = fullText.toLowerCase();
+    let lexScore = 0;
+    for (const term of terms) {
+      if (lower.includes(term)) {
+        lexScore += 3;
+        if (doc.filename.toLowerCase().includes(term)) lexScore += 2;
+      }
+    }
+    const snippet = buildExcerpt(fullText, terms);
+    if (lexScore > 0) {
+      lexicalSet.add(doc.filename);
+      lexicalHits.push({ id: doc.filename, score: lexScore, snippet });
+    }
+    const docVec = decodeFloat32Vector(encodeFloat32Vector(vectors[i + 1] ?? []));
+    const sim = cosineSimilarity(queryVec, docVec);
+    similarityByFile.set(doc.filename, sim);
+    if (sim >= 0.15) {
+      semanticSet.add(doc.filename);
+      vectorHits.push({ id: doc.filename, score: sim, snippet });
+    }
+  });
+
+  lexicalHits.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  vectorHits.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+
+  const fused = fuseReciprocalRank(lexicalHits, vectorHits, {
+    lexicalWeight: 1.0,
+    vectorWeight: 1.2,
+    rrfK: 60,
+    limit: Math.max(1, Math.min(20, limit)),
+  });
+
+  return fused.map((hit, idx) => {
+    const inLex = lexicalSet.has(hit.id);
+    const inVec = semanticSet.has(hit.id);
+    const sim = similarityByFile.get(hit.id) ?? 0;
+    return {
+      index: idx + 1,
+      filename: hit.id,
+      score: Number((hit.score * 1000).toFixed(2)),
+      excerpt: hit.snippet ?? '',
+      citationTag: `[${idx + 1}] .taksal/knowledge/${hit.id}`,
+      matchMode: inLex && inVec ? 'hybrid' : inLex ? 'lexical' : 'semantic',
+      similarity: Number(sim.toFixed(3)),
+    };
+  });
+}
+

@@ -8,7 +8,8 @@
  * worktrees + child sessions with clickable Open Session -> drilldowns) plus a live Mistri 1.16.0
  * Durable Workflows & Scheduled Jobs inspector.
  */
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { AgentDagView, type AgentDagNode } from '@mistriwork/agent-ui/agent-dag';
 import { TextField } from '@mistriwork/mistri/page';
 import { Badge } from '@mistriwork/mistri/primitives';
 
@@ -152,6 +153,31 @@ export function SwarmConductorPanel({
   const [goal, setGoal] = useState<string>(PRESET_GOALS[0]);
   const [parallelCoders, setParallelCoders] = useState<2 | 3>(2);
   const [mode, setMode] = useState<'plan' | 'live_worktree'>('live_worktree');
+  const [dagViewMode, setDagViewMode] = useState<'dag' | 'stages'>('dag');
+  const [selectedDagId, setSelectedDagId] = useState<string | undefined>(undefined);
+
+  const swarmDagNodes = useMemo<readonly AgentDagNode[]>(() => {
+    if (!report) return [];
+    return report.nodes.map((n) => ({
+      id: n.id,
+      title: n.title,
+      role: n.role,
+      status:
+        n.status === 'passed'
+          ? 'completed'
+          : n.status === 'running'
+            ? 'running'
+            : n.status === 'failed'
+              ? 'failed'
+              : n.status === 'conflict'
+                ? 'waiting_approval'
+                : 'idle',
+      ...(n.dependsOn.length > 0 ? { dependsOn: n.dependsOn } : {}),
+      tokensOut: n.tokensEst,
+      durationMs: n.durationMs,
+      summary: n.summary,
+    }));
+  }, [report]);
 
   return (
     <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 14, overflow: 'auto', flex: 1 }}>
@@ -308,6 +334,26 @@ export function SwarmConductorPanel({
                   </button>
                 </>
               )}
+              <div className="tk-seg-track">
+                <button
+                  type="button"
+                  className="tk-seg"
+                  data-active={dagViewMode === 'dag' ? 'true' : undefined}
+                  onClick={() => setDagViewMode('dag')}
+                  title="Mistri 1.20.3 native topological AgentDagView"
+                >
+                  Topology DAG
+                </button>
+                <button
+                  type="button"
+                  className="tk-seg"
+                  data-active={dagViewMode === 'stages' ? 'true' : undefined}
+                  onClick={() => setDagViewMode('stages')}
+                  title="4-stage column card breakdown"
+                >
+                  Stage Cards
+                </button>
+              </div>
               <button
                 type="button"
                 className="tk-btn-secondary"
@@ -319,6 +365,55 @@ export function SwarmConductorPanel({
             </div>
           </div>
 
+          {dagViewMode === 'dag' ? (
+            <AgentDagView
+              nodes={swarmDagNodes}
+              selectedId={selectedDagId ?? report.nodes[0]?.id}
+              onSelect={setSelectedDagId}
+              labels={{
+                title: `Swarm Topology · ${report.repoName}`,
+                layerPrefix: 'Stage',
+              }}
+              renderNodeFooter={(dagNode) => {
+                const node = report.nodes.find((n) => n.id === dagNode.id);
+                if (!node) return null;
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <div style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                      {node.branchName} · {node.durationMs}ms
+                      {node.diffStat
+                        ? ` · ${node.diffStat.filesChanged}f +${node.diffStat.insertions}/-${node.diffStat.deletions}`
+                        : ''}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        {node.worktreeMode && (
+                          <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 9.5, color: 'var(--status-good)' }}>
+                            {node.worktreeMode}
+                          </span>
+                        )}
+                        {node.leasedFiles.slice(0, 3).map((fp) => (
+                          <span key={fp} className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 9.5 }}>
+                            {fp}
+                          </span>
+                        ))}
+                      </div>
+                      {node.sessionId && onOpenSession && (
+                        <button
+                          type="button"
+                          className="tk-ghost tk-ghost-sm"
+                          style={{ height: 21, padding: '0 7px', fontSize: 10.5, fontFamily: 'var(--mono)' }}
+                          onClick={() => onOpenSession(node.sessionId!)}
+                        >
+                          Open Session →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              }}
+            />
+          ) : (
           <div
             style={{
               display: 'grid',
@@ -438,6 +533,7 @@ export function SwarmConductorPanel({
               );
             })}
           </div>
+          )}
         </>
       ) : (
         <div
@@ -454,7 +550,7 @@ export function SwarmConductorPanel({
         </div>
       )}
 
-      {/* Wave 95 + 99: Mistri 1.17.0 Durable Workflows & Scheduled Jobs Inspector */}
+      {/* Wave 95 + 99 + 110: Mistri 1.20.3 Durable Workflows & Scheduled Jobs Inspector */}
       <div
         style={{
           border: '1px solid var(--line)',
@@ -468,7 +564,7 @@ export function SwarmConductorPanel({
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <strong style={{ fontSize: 12.5, color: 'var(--ink)' }}>Mistri 1.17.0 Durable Workflows &amp; Jobs</strong>
+            <strong style={{ fontSize: 12.5, color: 'var(--ink)' }}>Mistri 1.20.3 Durable Workflows &amp; Jobs</strong>
             <Badge dot tone={workflowsSnapshot?.storeReady ? 'good' : 'neutral'}>
               {workflowsSnapshot
                 ? workflowsSnapshot.storeReady

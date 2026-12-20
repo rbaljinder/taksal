@@ -4740,5 +4740,182 @@ test('Wave 103-106: Monochrome Precision UI/UX redesign tokens, quiet topbar, fl
   assert.ok(chatPaneSrc.includes('tk-chat-subtabs'), 'Quiet borderless chat subtabs in WorkspaceChatPane');
 });
 
+test('Wave 109: Mistri 1.20.3 upgrade, SQLite migration lint script, and native AgentComposer variant="borderless"', async () => {
+  const { readFileSync } = await import('node:fs');
+  const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
+    version: string;
+    dependencies: Record<string, string>;
+    scripts: Record<string, string>;
+  };
+  assert.equal(pkg.version, '0.1.0');
+  assert.match(pkg.dependencies['@mistriwork/mistri'] ?? '', /1\.20\.3/);
+  assert.match(pkg.dependencies['@mistriwork/agent-ui'] ?? '', /1\.20\.3/);
+  assert.match(pkg.dependencies['@mistriwork/acp'] ?? '', /1\.20\.3/);
+  assert.match(pkg.scripts['check:migrations'] ?? '', /--dialect sqlite/);
+
+  const composerSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'ComposerDock.tsx'), 'utf8');
+  assert.ok(composerSrc.includes('variant="borderless"'), 'AgentComposer uses Mistri 1.20.3 variant="borderless"');
+});
+
+test('Wave 110: native <AgentDagView>, <PatchReviewBar>, and @mistriwork/agent-ui/diff-parser integration', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { diffTextsToFile, parseUnifiedDiff } = await import('@mistriwork/agent-ui/diff-parser');
+
+  const dagSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'WorkflowDagPanel.tsx'), 'utf8');
+  const swarmSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'SwarmConductorPanel.tsx'), 'utf8');
+  const diffSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'PierreDiffReviewList.tsx'), 'utf8');
+
+  assert.ok(dagSrc.includes("from '@mistriwork/agent-ui/agent-dag'") && dagSrc.includes('<AgentDagView'), 'WorkflowDagPanel integrates native AgentDagView');
+  assert.ok(swarmSrc.includes("from '@mistriwork/agent-ui/agent-dag'") && swarmSrc.includes('<AgentDagView'), 'SwarmConductorPanel integrates native AgentDagView');
+  assert.ok(diffSrc.includes("from '@mistriwork/agent-ui/agent-dag'") && diffSrc.includes('<PatchReviewBar'), 'PierreDiffReviewList integrates native PatchReviewBar');
+  assert.ok(diffSrc.includes("from '@mistriwork/agent-ui/diff-parser'"), 'PierreDiffReviewList uses granular diff-parser subpath');
+
+  const syntheticFile = diffTextsToFile({
+    path: 'server/demo.ts',
+    oldText: 'export const a = 1;\nexport const b = 2;\n',
+    newText: 'export const a = 1;\nexport const b = 3;\n',
+  });
+  assert.equal(syntheticFile.path, 'server/demo.ts');
+  assert.equal(syntheticFile.additions, 1);
+  assert.equal(syntheticFile.deletions, 1);
+
+  const parsed = parseUnifiedDiff([
+    'diff --git a/server/demo.ts b/server/demo.ts',
+    '--- a/server/demo.ts',
+    '+++ b/server/demo.ts',
+    '@@ -1,2 +1,2 @@',
+    ' export const a = 1;',
+    '-export const b = 2;',
+    '+export const b = 3;',
+  ].join('\n'));
+  assert.equal(parsed.length, 1);
+  assert.ok((parsed[0]?.lines?.length ?? 0) >= 3);
+});
+
+test('Wave 111: durable SQLite ACP session store persistence, restart replay, and atomic turn-index forking', async () => {
+  const {
+    forkAcpSessionAtTurn,
+    listDurableAcpSessions,
+    openTaksalAcpSessionStore,
+    recordAcpTurnToStore,
+    replayAcpSessionHistory,
+  } = await import('../server/acpSessionStore.ts');
+
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w111-acp-'));
+  const dbPath = join(dir, 'acp-sessions.db');
+  try {
+    const store1 = openTaksalAcpSessionStore(dbPath);
+    await recordAcpTurnToStore({
+      store: store1,
+      sessionId: 701,
+      title: 'ACP Auth Hardening',
+      agentId: 'acp_claude',
+      model: 'claude-sonnet-4-6',
+      cwd: dir,
+      branch: 'feat/auth-hardening',
+      prompt: 'Audit JWT validation middleware',
+      assistantText: 'Found missing audience check in server/auth.ts',
+      inputTokens: 1200,
+      outputTokens: 350,
+    });
+    await recordAcpTurnToStore({
+      store: store1,
+      sessionId: 701,
+      title: 'ACP Auth Hardening',
+      agentId: 'acp_claude',
+      model: 'claude-sonnet-4-6',
+      cwd: dir,
+      branch: 'feat/auth-hardening',
+      prompt: 'Add regression tests for audience mismatch',
+      assistantText: 'Added 4 unit tests in tests/auth.test.ts',
+      inputTokens: 900,
+      outputTokens: 420,
+    });
+    await store1.close?.();
+
+    // Reopen fresh SQLite connection to prove durability across restarts
+    const store2 = openTaksalAcpSessionStore(dbPath);
+    try {
+      const listed = await listDurableAcpSessions({ store: store2 });
+      assert.equal(listed.length, 1);
+      assert.equal(listed[0]?.agentId, 'acp_claude');
+
+      const replayed = await replayAcpSessionHistory(701, { store: store2 });
+      assert.ok(replayed.bundle);
+      assert.equal(replayed.bundle!.turns.length, 2);
+      assert.equal(replayed.history.length, 4);
+      assert.equal(replayed.bundle!.totalTokensIn, 2100);
+
+      // Atomic historical fork up to turn index 0 (only the first turn)
+      const forked = await forkAcpSessionAtTurn(701, {
+        store: store2,
+        targetSessionId: 702,
+        title: 'ACP Auth Hardening (alt fork)',
+        branch: 'feat/auth-hardening-alt',
+        upToTurnIndex: 0,
+      });
+      assert.ok(forked);
+      assert.equal(forked!.turns.length, 1);
+      assert.equal(forked!.turns[0]?.prompt, 'Audit JWT validation middleware');
+      assert.equal(forked!.session.parentSessionId, 'taksal-acp-701');
+      assert.equal(forked!.session.forkedFromTurnIndex, 0);
+    } finally {
+      await store2.close?.();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 112: Mistri 1.20.3 hybrid lexical + Float32 vector cosine RRF Knowledge Base search', async () => {
+  const { existsSync } = await import('node:fs');
+  const {
+    computeLocalProjectionVector,
+    saveKnowledgeDoc,
+    searchKnowledgeDocs,
+    searchKnowledgeDocsAsync,
+  } = await import('../server/knowledgeBase.ts');
+
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w112-kb-'));
+  try {
+    saveKnowledgeDoc(dir, {
+      filename: 'postgres-retry-policy.md',
+      textContent:
+        'PostgreSQL migration runner uses exponential backoff retries with jitter and advisory locks during schema upgrades.',
+    });
+    saveKnowledgeDoc(dir, {
+      filename: 'ui-design-tokens.md',
+      textContent:
+        'Monochrome Precision light and dark color tokens use neutral paper surfaces with crisp 1px structural hairlines.',
+    });
+
+    // Vector sidecar cache persisted in .taksal/knowledge/.vectors.json
+    assert.equal(existsSync(join(dir, '.taksal', 'knowledge', '.vectors.json')), true);
+
+    // Hybrid match (lexical + Float32 cosine fused via fuseReciprocalRank)
+    const hybridHits = searchKnowledgeDocs(dir, 'postgres migration backoff retries');
+    assert.ok(hybridHits.length >= 1);
+    assert.equal(hybridHits[0]?.filename, 'postgres-retry-policy.md');
+    assert.equal(hybridHits[0]?.matchMode, 'hybrid');
+    assert.ok((hybridHits[0]?.similarity ?? 0) > 0.2);
+
+    // Morphological/near-miss semantic match via trigram + prefix Float32 cosine similarity
+    const semanticHits = searchKnowledgeDocs(dir, 'migrating retrying advisory');
+    assert.ok(semanticHits.some((h) => h.filename === 'postgres-retry-policy.md'));
+
+    // Async pluggable createEmbeddingProvider custom embedder path
+    const asyncHits = await searchKnowledgeDocsAsync(dir, 'monochrome hairline surfaces', {
+      embeddingConfig: {
+        provider: 'custom',
+        embed: async (texts) => texts.map((t) => computeLocalProjectionVector(t, 64)),
+      },
+    });
+    assert.ok(asyncHits.length >= 1);
+    assert.equal(asyncHits[0]?.filename, 'ui-design-tokens.md');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 
 

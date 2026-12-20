@@ -14,3 +14,5 @@ dist/
 *.png
 !docs/media/*.png
 .taksal-autonomy-policy.json
+.taksal/acp-sessions.db*
+.taksal/knowledge/.vectors.json

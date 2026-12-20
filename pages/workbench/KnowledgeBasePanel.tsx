@@ -24,6 +24,8 @@ export interface KnowledgeCitationUiItem {
   readonly score: number;
   readonly excerpt: string;
   readonly citationTag: string;
+  readonly matchMode?: 'hybrid' | 'lexical' | 'semantic';
+  readonly similarity?: number;
 }
 
 export interface KnowledgeBasePanelProps {
@@ -65,7 +67,7 @@ export function KnowledgeBasePanel({
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
           <strong style={{ fontSize: 12 }}>Search Workspace Knowledge (`.taksal/knowledge/`)</strong>
           <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-            Supports <code>.md</code>, <code>.txt</code>, and bounded <code>.pdf</code> extraction with numbered citations
+            Hybrid Lexical + Float32 Vector RRF across <code>.md</code>, <code>.txt</code>, and <code>.pdf</code>
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -106,7 +108,15 @@ export function KnowledgeBasePanel({
                 }}
               >
                 <div style={{ minWidth: 0 }}>
-                  <code style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600 }}>{c.citationTag}</code>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <code style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600 }}>{c.citationTag}</code>
+                    {c.matchMode && (
+                      <span className="tk-badge tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 9.5 }}>
+                        {c.matchMode}
+                        {c.similarity != null && c.similarity > 0 ? ` · cos ${c.similarity.toFixed(2)}` : ''}
+                      </span>
+                    )}
+                  </div>
                   <div style={{ fontSize: 11.5, color: 'var(--ink)', marginTop: 3, lineHeight: 1.45 }}>{c.excerpt}</div>
                 </div>
                 <button

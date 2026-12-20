@@ -7,7 +7,8 @@
  * - Includes an inline Visual Workflow Template Builder to author and save `.taksal/workflows/<slug>.json`
  *   without hand-editing JSON.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { AgentDagView, type AgentDagNode } from '@mistriwork/agent-ui/agent-dag';
 import { Select, TextField } from '@mistriwork/mistri/page';
 import { formatTokens } from '../workbenchHelpers.ts';
 
@@ -20,6 +21,7 @@ export interface DagNodeOutcomeView {
   readonly summary: string;
   readonly tokensUsed: number;
   readonly durationMs: number;
+  readonly dependsOn?: readonly string[];
 }
 
 export interface DagRunSnapshotView {
@@ -39,11 +41,12 @@ export interface DraftWorkflowStep {
   readonly dependsOn: string;
 }
 
-function nodeStatusColor(status: string): string {
-  if (status === 'completed') return 'var(--status-good)';
-  if (status === 'failed') return 'var(--status-critical)';
-  if (status === 'running') return 'var(--accent)';
-  return 'var(--status-warning)';
+function toAgentDagStatus(status: DagNodeOutcomeView['status']): AgentDagNode['status'] {
+  if (status === 'completed') return 'completed';
+  if (status === 'failed') return 'failed';
+  if (status === 'running') return 'running';
+  if (status === 'skipped') return 'paused';
+  return 'idle';
 }
 
 export function WorkflowDagPanel({
@@ -72,6 +75,7 @@ export function WorkflowDagPanel({
   }) => void;
 }) {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedDraftId, setSelectedDraftId] = useState<string | undefined>('plan');
   const [liveNodes, setLiveNodes] = useState<Record<string, DagNodeOutcomeView>>({});
   const [liveLabel, setLiveLabel] = useState<string>('');
   const [liveWavesCount, setLiveWavesCount] = useState<number>(1);
@@ -147,18 +151,54 @@ export function WorkflowDagPanel({
         }
       : latestRun;
 
+  const runDagNodes = useMemo<readonly AgentDagNode[]>(() => {
+    if (!displayRun) return [];
+    const byWave = new Map<number, readonly string[]>();
+    for (const o of displayRun.outcomes) {
+      byWave.set(o.waveIndex, [...(byWave.get(o.waveIndex) ?? []), o.id]);
+    }
+    return displayRun.outcomes.map((o) => {
+      const inferredDeps =
+        o.dependsOn && o.dependsOn.length > 0
+          ? o.dependsOn
+          : o.waveIndex > 0
+            ? (byWave.get(o.waveIndex - 1) ?? [])
+            : [];
+      return {
+        id: o.id,
+        title: o.title,
+        role: o.role,
+        status: toAgentDagStatus(o.status),
+        ...(inferredDeps.length > 0 ? { dependsOn: inferredDeps } : {}),
+        tokensOut: o.tokensUsed,
+        durationMs: o.durationMs,
+        summary: o.summary,
+      };
+    });
+  }, [displayRun]);
+
+  const draftDagNodes = useMemo<readonly AgentDagNode[]>(
+    () =>
+      steps.map((st, idx) => {
+        const id = st.id.trim() || `step-${idx + 1}`;
+        const deps = st.dependsOn
+          .split(',')
+          .map((d) => d.trim())
+          .filter(Boolean);
+        return {
+          id,
+          title: st.title.trim() || id,
+          role: st.role,
+          status: idx === 0 ? 'completed' : 'idle',
+          ...(deps.length > 0 ? { dependsOn: deps } : {}),
+          summary: st.prompt.trim() || 'Awaiting run',
+        };
+      }),
+    [steps],
+  );
+
   if (!displayRun && !builderOpen) return null;
 
-  // Group outcomes by waveIndex for left-to-right Mission Control view
-  const waves = new Map<number, DagNodeOutcomeView[]>();
-  if (displayRun) {
-    for (const o of displayRun.outcomes) {
-      const list = waves.get(o.waveIndex) ?? [];
-      list.push(o);
-      waves.set(o.waveIndex, list);
-    }
-  }
-  const sortedWaveKeys = [...waves.keys()].sort((a, b) => a - b);
   const selectedOutcome = displayRun?.outcomes.find((o) => o.id === selectedNodeId) ?? displayRun?.outcomes[0] ?? null;
 
   return (
@@ -221,79 +261,24 @@ export function WorkflowDagPanel({
 
           <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{displayRun.summary}</div>
 
-          {/* Left-to-Right Topological Wave Columns */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: `repeat(${Math.max(1, sortedWaveKeys.length)}, minmax(190px, 1fr))`,
-              gap: 10,
-              overflowX: 'auto',
+          <AgentDagView
+            nodes={runDagNodes}
+            selectedId={selectedOutcome?.id}
+            onSelect={setSelectedNodeId}
+            labels={{
+              title: 'Topological Wave Execution',
+              layerPrefix: 'Wave',
             }}
-          >
-            {sortedWaveKeys.map((wIdx) => {
-              const nodes = waves.get(wIdx) ?? [];
+            renderNodeFooter={(node) => {
+              const outcome = displayRun.outcomes.find((o) => o.id === node.id);
+              if (!outcome) return null;
               return (
-                <div
-                  key={wIdx}
-                  style={{
-                    border: '1px solid var(--line)',
-                    borderRadius: 'var(--radius)',
-                    background: 'var(--raised)',
-                    padding: '8px 9px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span className="tk-section-kicker">
-                      Wave {wIdx + 1} {nodes.length > 1 ? '· Parallel' : ''}
-                    </span>
-                    <span style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--ink-muted)' }}>
-                      {nodes.length} node{nodes.length === 1 ? '' : 's'}
-                    </span>
-                  </div>
-                  {nodes.map((node) => {
-                    const active = selectedOutcome?.id === node.id;
-                    return (
-                      <button
-                        key={node.id}
-                        type="button"
-                        onClick={() => setSelectedNodeId(node.id)}
-                        style={{
-                          textAlign: 'left',
-                          border: `1px solid ${active ? 'var(--accent)' : 'var(--line)'}`,
-                          borderRadius: 7,
-                          background: 'var(--surface)',
-                          padding: '7px 9px',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 4,
-                          color: 'var(--ink)',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                            <span className="tk-dot" style={{ background: nodeStatusColor(node.status) }} />
-                            <strong style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {node.title}
-                            </strong>
-                          </span>
-                          <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 9.5, flexShrink: 0 }}>
-                            {node.role}
-                          </span>
-                        </div>
-                        <div className="tk-num" style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-                          {node.status} · {formatTokens(node.tokensUsed)} · {node.durationMs}ms
-                        </div>
-                      </button>
-                    );
-                  })}
+                <div className="tk-num" style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                  {outcome.status} · {formatTokens(outcome.tokensUsed)} · {outcome.durationMs}ms
                 </div>
               );
-            })}
-          </div>
+            }}
+          />
 
           {selectedOutcome && (
             <div
@@ -449,6 +434,18 @@ export function WorkflowDagPanel({
               </div>
             ))}
           </div>
+
+          {draftDagNodes.length > 0 && (
+            <AgentDagView
+              nodes={draftDagNodes}
+              selectedId={selectedDraftId}
+              onSelect={setSelectedDraftId}
+              labels={{
+                title: 'Live Topology Preview',
+                layerPrefix: 'Wave',
+              }}
+            />
+          )}
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <button

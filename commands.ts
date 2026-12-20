@@ -11,6 +11,7 @@
  */
 import { readAutonomyPolicy } from './server/autonomyPolicy.ts';
 import { evaluateRequesterSeparation } from './server/acpPolicy.ts';
+import { forkAcpSessionAtTurn } from './server/acpSessionStore.ts';
 import { runtimeForProvider } from './shared/providerRuntime.ts';
 import { existsSync, statSync } from 'node:fs';
 import {
@@ -2005,6 +2006,15 @@ export const forkSession = defineCommand({
         tokens: msg.tokens,
         created_at: msg.created_at,
       });
+    }
+    if (record.runtime_kind && record.runtime_kind !== 'native') {
+      const priorUserTurns = priorMessages.filter((m) => m.role === 'user').length;
+      await forkAcpSessionAtTurn(record.id, {
+        targetSessionId: forked.id,
+        title: prepared.title,
+        branch: prepared.newWorktree?.branch ?? prepared.sourceBranch,
+        ...(cutoffIdx >= 0 ? { upToTurnIndex: priorUserTurns - 1 } : {}),
+      }).catch(() => null);
     }
 
     const priorSteps = (await db.plan_step.where({ session_id: record.id }))

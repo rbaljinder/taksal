@@ -1268,6 +1268,7 @@ export function ComposerDock({
         }}
       >
         <AgentComposer
+          variant="borderless"
           value={composerText}
           onValueChange={onComposerTextChange}
           onSubmit={async (text) => {
