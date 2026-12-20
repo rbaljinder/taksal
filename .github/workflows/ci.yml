@@ -28,8 +28,10 @@ jobs:
           npm run migrate
           npm run seed:domain
 
-      - name: Static, Design, Security & Index Checks
-        run: npm run check:all
+      - name: Static, Design, Security, Index & Migration Lint Checks
+        run: |
+          npm run check:all
+          npm run check:migrations
 
       - name: Install Playwright Chromium for E2E & Preview Tests
         run: npx playwright install --with-deps chromium
@@ -37,10 +39,15 @@ jobs:
       - name: Run Unit & Integration Tests
         run: npm test
 
-      - name: Run Live Playwright E2E Regression Suite
-        run: npm run qa:e2e
-
-      - name: Build Prebuilt Artifact & Verify Clean-Machine npm Package
+      - name: Build Prebuilt Artifact, Perf Budget & Clean-Machine npm Package
         run: |
           npm run build
+          npm run check:perf
           node scripts/verify-pack.mjs --prebuilt
+
+      - name: Run All 4 Playwright QA Regression Suites
+        run: |
+          npm run qa:e2e
+          npm run qa:first-run
+          npm run qa:history
+          node scripts/qa-task-safety.mjs

@@ -848,15 +848,34 @@ if (cmd === 'sandbox') {
   const { probeDockerSandbox, runInDockerSandbox } = await import(
     new URL('../server/dockerSandbox.ts', import.meta.url).href
   );
+  const { probeOsSandbox, runInOsSandbox } = await import(
+    new URL('../server/osSandbox.ts', import.meta.url).href
+  );
   if (sub === 'run') {
     const command = positionals.slice(2).join(' ').trim();
     if (!command) {
-      console.error('Usage: taksal sandbox run "<command>" [--image node:22-alpine] [--network none|bridge] [--dry-run] [--json]');
+      console.error('Usage: taksal sandbox run "<command>" [--engine docker|os] [--image node:22-alpine] [--network none|bridge|host] [--dry-run] [--json]');
       process.exit(2);
+    }
+    const engine = (getFlagValue('--engine') || 'docker').toLowerCase();
+    const dryRun = rawArgs.includes('--dry-run');
+    if (engine === 'os') {
+      const network = getFlagValue('--network') === 'host' ? 'host' : 'none';
+      const res = await runInOsSandbox({
+        worktreePath: repoDir,
+        command,
+        networkMode: network,
+        dryRun,
+      });
+      if (asJson) console.log(JSON.stringify(res, null, 2));
+      else {
+        if (res.stdout) console.log(res.stdout);
+        if (res.stderr) console.error(res.stderr);
+      }
+      process.exit(res.ok ? 0 : res.exitCode || 1);
     }
     const image = getFlagValue('--image') || undefined;
     const network = getFlagValue('--network') === 'bridge' ? 'bridge' : 'none';
-    const dryRun = rawArgs.includes('--dry-run');
     const res = await runInDockerSandbox({
       worktreePath: repoDir,
       command,
@@ -871,9 +890,13 @@ if (cmd === 'sandbox') {
     }
     process.exit(res.ok ? 0 : res.exitCode || 1);
   }
-  const probe = probeDockerSandbox();
-  if (asJson) console.log(JSON.stringify(probe, null, 2));
-  else console.log(`Docker sandbox: installed=${probe.dockerInstalled} daemon=${probe.daemonReachable} (${probe.note})`);
+  const dockerProbe = probeDockerSandbox();
+  const osProbe = probeOsSandbox();
+  if (asJson) console.log(JSON.stringify({ ...dockerProbe, osSandbox: osProbe }, null, 2));
+  else {
+    console.log(`Docker sandbox: installed=${dockerProbe.dockerInstalled} daemon=${dockerProbe.daemonReachable} (${dockerProbe.note})`);
+    console.log(`Native OS sandbox: engine=${osProbe.engine} available=${osProbe.available} (${osProbe.note})`);
+  }
   process.exit(0);
 }
 
@@ -1098,6 +1121,82 @@ if (cmd === 'eval') {
   }
   const failedGate = gate && (report.failed > 0 || !report.pausedAndResumed || (report.baselineComparison && !report.baselineComparison.ok));
   process.exit(failedGate ? 2 : 0);
+}
+
+if (cmd === 'acp-sessions') {
+  const sub = (positionals[1] || 'list').toLowerCase();
+  const {
+    forkAcpSessionAtTurn,
+    listDurableAcpSessions,
+    replayAcpSessionHistory,
+  } = await import(new URL('../server/acpSessionStore.ts', import.meta.url).href);
+
+  if (sub === 'list') {
+    const limit = Number(getFlagValue('--limit') || 30);
+    const sessions = await listDurableAcpSessions({ limit: Number.isFinite(limit) ? limit : 30 });
+    print({ count: sessions.length, sessions }, (r) => {
+      if (r.sessions.length === 0) {
+        console.log('No durable ACP sessions recorded yet (.taksal/acp-sessions.db).');
+        return;
+      }
+      for (const s of r.sessions) {
+        const parent = s.parentSessionId ? ` (forked from ${s.parentSessionId} @ turn ${s.forkedFromTurnIndex ?? 0})` : '';
+        console.log(`- ${s.id} [${s.agentId}] ${s.status} · ${s.title}${parent}`);
+      }
+    });
+    process.exit(0);
+  }
+
+  if (sub === 'replay') {
+    const id = positionals[2];
+    if (!id) {
+      console.error('Usage: taksal acp-sessions replay <sessionId> [--turn <n>] [--json]');
+      process.exit(1);
+    }
+    const rawTurn = getFlagValue('--turn');
+    const upToTurnIndex = rawTurn != null ? Number(rawTurn) : undefined;
+    const replayed = await replayAcpSessionHistory(id, {
+      ...(upToTurnIndex != null && Number.isInteger(upToTurnIndex) ? { upToTurnIndex } : {}),
+    });
+    if (!replayed.bundle) {
+      console.error(`ACP session "${id}" not found in durable store.`);
+      process.exit(1);
+    }
+    print(replayed.bundle, (b) => {
+      console.log(`ACP Session ${b.session.id} (${b.session.agentId}) · ${b.turns.length} turn(s) · ${b.totalTokensIn} in / ${b.totalTokensOut} out`);
+      for (const t of b.turns) {
+        console.log(`  [#${t.turnIndex}] User: ${t.prompt.slice(0, 120)}`);
+        console.log(`       Assistant: ${t.assistantText.slice(0, 140)}`);
+      }
+    });
+    process.exit(0);
+  }
+
+  if (sub === 'fork') {
+    const id = positionals[2];
+    if (!id) {
+      console.error('Usage: taksal acp-sessions fork <sessionId> [--turn <n>] [--title <title>] [--branch <branch>] [--json]');
+      process.exit(1);
+    }
+    const rawTurn = getFlagValue('--turn');
+    const upToTurnIndex = rawTurn != null ? Number(rawTurn) : undefined;
+    const forked = await forkAcpSessionAtTurn(id, {
+      ...(upToTurnIndex != null && Number.isInteger(upToTurnIndex) ? { upToTurnIndex } : {}),
+      ...(getFlagValue('--title') ? { title: getFlagValue('--title') } : {}),
+      ...(getFlagValue('--branch') ? { branch: getFlagValue('--branch') } : {}),
+    });
+    if (!forked) {
+      console.error(`ACP session "${id}" not found in durable store.`);
+      process.exit(1);
+    }
+    print(forked, (f) => {
+      console.log(`Forked ${f.session.parentSessionId} -> ${f.session.id} (${f.turns.length} turns, upToTurnIndex=${f.session.forkedFromTurnIndex ?? 'latest'})`);
+    });
+    process.exit(0);
+  }
+
+  console.error('Usage: taksal acp-sessions [list | replay <id> | fork <id> --turn <n>] [--json]');
+  process.exit(1);
 }
 
 if (cmd === 'workflows') {

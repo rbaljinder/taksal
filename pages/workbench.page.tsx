@@ -131,11 +131,13 @@ import { PierreDiffReviewList } from './workbench/PierreDiffReviewList.tsx';
 import { WorkspaceCodeEditorPane } from './workbench/WorkspaceCodeEditorPane.tsx';
 import { WorkspaceChatPane } from './workbench/WorkspaceChatPane.tsx';
 
+const loadWorkbenchSecondaryViews = () => import('./workbench/WorkbenchSecondaryViews.tsx');
+const loadWorkbenchModalHost = () => import('./workbench/WorkbenchModalHost.tsx');
 const LazyWorkbenchSecondaryViews = lazy(() =>
-  import('./workbench/WorkbenchSecondaryViews.tsx').then((m) => ({ default: m.WorkbenchSecondaryViews })),
+  loadWorkbenchSecondaryViews().then((m) => ({ default: m.WorkbenchSecondaryViews })),
 );
 const LazyWorkbenchModalHost = lazy(() =>
-  import('./workbench/WorkbenchModalHost.tsx').then((m) => ({ default: m.WorkbenchModalHost })),
+  loadWorkbenchModalHost().then((m) => ({ default: m.WorkbenchModalHost })),
 );
 import {
   type AccentPalettePref,
@@ -549,6 +551,24 @@ function TaksalIDE() {
   const handleToggleTheme = () => {
     look.toggleMode();
   };
+
+  // Warm code-split modal & secondary-view chunks gently after first paint so
+  // Cmd+,, ?, and topbar tab switches open instantaneously with zero Suspense flash.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const modalTimer = window.setTimeout(() => {
+      void loadWorkbenchModalHost().catch(() => {});
+    }, 50);
+    const tabsTimer = window.setTimeout(() => {
+      void loadWorkbenchSecondaryViews()
+        .then((m) => m.preloadSecondaryTabs?.())
+        .catch(() => {});
+    }, 350);
+    return () => {
+      window.clearTimeout(modalTimer);
+      window.clearTimeout(tabsTimer);
+    };
+  }, []);
 
   // Auto-thin sidebar on narrower screens (< 1360px) when no saved preference exists.
   const viewport = useWindowSize();

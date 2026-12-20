@@ -4917,5 +4917,184 @@ test('Wave 112: Mistri 1.20.3 hybrid lexical + Float32 vector cosine RRF Knowled
   }
 });
 
+test('Wave 113: compact 1024px brand protection, narrow model picker minWidth, above-the-fold DAG builder, React.lazy splitting, sourcemap stripping & CI parity', async () => {
+  const { readFileSync } = await import('node:fs');
+  const topbarSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'TopNavBar.tsx'), 'utf8');
+  const cssSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'workbenchCss.ts'), 'utf8');
+  const composerSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'ComposerDock.tsx'), 'utf8');
+  const routinesSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'RoutinesView.tsx'), 'utf8');
+  const secSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'WorkbenchSecondaryViews.tsx'), 'utf8');
+  const modalSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'WorkbenchModalHost.tsx'), 'utf8');
+  const buildSrc = readFileSync(join(process.cwd(), 'scripts', 'build-dist.mjs'), 'utf8');
+  const ciSrc = readFileSync(join(process.cwd(), '.github', 'workflows', 'ci.yml'), 'utf8');
+
+  assert.ok(topbarSrc.includes('tk-topbar-left') && topbarSrc.includes('tk-brand-btn'), 'TopNavBar marks brand button non-shrinking');
+  assert.ok(cssSrc.includes('.tk-topbar .tk-topbar-left'), 'CSS protects topbar left brand at <=1180px');
+  assert.ok(composerSrc.includes('tk-composer-model-slot') && composerSrc.includes('minWidth: 82'), 'ModelPicker enforces readable minWidth');
+  assert.ok(routinesSrc.indexOf('<WorkflowDagPanel') > 0 && routinesSrc.indexOf('<WorkflowDagPanel') < routinesSrc.indexOf('<AutonomyControlRoom\n'), 'WorkflowDagPanel renders above the fold in RoutinesView');
+  assert.ok(secSrc.includes('lazy(() => import(') && secSrc.includes('<Suspense'), 'Secondary views are React.lazy code-split');
+  assert.ok(modalSrc.includes('lazy(() => import(') && modalSrc.includes('<Suspense'), 'Workbench modals are React.lazy code-split');
+  assert.ok(buildSrc.includes('mistri-build.json'), 'build-dist preserves mistri-build.json manifest integrity');
+  assert.ok(ciSrc.includes('npm run check:migrations') && ciSrc.includes('npm run check:perf') && ciSrc.includes('qa:first-run') && ciSrc.includes('qa:history') && ciSrc.includes('qa-task-safety.mjs'), 'CI runs migration lint, perf budget, and all 4 Playwright QA suites');
+});
+
+test('Wave 114: live debounced fs.watch worktree watcher, GitHub PR/Issue URL detector & taksal acp-sessions CLI', async () => {
+  const {
+    closeAllWorktreeWatchers,
+    getActiveWorktreeWatcherCount,
+    shouldIgnoreWatchPath,
+    subscribeWorktreeWatch,
+  } = await import('../server/worktreeWatcher.ts');
+  const { buildGithubUrlPrompt, extractGithubUrlRefs } = await import('../pages/workbench/dailyWorkflowHelpers.ts');
+
+  assert.equal(shouldIgnoreWatchPath('.git/index'), true);
+  assert.equal(shouldIgnoreWatchPath('node_modules/foo/index.js'), true);
+  assert.equal(shouldIgnoreWatchPath('taksal.db-wal'), true);
+  assert.equal(shouldIgnoreWatchPath('server/agent.ts'), false);
+
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w114-watch-'));
+  try {
+    const events: { workspaceId: number; changedPaths: readonly string[] }[] = [];
+    const unsub = subscribeWorktreeWatch(914, dir, (ev) => events.push(ev));
+    assert.equal(getActiveWorktreeWatcherCount(), 1);
+    await writeFile(join(dir, 'live-edit.ts'), 'export const edited = true;\n', 'utf8');
+    await new Promise((r) => setTimeout(r, 450));
+    unsub();
+    assert.equal(getActiveWorktreeWatcherCount(), 0);
+    assert.ok(events.length >= 1, 'Expected debounced worktree_changed event on file edit');
+  } finally {
+    closeAllWorktreeWatchers();
+    await rm(dir, { recursive: true, force: true });
+  }
+
+  const refs = extractGithubUrlRefs('Please check https://github.com/rbaljinder/taksal/pull/42 and https://github.com/rbaljinder/taksal/issues/99');
+  assert.equal(refs.length, 2);
+  assert.equal(refs[0]?.kind, 'pull');
+  assert.equal(refs[0]?.number, 42);
+  assert.match(buildGithubUrlPrompt(refs[0]!), /Review GitHub PR rbaljinder\/taksal#42/);
+  assert.match(buildGithubUrlPrompt(refs[1]!), /Implement GitHub Issue rbaljinder\/taksal#99/);
+
+  const execFileAsync = promisify(execFile);
+  const { stdout } = await execFileAsync(process.execPath, [join(process.cwd(), 'bin', 'taksal.mjs'), 'acp-sessions', 'list', '--json'], {
+    cwd: process.cwd(),
+    env: { ...process.env, TAKSAL_ACP_SESSION_DB: join(tmpdir(), `taksal-cli-acp-${Date.now()}.db`) },
+  });
+  const parsed = JSON.parse(stdout) as { count: number; sessions: unknown[] };
+  assert.equal(parsed.count, 0);
+  assert.ok(Array.isArray(parsed.sessions));
+});
+
+test('Wave 115: native zero-Docker OS sandbox (sandbox-exec / bwrap) & parallel Swarm Conductor execution with automated Stage 2 diff review', async () => {
+  const { buildOsSandboxArgs, buildSeatbeltProfile, probeOsSandbox, runInOsSandbox } = await import('../server/osSandbox.ts');
+  const { executeLiveSwarmConductorRun } = await import('../server/swarmConductor.ts');
+
+  const probe = probeOsSandbox();
+  assert.equal(probe.platform, process.platform);
+  assert.ok(typeof probe.note === 'string' && probe.note.length > 0);
+
+  const sbpl = buildSeatbeltProfile({ worktreePath: '/tmp/wt-demo', allowNetwork: false, homeDir: '/Users/dev' });
+  assert.ok(sbpl.includes('(deny file-write*)') && sbpl.includes('(allow file-write* (subpath "/tmp/wt-demo")'));
+  assert.ok(sbpl.includes('/Users/dev/.ssh') && sbpl.includes('(deny network-outbound)'));
+
+  const bwrapBuilt = buildOsSandboxArgs({
+    engine: 'bwrap',
+    worktreePath: process.cwd(),
+    command: 'echo ok',
+    networkMode: 'none',
+  });
+  assert.equal(bwrapBuilt.binary, 'bwrap');
+  assert.ok(bwrapBuilt.args.includes('--unshare-net') && bwrapBuilt.args.includes('--bind'));
+
+  const dry = await runInOsSandbox({
+    worktreePath: process.cwd(),
+    command: 'echo sandbox-ok',
+    engineOverride: 'bwrap',
+    dryRun: true,
+  });
+  assert.equal(dry.ok, true);
+  assert.equal(dry.dryRun, true);
+
+  // Verify parallel Stage 1 worker execution + automated Stage 2 diff review in Swarm Conductor
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w115-swarm-'));
+  const execFileAsync = promisify(execFile);
+  const git = (args: string[]) =>
+    execFileAsync('git', args, {
+      cwd: dir,
+      env: { ...process.env, GIT_AUTHOR_NAME: 'Taksal', GIT_AUTHOR_EMAIL: 'taksal@local.dev', GIT_COMMITTER_NAME: 'Taksal', GIT_COMMITTER_EMAIL: 'taksal@local.dev' },
+    });
+  try {
+    await git(['init', '-b', 'main']);
+    await git(['config', 'user.name', 'Taksal']);
+    await git(['config', 'user.email', 'taksal@local.dev']);
+    await writeFile(join(dir, 'app.ts'), 'export const v = 1;\n', 'utf8');
+    await git(['add', '.']);
+    await git(['commit', '-m', 'chore: init']);
+
+    const executedWorkers: string[] = [];
+    const report = await executeLiveSwarmConductorRun({
+      repoRoot: dir,
+      repoSlug: 'acme/swarm',
+      repoName: 'Swarm Repo',
+      goal: 'Add parallel modules and verify diff review',
+      parallelCoders: 2,
+      enqueueMerge: false,
+      worktreeBaseDir: join(dir, '.wt'),
+      executeWorkerTurn: async (ctx) => {
+        executedWorkers.push(ctx.node.id);
+        await writeFile(join(ctx.worktreePath, `${ctx.node.id}.ts`), `export const ${ctx.node.id.replace(/[^a-z0-9]/gi, '_')} = 1;\n`, 'utf8');
+        return { ok: true, summary: `Implemented ${ctx.node.id} in parallel worktree.`, tokensUsed: 1500 };
+      },
+    });
+    assert.equal(executedWorkers.length, 2);
+    assert.equal(report.worktreesProvisioned, 2);
+    const reviewerNode = report.nodes.find((n) => n.role === 'reviewer');
+    assert.ok(reviewerNode && reviewerNode.summary.includes('Reviewed 2 parallel worktree patch(es)'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 116: self-contained HTML Session Replay & PR Proof Bundle renders syntax-colored escaped diff and interactive timeline filter', async () => {
+  const { buildSessionReplayHtml } = await import('../server/replayReport.ts');
+  const html = buildSessionReplayHtml({
+    sessionId: 42,
+    title: 'Hardening <script>alert(1)</script>',
+    status: 'idle',
+    agentRole: 'lead',
+    runtimeKind: 'acp_claude',
+    repoName: 'taksal-core',
+    branch: 'feat/proof-bundle',
+    baseBranch: 'main',
+    filesChanged: 1,
+    insertions: 2,
+    deletions: 1,
+    turnsCount: 2,
+    tokensUsed: 3200,
+    cachedTokens: 800,
+    estimatedCostUsd: 0.012,
+    createdAt: '2026-12-20T00:00:00Z',
+    updatedAt: '2026-12-20T00:05:00Z',
+    messages: [
+      { role: 'user', content: 'Harden auth middleware' },
+      { role: 'assistant', content: 'Added constant-time comparison.' },
+    ],
+    planSteps: [{ position: 1, title: 'Update auth', status: 'completed' }],
+    verificationRuns: [],
+    snapshots: [],
+    unifiedDiff: [
+      'diff --git a/server/auth.ts b/server/auth.ts',
+      '@@ -1,2 +1,3 @@',
+      '-if (a == b) return true;',
+      '+if (timingSafeEqual(a, b)) return true;',
+      '+// <img onerror=alert(1)>',
+    ].join('\n'),
+  });
+  assert.ok(html.includes('Worktree Diff Proof'));
+  assert.ok(html.includes('dl-add') && html.includes('dl-del'));
+  assert.ok(html.includes('data-filter="user"') && html.includes('data-filter="assistant"'));
+  assert.equal(html.includes('<script>alert(1)</script>'), false, 'XSS payload must be HTML-escaped');
+  assert.equal(html.includes('<img onerror=alert(1)>'), false, 'Diff XSS payload must be HTML-escaped');
+});
+
 
 

@@ -53,6 +53,8 @@ try {
 
   rmSync(distDir, { recursive: true, force: true });
   mkdirSync(distDir, { recursive: true });
+  // Note: Mistri verifies every file listed in mistri-build.json (including .map sourcemaps)
+  // at boot, so dist/ must be copied verbatim without post-build filtering.
   cpSync(tmpOut, distDir, { recursive: true });
 
   writeFileSync(

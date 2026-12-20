@@ -18,46 +18,41 @@ import type { FolderSessionActions } from './LocalFolderPicker.tsx';
  * normal coding, diffing, and streaming turns pay zero reconciliation or
  * Kanban telemetry calculation overhead.
  */
-import { memo, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
-import {
-  AnalyticsModal,
-  type AnalyticsModalProps,
-  type SmartRoutingPolicyView,
-  type WorkspaceAnalyticsView,
+import { lazy, memo, Suspense, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import type {
+  AnalyticsModalProps,
+  SmartRoutingPolicyView,
+  WorkspaceAnalyticsView,
 } from './AnalyticsModal.tsx';
-import {
-  CheckpointsModal,
-  type TurnCheckpointDiffView,
-  type WorktreeCheckpointView,
+import type {
+  TurnCheckpointDiffView,
+  WorktreeCheckpointView,
 } from './CheckpointsModal.tsx';
 import type { ExternalItemRow } from './ConnectorsView.tsx';
-import {
-  ContextSkillsModal,
-  type AgentPersonaView,
-  type ContextBudgetView,
-  type ContextSkillsModalProps,
-  type DiscoveredPluginEntry,
-  type DiscoveredSkillEntry,
-  type ExternalMcpProbeView,
-  type PromptInspectorViewData,
-  type RepoMemoryEntryView,
-  type SessionContextItemRow,
-  type SessionEvalReportView,
+import type {
+  AgentPersonaView,
+  ContextBudgetView,
+  ContextSkillsModalProps,
+  DiscoveredPluginEntry,
+  DiscoveredSkillEntry,
+  ExternalMcpProbeView,
+  PromptInspectorViewData,
+  RepoMemoryEntryView,
+  SessionContextItemRow,
+  SessionEvalReportView,
 } from './ContextSkillsModal.tsx';
-import {
-  EnvironmentDoctorModal,
-  type DoctorSignInTarget,
-  type EnvironmentDoctorViewReport,
-  type WorktreeHygieneReportView,
+import type {
+  DoctorSignInTarget,
+  EnvironmentDoctorViewReport,
+  WorktreeHygieneReportView,
 } from './EnvironmentDoctorModal.tsx';
-import {
-  GitBranchStashModal,
-  type WorktreeBranchStashSnapshot,
+import type {
+  WorktreeBranchStashSnapshot,
 } from './GitBranchStashModal.tsx';
 import type { GithubPrRow } from './GithubCockpitView.tsx';
 import type { KnowledgeCitationUiItem, KnowledgeDocUiItem } from './KnowledgeBasePanel.tsx';
-import { QuickOpenModal, type QuickOpenFileItem, type QuickOpenSymbolItem } from './QuickOpenModal.tsx';
-import { SessionCrudModals, type WorkbenchCrudModalKind } from './SessionCrudModals.tsx';
+import type { QuickOpenFileItem, QuickOpenSymbolItem } from './QuickOpenModal.tsx';
+import type { WorkbenchCrudModalKind } from './SessionCrudModals.tsx';
 import {
   SettingsModal,
   type AccentPalettePref,
@@ -67,10 +62,19 @@ import {
   type ThemeModePref,
 } from './SettingsModal.tsx';
 import { ShortcutsModal } from './ShortcutsModal.tsx';
-import { WorklistModal, type WorklistTaskUiItem } from './WorklistModal.tsx';
+import type { WorklistTaskUiItem } from './WorklistModal.tsx';
 import type { NotifyChimePref } from './audioChime.ts';
 import { buildKanbanImportCandidates, computeKanbanTelemetryMap } from './kanbanPipelineHelpers.ts';
 import type { AttachedWorkspaceItem, MainTab } from './uiPrimitives.tsx';
+
+const AnalyticsModal = lazy(() => import('./AnalyticsModal.tsx').then((m) => ({ default: m.AnalyticsModal })));
+const CheckpointsModal = lazy(() => import('./CheckpointsModal.tsx').then((m) => ({ default: m.CheckpointsModal })));
+const ContextSkillsModal = lazy(() => import('./ContextSkillsModal.tsx').then((m) => ({ default: m.ContextSkillsModal })));
+const EnvironmentDoctorModal = lazy(() => import('./EnvironmentDoctorModal.tsx').then((m) => ({ default: m.EnvironmentDoctorModal })));
+const GitBranchStashModal = lazy(() => import('./GitBranchStashModal.tsx').then((m) => ({ default: m.GitBranchStashModal })));
+const QuickOpenModal = lazy(() => import('./QuickOpenModal.tsx').then((m) => ({ default: m.QuickOpenModal })));
+const SessionCrudModals = lazy(() => import('./SessionCrudModals.tsx').then((m) => ({ default: m.SessionCrudModals })));
+const WorklistModal = lazy(() => import('./WorklistModal.tsx').then((m) => ({ default: m.WorklistModal })));
 
 interface CommandRunner<TTarget, TInput, TOutput = unknown> {
   run: (
@@ -836,7 +840,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
   }, [worklistOpen, worklistTasks, workspaceList, sessionList, githubPrList]);
 
   return (
-    <>
+    <Suspense fallback={null}>
       {quickOpenOpen && activeSession && (
         <QuickOpenModal
           query={quickOpenQuery}
@@ -1611,6 +1615,6 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
         }}
         onClose={() => setWorklistOpen(false)}
       />
-    </>
+    </Suspense>
   );
 });

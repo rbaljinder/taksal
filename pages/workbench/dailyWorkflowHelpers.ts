@@ -698,5 +698,60 @@ export function rankPaletteItems<T extends { readonly id: string }>(
   return [...items].sort((a, b) => scoreOf(b.id) - scoreOf(a.id));
 }
 
+export interface ParsedGithubUrlRef {
+  readonly kind: 'pull' | 'issues';
+  readonly owner: string;
+  readonly repo: string;
+  readonly repoSlug: string;
+  readonly number: number;
+  readonly url: string;
+  readonly label: string;
+}
+
+/** Extract unique GitHub PR or Issue URLs pasted into the composer or palette. */
+export function extractGithubUrlRefs(text: string, maxItems = 3): ParsedGithubUrlRef[] {
+  if (!text || !text.includes('github.com/')) return [];
+  const re = /https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(pull|issues)\/(\d+)\b/g;
+  const seen = new Set<string>();
+  const out: ParsedGithubUrlRef[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null && out.length < maxItems) {
+    const owner = m[1]!;
+    const repo = m[2]!;
+    const kind = m[3] as 'pull' | 'issues';
+    const num = Number(m[4]);
+    const key = `${owner}/${repo}/${kind}/${num}`;
+    if (seen.has(key) || !Number.isInteger(num) || num <= 0) continue;
+    seen.add(key);
+    out.push({
+      kind,
+      owner,
+      repo,
+      repoSlug: `${owner}/${repo}`,
+      number: num,
+      url: m[0]!,
+      label: kind === 'pull' ? `${owner}/${repo}#${num} (PR)` : `${owner}/${repo}#${num} (Issue)`,
+    });
+  }
+  return out;
+}
+
+export function buildGithubUrlPrompt(ref: ParsedGithubUrlRef): string {
+  if (ref.kind === 'pull') {
+    return [
+      `Review GitHub PR ${ref.repoSlug}#${ref.number} (${ref.url}):`,
+      `1. Inspect the PR diff, CI check status, and unresolved review threads.`,
+      `2. Highlight any correctness, security, or missing-test issues with exact file:line references.`,
+      `3. Propose minimal, targeted fixes ready to verify in this worktree.`,
+    ].join('\n');
+  }
+  return [
+    `Implement GitHub Issue ${ref.repoSlug}#${ref.number} (${ref.url}):`,
+    `1. Read the issue requirements and inspect affected files in the current worktree.`,
+    `2. Propose a minimal plan, implement the change cleanly, and add regression tests.`,
+    `3. Run verification checks and summarize the diff.`,
+  ].join('\n');
+}
+
 
 

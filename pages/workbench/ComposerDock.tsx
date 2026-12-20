@@ -16,7 +16,9 @@ import {
 } from '@mistriwork/agent-ui';
 import { formatTokens, validateImageAttachment, verifyAttachmentMagicBytes } from '../workbenchHelpers.ts';
 import {
+  buildGithubUrlPrompt,
   expandPromptTemplateClient,
+  extractGithubUrlRefs,
   extractTracebackFrames,
   type ParsedTracebackFrame,
   type PromptTemplateUiItem,
@@ -312,6 +314,7 @@ export function ComposerDock({
   const waiting = activeSession?.status === 'awaiting_approval' || activeSessionApprovals.length > 0;
   const isActiveRunning = activeSession?.status === 'running' || isStreamingTurn;
   const detectedTracebackFrames = useMemo(() => extractTracebackFrames(composerText, 5), [composerText]);
+  const detectedGithubRefs = useMemo(() => extractGithubUrlRefs(composerText, 2), [composerText]);
 
   const mergedSlashCommands = useMemo<readonly ComposerSlashCommand[]>(() => {
     const existingNames = new Set(SLASH_COMMANDS.map((c) => c.name));
@@ -955,6 +958,54 @@ export function ComposerDock({
         </div>
       )}
 
+      {/* Wave 114: Paste-a-GitHub-URL Instant PR Review / Issue Action Strip */}
+      {detectedGithubRefs.length > 0 && activeSession && (
+        <div
+          role="status"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            flexWrap: 'wrap',
+            padding: '5px 9px',
+            borderRadius: 'var(--radius)',
+            border: '1px solid color-mix(in srgb, var(--accent) 30%, var(--line))',
+            background: 'color-mix(in srgb, var(--accent) 6%, var(--surface))',
+            fontSize: 11.5,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+            <span style={{ fontWeight: 600, color: 'var(--ink)' }}>
+              GitHub {detectedGithubRefs[0]!.kind === 'pull' ? 'PR' : 'Issue'} detected:
+            </span>
+            <code
+              style={{
+                fontFamily: 'var(--mono)',
+                fontSize: 10.5,
+                padding: '1px 5px',
+                borderRadius: 4,
+                background: 'var(--surface)',
+                border: '1px solid var(--line)',
+                color: 'var(--ink)',
+              }}
+            >
+              {detectedGithubRefs[0]!.label}
+            </code>
+          </div>
+          <button
+            type="button"
+            className="tk-ghost tk-ghost-xs"
+            style={{ color: 'var(--accent)', fontWeight: 600, flexShrink: 0 }}
+            onClick={() => onComposerTextChange(buildGithubUrlPrompt(detectedGithubRefs[0]!))}
+          >
+            {detectedGithubRefs[0]!.kind === 'pull'
+              ? `Expand PR #${detectedGithubRefs[0]!.number} Review Prompt`
+              : `Expand Issue #${detectedGithubRefs[0]!.number} Plan Prompt`}
+          </button>
+        </div>
+      )}
+
       {/* Prompt Templates & Snippets Popover (Wave 41.3) */}
       {templatesOpen && promptTemplates.length > 0 && (
         <div
@@ -1311,7 +1362,7 @@ export function ComposerDock({
                       }}>@</button>
                   )}
                   {modelOptions.length > 0 && (
-                    <div style={{ minWidth: 0, maxWidth: 164, flex: '0 1 auto' }}>
+                    <div className="tk-composer-model-slot" style={{ minWidth: 82, maxWidth: 168, flex: '0 1 140px' }}>
                       <ModelPicker
                         value={String(activeSession.provider_account_id ?? modelOptions[0]!.id)}
                         models={modelOptions}

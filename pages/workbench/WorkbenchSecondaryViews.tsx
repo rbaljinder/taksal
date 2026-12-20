@@ -12,47 +12,58 @@
  * Mounted lazily only when `mainTab !== 'workspace'` so coding/chatting on Tab 1
  * incurs zero secondary-tab render or allocation cost.
  */
-import { memo, useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import type { CodeSelectionSnippet, RaceCandidate } from '@mistriwork/agent-ui';
 import { extractPatchFromDiffSummary } from '../workbenchHelpers.ts';
 import type { AutonomyControlSnapshotUi } from './AutonomyControlRoom.tsx';
 import type { ModelShootoutReportUi, ShootoutModelOption } from './ModelShootoutPanel.tsx';
 import type { DurableWorkflowSnapshotUi, SwarmExecutionReportUi } from './SwarmConductorPanel.tsx';
 import type { ClusterMeshState, LivingSpecUiState } from './ClusterMeshPanel.tsx';
-import {
-  ClusterStudioTab,
-  type ClusterStudioApprovalItem,
-  type ClusterStudioAttachedWorkspace,
-  type ClusterStudioMessageItem,
-  type ClusterStudioProcessItem,
-  type ClusterStudioSessionItem,
-  type ClusterStudioToolItem,
-  type ObserveViewMode,
+import type {
+  ClusterStudioApprovalItem,
+  ClusterStudioAttachedWorkspace,
+  ClusterStudioMessageItem,
+  ClusterStudioProcessItem,
+  ClusterStudioSessionItem,
+  ClusterStudioToolItem,
+  ObserveViewMode,
 } from './ClusterStudioTab.tsx';
-import { ConnectorsView, type ConnectorRow, type ExternalItemRow } from './ConnectorsView.tsx';
-import {
-  GithubCockpitView,
-  type ActionRunDetailViewData,
-  type DiscoveredGithubRepoEntry,
-  type GithubCockpitViewProps,
-  type GithubExternalNotifRow,
-  type GithubPrRow,
-  type GithubRepoRow,
-  type PrDetailViewData,
-  type WorkflowRunViewItem,
+import type { ConnectorRow, ExternalItemRow } from './ConnectorsView.tsx';
+import type {
+  ActionRunDetailViewData,
+  DiscoveredGithubRepoEntry,
+  GithubCockpitViewProps,
+  GithubExternalNotifRow,
+  GithubPrRow,
+  GithubRepoRow,
+  PrDetailViewData,
+  WorkflowRunViewItem,
 } from './GithubCockpitView.tsx';
-import { RaceArenaView } from './RaceArenaView.tsx';
-import { RoutinesView, type RoutineRow, type RoutineRunRow, type RoutinesViewProps } from './RoutinesView.tsx';
-import {
-  UnifiedSearchView,
-  type SearchScopeMode,
-  type SemanticHitUi,
-  type SemanticIndexStatsUi,
-  type UnifiedHistoryHit,
+import type { RoutineRow, RoutineRunRow, RoutinesViewProps } from './RoutinesView.tsx';
+import type {
+  SearchScopeMode,
+  SemanticHitUi,
+  SemanticIndexStatsUi,
+  UnifiedHistoryHit,
 } from './UnifiedSearchView.tsx';
 import type { DagNodeOutcomeView, DagRunSnapshotView } from './WorkflowDagPanel.tsx';
 import { extractChangedPathsFromPatch } from './dailyWorkflowHelpers.ts';
 import type { LiveStreamSnapshot, MainTab, SearchHit } from './uiPrimitives.tsx';
+
+export function preloadSecondaryTabs(): void {
+  void import('./ClusterStudioTab.tsx').catch(() => {});
+  void import('./GithubCockpitView.tsx').catch(() => {});
+  void import('./ConnectorsView.tsx').catch(() => {});
+  void import('./RoutinesView.tsx').catch(() => {});
+  void import('./UnifiedSearchView.tsx').catch(() => {});
+}
+
+const ClusterStudioTab = lazy(() => import('./ClusterStudioTab.tsx').then((m) => ({ default: m.ClusterStudioTab })));
+const ConnectorsView = lazy(() => import('./ConnectorsView.tsx').then((m) => ({ default: m.ConnectorsView })));
+const GithubCockpitView = lazy(() => import('./GithubCockpitView.tsx').then((m) => ({ default: m.GithubCockpitView })));
+const RaceArenaView = lazy(() => import('./RaceArenaView.tsx').then((m) => ({ default: m.RaceArenaView })));
+const RoutinesView = lazy(() => import('./RoutinesView.tsx').then((m) => ({ default: m.RoutinesView })));
+const UnifiedSearchView = lazy(() => import('./UnifiedSearchView.tsx').then((m) => ({ default: m.UnifiedSearchView })));
 
 export type SecondaryTab = Exclude<MainTab, 'workspace'>;
 
@@ -366,7 +377,7 @@ export interface WorkbenchSecondaryViewsProps {
   };
 }
 
-export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
+const WorkbenchSecondaryViewsInner = memo(function WorkbenchSecondaryViewsInner(
   props: WorkbenchSecondaryViewsProps,
 ) {
   const {
@@ -1303,5 +1314,15 @@ export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
       }
       onJumpToSession={(sessId) => onFocusSession(sessId, { openChat: true })}
     />
+  );
+});
+
+export const WorkbenchSecondaryViews = memo(function WorkbenchSecondaryViews(
+  props: WorkbenchSecondaryViewsProps,
+) {
+  return (
+    <Suspense fallback={<div className="tk-lazy-loading">Loading view…</div>}>
+      <WorkbenchSecondaryViewsInner {...props} />
+    </Suspense>
   );
 });

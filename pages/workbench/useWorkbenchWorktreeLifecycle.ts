@@ -3,7 +3,7 @@
  * (`pages/workbench/useWorkbenchWorktreeLifecycle.ts`).
  * Extracted cleanly from `pages/workbench.page.tsx`.
  */
-import type { Dispatch, SetStateAction } from 'react';
+import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import type { WorktreeHygieneReportView } from './EnvironmentDoctorModal.tsx';
 import type { TestRunReportView } from './TestRunnerPanel.tsx';
 import { triggerTextDownload } from './useWorkbenchPwaAndResize.ts';
@@ -116,6 +116,57 @@ export function useWorkbenchWorktreeLifecycle<TAiReview>(args: UseWorkbenchWorkt
     setReviewPane,
     commands,
   } = args;
+
+  const lastWatchRefreshRef = useRef(0);
+  const inspectDiffRef = useRef(commands.cmdInspectScopedDiff);
+  inspectDiffRef.current = commands.cmdInspectScopedDiff;
+
+  useEffect(() => {
+    const wsId = focusedWorkspace?.id;
+    if (!wsId || typeof window === 'undefined' || typeof EventSource === 'undefined') return;
+    const basePrefix = window.location.pathname.startsWith('/taksal/') ? '/taksal' : '';
+    let es: EventSource | null = null;
+    let disposed = false;
+
+    const closeStream = () => {
+      if (es) {
+        es.close();
+        es = null;
+      }
+    };
+
+    const onChanged = () => {
+      const now = Date.now();
+      if (now - lastWatchRefreshRef.current < 1500) return;
+      lastWatchRefreshRef.current = now;
+      void inspectDiffRef.current.run({ id: wsId }, { scope: 'working' }).catch(() => undefined);
+    };
+
+    const openStream = () => {
+      if (disposed || es || (typeof document !== 'undefined' && document.hidden)) return;
+      es = new EventSource(`${basePrefix}/worktree-watch?workspaceId=${wsId}`);
+      es.addEventListener('worktree_changed', onChanged);
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) closeStream();
+      else openStream();
+    };
+
+    const startTimer = window.setTimeout(openStream, 800);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', closeStream);
+    window.addEventListener('beforeunload', closeStream);
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(startTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', closeStream);
+      window.removeEventListener('beforeunload', closeStream);
+      closeStream();
+    };
+  }, [focusedWorkspace?.id]);
 
   async function handleOpenInExternalEditor(
     editor: 'vscode' | 'cursor' | 'zed' | 'terminal',

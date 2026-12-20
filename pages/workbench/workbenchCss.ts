@@ -2494,7 +2494,28 @@ export const TAKSAL_CSS = `
   .tk-mobile-nav {
     display: none;
   }
+  .tk-lazy-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 160px;
+    font-size: 12px;
+    color: var(--ink-muted);
+    font-family: var(--mono);
+  }
   @media (max-width: 1180px) {
+    .tk-topbar {
+      gap: 6px !important;
+      padding: 0 10px !important;
+    }
+    .tk-topbar .tk-topbar-left {
+      flex: 0 0 auto !important;
+      overflow: visible !important;
+    }
+    .tk-topbar .tk-nav-tab {
+      padding: 0 8px !important;
+      font-size: 11.5px !important;
+    }
     .tk-topbar .tk-topbar-context,
     .tk-topbar .tk-topbar-presence {
       display: none !important;

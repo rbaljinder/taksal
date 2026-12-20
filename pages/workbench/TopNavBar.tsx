@@ -99,11 +99,11 @@ export function TopNavBar({
       }}
     >
       {/* Left Zone: Brand + Active Repo/Branch Context + Live Presence */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 0', overflow: 'hidden' }}>
+      <div className="tk-topbar-left" style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 0', overflow: 'hidden' }}>
         <button
           type="button"
-          className="tk-ghost"
-          style={{ padding: '2px 6px 2px 3px', gap: 7, fontWeight: 650, fontSize: 13, letterSpacing: '-0.02em', color: 'var(--ink)' }}
+          className="tk-ghost tk-brand-btn"
+          style={{ padding: '2px 6px 2px 3px', gap: 7, fontWeight: 650, fontSize: 13, letterSpacing: '-0.02em', color: 'var(--ink)', flexShrink: 0, whiteSpace: 'nowrap' }}
           onClick={() => onSelectTab('workspace')}
           title="Return to Workspace"
         >

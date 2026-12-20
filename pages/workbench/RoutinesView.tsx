@@ -237,6 +237,19 @@ export function RoutinesView({
         </div>
       </div>
 
+      {/* Live Multi-Agent DAG Mission Control & Visual Workflow Builder (above the fold) */}
+      <WorkflowDagPanel
+        sessionId={activeSessionId}
+        dagRunning={dagRunning}
+        latestRun={latestDagRun}
+        builderOpen={showWorkflowBuilder}
+        busy={busy}
+        onCloseRun={onCloseDagRun}
+        onSendSummaryToThread={onSendDagSummaryToThread}
+        onCloseBuilder={() => setShowWorkflowBuilder(false)}
+        onSaveTemplate={onSaveWorkflowTemplate}
+      />
+
       {autonomyControl && (
         <AutonomyControlRoom
           {...autonomyControl}
@@ -599,19 +612,6 @@ export function RoutinesView({
           </div>
         </div>
       )}
-
-      {/* Live Multi-Agent DAG Mission Control & Visual Workflow Builder */}
-      <WorkflowDagPanel
-        sessionId={activeSessionId}
-        dagRunning={dagRunning}
-        latestRun={latestDagRun}
-        builderOpen={showWorkflowBuilder}
-        busy={busy}
-        onCloseRun={onCloseDagRun}
-        onSendSummaryToThread={onSendDagSummaryToThread}
-        onCloseBuilder={() => setShowWorkflowBuilder(false)}
-        onSaveTemplate={onSaveWorkflowTemplate}
-      />
 
       {/* Sleek Opt-in Background Daemon & Scheduler CLI Strip */}
       <div

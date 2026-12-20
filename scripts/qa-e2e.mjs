@@ -106,8 +106,13 @@ try {
   const settingsBtn = page.getByRole('button', { name: 'Settings and Appearance' }).first();
   if (await settingsBtn.isVisible().catch(() => false)) {
     await settingsBtn.click();
-    await page.waitForTimeout(550);
-    assertions.settingsModalVisible = await page.getByText('Settings & Appearance').first().isVisible().catch(() => false);
+    assertions.settingsModalVisible = await page
+      .getByText('Settings & Appearance')
+      .first()
+      .waitFor({ state: 'visible', timeout: 2500 })
+      .then(() => true)
+      .catch(() => false);
+    await page.waitForTimeout(150);
     await maybeShot(page, '18-settings-appearance-modal-dark.png');
     const hooksNavBtn = page.locator('.tk-settings-nav').getByRole('button', { name: /Lifecycle Hooks/i }).first();
     if (await hooksNavBtn.isVisible().catch(() => false)) {
