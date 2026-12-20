@@ -331,7 +331,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
             </strong>
             {location && <small title={location}><bdi dir="ltr">{location.split(/[\\/]/).filter(Boolean).slice(-2).join('/')}</bdi></small>}
           </div>
-          <div className="tk-seg-track" style={{ flexShrink: 0 }}>
+          <div className="tk-chat-subtabs" style={{ flexShrink: 0 }}>
             {(
               [
                 ['chat', 'Chat'],
@@ -342,7 +342,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
               <button
                 key={id}
                 type="button"
-                className="tk-seg tk-num"
+                className="tk-chat-subtab tk-num"
                 data-active={chatSubTab === id ? 'true' : undefined}
                 onClick={() => onChangeChatSubTab(id)}
               >

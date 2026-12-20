@@ -4734,6 +4734,10 @@ test('Wave 103-106: Monochrome Precision UI/UX redesign tokens, quiet topbar, fl
   assert.ok(ghSrc.includes('tk-metric-strip'), 'GitHub Cockpit uses compact inline metric strip');
   assert.ok(routinesSrc.includes('tk-metric-strip') && routinesSrc.includes('Review {flaggedRuns} flagged'), 'Routines uses inline metric strip while preserving flagged review action');
   assert.ok(connSrc.includes('tk-metric-strip'), 'Connectors uses compact inline metric strip');
+  const composerSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'ComposerDock.tsx'), 'utf8');
+  const chatPaneSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'WorkspaceChatPane.tsx'), 'utf8');
+  assert.ok(composerSrc.includes('tk-composer-dock-unit') && composerSrc.includes('tk-approval-fused'), 'Approval rim fused onto floating composer unit');
+  assert.ok(chatPaneSrc.includes('tk-chat-subtabs'), 'Quiet borderless chat subtabs in WorkspaceChatPane');
 });
 
 

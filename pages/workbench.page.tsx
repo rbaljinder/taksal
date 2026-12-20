@@ -5124,7 +5124,7 @@ function TaksalIDE() {
                       {/* Pierre Diff / Built-In Preview / Code Editor Surface */}
                       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
                         {reviewPane === 'diff' ? (
-                          <div className="tk-canvas tk-diff-scroll" data-style={diffStyle} style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 16px' }}>
+                          <div className="tk-canvas tk-diff-scroll" data-style={diffStyle} style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: 0, background: 'var(--surface)' }}>
                             {commitHistoryOpen && focusedWorkspace && (
                               <CommitHistoryPanel
                                 branch={focusedWorkspace.branch}

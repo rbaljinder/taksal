@@ -175,8 +175,10 @@ export function NotificationInbox({
           urgentCount > 0 && !open
             ? {
                 color: 'var(--status-warning)',
-                borderColor: 'color-mix(in srgb, var(--status-warning) 35%, transparent)',
-                background: 'color-mix(in srgb, var(--status-warning) 9%, transparent)',
+                borderColor: 'transparent',
+                borderRadius: 999,
+                padding: '0 9px',
+                background: 'color-mix(in srgb, var(--status-warning) 12%, transparent)',
               }
             : undefined
         }

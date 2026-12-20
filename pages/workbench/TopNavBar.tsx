@@ -137,15 +137,13 @@ export function TopNavBar({
             className="tk-badge tk-num tk-topbar-presence"
             style={{
               fontFamily: 'var(--mono)',
-              fontSize: 10,
-              fontWeight: 600,
-              color: presencePeerEditing ? 'var(--status-warning)' : 'var(--accent)',
+              fontSize: 10.5,
+              fontWeight: 500,
+              color: presencePeerEditing ? 'var(--status-warning)' : 'var(--ink-muted)',
               background: presencePeerEditing
-                ? 'color-mix(in srgb, var(--status-warning) 10%, var(--surface))'
-                : 'color-mix(in srgb, var(--accent) 9%, var(--surface))',
-              borderColor: presencePeerEditing
-                ? 'color-mix(in srgb, var(--status-warning) 28%, var(--line))'
-                : 'color-mix(in srgb, var(--accent) 26%, var(--line))',
+                ? 'color-mix(in srgb, var(--status-warning) 10%, transparent)'
+                : 'var(--raised)',
+              border: 'none',
               flexShrink: 0,
             }}
             title={`This session is open in ${presencePeerCount + 1} ${presenceServerSynced ? 'live synced' : 'local'} window(s) (${presencePeerEditing ? 'editing elsewhere' : 'viewing'})`}

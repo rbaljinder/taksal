@@ -687,62 +687,50 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
           overflow: 'hidden',
         }}
       >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 4,
-            padding: '4px 10px 0',
-            height: 32,
-            flexShrink: 0,
-          }}
-        >
-          <span style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--ink-muted)' }}>
-            Sessions
-          </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-            {previous && <button type="button" className="tk-ghost tk-ghost-sm" onClick={previous.onClick}
-              aria-label="Previous session" title={`Back to ${previous.title} (${shortcut('⌘;')})`}>
-              <UiIcon name="arrow-left" size={14}/>
-            </button>}
-            {onToggleBulkMode && sidebarTree.totalCount > 1 && (
-              <button
-                type="button"
-                className="tk-ghost tk-ghost-sm"
-                style={{ padding: bulkMode ? '0 6px' : '0 5px' }}
-                data-active={bulkMode ? 'true' : undefined}
-                onClick={onToggleBulkMode}
-                title={bulkMode ? 'Exit multi-select mode' : 'Multi-select sessions for bulk archive'}
-                aria-label={bulkMode ? 'Done selecting sessions' : 'Select sessions'}
-              >
-                {bulkMode ? 'Done' : <UiIcon name="checklist" size={12} />}
-              </button>
-            )}
-            {hasActiveSession && (
-              <button type="button" className="tk-ghost tk-ghost-sm" onClick={onNewSubagent}>
-                <UiIcon name="plus" size={11} />
-                <span>Subagent</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="tk-session-actions">
-          <div className="tk-new-session">
-            <button type="button" className="tk-primary-cta" aria-label="New coding session" onClick={() => onStartHere()}
+        <div className="tk-session-actions" style={{ padding: '10px 10px 4px', gap: 6 }}>
+          <div className="tk-new-session" style={{ flex: '1 1 100%' }}>
+            <button type="button" className="tk-primary-cta" style={{ height: 34, fontSize: 12.5, borderRadius: '10px 0 0 10px' }} aria-label="New coding session" onClick={() => onStartHere()}
               disabled={starting} title={startLabel ? `Start a new session in ${startLabel}` : 'Choose a workspace'}>
               <UiIcon name="plus" size={13}/> New session
             </button>
-            <button type="button" className="tk-primary-cta" onClick={onNewSession} aria-label="Session options"
+            <button type="button" className="tk-primary-cta" style={{ height: 34, borderRadius: '0 10px 10px 0' }} onClick={onNewSession} aria-label="Session options"
               title="Choose workspace, model and permissions"><UiIcon name="chevron" open size={12}/></button>
           </div>
-          {onAddProject && (
-            <button type="button" className="tk-btn-secondary" onClick={onAddProject}
-              title="Start a new session in another repository or folder">
-              <FolderIcon/> Open folder
-            </button>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, width: '100%', paddingTop: 2 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 2, minWidth: 0 }}>
+              {onAddProject && (
+                <button type="button" className="tk-ghost tk-ghost-sm" style={{ padding: '0 6px', height: 24, fontSize: 11.5 }} onClick={onAddProject}
+                  title="Start a new session in another repository or folder">
+                  <FolderIcon/> Open folder
+                </button>
+              )}
+              {hasActiveSession && (
+                <button type="button" className="tk-ghost tk-ghost-sm" style={{ padding: '0 6px', height: 24, fontSize: 11.5 }} onClick={onNewSubagent}>
+                  <UiIcon name="plus" size={11} />
+                  <span>Subagent</span>
+                </button>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+              {previous && <button type="button" className="tk-ghost tk-ghost-sm" style={{ height: 24, padding: '0 4px' }} onClick={previous.onClick}
+                aria-label="Previous session" title={`Back to ${previous.title} (${shortcut('⌘;')})`}>
+                <UiIcon name="arrow-left" size={13}/>
+              </button>}
+              {onToggleBulkMode && sidebarTree.totalCount > 1 && (
+                <button
+                  type="button"
+                  className="tk-ghost tk-ghost-sm"
+                  style={{ height: 24, padding: bulkMode ? '0 6px' : '0 5px' }}
+                  data-active={bulkMode ? 'true' : undefined}
+                  onClick={onToggleBulkMode}
+                  title={bulkMode ? 'Exit multi-select mode' : 'Multi-select sessions for bulk archive'}
+                  aria-label={bulkMode ? 'Done selecting sessions' : 'Select sessions'}
+                >
+                  {bulkMode ? 'Done' : <UiIcon name="checklist" size={12} />}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
         <SessionActivity items={activity} onOpen={onOpenActivity}/>
@@ -802,7 +790,7 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
         )}
 
         {/* Live Filter Input (Enter runs deep transcript search across entire tree) */}
-        <div className="tk-sidebar-search" style={{ padding: '5px 8px 6px', borderBottom: '1px solid var(--line)', flexShrink: 0 }}>
+        <div className="tk-sidebar-search" style={{ padding: '4px 10px 4px', flexShrink: 0 }}>
           <form
             onSubmit={(e) => {
               e.preventDefault();

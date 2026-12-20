@@ -179,23 +179,45 @@ export const TAKSAL_CSS = `
   .tk-toolbar-select [data-slot="field-box"],
   .tk-toolbar-select button[aria-haspopup="listbox"],
   .tk-toolbar-select select {
-    height: 26px !important;
-    min-height: 26px !important;
-    padding: 0 8px !important;
+    height: 27px !important;
+    min-height: 27px !important;
+    padding: 0 9px !important;
     font-size: 11.5px !important;
     font-weight: 500 !important;
-    border-radius: 6px !important;
+    border-radius: 8px !important;
   }
-  .tk-sidebar-search [data-slot="field-box"],
+  .tk-sidebar-search [data-slot="field-box"] {
+    height: 29px !important;
+    min-height: 29px !important;
+    border-radius: 8px !important;
+    border: 1px solid transparent !important;
+    background: color-mix(in srgb, var(--ink) 4.5%, transparent) !important;
+    box-shadow: none !important;
+    transition: background 140ms var(--tk-ease-out), border-color 140ms var(--tk-ease-out);
+  }
   .tk-compact-field [data-slot="field-box"] {
     height: 26px !important;
     min-height: 26px !important;
-    border-radius: 6px !important;
-    border-color: color-mix(in srgb, var(--line) 90%, transparent) !important;
+    border-radius: 7px !important;
+    border: 1px solid transparent !important;
+    background: color-mix(in srgb, var(--ink) 4.5%, transparent) !important;
+    box-shadow: none !important;
+    transition: background 140ms var(--tk-ease-out), border-color 140ms var(--tk-ease-out);
+  }
+  .tk-sidebar-search [data-slot="field-box"]:focus-within,
+  .tk-compact-field [data-slot="field-box"]:focus-within {
     background: var(--surface) !important;
+    border-color: var(--line-strong) !important;
   }
   .tk-sidebar-search [data-slot="input"],
-  .tk-sidebar-search input,
+  .tk-sidebar-search input {
+    height: 27px !important;
+    min-height: 27px !important;
+    padding: 0 9px !important;
+    font-size: 12px !important;
+    line-height: 1 !important;
+    background: transparent !important;
+  }
   .tk-compact-field [data-slot="input"],
   .tk-compact-field input {
     height: 24px !important;
@@ -457,12 +479,12 @@ export const TAKSAL_CSS = `
     cursor: not-allowed;
   }
   .tk-subtle-accent-btn {
-    background: color-mix(in srgb, var(--accent) 12%, var(--raised));
+    background: var(--raised);
     color: var(--ink);
-    border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line));
-    border-radius: 6px;
+    border: 1px solid transparent;
+    border-radius: 999px;
     height: 26px;
-    padding: 0 10px;
+    padding: 0 11px;
     font-size: 11.5px;
     font-weight: 550;
     letter-spacing: -0.008em;
@@ -473,15 +495,45 @@ export const TAKSAL_CSS = `
     justify-content: center;
     gap: 5px;
     white-space: nowrap;
-    transition: background 140ms var(--tk-ease-out), border-color 140ms var(--tk-ease-out);
+    transition: background 140ms var(--tk-ease-out), color 140ms var(--tk-ease-out);
   }
   .tk-subtle-accent-btn:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--accent) 20%, var(--raised));
-    border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+    background: color-mix(in srgb, var(--ink) 10%, var(--raised));
   }
   .tk-subtle-accent-btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+  .tk-chat-subtabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .tk-chat-subtab {
+    border: none;
+    background: transparent;
+    color: var(--ink-muted);
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: -0.008em;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    white-space: nowrap;
+    transition: background 130ms var(--tk-ease-out), color 130ms var(--tk-ease-out);
+  }
+  .tk-chat-subtab:hover {
+    color: var(--ink);
+    background: color-mix(in srgb, var(--raised) 70%, transparent);
+  }
+  .tk-chat-subtab[data-active="true"] {
+    color: var(--ink);
+    font-weight: 600;
+    background: var(--raised);
   }
   .tk-underline-tabs {
     display: inline-flex;
@@ -667,10 +719,10 @@ export const TAKSAL_CSS = `
     border: 1px solid transparent;
     background: transparent;
     color: var(--ink-muted);
-    border-radius: 6px;
-    height: 26px;
+    border-radius: 8px;
+    height: 27px;
     padding: 0 7px;
-    font-size: 11px;
+    font-size: 11.5px;
     font-weight: 500;
     letter-spacing: -0.005em;
     line-height: 1;
@@ -680,12 +732,12 @@ export const TAKSAL_CSS = `
     justify-content: center;
     gap: 5px;
     white-space: nowrap;
-    transition: background 140ms var(--tk-ease-out), color 140ms var(--tk-ease-out), border-color 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
+    transition: background 140ms var(--tk-ease-out), color 140ms var(--tk-ease-out), transform 140ms var(--tk-ease-out);
   }
   .tk-pane-btn[data-active="true"] {
-    background: var(--surface);
+    background: var(--raised);
     color: var(--ink);
-    border-color: var(--line);
+    border-color: transparent;
   }
   .tk-pane-btn:active {
     transform: scale(0.97);
@@ -1027,24 +1079,51 @@ export const TAKSAL_CSS = `
     background: color-mix(in srgb, var(--status-warning) 16%, var(--surface));
     border-color: color-mix(in srgb, var(--status-warning) 55%, var(--line));
   }
-  /* Unified flagship floating Composer Dock (Wave 105 Monochrome Precision) */
+  /* Unified flagship floating Composer + Fused Approval Dock (Wave 107 Mockup Parity) */
   .tk-composer-shell {
-    padding: 8px 18px 14px;
+    padding: 8px 20px 16px;
     background: var(--surface);
     flex-shrink: 0;
     position: relative;
   }
-  .tk-composer-card {
+  .tk-composer-dock-unit {
     border: 1px solid var(--line-strong);
-    border-radius: 15px;
+    border-radius: 16px;
     background: var(--tk-composer-bg);
     box-shadow: var(--tk-shadow-md);
-    padding: 9px 13px 8px;
+    overflow: hidden;
     transition: border-color 150ms var(--tk-ease-out), box-shadow 150ms var(--tk-ease-out), background 150ms var(--tk-ease-out);
   }
+  .tk-composer-dock-unit:focus-within {
+    border-color: color-mix(in srgb, var(--ink) 28%, var(--line-strong));
+    box-shadow: var(--tk-shadow-md), 0 0 0 3px color-mix(in srgb, var(--ink) 6%, transparent);
+  }
+  .tk-approval-fused {
+    margin: 0 !important;
+    border: none !important;
+    border-bottom: 1px solid color-mix(in srgb, var(--status-warning) 24%, var(--line)) !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: color-mix(in srgb, var(--status-warning) 11%, var(--surface)) !important;
+    padding: 10px 14px !important;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  [data-theme="light"] .tk-approval-fused {
+    background: #fef7e6 !important;
+    border-bottom-color: rgba(180, 83, 9, 0.16) !important;
+  }
+  .tk-composer-card {
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    padding: 10px 14px 9px;
+  }
   .tk-composer-card:focus-within {
-    border-color: color-mix(in srgb, var(--ink) 32%, var(--line-strong));
-    box-shadow: var(--tk-shadow-md), 0 0 0 3px color-mix(in srgb, var(--ink) 7%, transparent);
+    border-color: transparent;
+    box-shadow: none;
   }
   .tk-composer-card .kit-agent-composer {
     border: none !important;
@@ -1156,17 +1235,16 @@ export const TAKSAL_CSS = `
   .tk-destination.tk-seg-track { height:34px; flex-shrink:0; padding:3px; }
   .tk-destination .tk-seg { flex:1; height:100%; font-size:12px; }
   .tk-folder-group { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; }
-  .tk-task-activity { flex-shrink:0; max-height:min(21vh,152px); overflow:auto; padding:4px 6px; border-bottom:1px solid var(--line); }
-  .tk-task-activity button { display:grid; grid-template-columns:72px minmax(0,1fr); width:100%; align-items:center;
-    text-align:left; gap:1px 6px; padding:4.5px 7px; border:0; border-radius:6px; background:none; color:var(--ink); cursor:pointer; transition: background 120ms var(--tk-ease-out); }
+  .tk-task-activity { flex-shrink:0; max-height:min(14vh,104px); overflow:auto; padding:2px 8px 4px; display:flex; flex-direction:column; gap:1px; }
+  .tk-task-activity button { display:flex; width:100%; align-items:center;
+    text-align:left; gap:6px; padding:4px 7px; border:0; border-radius:7px; background:none; color:var(--ink); cursor:pointer; transition: background 120ms var(--tk-ease-out); }
   .tk-task-activity button:hover, .tk-task-activity button:focus-visible { background:var(--raised); }
-  .tk-task-activity span { display:flex; align-items:center; gap:5px; font-size:10.5px; font-weight:600; color:var(--accent); letter-spacing:-0.005em; }
+  .tk-task-activity span { display:inline-flex; align-items:center; gap:5px; font-size:10px; font-weight:600; color:var(--accent); letter-spacing:-0.005em; flex-shrink:0; }
   .tk-task-activity span::before { content:''; width:5.5px; height:5.5px; border-radius:50%; background:currentColor; flex-shrink:0; }
   .tk-task-activity span[data-state=Ready] { color:var(--status-good); }
   .tk-task-activity span[data-state=Review], .tk-task-activity span[data-state="Check draft"] { color:var(--status-warning); }
-  .tk-task-activity small, .tk-task-activity strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .tk-task-activity small { color:var(--ink-muted); font-size:10px; text-align:right; font-family:var(--mono); }
-  .tk-task-activity strong { grid-column:1/-1; font-size:12px; font-weight:500; letter-spacing:-0.01em; color:color-mix(in srgb, var(--ink) 90%, var(--ink-muted)); }
+  .tk-task-activity small { display:none; }
+  .tk-task-activity strong { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; font-weight:500; letter-spacing:-0.01em; color:var(--ink-muted); }
   .tk-folder-heading { display:flex; align-items:center; gap:3px; }
   .tk-folder-heading > button:first-child { flex:1; display:flex; min-width:0; align-items:center; gap:6px;
     background:none; border:0; text-align:left; padding:5px 4px; cursor:pointer; font:inherit; border-radius:6px; color:var(--ink-muted); }
@@ -1425,15 +1503,25 @@ export const TAKSAL_CSS = `
     border-color: var(--accent) !important;
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent) !important;
   }
-  [data-theme="light"] .tk-composer-card {
+  [data-theme="light"] .tk-composer-dock-unit {
     background: var(--tk-composer-bg);
     border-color: var(--line-strong);
-    box-shadow: var(--tk-shadow-md);
+    box-shadow: 0 8px 30px rgba(17, 17, 16, 0.07), 0 1px 2px rgba(17, 17, 16, 0.04);
+  }
+  [data-theme="light"] .tk-composer-dock-unit:focus-within {
+    background: var(--surface);
+    border-color: color-mix(in srgb, var(--ink) 26%, var(--line-strong));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 6%, transparent), 0 8px 30px rgba(17, 17, 16, 0.07);
+  }
+  [data-theme="light"] .tk-composer-card {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
   }
   [data-theme="light"] .tk-composer-card:focus-within {
-    background: var(--surface);
-    border-color: color-mix(in srgb, var(--ink) 28%, var(--line-strong));
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 6%, transparent), var(--tk-shadow-md);
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
   }
   [data-theme="light"] .tk-modal-card {
     box-shadow: 0 20px 50px rgba(20, 20, 19, 0.14), 0 0 0 1px var(--line);
@@ -1448,7 +1536,6 @@ export const TAKSAL_CSS = `
   [data-theme="light"] .tk-chat-steer .tk-chat-user-bubble {
     background: var(--raised);
     border: none;
-    border-left: 2.5px solid color-mix(in srgb, var(--ink) 45%, var(--line));
   }
   [data-theme="light"] .tk-chat-body .tk-md {
     color: color-mix(in srgb, var(--ink) 90%, var(--ink-muted));
@@ -1473,17 +1560,17 @@ export const TAKSAL_CSS = `
   }
   [data-theme="light"] .tk-needs-help-pill {
     background: color-mix(in srgb, var(--status-warning) 10%, var(--surface));
-    border-color: color-mix(in srgb, var(--status-warning) 28%, transparent);
+    border-color: transparent;
     color: var(--status-warning);
   }
   .tk-diff-card {
     container-type: inline-size;
-    border-radius: 10px !important;
-    box-shadow: none;
-    transition: border-color 140ms var(--tk-ease-out);
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    transition: background 140ms var(--tk-ease-out);
   }
   .tk-diff-card-actions {
-    opacity: 0.88;
+    opacity: 0.55;
     transition: opacity 140ms var(--tk-ease-out);
   }
   .tk-diff-card:hover .tk-diff-card-actions,
@@ -1785,8 +1872,8 @@ export const TAKSAL_CSS = `
     overflow-anchor:none;
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    padding: 16px 20px 18px;
+    gap: 18px;
+    padding: 20px 26px 20px;
     overflow-y: auto;
     flex: 1 1 0%;
     min-height: 0;
@@ -1803,13 +1890,13 @@ export const TAKSAL_CSS = `
   }
   .tk-chat-user-bubble {
     max-width: 90%;
-    padding: 9px 14px;
-    border-radius: 14px 14px 4px 14px;
+    padding: 10px 15px;
+    border-radius: 15px 15px 4px 15px;
     background: var(--raised);
     border: none;
     color: var(--ink);
-    font-size: 13.5px;
-    line-height: 1.56;
+    font-size: 13.75px;
+    line-height: 1.58;
     letter-spacing: -0.011em;
     white-space: pre-wrap;
     word-break: break-word;
@@ -1819,11 +1906,10 @@ export const TAKSAL_CSS = `
   }
   .tk-chat-steer .tk-chat-user-bubble {
     max-width: 100%;
-    border-radius: 10px;
+    border-radius: 13px;
     background: var(--raised);
     border: none;
-    border-left: 2.5px solid color-mix(in srgb, var(--accent) 55%, var(--line));
-    padding: 8px 12px;
+    padding: 10px 14px;
     color: var(--ink);
   }
   .tk-chat-steer-kicker {
@@ -1831,8 +1917,8 @@ export const TAKSAL_CSS = `
     font-weight: 650;
     text-transform: uppercase;
     letter-spacing: 0.07em;
-    color: var(--accent);
-    margin-bottom: 2px;
+    color: var(--ink-muted);
+    margin-bottom: 3px;
   }
   .tk-chat-assistant {
     padding: 2px 0;
@@ -2684,23 +2770,30 @@ export const TAKSAL_CSS = `
   :is(.tk-layout, .tk-repo-select, .tk-toolbar-select, .tk-sidebar-project-select, .tk-composer-access-select) [data-slot="field-box"] {
     min-height: 27px !important;
     height: 27px !important;
-    border-radius: 6px !important;
-    border: 1px solid var(--line) !important;
-    background: var(--surface) !important;
+    border-radius: 8px !important;
+    border: 1px solid transparent !important;
+    background: color-mix(in srgb, var(--ink) 4.5%, transparent) !important;
     box-shadow: none !important;
     font-size: 11.5px !important;
     transition: border-color 140ms var(--tk-ease-out), background 140ms var(--tk-ease-out);
   }
   :is(.tk-layout, .tk-repo-select, .tk-toolbar-select, .tk-sidebar-project-select, .tk-composer-access-select) [data-slot="field-box"]:hover {
-    border-color: var(--line-strong) !important;
-    background: var(--raised) !important;
+    border-color: transparent !important;
+    background: color-mix(in srgb, var(--ink) 8%, transparent) !important;
   }
   :is(.tk-layout, .tk-repo-select, .tk-toolbar-select, .tk-sidebar-project-select, .tk-composer-access-select) button[aria-haspopup="listbox"] {
-    min-height: 25px !important;
-    height: 25px !important;
+    min-height: 27px !important;
+    height: 27px !important;
     font-size: 11.5px !important;
-    padding: 0 7px !important;
+    padding: 0 9px !important;
+    border-radius: 8px !important;
+    border: 1px solid transparent !important;
+    background: color-mix(in srgb, var(--ink) 4.5%, transparent) !important;
+    box-shadow: none !important;
     color: var(--ink) !important;
+  }
+  :is(.tk-layout, .tk-repo-select, .tk-toolbar-select, .tk-sidebar-project-select) button[aria-haspopup="listbox"]:hover {
+    background: color-mix(in srgb, var(--ink) 8%, transparent) !important;
   }
   .tk-composer-access-select [data-slot="field-box"] {
     min-height: 25px !important;
@@ -2713,10 +2806,15 @@ export const TAKSAL_CSS = `
     background: var(--raised) !important;
   }
   .tk-composer-access-select button[aria-haspopup="listbox"] {
-    min-height: 23px !important;
-    height: 23px !important;
+    min-height: 25px !important;
+    height: 25px !important;
     font-size: 11.5px !important;
+    background: transparent !important;
     color: var(--ink-muted) !important;
+  }
+  .tk-composer-access-select button[aria-haspopup="listbox"]:hover {
+    background: var(--raised) !important;
+    color: var(--ink) !important;
   }
   .tk-brand-mark {
     width: 20px;
@@ -2876,13 +2974,13 @@ export const TAKSAL_CSS = `
     flex-wrap: wrap;
     font-size: 11.5px;
     position: sticky;
-    top: 0;
+    top: 6px;
     z-index: 2;
-    padding: 2px 6px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 7px;
-    box-shadow: var(--tk-shadow-sm);
+    padding: 2px 8px;
+    background: color-mix(in srgb, var(--status-warning) 10%, var(--surface));
+    border: none;
+    border-radius: 999px;
+    box-shadow: none;
   }
   .tk-threads { overflow-wrap:anywhere; min-width:0; }
   @container patches (min-width: 1250px) {

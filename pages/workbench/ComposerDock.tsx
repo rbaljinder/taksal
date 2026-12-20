@@ -520,123 +520,7 @@ export function ComposerDock({
         </div>
       )}
 
-      {activeSession && activeSessionApprovals.length > 0 && (
-        <div
-          className="tk-approval-banner"
-          style={{
-            marginBottom: 8,
-            border: '1px solid color-mix(in srgb, var(--status-warning) 26%, var(--line))',
-            borderRadius: 13,
-            background: 'color-mix(in srgb, var(--status-warning) 7%, var(--surface))',
-            boxShadow: 'var(--tk-shadow-sm)',
-            padding: '9px 12px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 6,
-          }}
-        >
-          {activeSessionApprovals.map((ap) => {
-            const isEditing = editingApprovalId === ap.id;
-            const command = ap.tool === 'run_shell' && typeof ap.input === 'object' && ap.input && 'command' in ap.input && typeof ap.input.command === 'string'
-              ? ap.input.command : undefined;
-            return (
-              <div key={ap.id} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    fontSize: 12,
-                    letterSpacing: '-0.008em',
-                  }}
-                >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: '1 1 180px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
-                      <strong
-                        style={{
-                          fontSize: 10.5,
-                          fontWeight: 650,
-                          textTransform: 'uppercase',
-                          letterSpacing: '0.055em',
-                          color: 'var(--status-warning)',
-                        }}
-                      >
-                        Review · {ap.risk} risk
-                      </strong>
-                    </div>
-                    <span
-                      className="tk-approval-cmd"
-                      title={`${ap.tool}: ${ap.summary}`}
-                    >
-                      {ap.summary.replace(/^write_file /, 'Write ').replace(/^edit_file /, 'Edit ')}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0, paddingTop: 2 }}>
-                    <button
-                      type="button"
-                      className="tk-ghost tk-ghost-sm"
-                      disabled={busy}
-                      onClick={() => {
-                        if (isEditing) {
-                          setEditingApprovalId(null);
-                        } else {
-                          setEditingApprovalId(ap.id);
-                          setEditedApprovalText(command ?? ap.summary);
-                        }
-                      }}
-                      hidden={!command}
-                      title="Edit command arguments before approving"
-                    >
-                      {isEditing ? 'Cancel' : 'Edit'}
-                    </button>
-                    <button
-                      type="button"
-                      className="tk-primary-cta"
-                      style={{ padding: '0 12px', height: 26, borderRadius: 999, fontSize: 11.5 }}
-                      disabled={busy || (isEditing && !editedApprovalText.trim())}
-                      onClick={() => {
-                        const numId = Number(ap.id);
-                        if (Number.isFinite(numId)) {
-                          onApprove(numId, isEditing && editedApprovalText.trim() ? editedApprovalText.trim() : undefined);
-                          setEditingApprovalId(null);
-                        }
-                      }}
-                    >
-                      {isEditing ? 'Run edited' : 'Approve once'}
-                    </button>
-                    <button
-                      type="button"
-                      className="tk-ghost tk-ghost-sm"
-                      disabled={busy}
-                      onClick={() => {
-                        const numId = Number(ap.id);
-                        if (Number.isFinite(numId)) {
-                          onDeny(numId);
-                          setEditingApprovalId(null);
-                        }
-                      }}
-                    >
-                      Deny
-                    </button>
-                  </div>
-                </div>
-                <ApprovalDetails request={ap}/>
-                {isEditing && (
-                  <TextArea
-                    label="Edited command preview"
-                    labelHidden
-                    value={editedApprovalText}
-                    onValueChange={setEditedApprovalText}
-                    placeholder="Edit command before approving…"
-                  />
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {/* Docked approvals render fused onto the top rim of .tk-composer-dock-unit below */}
 
       {activeSession && !isActiveRunning && activeSessionApprovals.length === 0 && retryBanner && (
         <div
@@ -1181,12 +1065,120 @@ export function ComposerDock({
       )}
 
       <div
-        className="tk-composer-card"
+        className="tk-composer-dock-unit"
+        data-has-approval={activeSession && activeSessionApprovals.length > 0 ? 'true' : undefined}
         style={
           dragOverImage
             ? { borderColor: 'var(--accent)', boxShadow: '0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent)' }
             : undefined
         }
+      >
+        {activeSession && activeSessionApprovals.length > 0 && (
+          <div className="tk-approval-banner tk-approval-fused">
+            {activeSessionApprovals.map((ap) => {
+              const isEditing = editingApprovalId === ap.id;
+              const command = ap.tool === 'run_shell' && typeof ap.input === 'object' && ap.input && 'command' in ap.input && typeof ap.input.command === 'string'
+                ? ap.input.command : undefined;
+              return (
+                <div key={ap.id} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      fontSize: 12,
+                      letterSpacing: '-0.008em',
+                    }}
+                  >
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: '1 1 180px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span className="tk-dot" style={{ background: 'var(--status-warning)' }} />
+                        <strong
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 650,
+                            letterSpacing: '-0.01em',
+                            color: 'var(--status-warning)',
+                          }}
+                        >
+                          Review required · {ap.risk} risk
+                        </strong>
+                      </div>
+                      <span
+                        className="tk-approval-cmd"
+                        title={`${ap.tool}: ${ap.summary}`}
+                      >
+                        {ap.summary.replace(/^write_file /, 'Write ').replace(/^edit_file /, 'Edit ')}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy}
+                        onClick={() => {
+                          if (isEditing) {
+                            setEditingApprovalId(null);
+                          } else {
+                            setEditingApprovalId(ap.id);
+                            setEditedApprovalText(command ?? ap.summary);
+                          }
+                        }}
+                        hidden={!command}
+                        title="Edit command arguments before approving"
+                      >
+                        {isEditing ? 'Cancel' : 'Edit'}
+                      </button>
+                      <button
+                        type="button"
+                        className="tk-primary-cta"
+                        style={{ padding: '0 13px', height: 28, borderRadius: 9, fontSize: 12 }}
+                        disabled={busy || (isEditing && !editedApprovalText.trim())}
+                        onClick={() => {
+                          const numId = Number(ap.id);
+                          if (Number.isFinite(numId)) {
+                            onApprove(numId, isEditing && editedApprovalText.trim() ? editedApprovalText.trim() : undefined);
+                            setEditingApprovalId(null);
+                          }
+                        }}
+                      >
+                        {isEditing ? 'Run edited' : 'Approve once'}
+                      </button>
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-sm"
+                        disabled={busy}
+                        onClick={() => {
+                          const numId = Number(ap.id);
+                          if (Number.isFinite(numId)) {
+                            onDeny(numId);
+                            setEditingApprovalId(null);
+                          }
+                        }}
+                      >
+                        Deny
+                      </button>
+                    </div>
+                  </div>
+                  <ApprovalDetails request={ap}/>
+                  {isEditing && (
+                    <TextArea
+                      label="Edited command preview"
+                      labelHidden
+                      value={editedApprovalText}
+                      onValueChange={setEditedApprovalText}
+                      placeholder="Edit command before approving…"
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+      <div
+        className="tk-composer-card"
         onPaste={(ev) => {
           const items = Array.from(ev.clipboardData?.items ?? []);
           const mediaFiles = items
@@ -1435,6 +1427,7 @@ export function ComposerDock({
             ) : undefined
           }
         />
+      </div>
       </div>
     </div>
   );

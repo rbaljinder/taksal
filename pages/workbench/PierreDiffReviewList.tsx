@@ -212,8 +212,8 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
 
   return (
     <div className="tk-review-stack">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
-      {(onBackToMessage || open.length > 0) && <div className="tk-discussion-nav">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 0, minWidth: 0 }}>
+      {(onBackToMessage || open.length > 0) && <div className="tk-discussion-nav" style={{ margin: '8px 14px 4px' }}>
         {onBackToMessage && <button type="button" className="tk-ghost tk-ghost-xs" onClick={onBackToMessage}>← Back to message</button>}
         {open.length > 0 && <button type="button" className="tk-ghost tk-ghost-xs tk-num"
           style={{ color: 'var(--ink)', fontWeight: 500 }}
@@ -611,8 +611,9 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
               id={`tk-diff-file-${fileItem.key.replace(/[^a-zA-Z0-9_-]/g, '_')}`}
               className="tk-diff-card"
               style={{
-                border: `1px solid ${isFocusedFile ? 'color-mix(in srgb, var(--accent) 55%, var(--line))' : 'var(--line)'}`,
-                borderRadius: 'var(--radius)',
+                border: 'none',
+                borderBottom: '1px solid var(--line)',
+                borderRadius: 0,
                 overflow: 'hidden',
                 background: 'var(--surface)',
               }}
@@ -625,10 +626,10 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
                   flexWrap: 'wrap',
                   rowGap: 4,
                   columnGap: 8,
-                  padding: '4px 10px',
-                  minHeight: 34,
+                  padding: '6px 14px',
+                  minHeight: 36,
                   borderBottom: isCollapsed ? 'none' : '1px solid var(--line)',
-                  background: 'var(--tk-diff-bar-bg)',
+                  background: isFocusedFile ? 'color-mix(in srgb, var(--raised) 55%, var(--surface))' : 'var(--surface)',
                   fontSize: 11.5,
                 }}
               >
