@@ -3,7 +3,7 @@
  * (`pages/workbench/useWorkbenchWorktreeLifecycle.ts`).
  * Extracted cleanly from `pages/workbench.page.tsx`.
  */
-import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { WorktreeHygieneReportView } from './EnvironmentDoctorModal.tsx';
 import type { TestRunReportView } from './TestRunnerPanel.tsx';
 import { triggerTextDownload } from './useWorkbenchPwaAndResize.ts';
@@ -46,6 +46,7 @@ export interface UseWorkbenchWorktreeLifecycleArgs<TAiReview = unknown> {
   readonly setMainTab: (tab: 'workspace') => void;
   readonly setShowDiffPane: Dispatch<SetStateAction<boolean>>;
   readonly setReviewPane: (pane: 'diff') => void;
+  readonly onWorktreeDiskChange?: (workspaceId: number) => void;
   readonly commands: {
     readonly cmdOpenInExternalEditor: CommandLike<
       { editor: 'vscode' | 'cursor' | 'zed' | 'terminal'; file_path?: string; line?: number },
@@ -114,16 +115,27 @@ export function useWorkbenchWorktreeLifecycle<TAiReview>(args: UseWorkbenchWorkt
     setMainTab,
     setShowDiffPane,
     setReviewPane,
+    onWorktreeDiskChange,
     commands,
   } = args;
+
+  const [watchConnected, setWatchConnected] = useState(false);
+  const [watchPaused, setWatchPaused] = useState(false);
+  const [lastWatchChangeAt, setLastWatchChangeAt] = useState<number | null>(null);
+  const toggleWatchPaused = useCallback(() => setWatchPaused((p) => !p), []);
 
   const lastWatchRefreshRef = useRef(0);
   const inspectDiffRef = useRef(commands.cmdInspectScopedDiff);
   inspectDiffRef.current = commands.cmdInspectScopedDiff;
+  const onDiskChangeRef = useRef(onWorktreeDiskChange);
+  onDiskChangeRef.current = onWorktreeDiskChange;
 
   useEffect(() => {
     const wsId = focusedWorkspace?.id;
-    if (!wsId || typeof window === 'undefined' || typeof EventSource === 'undefined') return;
+    if (!wsId || watchPaused || typeof window === 'undefined' || typeof EventSource === 'undefined') {
+      setWatchConnected(false);
+      return;
+    }
     const basePrefix = window.location.pathname.startsWith('/taksal/') ? '/taksal' : '';
     let es: EventSource | null = null;
     let disposed = false;
@@ -133,18 +145,27 @@ export function useWorkbenchWorktreeLifecycle<TAiReview>(args: UseWorkbenchWorkt
         es.close();
         es = null;
       }
+      setWatchConnected(false);
     };
 
     const onChanged = () => {
       const now = Date.now();
       if (now - lastWatchRefreshRef.current < 1500) return;
       lastWatchRefreshRef.current = now;
+      setLastWatchChangeAt(now);
       void inspectDiffRef.current.run({ id: wsId }, { scope: 'working' }).catch(() => undefined);
+      onDiskChangeRef.current?.(wsId);
     };
 
     const openStream = () => {
       if (disposed || es || (typeof document !== 'undefined' && document.hidden)) return;
       es = new EventSource(`${basePrefix}/worktree-watch?workspaceId=${wsId}`);
+      es.addEventListener('open', () => {
+        if (!disposed) setWatchConnected(true);
+      });
+      es.addEventListener('error', () => {
+        if (!disposed) setWatchConnected(false);
+      });
       es.addEventListener('worktree_changed', onChanged);
     };
 
@@ -166,7 +187,7 @@ export function useWorkbenchWorktreeLifecycle<TAiReview>(args: UseWorkbenchWorkt
       window.removeEventListener('beforeunload', closeStream);
       closeStream();
     };
-  }, [focusedWorkspace?.id]);
+  }, [focusedWorkspace?.id, watchPaused]);
 
   async function handleOpenInExternalEditor(
     editor: 'vscode' | 'cursor' | 'zed' | 'terminal',
@@ -343,6 +364,10 @@ export function useWorkbenchWorktreeLifecycle<TAiReview>(args: UseWorkbenchWorkt
   }
 
   return {
+    watchConnected,
+    watchPaused,
+    lastWatchChangeAt,
+    toggleWatchPaused,
     handleOpenInExternalEditor,
     handleShipPr,
     handleScanWorktrees,

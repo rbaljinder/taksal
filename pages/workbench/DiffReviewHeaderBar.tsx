@@ -51,6 +51,10 @@ export interface DiffReviewHeaderBarProps {
   readonly commitHistoryOpen: boolean;
   readonly diffMoreOpen: boolean;
   readonly autoWatchDiff: boolean;
+  readonly watchConnected?: boolean;
+  readonly watchPaused?: boolean;
+  readonly lastWatchChangeAt?: number | null;
+  readonly onToggleWatchPaused?: () => void;
   readonly onOpenFilesRail: () => void;
   readonly onSelectScopeWorkspace: (scope: 'all' | number) => void;
   readonly onDetachWorkspace: (workspaceId: number) => void;
@@ -244,6 +248,51 @@ export const DiffReviewHeaderBar = memo(function DiffReviewHeaderBar(p: DiffRevi
               {p.activeBranchSnapshot && p.activeBranchSnapshot.stashes.length > 0 && (
                 <span style={{ opacity: 0.8 }}>· {p.activeBranchSnapshot.stashes.length}st</span>
               )}
+            </button>
+          )}
+
+          {p.focusedWorkspace && p.onToggleWatchPaused && (
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              onClick={p.onToggleWatchPaused}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                fontSize: 10.5,
+                fontFamily: 'var(--mono)',
+                flexShrink: 0,
+                padding: '0 6px',
+                color: p.watchPaused
+                  ? 'var(--ink-muted)'
+                  : p.watchConnected
+                    ? 'var(--status-good)'
+                    : 'var(--ink-muted)',
+              }}
+              title={
+                p.watchPaused
+                  ? 'Live worktree fs.watch paused · Click to resume'
+                  : p.lastWatchChangeAt
+                    ? `Live worktree fs.watch active · Last disk sync ${new Date(p.lastWatchChangeAt).toLocaleTimeString()} · Click to pause`
+                    : 'Live worktree fs.watch active · Click to pause'
+              }
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: '50%',
+                  background: p.watchPaused
+                    ? 'var(--line-strong)'
+                    : p.watchConnected
+                      ? 'var(--status-good)'
+                      : 'var(--status-warning)',
+                  display: 'inline-block',
+                }}
+              />
+              <span>{p.watchPaused ? 'Paused' : 'Live'}</span>
             </button>
           )}
 

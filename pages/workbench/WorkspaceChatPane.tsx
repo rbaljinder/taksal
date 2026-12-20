@@ -151,6 +151,7 @@ export interface WorkspaceChatPaneProps {
   readonly steeringNotes: NonNullable<ComposerDockProps['steeringNotes']>;
   readonly onPostSteeringNote: (body: string) => void;
   readonly onAckSteeringNote: (noteId: string) => void;
+  readonly onCheckoutGithubRef?: ComposerDockProps['onCheckoutGithubRef'];
   readonly contextSummary: NonNullable<ComposerDockProps['contextSummary']>;
   readonly onOpenContextSkills: (tab?: 'context' | 'skills' | 'plugins') => void;
   readonly onCompactAndContinue?: () => void;
@@ -246,6 +247,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
     steeringNotes,
     onPostSteeringNote,
     onAckSteeringNote,
+    onCheckoutGithubRef,
     contextSummary,
     onOpenContextSkills,
     onCompactAndContinue,
@@ -657,6 +659,7 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
           steeringNotes={steeringNotes}
           onPostSteeringNote={onPostSteeringNote}
           onAckSteeringNote={onAckSteeringNote}
+          onCheckoutGithubRef={onCheckoutGithubRef}
           onForkSession={onOpenForkModal}
           contextSummary={contextSummary}
           onOpenContextSkills={onOpenContextSkills}

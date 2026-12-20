@@ -31,10 +31,23 @@ export interface TurnCheckpointDiffView {
   readonly summary: string;
 }
 
+export interface AcpTurnSummaryView {
+  readonly turnIndex: number;
+  readonly prompt: string;
+  readonly assistantPreview: string;
+  readonly stopReason: string;
+  readonly tokensIn: number;
+  readonly tokensOut: number;
+  readonly costUsd: number;
+  readonly completedAt: string;
+  readonly toolCount: number;
+}
+
 export interface CheckpointsModalProps {
   readonly sessionTitle: string;
   readonly branchName: string;
   readonly checkpoints: readonly WorktreeCheckpointView[];
+  readonly acpTurns?: readonly AcpTurnSummaryView[];
   readonly loading: boolean;
   readonly rewindingId: string | null;
   readonly selectedCheckpointId?: string | null;
@@ -42,6 +55,7 @@ export interface CheckpointsModalProps {
   readonly loadingDiff?: boolean;
   readonly onInspectDiff?: (checkpointId: string) => void;
   readonly onForkFromCheckpoint?: (checkpoint: WorktreeCheckpointView) => void;
+  readonly onForkAtAcpTurn?: (turn: AcpTurnSummaryView) => void;
   readonly forkingId?: string | null;
   readonly onClose: () => void;
   readonly onRefresh: () => void;
@@ -52,6 +66,7 @@ export function CheckpointsModal({
   sessionTitle,
   branchName,
   checkpoints,
+  acpTurns = [],
   loading,
   rewindingId,
   selectedCheckpointId,
@@ -59,6 +74,7 @@ export function CheckpointsModal({
   loadingDiff,
   onInspectDiff,
   onForkFromCheckpoint,
+  onForkAtAcpTurn,
   forkingId,
   onClose,
   onRefresh,
@@ -100,7 +116,7 @@ export function CheckpointsModal({
               Turn Diff Inspector &amp; Checkpoints
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              <code>{branchName}</code> · Click any turn to inspect its exact diff or undo in 1 click (auto-saves a safety backup)
+              <code>{branchName}</code> · Click any turn to inspect its exact diff, fork at any durable ACP turn, or undo in 1 click
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -123,13 +139,13 @@ export function CheckpointsModal({
             gap: 12,
           }}
         >
-          {/* Left: Checkpoints Timeline */}
+          {/* Left: Checkpoints & Durable ACP Turn Timeline */}
           <div style={{ minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 7, paddingRight: 2 }}>
-            {loading && checkpoints.length === 0 ? (
+            {loading && checkpoints.length === 0 && acpTurns.length === 0 ? (
               <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '16px 4px' }}>
                 Loading worktree snapshots…
               </div>
-            ) : checkpoints.length === 0 ? (
+            ) : checkpoints.length === 0 && acpTurns.length === 0 ? (
               <div
                 style={{
                   border: '1px dashed var(--line)',
@@ -143,85 +159,178 @@ export function CheckpointsModal({
                 No turn checkpoints yet. Send a prompt in this session and Taksal will automatically snapshot your tracked + untracked worktree files before each turn.
               </div>
             ) : (
-              checkpoints.map((cp) => {
-                const isBackup = cp.kind === 'pre_rewind';
-                const isBusy = rewindingId === cp.id;
-                const isSelected = selectedCheckpointId === cp.id;
-                return (
-                  <div
-                    key={cp.id}
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 6,
-                      padding: '9px 11px',
-                      borderRadius: 'var(--radius)',
-                      border: `1px solid ${isSelected ? 'var(--accent)' : 'var(--line)'}`,
-                      borderLeft: `3px solid ${isBackup ? 'var(--status-warning)' : isSelected ? 'var(--accent)' : 'var(--line-strong)'}`,
-                      background: isSelected
-                        ? 'color-mix(in srgb, var(--accent) 6%, var(--raised))'
-                        : 'var(--raised)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                      <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10 }}>
-                        {isBackup ? 'undo backup' : `turn #${cp.turnNumber}`}
-                      </span>
-                      <span className="tk-num" style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
-                        {cp.createdAt.slice(11, 19)} UTC
-                      </span>
-                    </div>
-                    <strong
+              <>
+                {checkpoints.map((cp) => {
+                  const isBackup = cp.kind === 'pre_rewind';
+                  const isBusy = rewindingId === cp.id;
+                  const isSelected = selectedCheckpointId === cp.id;
+                  return (
+                    <div
+                      key={cp.id}
                       style={{
-                        fontSize: 12,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        color: 'var(--ink)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        padding: '9px 11px',
+                        borderRadius: 'var(--radius)',
+                        border: `1px solid ${isSelected ? 'var(--accent)' : 'var(--line)'}`,
+                        borderLeft: `3px solid ${isBackup ? 'var(--status-warning)' : isSelected ? 'var(--accent)' : 'var(--line-strong)'}`,
+                        background: isSelected
+                          ? 'color-mix(in srgb, var(--accent) 6%, var(--raised))'
+                          : 'var(--raised)',
                       }}
-                      title={cp.label}
                     >
-                      {cp.label}
-                    </strong>
-                    <div className="tk-num" style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <span>{cp.treeOid.slice(0, 7)}</span>
-                      <span>{cp.filesChanged} dirty</span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 2, flexWrap: 'wrap' }}>
-                      {onInspectDiff && (
-                        <button
-                          type="button"
-                          className="tk-ghost tk-ghost-xs"
-                          data-active={isSelected ? 'true' : undefined}
-                          onClick={() => onInspectDiff(cp.id)}
-                        >
-                          Inspect Diff
-                        </button>
-                      )}
-                      {onForkFromCheckpoint && (
-                        <button
-                          type="button"
-                          className="tk-ghost tk-ghost-xs"
-                          disabled={Boolean(forkingId || rewindingId)}
-                          onClick={() => onForkFromCheckpoint(cp)}
-                          title="Branch a parallel session in a new isolated worktree from this checkpoint"
-                        >
-                          {forkingId === cp.id ? 'Forking…' : 'Fork Here'}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="tk-btn-secondary"
-                        style={{ fontSize: 11, height: 22, padding: '0 8px', marginLeft: 'auto' }}
-                        disabled={Boolean(rewindingId)}
-                        onClick={() => onRewind(cp.id)}
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10 }}>
+                          {isBackup ? 'undo backup' : `turn #${cp.turnNumber}`}
+                        </span>
+                        <span className="tk-num" style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                          {cp.createdAt.slice(11, 19)} UTC
+                        </span>
+                      </div>
+                      <strong
+                        style={{
+                          fontSize: 12,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          color: 'var(--ink)',
+                        }}
+                        title={cp.label}
                       >
-                        {isBusy ? 'Undoing…' : isBackup ? 'Restore Backup' : 'Undo Turn'}
-                      </button>
+                        {cp.label}
+                      </strong>
+                      <div className="tk-num" style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <span>{cp.treeOid.slice(0, 7)}</span>
+                        <span>{cp.filesChanged} dirty</span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 2, flexWrap: 'wrap' }}>
+                        {onInspectDiff && (
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-xs"
+                            data-active={isSelected ? 'true' : undefined}
+                            onClick={() => onInspectDiff(cp.id)}
+                          >
+                            Inspect Diff
+                          </button>
+                        )}
+                        {onForkFromCheckpoint && (
+                          <button
+                            type="button"
+                            className="tk-ghost tk-ghost-xs"
+                            disabled={Boolean(forkingId || rewindingId)}
+                            onClick={() => onForkFromCheckpoint(cp)}
+                            title="Branch a parallel session in a new isolated worktree from this checkpoint"
+                          >
+                            {forkingId === cp.id ? 'Forking…' : 'Fork Here'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="tk-btn-secondary"
+                          style={{ fontSize: 11, height: 22, padding: '0 8px', marginLeft: 'auto' }}
+                          disabled={Boolean(rewindingId)}
+                          onClick={() => onRewind(cp.id)}
+                        >
+                          {isBusy ? 'Undoing…' : isBackup ? 'Restore Backup' : 'Undo Turn'}
+                        </button>
+                      </div>
                     </div>
+                  );
+                })}
+
+                {acpTurns.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: checkpoints.length > 0 ? 8 : 0 }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.05em',
+                        color: 'var(--ink-muted)',
+                        padding: '2px 2px 0',
+                      }}
+                    >
+                      <span>Durable ACP Turn Timeline</span>
+                      <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 9.5 }}>
+                        {acpTurns.length} turn{acpTurns.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    {acpTurns.map((turn) => {
+                      const turnKey = `acp-turn-${turn.turnIndex}`;
+                      return (
+                        <div
+                          key={turnKey}
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 5,
+                            padding: '8px 11px',
+                            borderRadius: 'var(--radius)',
+                            border: '1px solid var(--line)',
+                            borderLeft: '3px solid var(--accent)',
+                            background: 'var(--raised)',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                            <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10 }}>
+                              ACP turn #{turn.turnIndex}
+                            </span>
+                            <span className="tk-num" style={{ fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--ink-muted)' }}>
+                              {turn.tokensIn + turn.tokensOut} tok{turn.toolCount > 0 ? ` · ${turn.toolCount} tools` : ''}
+                            </span>
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: 600,
+                              color: 'var(--ink)',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                            title={turn.prompt}
+                          >
+                            {turn.prompt || '(empty prompt)'}
+                          </div>
+                          {turn.assistantPreview && (
+                            <div
+                              style={{
+                                fontSize: 11,
+                                color: 'var(--ink-muted)',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title={turn.assistantPreview}
+                            >
+                              {turn.assistantPreview}
+                            </div>
+                          )}
+                          {onForkAtAcpTurn && (
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', marginTop: 1 }}>
+                              <button
+                                type="button"
+                                className="tk-btn-secondary"
+                                style={{ fontSize: 10.5, height: 22, padding: '0 8px' }}
+                                disabled={Boolean(forkingId || rewindingId)}
+                                onClick={() => onForkAtAcpTurn(turn)}
+                                title={`Atomically fork this session and its durable ACP SQLite history up to turn #${turn.turnIndex}`}
+                              >
+                                {forkingId === turnKey ? 'Forking…' : `Fork at Turn #${turn.turnIndex}`}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                );
-              })
+                )}
+              </>
             )}
           </div>
 

@@ -17,6 +17,7 @@ import {
 } from '@mistriwork/mistri/commands';
 import type { Rows } from '../../mistri-schema.d.ts';
 import { redactSecrets } from '../agent.ts';
+import { replayAcpSessionHistory } from '../acpSessionStore.ts';
 import {
   captureWorktreeCheckpoint,
   listWorktreeCheckpoints,
@@ -2081,6 +2082,7 @@ export const listSessionCheckpoints = defineCommand({
   sources: { taksal: ['workspace'] } as const,
   output: shape({
     checkpoints_json: text({ max: 24000 }),
+    acp_turns_json: text({ max: 16000 }),
     interrupted_step_json: text({ max: 4000 }),
     count: int(),
     message: text({ max: 240 }),
@@ -2093,20 +2095,33 @@ export const listSessionCheckpoints = defineCommand({
     const interruptedStep = existsSync(ws.worktree_path)
       ? await loadInterruptedStepSnapshot(ws.worktree_path, record.id)
       : null;
-    return { checkpoints, interruptedStep, wsName: ws.name };
+    const acpReplay = await replayAcpSessionHistory(record.id).catch(() => ({ bundle: null, history: [] }));
+    const acpTurns = (acpReplay.bundle?.turns ?? []).map((t) => ({
+      turnIndex: t.turnIndex,
+      prompt: String(t.prompt || '').slice(0, 180),
+      assistantPreview: String(t.assistantText || '').slice(0, 180),
+      stopReason: t.stopReason || 'end_turn',
+      tokensIn: t.usage?.tokensIn ?? 0,
+      tokensOut: t.usage?.tokensOut ?? 0,
+      costUsd: t.usage?.costUsd ?? 0,
+      completedAt: t.completedAt || '',
+      toolCount: Array.isArray(t.toolCalls) ? t.toolCalls.length : 0,
+    }));
+    return { checkpoints, acpTurns, interruptedStep, wsName: ws.name };
   },
   async handle({ prepared }) {
     const count = prepared.checkpoints.length;
     return {
       checkpoints_json: JSON.stringify(prepared.checkpoints).slice(0, 24_000),
+      acp_turns_json: JSON.stringify(prepared.acpTurns).slice(0, 16_000),
       interrupted_step_json: prepared.interruptedStep
         ? JSON.stringify(prepared.interruptedStep).slice(0, 4000)
         : '',
       count,
       message:
-        count === 0
+        count === 0 && prepared.acpTurns.length === 0
           ? `No turn checkpoints captured yet for ${prepared.wsName}.`
-          : `Loaded ${count} worktree checkpoint(s) for ${prepared.wsName}.`,
+          : `Loaded ${count} worktree checkpoint(s) and ${prepared.acpTurns.length} durable ACP turn(s) for ${prepared.wsName}.`,
     };
   },
 });

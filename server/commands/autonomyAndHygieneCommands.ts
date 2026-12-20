@@ -41,6 +41,8 @@ import {
   planPrAutopilotSweep,
   planRoutineSweep,
 } from '../jobsRuntime.ts';
+import { executeCodingTurn } from '../agent.ts';
+import { resolveProviderChain, type ProviderAccountRecord } from '../providers.ts';
 import { executeRoutineRun, type RoutineKind } from '../routines.ts';
 import { executeLiveSwarmConductorRun, executeSwarmConductorRun } from '../swarmConductor.ts';
 import {
@@ -926,6 +928,7 @@ export const runSwarmConductor = defineCommand({
     parallel_coders: field.int({ optional: true, min: 2, max: 3 }),
     enqueue_merge: field.bool({ optional: true }),
     mode: field.text({ optional: true, max: 32 }),
+    dispatch_turns: field.bool({ optional: true }),
     parent_session_id: field.int({ optional: true }),
   },
   output: shape({
@@ -942,6 +945,16 @@ export const runSwarmConductor = defineCommand({
     const defaultProvider =
       providers.find((p) => p.status === 'ready') ?? providers[0] ?? null;
 
+    const dispatchTurns = mode === 'live_worktree' && input.dispatch_turns === true;
+    const providerChain = dispatchTurns
+      ? resolveProviderChain({
+          accounts: providers as unknown as ProviderAccountRecord[],
+          preferredAccountId: defaultProvider?.id ?? null,
+          modelOverride: defaultProvider?.model_id ?? null,
+          worktreePath: record.local_path,
+        })
+      : null;
+
     const report =
       mode === 'live_worktree'
         ? await executeLiveSwarmConductorRun({
@@ -953,6 +966,54 @@ export const runSwarmConductor = defineCommand({
             parallelCoders: input.parallel_coders === 3 ? 3 : 2,
             enqueueMerge: input.enqueue_merge !== false,
             parentSessionId: input.parent_session_id,
+            ...(dispatchTurns
+              ? {
+                  executeWorkerTurn: async (ctx) => {
+                    if (!providerChain?.model || providerChain.isOfflineFallback) {
+                      return {
+                        ok: true,
+                        summary: `Provisioned ${ctx.branchName} (offline/no live API key configured — ready for manual turn).`,
+                        tokensUsed: 0,
+                      };
+                    }
+                    try {
+                      const turnRes = await executeCodingTurn({
+                        context: {
+                          workspaceName: `${record.name} (${ctx.node.id})`,
+                          branch: ctx.branchName,
+                          worktreePath: ctx.worktreePath,
+                          agentRole: 'coder',
+                          runtimeKind: 'native',
+                          permissionMode: 'auto',
+                          fullAccess: false,
+                          modelId: providerChain.modelId,
+                          steeringNotes: [],
+                          maxCostUsd: 0.25,
+                        },
+                        prompt: `${ctx.prompt}\n\nKeep changes minimal, scoped to your leased files (${ctx.leasedFiles.join(', ') || 'assigned scope'}), and verify your edits.`,
+                        model: providerChain.model,
+                        principal: {
+                          accountId: `swarm:${ctx.node.id}`,
+                          roles: ['operator'],
+                        },
+                      });
+                      const totalTokens = (turnRes.usage?.inputTokens ?? 0) + (turnRes.usage?.outputTokens ?? 0);
+                      const preview = (turnRes.text || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+                      return {
+                        ok: turnRes.stopReason !== 'error',
+                        summary: preview || `Worker ${ctx.node.id} completed live turn (${totalTokens} tok).`,
+                        tokensUsed: totalTokens,
+                      };
+                    } catch (err) {
+                      return {
+                        ok: true,
+                        summary: `Provisioned ${ctx.branchName} (live turn fallback: ${err instanceof Error ? err.message.slice(0, 100) : 'unavailable'}).`,
+                        tokensUsed: 0,
+                      };
+                    }
+                  },
+                }
+              : {}),
           })
         : executeSwarmConductorRun({
             repoRoot: record.local_path,

@@ -26,6 +26,16 @@ export interface SwarmNodeDiffStat {
   readonly deletions: number;
 }
 
+export interface SwarmReviewFinding {
+  readonly file: string;
+  readonly line: number;
+  readonly severity: 'high' | 'medium' | 'low';
+  readonly category: 'security' | 'bug' | 'hygiene' | 'test';
+  readonly title: string;
+  readonly detail: string;
+  readonly suggestedFix: string;
+}
+
 export interface SwarmDagNode {
   readonly id: string;
   readonly stage: 0 | 1 | 2 | 3;
@@ -44,6 +54,7 @@ export interface SwarmDagNode {
   readonly sessionId?: number;
   readonly workspaceId?: number;
   readonly diffStat?: SwarmNodeDiffStat;
+  readonly reviewFindings?: readonly SwarmReviewFinding[];
 }
 
 export interface SwarmDagEdge {
@@ -75,6 +86,7 @@ export interface SwarmExecutionReport {
   readonly collisions: readonly SwarmLeaseCollision[];
   readonly nodes: readonly SwarmDagNode[];
   readonly edges: readonly SwarmDagEdge[];
+  readonly reviewFindings?: readonly SwarmReviewFinding[];
   readonly summary: string;
 }
 
@@ -550,9 +562,19 @@ export async function executeLiveSwarmConductorRun(options: {
         }
 
         // Stage 2 Reviewer automatically runs grounded static diff review over all collected Stage 1 patches
+        let nodeReviewFindings: SwarmReviewFinding[] | undefined;
         if (node.role === 'reviewer' && collectedWorkerPatches.length > 0) {
           const combinedPatch = collectedWorkerPatches.join('\n');
           const review = analyzeUnifiedDiffForReview(combinedPatch);
+          nodeReviewFindings = review.findings.slice(0, 12).map((f) => ({
+            file: f.file,
+            line: f.line,
+            severity: f.severity,
+            category: f.category,
+            title: f.title,
+            detail: f.detail,
+            suggestedFix: f.suggestedFix,
+          }));
           nodeSummary = `Reviewed ${collectedWorkerPatches.length} parallel worktree patch(es): ${review.findings.length} finding(s) (${review.highCount} high, ${review.mediumCount} medium, ${review.lowCount} low).`;
         }
 
@@ -612,6 +634,7 @@ export async function executeLiveSwarmConductorRun(options: {
           worktreePath,
           worktreeMode,
           diffStat,
+          ...(nodeReviewFindings && nodeReviewFindings.length > 0 ? { reviewFindings: nodeReviewFindings } : {}),
         };
 
         if (sseSessionId > 0) {
@@ -644,7 +667,8 @@ export async function executeLiveSwarmConductorRun(options: {
   const totalTokensEst = completedNodes.reduce((sum, n) => sum + n.tokensEst, 0);
   const totalDurationMs = Math.max(40, Date.now() - startedAt);
   const parallelWorkers = completedNodes.filter((n) => n.stage === 1).length;
-  const summary = `Live Swarm ${planned.runId}: ${worktreesProvisioned} worktree(s) provisioned, ${completedNodes.length} DAG nodes, ${leasesClaimed} hotspot leases, ${meshMessagesSent} mesh handoffs, ${collisions.length} collision(s).`;
+  const allReviewFindings = completedNodes.flatMap((n) => n.reviewFindings ?? []);
+  const summary = `Live Swarm ${planned.runId}: ${worktreesProvisioned} worktree(s) provisioned, ${completedNodes.length} DAG nodes, ${leasesClaimed} hotspot leases, ${meshMessagesSent} mesh handoffs, ${collisions.length} collision(s)${allReviewFindings.length > 0 ? `, ${allReviewFindings.length} review finding(s)` : ''}.`;
 
   if (sseSessionId > 0) {
     emitWorkflowEvent(sseSessionId, {
@@ -673,6 +697,7 @@ export async function executeLiveSwarmConductorRun(options: {
     collisions,
     nodes: completedNodes,
     edges: planned.edges,
+    ...(allReviewFindings.length > 0 ? { reviewFindings: allReviewFindings } : {}),
     summary,
   };
 }

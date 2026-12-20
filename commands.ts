@@ -1852,6 +1852,7 @@ export const forkSession = defineCommand({
     runtime_kind: field.choice(['native', 'acp_claude', 'acp_codex', 'acp_gemini', 'acp_custom'], { optional: true }),
     permission_mode: field.choice(['plan', 'ask', 'auto'], { optional: true }),
     before_message_id: field.number({ optional: true, integer: true }),
+    up_to_turn_index: field.number({ optional: true, integer: true, min: 0, max: 5000 }),
   },
   output: shape({
     session_id: int(),
@@ -1917,6 +1918,7 @@ export const forkSession = defineCommand({
       permissionMode: (input.permission_mode ?? record.permission_mode ?? 'ask') as PermissionMode,
       title: input.title?.trim() || `${record.title} (fork)`.slice(0, 140),
       beforeMessageId: input.before_message_id != null ? Number(input.before_message_id) : null,
+      upToTurnIndex: input.up_to_turn_index != null ? Number(input.up_to_turn_index) : null,
       newWorktree,
     };
   },
@@ -1990,10 +1992,22 @@ export const forkSession = defineCommand({
         const cmp = String(a.created_at).localeCompare(String(b.created_at));
         return cmp !== 0 ? cmp : a.id - b.id;
       });
-    const cutoffIdx =
+    let cutoffIdx =
       prepared.beforeMessageId != null
         ? allSortedMessages.findIndex((m) => m.id === prepared.beforeMessageId)
         : -1;
+    if (cutoffIdx < 0 && prepared.upToTurnIndex != null) {
+      let seenUserTurns = 0;
+      for (let i = 0; i < allSortedMessages.length; i += 1) {
+        if (allSortedMessages[i]?.role === 'user') {
+          if (seenUserTurns > prepared.upToTurnIndex) {
+            cutoffIdx = i;
+            break;
+          }
+          seenUserTurns += 1;
+        }
+      }
+    }
     const priorMessages = (cutoffIdx >= 0 ? allSortedMessages.slice(0, cutoffIdx) : allSortedMessages).slice(-40);
     for (const msg of priorMessages) {
       await db.message.insert({
@@ -2007,13 +2021,19 @@ export const forkSession = defineCommand({
         created_at: msg.created_at,
       });
     }
-    if (record.runtime_kind && record.runtime_kind !== 'native') {
+    if ((record.runtime_kind && record.runtime_kind !== 'native') || prepared.upToTurnIndex != null) {
       const priorUserTurns = priorMessages.filter((m) => m.role === 'user').length;
+      const effectiveTurnIndex =
+        prepared.upToTurnIndex != null
+          ? prepared.upToTurnIndex
+          : cutoffIdx >= 0
+            ? Math.max(0, priorUserTurns - 1)
+            : undefined;
       await forkAcpSessionAtTurn(record.id, {
         targetSessionId: forked.id,
         title: prepared.title,
         branch: prepared.newWorktree?.branch ?? prepared.sourceBranch,
-        ...(cutoffIdx >= 0 ? { upToTurnIndex: priorUserTurns - 1 } : {}),
+        ...(effectiveTurnIndex != null ? { upToTurnIndex: effectiveTurnIndex } : {}),
       }).catch(() => null);
     }
 

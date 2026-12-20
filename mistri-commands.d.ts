@@ -42,7 +42,7 @@ export type Commands = {
   fetchFailedCi: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["fetchFailedCi"]> };
   findSymbolReferencesCmd: { target: "workspace"; targets: "one"; input: "symbol"; output: CommandOutput<CommandModule["findSymbolReferencesCmd"]> };
   fixAllPrThreads: { target: "github_pr"; targets: "one"; input: never; output: CommandOutput<CommandModule["fixAllPrThreads"]> };
-  forkSession: { target: "session"; targets: "one"; input: "title" | "create_worktree" | "branch_name" | "provider_account_id" | "model_override" | "runtime_kind" | "permission_mode" | "before_message_id"; output: CommandOutput<CommandModule["forkSession"]> };
+  forkSession: { target: "session"; targets: "one"; input: "title" | "create_worktree" | "branch_name" | "provider_account_id" | "model_override" | "runtime_kind" | "permission_mode" | "before_message_id" | "up_to_turn_index"; output: CommandOutput<CommandModule["forkSession"]> };
   generateEngineeringDigest: { target: "repository"; targets: "one"; input: "window_days"; output: CommandOutput<CommandModule["generateEngineeringDigest"]> };
   handoffSession: { target: "session"; targets: "one"; input: "title"; output: CommandOutput<CommandModule["handoffSession"]> };
   importExternalSetup: { target: "repository"; targets: "one"; input: "action" | "target_store" | "cli_session_path"; output: CommandOutput<CommandModule["importExternalSetup"]> };
@@ -114,7 +114,7 @@ export type Commands = {
   runRoutineNow: { target: "routine"; targets: "one"; input: "trigger_source"; output: CommandOutput<CommandModule["runRoutineNow"]> };
   runSessionEvalBenchmark: { target: "session"; targets: "one"; input: "trials" | "max_cost_usd" | "save_baseline"; output: CommandOutput<CommandModule["runSessionEvalBenchmark"]> };
   runSessionVerification: { target: "session"; targets: "one"; input: "spec_path" | "seed_plan" | "color_scheme"; output: CommandOutput<CommandModule["runSessionVerification"]> };
-  runSwarmConductor: { target: "repository"; targets: "one"; input: "goal" | "parallel_coders" | "enqueue_merge" | "mode" | "parent_session_id"; output: CommandOutput<CommandModule["runSwarmConductor"]> };
+  runSwarmConductor: { target: "repository"; targets: "one"; input: "goal" | "parallel_coders" | "enqueue_merge" | "mode" | "dispatch_turns" | "parent_session_id"; output: CommandOutput<CommandModule["runSwarmConductor"]> };
   runTerminalCommand: { target: "workspace"; targets: "one"; input: "command" | "session_id" | "cwd_rel"; output: CommandOutput<CommandModule["runTerminalCommand"]> };
   runWorkflowDag: { target: "session"; targets: "one"; input: "template_slug" | "nodes_json" | "goal"; output: CommandOutput<CommandModule["runWorkflowDag"]> };
   runWorktreeBranchStashCmd: { target: "workspace"; targets: "one"; input: "op" | "branch_name" | "stash_ref" | "message"; output: CommandOutput<CommandModule["runWorktreeBranchStashCmd"]> };

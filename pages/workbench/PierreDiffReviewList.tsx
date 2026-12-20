@@ -590,7 +590,31 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
           </div>
         </div>
       ) : (
-        visiblePatches.map((fileItem) => {
+        <>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '4px 14px',
+              borderBottom: '1px solid var(--line)',
+              background: 'var(--ground)',
+              fontSize: 10.5,
+              color: 'var(--ink-muted)',
+              fontFamily: 'var(--mono)',
+              flexWrap: 'wrap',
+            }}
+          >
+            <span>
+              Diff keys: <kbd className="tk-kbd">j</kbd>/<kbd className="tk-kbd">k</kbd> file ·{' '}
+              <kbd className="tk-kbd">[</kbd>/<kbd className="tk-kbd">]</kbd> hunk ·{' '}
+              <kbd className="tk-kbd">a</kbd> accept · <kbd className="tk-kbd">x</kbd> revert ·{' '}
+              <kbd className="tk-kbd">c</kbd> comment · <kbd className="tk-kbd">r</kbd> review
+            </span>
+            <span>{visiblePatches.length} file{visiblePatches.length === 1 ? '' : 's'}</span>
+          </div>
+          {visiblePatches.map((fileItem) => {
           const isViewed = Boolean(viewedFiles[fileItem.key]);
           const isCollapsed = Boolean(collapsedDiffFiles[fileItem.key]);
           const isFocusedFile = selectedDiffFile === fileItem.key || selectedDiffFile === fileItem.path;
@@ -958,7 +982,8 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
               )}
             </div>
           );
-        })
+        })}
+        </>
       )}
 
       </div>

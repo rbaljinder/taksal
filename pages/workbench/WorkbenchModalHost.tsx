@@ -25,6 +25,7 @@ import type {
   WorkspaceAnalyticsView,
 } from './AnalyticsModal.tsx';
 import type {
+  AcpTurnSummaryView,
   TurnCheckpointDiffView,
   WorktreeCheckpointView,
 } from './CheckpointsModal.tsx';
@@ -277,6 +278,7 @@ export interface WorkbenchModalHostProps {
   readonly checkpointsOpen: boolean;
   readonly setCheckpointsOpen: Dispatch<SetStateAction<boolean>>;
   readonly checkpointsList: readonly WorktreeCheckpointView[];
+  readonly acpTurnsList?: readonly AcpTurnSummaryView[];
   readonly checkpointsLoading: boolean;
   readonly rewindingCheckpointId: string | null;
   readonly selectedCheckpointId: string | null;
@@ -490,6 +492,7 @@ export interface WorkbenchModalHostProps {
         provider_account_id?: number;
         runtime_kind: 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini';
         permission_mode: 'plan' | 'ask' | 'auto';
+        up_to_turn_index?: number;
       },
       { readonly session_id?: number }
     >;
@@ -627,6 +630,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
     checkpointsOpen,
     setCheckpointsOpen,
     checkpointsList,
+    acpTurnsList,
     checkpointsLoading,
     rewindingCheckpointId,
     selectedCheckpointId,
@@ -986,6 +990,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
           sessionTitle={activeSession.title}
           branchName={focusedWorkspace?.branch ?? 'main'}
           checkpoints={checkpointsList}
+          acpTurns={acpTurnsList}
           loading={checkpointsLoading}
           rewindingId={rewindingCheckpointId}
           selectedCheckpointId={selectedCheckpointId}
@@ -1005,6 +1010,32 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
                     branch_name: `fork/turn-${cp.turnNumber}-${cp.treeOid.slice(0, 6)}`,
                     runtime_kind: (forkRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini') || 'native',
                     permission_mode: (forkMode as 'plan' | 'ask' | 'auto') || 'ask',
+                  },
+                );
+                if (res.status === 'applied' && res.output?.session_id) {
+                  setSessionParam(res.output.session_id);
+                  setCheckpointsOpen(false);
+                }
+                return res;
+              } finally {
+                setForkingCheckpointId(null);
+              }
+            });
+          }}
+          onForkAtAcpTurn={(turn) => {
+            void runAction(async () => {
+              const turnKey = `acp-turn-${turn.turnIndex}`;
+              setForkingCheckpointId(turnKey);
+              try {
+                const res = await commands.cmdForkSession.run(
+                  { id: activeSession.id },
+                  {
+                    title: `${activeSession.title} (ACP turn #${turn.turnIndex})`.slice(0, 120),
+                    create_worktree: true,
+                    branch_name: `fork/acp-turn-${turn.turnIndex}-${Date.now().toString(36).slice(-4)}`,
+                    runtime_kind: (forkRuntime as 'native' | 'acp_claude' | 'acp_codex' | 'acp_gemini') || 'native',
+                    permission_mode: (forkMode as 'plan' | 'ask' | 'auto') || 'ask',
+                    up_to_turn_index: turn.turnIndex,
                   },
                 );
                 if (res.status === 'applied' && res.output?.session_id) {

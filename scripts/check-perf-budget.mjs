@@ -22,8 +22,10 @@ const BUDGETS = {
   workbenchJsGzipKb: 950,
   workbenchCssGzipKb: 120,
   serverCommandsRawKb: 2600,
-  workbenchPageLines: 6550,
+  workbenchPageLines: 4650,
   commandsTsLines: 2350,
+  serverAgentLines: 1250,
+  cliEntryLines: 1650,
 };
 
 function countLines(relPath) {
@@ -69,6 +71,24 @@ checks.push({
   budget: BUDGETS.commandsTsLines,
   unit: 'lines',
   ok: cmdLines <= BUDGETS.commandsTsLines,
+});
+
+const agentLines = countLines('server/agent.ts');
+checks.push({
+  name: 'server/agent.ts lines',
+  actual: agentLines,
+  budget: BUDGETS.serverAgentLines,
+  unit: 'lines',
+  ok: agentLines <= BUDGETS.serverAgentLines,
+});
+
+const cliLines = countLines('bin/taksal.mjs');
+checks.push({
+  name: 'bin/taksal.mjs lines',
+  actual: cliLines,
+  budget: BUDGETS.cliEntryLines,
+  unit: 'lines',
+  ok: cliLines <= BUDGETS.cliEntryLines,
 });
 
 const jsAsset = findDistAsset('page-workbench-', '.js');

@@ -496,6 +496,17 @@ export const exportSessionReplayCmd = defineCommand({
       sources.taksal.visual_snapshot.where({ session_id: record.id }),
     ]);
 
+    let unifiedDiff = '';
+    if (ws?.worktree_path) {
+      try {
+        const { inspectWorktreeDiff } = await import('../worktree.ts');
+        const diffRes = await inspectWorktreeDiff(ws.worktree_path);
+        unifiedDiff = (diffRes.unifiedDiff || '').slice(0, 36_000);
+      } catch {
+        unifiedDiff = '';
+      }
+    }
+
     const replayInput = {
       sessionId: record.id,
       title: record.title,
@@ -509,6 +520,7 @@ export const exportSessionReplayCmd = defineCommand({
       filesChanged: ws?.files_changed ?? 0,
       insertions: ws?.insertions ?? 0,
       deletions: ws?.deletions ?? 0,
+      unifiedDiff: unifiedDiff || undefined,
       turnsCount: record.turns_count ?? 0,
       tokensUsed: record.tokens_used ?? 0,
       cachedTokens: record.cached_tokens ?? 0,

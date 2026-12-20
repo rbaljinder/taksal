@@ -107,6 +107,12 @@ export interface SettingsModalProps {
     readonly dockerInstalled: boolean;
     readonly dockerDaemonReachable: boolean;
     readonly dockerNote: string;
+    readonly osSandbox?: {
+      readonly platform: string;
+      readonly engine: 'sandbox-exec' | 'bwrap' | 'none';
+      readonly available: boolean;
+      readonly note: string;
+    } | null;
     readonly lastMessage?: string | null;
   } | null;
   readonly onSaveRemoteRunner?: (input: { name: string; host: string; user: string; port: number; remoteWorkdir: string }) => void;
@@ -144,7 +150,16 @@ const ACCENTS: readonly { readonly id: AccentPalettePref; readonly label: string
   { id: 'graphite', label: 'Graphite', swatch: '#94a3b8' },
 ];
 
-export type SettingsSectionId = 'appearance' | 'permissions' | 'hooks' | 'import' | 'sandboxes' | 'remote';
+export type SettingsSectionId =
+  | 'appearance'
+  | 'permissions'
+  | 'hooks'
+  | 'import'
+  | 'sandboxes'
+  | 'remote'
+  | 'control_env'
+  | 'control_cost'
+  | 'control_context';
 
 export function SettingsModal({
   open,
@@ -246,7 +261,10 @@ export function SettingsModal({
     {
       id: 'sandboxes',
       label: 'Sandboxes & SSH',
-      dotTone: remoteRunners?.dockerDaemonReachable ? 'var(--status-good)' : 'var(--line-strong)',
+      dotTone:
+        remoteRunners?.osSandbox?.available || remoteRunners?.dockerDaemonReachable
+          ? 'var(--status-good)'
+          : 'var(--line-strong)',
       visible: Boolean(remoteRunners),
     },
     {
@@ -254,6 +272,22 @@ export function SettingsModal({
       label: 'Remote & Mobile',
       badge: 'QR',
       visible: Boolean(onRefreshRemoteCompanion),
+    },
+    {
+      id: 'control_env',
+      label: 'Env & Keys',
+      visible: true,
+    },
+    {
+      id: 'control_cost',
+      label: 'Cost & Routing',
+      badge: todaySpendUsd > 0 ? `$${todaySpendUsd.toFixed(2)}` : undefined,
+      visible: true,
+    },
+    {
+      id: 'control_context',
+      label: 'Context & Memory',
+      visible: true,
     },
   ];
 
@@ -984,31 +1018,65 @@ export function SettingsModal({
                       Isolated containers &amp; remote SSH targets stored in <code>.taksal/runners.json</code>
                     </div>
                   </div>
-                  <span
-                    className="tk-badge"
-                    style={{
-                      fontSize: 10.5,
-                      fontWeight: 600,
-                      color: remoteRunners.dockerDaemonReachable ? 'var(--status-good)' : 'var(--ink-muted)',
-                      background: remoteRunners.dockerDaemonReachable
-                        ? 'color-mix(in srgb, var(--status-good) 12%, var(--surface))'
-                        : 'var(--raised)',
-                      borderColor: remoteRunners.dockerDaemonReachable
-                        ? 'color-mix(in srgb, var(--status-good) 38%, var(--line))'
-                        : 'var(--line)',
-                    }}
-                    title={remoteRunners.dockerNote}
-                  >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    {remoteRunners.osSandbox && (
+                      <span
+                        className="tk-badge"
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                          color: remoteRunners.osSandbox.available ? 'var(--status-good)' : 'var(--ink-muted)',
+                          background: remoteRunners.osSandbox.available
+                            ? 'color-mix(in srgb, var(--status-good) 12%, var(--surface))'
+                            : 'var(--raised)',
+                          borderColor: remoteRunners.osSandbox.available
+                            ? 'color-mix(in srgb, var(--status-good) 38%, var(--line))'
+                            : 'var(--line)',
+                        }}
+                        title={remoteRunners.osSandbox.note}
+                      >
+                        <span
+                          style={{
+                            width: 6,
+                            height: 6,
+                            borderRadius: '50%',
+                            background: remoteRunners.osSandbox.available ? 'var(--status-good)' : 'var(--line-strong)',
+                          }}
+                        />
+                        OS Sandbox:{' '}
+                        {remoteRunners.osSandbox.available
+                          ? remoteRunners.osSandbox.engine === 'sandbox-exec'
+                            ? 'Seatbelt Ready'
+                            : 'Bubblewrap Ready'
+                          : 'Unavailable'}
+                      </span>
+                    )}
                     <span
+                      className="tk-badge"
                       style={{
-                        width: 6,
-                        height: 6,
-                        borderRadius: '50%',
-                        background: remoteRunners.dockerDaemonReachable ? 'var(--status-good)' : 'var(--line-strong)',
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        color: remoteRunners.dockerDaemonReachable ? 'var(--status-good)' : 'var(--ink-muted)',
+                        background: remoteRunners.dockerDaemonReachable
+                          ? 'color-mix(in srgb, var(--status-good) 12%, var(--surface))'
+                          : 'var(--raised)',
+                        borderColor: remoteRunners.dockerDaemonReachable
+                          ? 'color-mix(in srgb, var(--status-good) 38%, var(--line))'
+                          : 'var(--line)',
                       }}
-                    />
-                    Docker: {remoteRunners.dockerDaemonReachable ? 'Ready' : remoteRunners.dockerInstalled ? 'Daemon Offline' : 'Not Installed'}
-                  </span>
+                      title={remoteRunners.dockerNote}
+                    >
+                      <span
+                        style={{
+                          width: 6,
+                          height: 6,
+                          borderRadius: '50%',
+                          background: remoteRunners.dockerDaemonReachable ? 'var(--status-good)' : 'var(--line-strong)',
+                        }}
+                      />
+                      Docker: {remoteRunners.dockerDaemonReachable ? 'Ready' : remoteRunners.dockerInstalled ? 'Daemon Offline' : 'Not Installed'}
+                    </span>
+                  </div>
                 </div>
 
                 {remoteRunners.runners.length > 0 ? (
@@ -1150,6 +1218,126 @@ export function SettingsModal({
                   loading={remoteCompanionLoading}
                   onRefresh={onRefreshRemoteCompanion}
                 />
+              </section>
+            )}
+
+            {effectiveSection === 'control_env' && (
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                  Environment Doctor, Provider Keys &amp; CLI Auth
+                </div>
+                <div
+                  style={{
+                    border: '1px solid var(--line)',
+                    borderRadius: 10,
+                    padding: 14,
+                    background: 'var(--raised)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                    Verify `git`, `gh`, Node, ACP CLI binaries (`claude`, `codex`, `gemini`), OS/Docker sandboxes,
+                    API key health, worktree hygiene, and export redacted diagnostic bundles from the Environment Doctor.
+                  </p>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="tk-primary-cta"
+                      onClick={() => {
+                        onClose();
+                        onOpenDoctor();
+                      }}
+                    >
+                      Open Environment Doctor &amp; Keys →
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {effectiveSection === 'control_cost' && (
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                  Spend Caps, Analytics &amp; Smart Model Routing
+                </div>
+                <div
+                  style={{
+                    border: '1px solid var(--line)',
+                    borderRadius: 10,
+                    padding: 14,
+                    background: 'var(--raised)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', fontFamily: 'var(--mono)', fontSize: 12 }}>
+                    <span>
+                      Today: <strong style={{ color: 'var(--ink)' }}>${todaySpendUsd.toFixed(3)}</strong>
+                    </span>
+                    <span>
+                      Repo: <strong style={{ color: 'var(--ink)' }}>${repoSpendUsd.toFixed(3)}</strong>
+                    </span>
+                    {spendCapPolicy && (
+                      <span>
+                        Daily cap: <strong style={{ color: 'var(--ink)' }}>${spendCapPolicy.dailyHardCapUsd.toFixed(2)}</strong>
+                      </span>
+                    )}
+                  </div>
+                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                    Inspect token cache-hit efficiency, per-model spend breakdown, and Smart Routing tier fallback policies.
+                  </p>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="tk-primary-cta"
+                      onClick={() => {
+                        onClose();
+                        onOpenAnalytics();
+                      }}
+                    >
+                      Open Cost Analytics &amp; Smart Routing →
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {effectiveSection === 'control_context' && (
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                  Context Budget, Skills, Personas &amp; Repo Memory
+                </div>
+                <div
+                  style={{
+                    border: '1px solid var(--line)',
+                    borderRadius: 10,
+                    padding: 14,
+                    background: 'var(--raised)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                    Manage pinned files, knowledge-base docs, discovered `.taksal` skills, external `.mcp.json` tools,
+                    agent personas, and persistent cross-session repository memory.
+                  </p>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="tk-primary-cta"
+                      onClick={() => {
+                        onClose();
+                        onOpenContext();
+                      }}
+                    >
+                      Open Context, Skills &amp; Memory →
+                    </button>
+                  </div>
+                </div>
               </section>
             )}
           </div>

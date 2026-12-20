@@ -58,6 +58,7 @@
     "check:all": "mistri check --app . --design --security --indexes --warnings --brief",
     "check:migrations": "mistri check --migrations db/migrations --dialect sqlite",
     "check:perf": "node scripts/check-perf-budget.mjs",
+    "check:desktop": "node scripts/check-desktop.mjs",
     "migrate": "mistri migrate up --app .",
     "seed:domain": "node scripts/seed-domain.mjs",
     "test": "node --test --test-concurrency=1 'tests/*.test.ts'",

@@ -43,7 +43,7 @@ export interface WorklistModalProps {
   readonly onRunQueue?: (opts: {
     readonly autoRunTests: boolean;
     readonly maxTasks: number;
-    readonly sandboxMode?: 'host' | 'docker' | 'ssh';
+    readonly sandboxMode?: 'host' | 'os' | 'docker' | 'ssh';
   }) => void;
   readonly onCopyDigest: () => void;
   readonly onClose: () => void;
@@ -109,7 +109,7 @@ export function WorklistModal({
   const [prompt, setPrompt] = useState('');
   const [branch, setBranch] = useState('');
   const [autoRunTests, setAutoRunTests] = useState(true);
-  const [sandboxMode, setSandboxMode] = useState<'host' | 'docker' | 'ssh'>('host');
+  const [sandboxMode, setSandboxMode] = useState<'host' | 'os' | 'docker' | 'ssh'>('host');
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('kanban');
   const [fullCanvas, setFullCanvas] = useState(false);
   const [composerOpen, setComposerOpen] = useState(tasks.length === 0);
@@ -124,25 +124,32 @@ export function WorklistModal({
   const unqueuedCandidates = importCandidates.filter((c) => !c.alreadyQueued);
   const filteredCandidates = importCandidates.filter((c) => importFilter === 'all' || c.source === importFilter);
 
-  const sandboxLabel = sandboxMode === 'host' ? 'Host' : sandboxMode === 'docker' ? 'Docker' : 'SSH';
+  const sandboxLabel =
+    sandboxMode === 'host' ? 'Host' : sandboxMode === 'os' ? 'OS Sandbox' : sandboxMode === 'docker' ? 'Docker' : 'SSH';
   const sandboxChipStyle =
-    sandboxMode === 'docker'
+    sandboxMode === 'os'
       ? {
-          color: 'var(--accent)',
-          background: 'color-mix(in srgb, var(--accent) 10%, var(--surface))',
-          borderColor: 'color-mix(in srgb, var(--accent) 32%, var(--line))',
+          color: 'var(--status-good)',
+          background: 'color-mix(in srgb, var(--status-good) 10%, var(--surface))',
+          borderColor: 'color-mix(in srgb, var(--status-good) 35%, var(--line))',
         }
-      : sandboxMode === 'ssh'
+      : sandboxMode === 'docker'
         ? {
-            color: 'var(--status-warning)',
-            background: 'color-mix(in srgb, var(--status-warning) 10%, var(--surface))',
-            borderColor: 'color-mix(in srgb, var(--status-warning) 35%, var(--line))',
+            color: 'var(--accent)',
+            background: 'color-mix(in srgb, var(--accent) 10%, var(--surface))',
+            borderColor: 'color-mix(in srgb, var(--accent) 32%, var(--line))',
           }
-        : {
-            color: 'var(--ink-muted)',
-            background: 'var(--raised)',
-            borderColor: 'var(--line)',
-          };
+        : sandboxMode === 'ssh'
+          ? {
+              color: 'var(--status-warning)',
+              background: 'color-mix(in srgb, var(--status-warning) 10%, var(--surface))',
+              borderColor: 'color-mix(in srgb, var(--status-warning) 35%, var(--line))',
+            }
+          : {
+              color: 'var(--ink-muted)',
+              background: 'var(--raised)',
+              borderColor: 'var(--line)',
+            };
 
   if (!open) return null;
 
@@ -266,15 +273,20 @@ export function WorklistModal({
             {onRunQueue && (
               <>
                 <div className="tk-seg-track" title="Execution sandbox target for unattended queue test runs">
-                  {(['host', 'docker', 'ssh'] as const).map((mode) => (
+                  {(['host', 'os', 'docker', 'ssh'] as const).map((mode) => (
                     <button
                       key={mode}
                       type="button"
                       className="tk-seg"
                       data-active={sandboxMode === mode ? 'true' : undefined}
                       onClick={() => setSandboxMode(mode)}
+                      title={
+                        mode === 'os'
+                          ? 'Zero-Docker native OS sandbox (macOS Seatbelt sandbox-exec / Linux Bubblewrap bwrap)'
+                          : undefined
+                      }
                     >
-                      {mode === 'host' ? 'Host' : mode === 'docker' ? 'Docker' : 'SSH'}
+                      {mode === 'host' ? 'Host' : mode === 'os' ? 'OS' : mode === 'docker' ? 'Docker' : 'SSH'}
                     </button>
                   ))}
                 </div>

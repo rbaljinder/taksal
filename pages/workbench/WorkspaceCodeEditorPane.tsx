@@ -93,6 +93,9 @@ export interface WorkspaceCodeEditorPaneProps {
   readonly onFindReferences: (sym: string) => void;
   readonly onApplyInlineContent: (nextContent: string, summary: string) => void;
   readonly onDispatchScopedEdit: (prompt: string) => void;
+  readonly externalDiskChangePending?: boolean;
+  readonly onReloadFromDisk?: () => void;
+  readonly onKeepLocalEdits?: () => void;
 }
 
 export const WorkspaceCodeEditorPane = memo(function WorkspaceCodeEditorPane(
@@ -149,6 +152,9 @@ export const WorkspaceCodeEditorPane = memo(function WorkspaceCodeEditorPane(
     onFindReferences,
     onApplyInlineContent,
     onDispatchScopedEdit,
+    externalDiskChangePending = false,
+    onReloadFromDisk,
+    onKeepLocalEdits,
   } = props;
 
   const [pinnedRef, setPinnedRef] = useState<{
@@ -174,6 +180,39 @@ export const WorkspaceCodeEditorPane = memo(function WorkspaceCodeEditorPane(
         onCloseTab={onCloseTab}
         onJumpToDiff={onJumpToDiff}
       />
+      {externalDiskChangePending && loadedFile && (
+        <div
+          role="status"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            padding: '5px 14px',
+            borderBottom: '1px solid var(--line)',
+            background: 'color-mix(in srgb, var(--status-warning) 10%, var(--surface))',
+            fontSize: 11.5,
+            flexShrink: 0,
+            flexWrap: 'wrap',
+          }}
+        >
+          <span style={{ color: 'var(--ink)', fontWeight: 500 }}>
+            <strong>{loadedFile.path}</strong> changed on disk while you have unsaved edits.
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {onReloadFromDisk && (
+              <button type="button" className="tk-btn-secondary" style={{ height: 22, padding: '0 8px', fontSize: 11 }} onClick={onReloadFromDisk}>
+                Reload from Disk
+              </button>
+            )}
+            {onKeepLocalEdits && (
+              <button type="button" className="tk-ghost tk-ghost-xs" onClick={onKeepLocalEdits}>
+                Keep My Edits
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       <div
         style={{
           display: 'flex',

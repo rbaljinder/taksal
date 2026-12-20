@@ -9,8 +9,10 @@ import { useCallback, useMemo } from 'react';
 import type { CommandPaletteItem } from '@mistriwork/agent-ui';
 import {
   expandPromptTemplateClient,
+  extractGithubUrlRefs,
   rankPaletteItems,
   recordPaletteFrecency,
+  type ParsedGithubUrlRef,
   type PromptTemplateUiItem,
 } from './dailyWorkflowHelpers.ts';
 
@@ -44,6 +46,7 @@ export interface UseWorkbenchCommandPaletteOptions {
   } | null;
   readonly focusedRepoName?: string | null;
   readonly activeDiffFile?: string | null;
+  readonly composerText?: string;
   readonly doctorSummary?: { readonly readyCount: number; readonly totalCount: number } | null;
   readonly promptTemplates: readonly PromptTemplateUiItem[];
   readonly jumpSessions?: readonly { readonly id: number; readonly title: string; readonly status: string; readonly project?: string }[];
@@ -53,6 +56,7 @@ export interface UseWorkbenchCommandPaletteOptions {
   readonly setPaletteFrecency: (updater: (prev: PaletteFrecencyMap) => PaletteFrecencyMap) => void;
   readonly setPaletteOpen: (open: boolean) => void;
   readonly onInsertPromptTemplate: (expanded: string, slug: string) => void;
+  readonly onCheckoutGithubRef?: (ref: ParsedGithubUrlRef) => void;
   readonly onJumpSession?: (sessionId: number) => void;
   readonly onJumpWorkspace?: (workspaceId: number) => void;
   readonly onJumpPr?: (prNumber: number) => void;
@@ -127,6 +131,7 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
     focusedWorkspace,
     focusedRepoName,
     activeDiffFile,
+    composerText = '',
     doctorSummary,
     promptTemplates,
     jumpSessions = [],
@@ -136,14 +141,27 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
     setPaletteFrecency,
     setPaletteOpen,
     onInsertPromptTemplate,
+    onCheckoutGithubRef,
     onJumpSession,
     onJumpWorkspace,
     onJumpPr,
     actions,
   } = opts;
 
+  const detectedGithubRefs = useMemo(() => extractGithubUrlRefs(composerText, 2), [composerText]);
+
   const paletteItems = useMemo<CommandPaletteItem[]>(() => {
     const raw: CommandPaletteItem[] = [
+      ...(onCheckoutGithubRef
+        ? detectedGithubRefs.map((ref, idx) => ({
+            id: `gh-checkout:${idx}`,
+            label:
+              ref.kind === 'pull'
+                ? `Checkout GitHub PR #${ref.number} (${ref.label}) into Worktree`
+                : `Start GitHub Issue #${ref.number} (${ref.label}) in Worktree`,
+            group: 'GitHub',
+          }))
+        : []),
       { id: 'open-settings', label: 'Settings & Appearance (Theme, Accent, Density, Chat)', shortcut: shortcut('⌘,'), group: 'Appearance' },
       {
         id: 'toggle-theme',
@@ -293,6 +311,8 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
     jumpSessions,
     jumpWorkspaces,
     jumpPrs,
+    detectedGithubRefs,
+    onCheckoutGithubRef,
     paletteFrecency,
   ]);
 
@@ -300,6 +320,12 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
     (item: CommandPaletteItem) => {
       setPaletteOpen(false);
       setPaletteFrecency((prev) => recordPaletteFrecency(prev, item.id));
+      if (item.id.startsWith('gh-checkout:')) {
+        const idx = Number(item.id.slice('gh-checkout:'.length));
+        const ref = detectedGithubRefs[idx];
+        if (ref && onCheckoutGithubRef) onCheckoutGithubRef(ref);
+        return;
+      }
       if (item.id.startsWith('jump:session:')) {
         const sid = Number(item.id.slice('jump:session:'.length));
         if (Number.isInteger(sid) && sid > 0) onJumpSession?.(sid);
@@ -487,7 +513,9 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
       activeDiffFile,
       focusedWorkspace,
       focusedRepoName,
+      detectedGithubRefs,
       onInsertPromptTemplate,
+      onCheckoutGithubRef,
       onJumpSession,
       onJumpWorkspace,
       onJumpPr,

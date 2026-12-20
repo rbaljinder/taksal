@@ -5096,5 +5096,120 @@ test('Wave 116: self-contained HTML Session Replay & PR Proof Bundle renders syn
   assert.equal(html.includes('<img onerror=alert(1)>'), false, 'Diff XSS payload must be HTML-escaped');
 });
 
+test('Wave 117: architecture diet modules export clean surfaces and devToolsCommands CLI routes subcommands', async () => {
+  const { buildWorktreeTools } = await import('../server/agentTools.ts');
+  const { resolveAcpBinaryAvailability, buildAcpPromptWithHistory } = await import('../server/agentAcpBridge.ts');
+  assert.equal(typeof buildWorktreeTools, 'function');
+  assert.equal(typeof resolveAcpBinaryAvailability, 'function');
+  assert.ok(buildAcpPromptWithHistory('Fix bug', [{ role: 'user', content: 'Hi' }]).includes('Fix bug'));
+
+  const execFileAsync = promisify(execFile);
+  const res = await execFileAsync(process.execPath, [join(process.cwd(), 'bin', 'taksal.mjs'), 'sandbox', 'probe', '--json'], {
+    cwd: process.cwd(),
+  });
+  const parsed = JSON.parse(res.stdout) as { osSandbox?: { engine: string }; docker?: { dockerInstalled: boolean } };
+  assert.ok(parsed.osSandbox && typeof parsed.osSandbox.engine === 'string');
+});
+
+test('Wave 118: Swarm Stage 2 attaches structured reviewFindings on risky worker patches and Worklist accepts OS sandbox mode', async () => {
+  const { executeLiveSwarmConductorRun } = await import('../server/swarmConductor.ts');
+  const { runAutonomousWorklistBatch } = await import('../server/worklistRunner.ts');
+  const execFileAsync = promisify(execFile);
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w118-'));
+  const git = (args: string[]) =>
+    execFileAsync('git', args, {
+      cwd: dir,
+      env: { ...process.env, GIT_AUTHOR_NAME: 'Taksal', GIT_AUTHOR_EMAIL: 'taksal@local.dev', GIT_COMMITTER_NAME: 'Taksal', GIT_COMMITTER_EMAIL: 'taksal@local.dev' },
+    });
+  try {
+    await git(['init', '-b', 'main']);
+    await git(['config', 'user.name', 'Taksal']);
+    await git(['config', 'user.email', 'taksal@local.dev']);
+    await writeFile(join(dir, 'index.ts'), 'export const ok = true;\n', 'utf8');
+    await git(['add', '.']);
+    await git(['commit', '-m', 'chore: init']);
+
+    const report = await executeLiveSwarmConductorRun({
+      repoRoot: dir,
+      repoSlug: 'acme/w118',
+      repoName: 'Wave 118 Repo',
+      goal: 'Test Stage 2 structured review findings',
+      parallelCoders: 2,
+      enqueueMerge: false,
+      worktreeBaseDir: join(dir, '.wt'),
+      executeWorkerTurn: async (ctx) => {
+        if (ctx.node.id === 'coder-core') {
+          await writeFile(join(ctx.worktreePath, 'index.ts'), 'export const ok = true;\nexport function run(x: string) { return eval(x); }\n', 'utf8');
+        }
+        return { ok: true, summary: `Worker ${ctx.node.id} done`, tokensUsed: 420 };
+      },
+    });
+    assert.ok(Array.isArray(report.reviewFindings) && report.reviewFindings.length >= 1, 'Expected structured Stage 2 reviewFindings');
+    assert.ok(report.reviewFindings.some((f) => f.severity === 'high' && f.file === 'index.ts'));
+    const reviewerNode = report.nodes.find((n) => n.role === 'reviewer');
+    assert.ok(reviewerNode?.reviewFindings && reviewerNode.reviewFindings.length >= 1);
+
+    // Worklist accepts sandboxMode: 'os' cleanly (empty worklist)
+    const wl = await runAutonomousWorklistBatch(dir, 'Wave 118 Repo', { sandboxMode: 'os', maxTasks: 1 });
+    assert.equal(wl.processedCount, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 119: GitHub PR & Issue URL detection builds 1-click checkout prompts cleanly', async () => {
+  const { extractGithubUrlRefs, buildGithubUrlPrompt } = await import('../pages/workbench/dailyWorkflowHelpers.ts');
+  const refs = extractGithubUrlRefs('Please check https://github.com/rbaljinder/taksal/pull/42 and https://github.com/rbaljinder/taksal/issues/7', 2);
+  assert.equal(refs.length, 2);
+  assert.equal(refs[0]?.kind, 'pull');
+  assert.equal(refs[0]?.number, 42);
+  assert.equal(refs[1]?.kind, 'issues');
+  assert.equal(refs[1]?.number, 7);
+  const prPrompt = buildGithubUrlPrompt(refs[0]!);
+  assert.ok(prPrompt.includes('rbaljinder/taksal#42'));
+});
+
+test('Wave 120: buildRedactedDoctorBundle strips secrets, taksal doctor --bundle writes JSON, and check-desktop.mjs passes', async () => {
+  const { buildRedactedDoctorBundle } = await import('../server/doctor.ts');
+  const execFileAsync = promisify(execFile);
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w120-'));
+  const prevKey = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'sk-ant-test-super-secret-value-1234567890';
+  try {
+    const bundle = await buildRedactedDoctorBundle({ cwd: process.cwd() });
+    assert.equal(bundle.schemaVersion, '1.0');
+    assert.equal(bundle.redacted, true);
+    assert.equal(bundle.envKeyPresence.ANTHROPIC_API_KEY, true);
+    assert.ok(bundle.doctor.items.some((i) => i.id === 'tool_os_sandbox'));
+    const rawJson = JSON.stringify(bundle);
+    assert.equal(rawJson.includes('sk-ant-test-super-secret'), false, 'Bundle must NEVER leak raw API key values');
+
+    const outFile = join(dir, 'doctor-bundle.json');
+    const cliRes = await execFileAsync(
+      process.execPath,
+      [join(process.cwd(), 'bin', 'taksal.mjs'), 'doctor', '--bundle', '--out', outFile, '--json'],
+      { cwd: process.cwd() },
+    );
+    const cliSummary = JSON.parse(cliRes.stdout) as { ok: boolean; redacted: boolean; outPath: string };
+    assert.equal(cliSummary.ok, true);
+    assert.equal(cliSummary.redacted, true);
+    const savedText = await readFile(outFile, 'utf8');
+    assert.equal(savedText.includes('sk-ant-test-super-secret'), false);
+    const savedJson = JSON.parse(savedText) as { schemaVersion: string; sandboxes: { osSandbox: unknown } };
+    assert.equal(savedJson.schemaVersion, '1.0');
+    assert.ok(savedJson.sandboxes.osSandbox);
+
+    const desktopRes = await execFileAsync(process.execPath, [join(process.cwd(), 'scripts', 'check-desktop.mjs')], {
+      cwd: process.cwd(),
+    });
+    assert.ok(desktopRes.stdout.includes('[check:desktop] OK'));
+  } finally {
+    if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = prevKey;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+
 
 

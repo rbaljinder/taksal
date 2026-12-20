@@ -39,19 +39,84 @@ fn is_port_listening(port: u16) -> bool {
     .is_ok()
 }
 
+fn is_http_ready(port: u16) -> bool {
+    let addr = format!("127.0.0.1:{port}");
+    let Ok(parsed) = addr.parse() else {
+        return false;
+    };
+    let Ok(mut stream) = TcpStream::connect_timeout(&parsed, Duration::from_millis(200)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(350)));
+    let req = format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 64];
+    match stream.read(&mut buf) {
+        Ok(n) if n > 0 => {
+            let head = String::from_utf8_lossy(&buf[..n]);
+            head.starts_with("HTTP/1.") && (head.contains(" 200") || head.contains(" 30"))
+        }
+        _ => false,
+    }
+}
+
+fn resolve_taksal_app_dir() -> Option<std::path::PathBuf> {
+    if let Ok(explicit) = std::env::var("TAKSAL_APP_DIR") {
+        let p = std::path::PathBuf::from(explicit);
+        if p.join("bin").join("taksal.mjs").exists() {
+            return Some(p);
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for candidate in [
+            cwd.clone(),
+            cwd.join(".."),
+            cwd.join("..").join(".."),
+        ] {
+            if candidate.join("bin").join("taksal.mjs").exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn build_sidecar_args(port: u16, has_prebuilt: bool) -> Vec<String> {
+    let mut args = vec!["bin/taksal.mjs".to_string(), "start".to_string()];
+    if has_prebuilt {
+        args.push("--prebuilt".to_string());
+    }
+    args.push("--port".to_string());
+    args.push(port.to_string());
+    args.push("--host".to_string());
+    args.push("127.0.0.1".to_string());
+    args.push("--no-open".to_string());
+    args
+}
+
 fn spawn_local_taksal_server(port: u16) -> Option<Child> {
     if is_port_listening(port) {
         return None;
     }
-    Command::new("node")
-        .args(["bin/taksal.mjs", "start", "--port", &port.to_string(), "--no-open"])
-        .spawn()
-        .ok()
+    let app_dir = resolve_taksal_app_dir();
+    let has_prebuilt = app_dir
+        .as_ref()
+        .map(|d| d.join("dist").join("server").join("commands.mjs").exists())
+        .unwrap_or(false);
+    let args = build_sidecar_args(port, has_prebuilt);
+    let mut cmd = Command::new("node");
+    cmd.args(args);
+    if let Some(dir) = app_dir {
+        cmd.current_dir(dir);
+    }
+    cmd.spawn().ok()
 }
 
 fn wait_for_loopback(port: u16) {
-    for _ in 0..80 {
-        if is_port_listening(port) {
+    for _ in 0..90 {
+        if is_http_ready(port) {
             return;
         }
         std::thread::sleep(Duration::from_millis(150));
@@ -344,11 +409,12 @@ fn main() {
         .expect("error while building Taksal desktop shell");
 
     app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
+        if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
             if let Some(state) = app_handle.try_state::<DaemonState>() {
                 if let Ok(mut guard) = state.child.lock() {
                     if let Some(mut proc_handle) = guard.take() {
                         let _ = proc_handle.kill();
+                        let _ = proc_handle.wait();
                     }
                 }
             }
@@ -359,8 +425,38 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_approval_notification_payload, format_tray_status_tooltip, parse_taksal_deep_link,
+        build_approval_notification_payload, build_sidecar_args, format_tray_status_tooltip,
+        parse_taksal_deep_link,
     };
+
+    #[test]
+    fn builds_sidecar_args_with_and_without_prebuilt() {
+        assert_eq!(
+            build_sidecar_args(4111, true),
+            vec![
+                "bin/taksal.mjs",
+                "start",
+                "--prebuilt",
+                "--port",
+                "4111",
+                "--host",
+                "127.0.0.1",
+                "--no-open"
+            ]
+        );
+        assert_eq!(
+            build_sidecar_args(4222, false),
+            vec![
+                "bin/taksal.mjs",
+                "start",
+                "--port",
+                "4222",
+                "--host",
+                "127.0.0.1",
+                "--no-open"
+            ]
+        );
+    }
 
     #[test]
     fn routes_taksal_deep_links() {

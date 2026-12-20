@@ -192,7 +192,7 @@ export function ClusterStudioTab<TSession extends ClusterStudioSessionItem>({
   readonly swarmRunning?: boolean;
   readonly workflowsSnapshot?: DurableWorkflowSnapshotUi | null;
   readonly workflowsLoading?: boolean;
-  readonly onLaunchSwarm?: (input: { goal: string; parallelCoders: 2 | 3; mode: 'plan' | 'live_worktree' }) => void;
+  readonly onLaunchSwarm?: (input: { goal: string; parallelCoders: 2 | 3; mode: 'plan' | 'live_worktree'; dispatchTurns?: boolean }) => void;
   readonly onRefreshWorkflows?: () => void;
   readonly onWorkflowMaintenance?: (input: {
     readonly action: 'prune' | 'cancel' | 'retry' | 'redrive_job';

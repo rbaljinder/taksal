@@ -161,10 +161,12 @@ export const manageAutoFixAndRunners = defineCommand({
 
     const runners = loadRemoteRunners(repoPath);
     const history = loadPrAutoFixHistory(repoPath);
+    const { probeOsSandbox } = await import('../osSandbox.ts');
+    const osSandbox = probeOsSandbox();
     return {
       ok,
       runners_json: JSON.stringify(runners),
-      docker_json: JSON.stringify(dockerProbe),
+      docker_json: JSON.stringify({ ...dockerProbe, osSandbox }),
       probe_json: probeJson,
       exec_json: execJson,
       autofix_plan_json: autofixPlanJson,

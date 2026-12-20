@@ -239,12 +239,19 @@ export function useWorkbenchGovernanceActions(opts: UseWorkbenchGovernanceAction
           dockerInstalled?: boolean;
           daemonReachable?: boolean;
           note?: string;
+          osSandbox?: {
+            platform: string;
+            engine: 'sandbox-exec' | 'bwrap' | 'none';
+            available: boolean;
+            note: string;
+          } | null;
         };
         opts.setRemoteRunnersState({
           runners: Array.isArray(runners) ? runners : [],
           dockerInstalled: Boolean(docker?.dockerInstalled),
           dockerDaemonReachable: Boolean(docker?.daemonReachable),
           dockerNote: docker?.note ?? '',
+          osSandbox: docker?.osSandbox ?? null,
           lastMessage: lastMessage ?? null,
         });
       } catch {

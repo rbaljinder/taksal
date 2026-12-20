@@ -668,7 +668,7 @@ const WorkbenchSecondaryViewsInner = memo(function WorkbenchSecondaryViewsInner(
             }
           });
         }}
-        onLaunchSwarm={({ goal, parallelCoders, mode }) => {
+        onLaunchSwarm={({ goal, parallelCoders, mode, dispatchTurns }) => {
           const repoId = focusedRepo?.id ?? repoList[0]?.id;
           if (!repoId) {
             notify('info', 'Attach a repository first to launch a Swarm DAG.');
@@ -684,6 +684,7 @@ const WorkbenchSecondaryViewsInner = memo(function WorkbenchSecondaryViewsInner(
                   parallel_coders: parallelCoders,
                   enqueue_merge: true,
                   mode,
+                  ...(dispatchTurns ? { dispatch_turns: true } : {}),
                   parent_session_id: activeSessionId ?? undefined,
                 },
               );

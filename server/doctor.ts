@@ -14,7 +14,10 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { createPermissionBroker } from '@mistriwork/mistri/agents';
 import { openWorktreeSandbox } from './worktree.ts';
-import { createAcpRuntimeForKind, resolveAcpBinaryAvailability } from './agent.ts';
+import { createAcpRuntimeForKind, redactSecrets, resolveAcpBinaryAvailability } from './agent.ts';
+import { listDurableAcpSessions } from './acpSessionStore.ts';
+import { probeDockerSandbox } from './dockerSandbox.ts';
+import { probeOsSandbox } from './osSandbox.ts';
 import { loadOptionalPlaywright } from './processes.ts';
 
 const execFileAsync = promisify(execFile);
@@ -322,6 +325,18 @@ export async function runEnvironmentDoctor(opts?: {
     ...(rgProbe.available ? {} : { setupCommand: 'brew install ripgrep' }),
   });
 
+  const osSandboxProbe = probeOsSandbox();
+  items.push({
+    id: 'tool_os_sandbox',
+    name: `OS Sandbox (${osSandboxProbe.engine === 'sandbox-exec' ? 'macOS Seatbelt' : osSandboxProbe.engine === 'bwrap' ? 'Linux Bubblewrap' : 'Zero-Docker'})`,
+    category: 'toolchain',
+    status: osSandboxProbe.available ? 'ready' : 'warning',
+    detail: osSandboxProbe.note,
+    ...(osSandboxProbe.available
+      ? {}
+      : { setupCommand: process.platform === 'linux' ? 'sudo apt-get install -y bubblewrap' : 'xcode-select --install' }),
+  });
+
   items.push({
     id: 'tool_docker',
     name: 'Docker / Compose',
@@ -512,4 +527,81 @@ export async function probeDeployReadiness(cwd = process.cwd()): Promise<{
     checks,
   };
 }
+
+export interface RedactedDoctorBundle {
+  readonly schemaVersion: '1.0';
+  readonly redacted: true;
+  readonly generatedAt: string;
+  readonly runtime: {
+    readonly nodeVersion: string;
+    readonly platform: string;
+    readonly arch: string;
+    readonly cwdRedacted: string;
+  };
+  readonly doctor: EnvironmentDoctorReport;
+  readonly sandboxes: {
+    readonly osSandbox: ReturnType<typeof probeOsSandbox>;
+    readonly docker: ReturnType<typeof probeDockerSandbox>;
+  };
+  readonly acpStore: {
+    readonly sessionCount: number;
+    readonly recentSessionIds: readonly string[];
+  };
+  readonly envKeyPresence: Record<string, boolean>;
+}
+
+const DIAGNOSTIC_ENV_KEYS = [
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'GEMINI_API_KEY',
+  'GITHUB_TOKEN',
+  'GH_TOKEN',
+  'TAKSAL_PORT',
+  'TAKSAL_HOST',
+  'TAKSAL_APP_DIR',
+  'NODE_ENV',
+] as const;
+
+/** Wave 120.3: Build a zero-secret, redacted diagnostic bundle suitable for issue reports & support. */
+export async function buildRedactedDoctorBundle(opts?: {
+  readonly cwd?: string;
+}): Promise<RedactedDoctorBundle> {
+  const cwd = opts?.cwd ?? process.cwd();
+  const doctor = await runEnvironmentDoctor({ cwd });
+  const osSandbox = probeOsSandbox();
+  const docker = probeDockerSandbox();
+  const acpSessions = await listDurableAcpSessions({ limit: 20 }).catch(() => []);
+  const envKeyPresence: Record<string, boolean> = {};
+  for (const key of DIAGNOSTIC_ENV_KEYS) {
+    envKeyPresence[key] = Boolean(process.env[key]?.trim());
+  }
+
+  const home = homedir();
+  const cwdRedacted = home && cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
+  const rawBundle: RedactedDoctorBundle = {
+    schemaVersion: '1.0',
+    redacted: true,
+    generatedAt: new Date().toISOString(),
+    runtime: {
+      nodeVersion: process.version,
+      platform: process.platform,
+      arch: process.arch,
+      cwdRedacted,
+    },
+    doctor,
+    sandboxes: {
+      osSandbox,
+      docker,
+    },
+    acpStore: {
+      sessionCount: acpSessions.length,
+      recentSessionIds: acpSessions.slice(0, 10).map((s) => s.id),
+    },
+    envKeyPresence,
+  };
+
+  // Defense-in-depth secret scrubbing over serialized JSON
+  return JSON.parse(redactSecrets(JSON.stringify(rawBundle))) as RedactedDoctorBundle;
+}
+
 

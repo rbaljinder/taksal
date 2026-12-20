@@ -13,6 +13,16 @@ import { AgentDagView, type AgentDagNode } from '@mistriwork/agent-ui/agent-dag'
 import { TextField } from '@mistriwork/mistri/page';
 import { Badge } from '@mistriwork/mistri/primitives';
 
+export interface SwarmReviewFindingUi {
+  readonly file: string;
+  readonly line: number;
+  readonly severity: 'high' | 'medium' | 'low';
+  readonly category: 'security' | 'bug' | 'hygiene' | 'test';
+  readonly title: string;
+  readonly detail: string;
+  readonly suggestedFix: string;
+}
+
 export interface SwarmDagNodeUi {
   readonly id: string;
   readonly stage: 0 | 1 | 2 | 3;
@@ -34,6 +44,7 @@ export interface SwarmDagNodeUi {
     readonly insertions: number;
     readonly deletions: number;
   };
+  readonly reviewFindings?: readonly SwarmReviewFindingUi[];
 }
 
 export interface SwarmDagEdgeUi {
@@ -59,6 +70,7 @@ export interface SwarmExecutionReportUi {
   readonly collisions: readonly { readonly filePath: string; readonly stage: number; readonly nodeIds: readonly string[] }[];
   readonly nodes: readonly SwarmDagNodeUi[];
   readonly edges: readonly SwarmDagEdgeUi[];
+  readonly reviewFindings?: readonly SwarmReviewFindingUi[];
   readonly summary: string;
 }
 
@@ -112,7 +124,7 @@ export interface SwarmConductorPanelProps {
   readonly report: SwarmExecutionReportUi | null;
   readonly workflowsSnapshot?: DurableWorkflowSnapshotUi | null;
   readonly workflowsLoading?: boolean;
-  readonly onLaunchSwarm: (input: { goal: string; parallelCoders: 2 | 3; mode: 'plan' | 'live_worktree' }) => void;
+  readonly onLaunchSwarm: (input: { goal: string; parallelCoders: 2 | 3; mode: 'plan' | 'live_worktree'; dispatchTurns?: boolean }) => void;
   readonly onOpenMeshTab: () => void;
   readonly onOpenSession?: (sessionId: number) => void;
   readonly onRunMergeQueue?: (dryRun: boolean) => void;
@@ -153,6 +165,7 @@ export function SwarmConductorPanel({
   const [goal, setGoal] = useState<string>(PRESET_GOALS[0]);
   const [parallelCoders, setParallelCoders] = useState<2 | 3>(2);
   const [mode, setMode] = useState<'plan' | 'live_worktree'>('live_worktree');
+  const [dispatchTurns, setDispatchTurns] = useState<boolean>(false);
   const [dagViewMode, setDagViewMode] = useState<'dag' | 'stages'>('dag');
   const [selectedDagId, setSelectedDagId] = useState<string | undefined>(undefined);
 
@@ -199,7 +212,9 @@ export function SwarmConductorPanel({
             <Badge dot tone={running ? 'info' : report ? 'good' : 'neutral'}>
               {running
                 ? mode === 'live_worktree'
-                  ? 'Provisioning Worktrees…'
+                  ? dispatchTurns
+                    ? 'Running Parallel Turns…'
+                    : 'Provisioning Worktrees…'
                   : 'Conducting DAG…'
                 : report
                   ? `${report.nodes.length} nodes · ${report.collisions.length} conflicts${
@@ -229,6 +244,23 @@ export function SwarmConductorPanel({
                 Live Worktrees
               </button>
             </div>
+            {mode === 'live_worktree' && (
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                onClick={() => setDispatchTurns((v) => !v)}
+                title="Execute bounded parallel agent turns ($0.25 cap per worker) inside each provisioned worktree and feed patches into Stage 2 Diff Review"
+                style={{
+                  height: 26,
+                  padding: '0 9px',
+                  fontSize: 11.5,
+                  borderColor: dispatchTurns ? 'var(--status-good)' : undefined,
+                  color: dispatchTurns ? 'var(--status-good)' : undefined,
+                }}
+              >
+                {dispatchTurns ? 'Live Turns: ON' : 'Dispatch Live Turns'}
+              </button>
+            )}
             {([2, 3] as const).map((n) => (
               <button
                 key={n}
@@ -250,13 +282,15 @@ export function SwarmConductorPanel({
               type="button"
               className="tk-btn-primary"
               disabled={running || !goal.trim()}
-              onClick={() => onLaunchSwarm({ goal: goal.trim(), parallelCoders, mode })}
+              onClick={() => onLaunchSwarm({ goal: goal.trim(), parallelCoders, mode, dispatchTurns: mode === 'live_worktree' && dispatchTurns })}
               style={{ height: 28, padding: '0 12px', fontSize: 12 }}
             >
               {running
                 ? 'Running Swarm…'
                 : mode === 'live_worktree'
-                  ? 'Launch Live Swarm'
+                  ? dispatchTurns
+                    ? 'Launch & Dispatch Swarm'
+                    : 'Launch Live Swarm'
                   : 'Launch Swarm DAG'}
             </button>
           </div>
@@ -398,6 +432,29 @@ export function SwarmConductorPanel({
                           </span>
                         ))}
                       </div>
+                      {node.reviewFindings && node.reviewFindings.length > 0 && (
+                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', paddingTop: 2 }}>
+                          {node.reviewFindings.slice(0, 3).map((f, idx) => (
+                            <span
+                              key={`${f.file}:${f.line}:${idx}`}
+                              className="tk-badge"
+                              style={{
+                                fontFamily: 'var(--mono)',
+                                fontSize: 9.5,
+                                color:
+                                  f.severity === 'high'
+                                    ? 'var(--status-bad)'
+                                    : f.severity === 'medium'
+                                      ? 'var(--status-warning)'
+                                      : 'var(--ink-muted)',
+                              }}
+                              title={`${f.title}: ${f.detail}`}
+                            >
+                              {f.severity} · {f.file}:{f.line}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       {node.sessionId && onOpenSession && (
                         <button
                           type="button"
@@ -501,6 +558,44 @@ export function SwarmConductorPanel({
                             )}
                           </div>
                         )}
+                        {node.reviewFindings && node.reviewFindings.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 2 }}>
+                            {node.reviewFindings.slice(0, 4).map((f, idx) => (
+                              <div
+                                key={`${f.file}:${f.line}:${idx}`}
+                                style={{
+                                  fontSize: 10.5,
+                                  padding: '4px 7px',
+                                  borderRadius: 5,
+                                  border: '1px solid var(--line)',
+                                  background: 'var(--raised)',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: 2,
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontFamily: 'var(--mono)' }}>
+                                  <span
+                                    style={{
+                                      fontWeight: 700,
+                                      textTransform: 'uppercase',
+                                      color:
+                                        f.severity === 'high'
+                                          ? 'var(--status-bad)'
+                                          : f.severity === 'medium'
+                                            ? 'var(--status-warning)'
+                                            : 'var(--ink-muted)',
+                                    }}
+                                  >
+                                    {f.severity}
+                                  </span>
+                                  <span style={{ color: 'var(--ink)' }}>{f.file}:{f.line}</span>
+                                </div>
+                                <div style={{ color: 'var(--ink-muted)' }}>{f.title}</div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         {node.leasedFiles.length > 0 && (
                           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                             {node.leasedFiles.map((fp) => (
@@ -533,6 +628,67 @@ export function SwarmConductorPanel({
               );
             })}
           </div>
+          )}
+
+          {report.reviewFindings && report.reviewFindings.length > 0 && (
+            <div
+              style={{
+                border: '1px solid var(--line)',
+                borderRadius: 10,
+                background: 'var(--surface)',
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <strong style={{ fontSize: 12, color: 'var(--ink)' }}>Stage 2 Automated Diff Review Findings</strong>
+                <span className="tk-badge" style={{ fontFamily: 'var(--mono)', fontSize: 10 }}>
+                  {report.reviewFindings.length} finding{report.reviewFindings.length === 1 ? '' : 's'}
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 6 }}>
+                {report.reviewFindings.slice(0, 6).map((f, idx) => (
+                  <div
+                    key={`summary-${f.file}:${f.line}:${idx}`}
+                    style={{
+                      padding: '6px 9px',
+                      borderRadius: 7,
+                      border: '1px solid var(--line)',
+                      background: 'var(--raised)',
+                      fontSize: 11,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 2,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontFamily: 'var(--mono)', fontSize: 10.5 }}>
+                      <span
+                        style={{
+                          fontWeight: 700,
+                          textTransform: 'uppercase',
+                          color:
+                            f.severity === 'high'
+                              ? 'var(--status-bad)'
+                              : f.severity === 'medium'
+                                ? 'var(--status-warning)'
+                                : 'var(--ink-muted)',
+                        }}
+                      >
+                        {f.severity}
+                      </span>
+                      <span style={{ color: 'var(--ink-muted)' }}>{f.category}</span>
+                      <span style={{ color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {f.file}:{f.line}
+                      </span>
+                    </div>
+                    <strong style={{ color: 'var(--ink)', fontSize: 11.5 }}>{f.title}</strong>
+                    <span style={{ color: 'var(--ink-muted)' }}>{f.detail}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </>
       ) : (

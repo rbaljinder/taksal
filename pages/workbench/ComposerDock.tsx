@@ -20,6 +20,7 @@ import {
   expandPromptTemplateClient,
   extractGithubUrlRefs,
   extractTracebackFrames,
+  type ParsedGithubUrlRef,
   type ParsedTracebackFrame,
   type PromptTemplateUiItem,
 } from './dailyWorkflowHelpers.ts';
@@ -163,6 +164,7 @@ export interface ComposerDockProps {
   }[];
   readonly onPostSteeringNote?: (body: string) => void;
   readonly onAckSteeringNote?: (noteId: string) => void;
+  readonly onCheckoutGithubRef?: (ref: ParsedGithubUrlRef) => void;
 }
 
 export function ComposerDock({
@@ -219,6 +221,7 @@ export function ComposerDock({
   steeringNotes = [],
   onPostSteeringNote,
   onAckSteeringNote,
+  onCheckoutGithubRef,
 }: ComposerDockProps) {
   const [dragOverImage, setDragOverImage] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -993,16 +996,31 @@ export function ComposerDock({
               {detectedGithubRefs[0]!.label}
             </code>
           </div>
-          <button
-            type="button"
-            className="tk-ghost tk-ghost-xs"
-            style={{ color: 'var(--accent)', fontWeight: 600, flexShrink: 0 }}
-            onClick={() => onComposerTextChange(buildGithubUrlPrompt(detectedGithubRefs[0]!))}
-          >
-            {detectedGithubRefs[0]!.kind === 'pull'
-              ? `Expand PR #${detectedGithubRefs[0]!.number} Review Prompt`
-              : `Expand Issue #${detectedGithubRefs[0]!.number} Plan Prompt`}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+            {onCheckoutGithubRef && (
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                style={{ height: 22, padding: '0 8px', fontSize: 11, fontWeight: 600 }}
+                disabled={busy}
+                onClick={() => onCheckoutGithubRef(detectedGithubRefs[0]!)}
+              >
+                {detectedGithubRefs[0]!.kind === 'pull'
+                  ? `Checkout PR #${detectedGithubRefs[0]!.number} Worktree`
+                  : `Start Issue #${detectedGithubRefs[0]!.number} Worktree`}
+              </button>
+            )}
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-xs"
+              style={{ color: 'var(--accent)', fontWeight: 600, flexShrink: 0 }}
+              onClick={() => onComposerTextChange(buildGithubUrlPrompt(detectedGithubRefs[0]!))}
+            >
+              {detectedGithubRefs[0]!.kind === 'pull'
+                ? `Expand PR #${detectedGithubRefs[0]!.number} Review Prompt`
+                : `Expand Issue #${detectedGithubRefs[0]!.number} Plan Prompt`}
+            </button>
+          </div>
         </div>
       )}
 

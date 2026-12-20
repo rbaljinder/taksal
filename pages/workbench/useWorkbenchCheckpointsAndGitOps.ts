@@ -8,7 +8,7 @@
  * - Session handoff, PR proof sync, multi-repo git sync, and batched PR review submission
  */
 import type { Dispatch, SetStateAction } from 'react';
-import type { TurnCheckpointDiffView, WorktreeCheckpointView } from './CheckpointsModal.tsx';
+import type { AcpTurnSummaryView, TurnCheckpointDiffView, WorktreeCheckpointView } from './CheckpointsModal.tsx';
 import type { WorktreeBranchStashSnapshot } from './GitBranchStashModal.tsx';
 
 export interface WorkbenchCheckpointsAndGitOpsArgs {
@@ -22,6 +22,7 @@ export interface WorkbenchCheckpointsAndGitOpsArgs {
   readonly setCheckpointsOpen: Dispatch<SetStateAction<boolean>>;
   readonly setCheckpointsLoading: Dispatch<SetStateAction<boolean>>;
   readonly setCheckpointsList: Dispatch<SetStateAction<readonly WorktreeCheckpointView[]>>;
+  readonly setAcpTurnsList?: Dispatch<SetStateAction<readonly AcpTurnSummaryView[]>>;
   readonly setRewindingCheckpointId: Dispatch<SetStateAction<string | null>>;
   readonly setInterruptedStepBySession: Dispatch<SetStateAction<Record<number, any>>>;
   readonly setBranchDrawerLoading: Dispatch<SetStateAction<boolean>>;
@@ -67,6 +68,7 @@ export function useWorkbenchCheckpointsAndGitOps(args: WorkbenchCheckpointsAndGi
     setCheckpointsOpen,
     setCheckpointsLoading,
     setCheckpointsList,
+    setAcpTurnsList,
     setRewindingCheckpointId,
     setInterruptedStepBySession,
     setBranchDrawerLoading,
@@ -135,6 +137,16 @@ export function useWorkbenchCheckpointsAndGitOps(args: WorkbenchCheckpointsAndGi
           setCheckpointsList(loadedList);
         } catch {
           setCheckpointsList([]);
+        }
+        if (setAcpTurnsList) {
+          try {
+            const parsedTurns = res.output.acp_turns_json
+              ? (JSON.parse(res.output.acp_turns_json) as AcpTurnSummaryView[])
+              : [];
+            setAcpTurnsList(Array.isArray(parsedTurns) ? parsedTurns : []);
+          } catch {
+            setAcpTurnsList([]);
+          }
         }
         try {
           const rawStep = res.output.interrupted_step_json;

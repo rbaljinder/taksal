@@ -24,6 +24,12 @@ export interface RemoteRunnersUiState {
   readonly dockerInstalled: boolean;
   readonly dockerDaemonReachable: boolean;
   readonly dockerNote: string;
+  readonly osSandbox?: {
+    readonly platform: string;
+    readonly engine: 'sandbox-exec' | 'bwrap' | 'none';
+    readonly available: boolean;
+    readonly note: string;
+  } | null;
   readonly lastMessage?: string | null;
 }
 

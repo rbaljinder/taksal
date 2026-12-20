@@ -130,6 +130,7 @@ import { WorkbenchBottomDrawer } from './workbench/WorkbenchBottomDrawer.tsx';
 import { PierreDiffReviewList } from './workbench/PierreDiffReviewList.tsx';
 import { WorkspaceCodeEditorPane } from './workbench/WorkspaceCodeEditorPane.tsx';
 import { WorkspaceChatPane } from './workbench/WorkspaceChatPane.tsx';
+import { WorkspaceDiffAndCodeStage } from './workbench/WorkspaceDiffAndCodeStage.tsx';
 
 const loadWorkbenchSecondaryViews = () => import('./workbench/WorkbenchSecondaryViews.tsx');
 const loadWorkbenchModalHost = () => import('./workbench/WorkbenchModalHost.tsx');
@@ -204,6 +205,10 @@ import { useWorkbenchInboxAlerts } from './workbench/useWorkbenchInboxAlerts.ts'
 import { useWorkbenchPreviewAndContext } from './workbench/useWorkbenchPreviewAndContext.ts';
 import { triggerTextDownload, useWorkbenchPwaAndResize } from './workbench/useWorkbenchPwaAndResize.ts';
 import { useWorkbenchWorktreeLifecycle } from './workbench/useWorkbenchWorktreeLifecycle.ts';
+import { useWorkbenchDiagnosticsAndOps } from './workbench/useWorkbenchDiagnosticsAndOps.ts';
+import { useWorkbenchTurnFlow } from './workbench/useWorkbenchTurnFlow.ts';
+import { useWorkbenchPanelState } from './workbench/useWorkbenchPanelState.ts';
+import { useWorkbenchHydrationEffects } from './workbench/useWorkbenchHydrationEffects.ts';
 import { useWorkbenchShortcuts } from './workbench/useWorkbenchShortcuts.ts';
 import {
   fireDesktopTurnAlert,
@@ -226,9 +231,28 @@ import {
   saveSpendCapPolicy,
   stepHunkCursor,
   type ParsedTracebackFrame,
+  buildGithubUrlPrompt,
+  type ParsedGithubUrlRef,
   type PromptTemplateUiItem,
   type SpendCapPolicyClient,
 } from './workbench/dailyWorkflowHelpers.ts';
+import {
+  buildAttachedBySession,
+  buildComposerMentionCandidates,
+  buildContextBudgetView,
+  buildPersistedThreadMessages,
+  buildSidebarTree,
+  filterMatchedSessions,
+  mergeThreadMessagesWithLiveStream,
+  DEFAULT_DISCOVERED_PLUGINS,
+  buildMultiRepoFilePatches,
+  buildTotalDiffStats,
+  buildFileOverlapsByKey,
+  buildToolCallItems,
+  buildModelOptions,
+  buildRaceCandidates,
+  selectObservedSessions,
+} from './workbench/workbenchDerivedSelectors.ts';
 import {
   ciToneColor,
   EMPTY_LIVE_STREAM_SNAPSHOT,
@@ -667,37 +691,7 @@ function TaksalIDE() {
   const workspaceStageRef = useRef<HTMLDivElement | null>(null);
   const [taskQuery, setTaskQuery] = useState<string>();
   const [paletteOpen, setPaletteOpen] = useState(false);
-  useEffect(() => {
-    if (!paletteOpen) return;
-    const origin = document.activeElement;
-    const palette = document.querySelector<HTMLElement>('.aui-palette');
-    const input = palette?.querySelector('input');
-    input?.focus();
-    function searchHistory(event: KeyboardEvent) {
-      if (event.key !== 'Enter' || event.isComposing || event.target !== input || !input) return;
-      if (!event.ctrlKey && !event.metaKey) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setPaletteOpen(false);
-      setTaskQuery(input.value.trim());
-    }
-    input?.addEventListener('keydown', searchHistory, true);
-    function wrap(event: KeyboardEvent) {
-      if (event.key !== 'Tab' || !palette || !input) return;
-      const items = palette.querySelectorAll<HTMLButtonElement>('button:enabled');
-      const last = items[items.length - 1] ?? input;
-      if (document.activeElement === (event.shiftKey ? input : last)) {
-        event.preventDefault();
-        (event.shiftKey ? last : input).focus();
-      }
-    }
-    palette?.addEventListener('keydown', wrap);
-    return () => {
-      palette?.removeEventListener('keydown', wrap);
-      input?.removeEventListener('keydown', searchHistory, true);
-      if (document.activeElement === document.body && origin instanceof HTMLElement) origin.focus();
-    };
-  }, [paletteOpen]);
+
   const [inboxOpen, setInboxOpen] = useState(false);
   const [modal, setModal] = useState<ModalKind>(null);
 
@@ -891,65 +885,10 @@ function TaksalIDE() {
   const workspaceById = useMemo(() => new Map(workspaceList.map((w) => [w.id, w])), [workspaceList]);
 
   // Build attached workspaces list for any session via `session_workspace` + primary fallback.
-  const attachedBySession = useMemo(() => {
-    const map = new Map<number, AttachedWorkspaceItem[]>();
-    for (const s of sessionList) {
-      const items: AttachedWorkspaceItem[] = [];
-      const seen = new Set<number>();
-      const bindings = swList.filter((b) => b.session_id === s.id);
-      const primaryWs = workspaceById.get(s.workspace_id);
-      if (primaryWs) {
-        const primaryRepo = repoById.get(primaryWs.repository_id);
-        const primaryBinding = bindings.find((b) => b.workspace_id === primaryWs.id);
-        const alias = primaryBinding?.alias ?? primaryRepo?.slug ?? primaryWs.name;
-        items.push({
-          workspaceId: primaryWs.id,
-          repositoryId: primaryWs.repository_id,
-          alias,
-          shortLabel: shortRepoLabel(alias),
-          role: 'primary',
-          addedBy: primaryBinding?.added_by ?? 'auto',
-          name: primaryWs.name,
-          folderName: primaryRepo?.name ?? primaryWs.name,
-          path: primaryWs.worktree_path,
-          branch: primaryWs.branch,
-          baseBranch: primaryWs.base_branch,
-          status: primaryWs.status,
-          filesChanged: primaryWs.files_changed ?? 0,
-          insertions: primaryWs.insertions ?? 0,
-          deletions: primaryWs.deletions ?? 0,
-          diffSummary: primaryWs.diff_summary ?? null,
-          prUrl: primaryWs.pr_url ?? null,
-        });
-        seen.add(primaryWs.id);
-      }
-      for (const b of bindings) {
-        if (seen.has(b.workspace_id)) continue;
-        const w = workspaceById.get(b.workspace_id);
-        if (!w || w.status === 'archived') continue;
-        items.push({
-          workspaceId: w.id,
-          repositoryId: w.repository_id,
-          alias: b.alias,
-          shortLabel: shortRepoLabel(b.alias),
-          role: b.role === 'primary' ? 'primary' : 'secondary',
-          addedBy: b.added_by,
-          name: w.name,
-          branch: w.branch,
-          baseBranch: w.base_branch,
-          status: w.status,
-          filesChanged: w.files_changed ?? 0,
-          insertions: w.insertions ?? 0,
-          deletions: w.deletions ?? 0,
-          diffSummary: w.diff_summary ?? null,
-          prUrl: w.pr_url ?? null,
-        });
-        seen.add(w.id);
-      }
-      map.set(s.id, items);
-    }
-    return map;
-  }, [sessionList, swList, workspaceById, repoById]);
+  const attachedBySession = useMemo(
+    () => buildAttachedBySession(sessionList, swList, workspaceById, repoById),
+    [sessionList, swList, workspaceById, repoById],
+  );
 
   const activeAttached = useMemo(
     () => (activeSession ? attachedBySession.get(activeSession.id) ?? [] : []),
@@ -1126,52 +1065,12 @@ function TaksalIDE() {
     { id: 'pr-prep', name: 'pr-prep', description: 'Prepare a clean commit and pull request summary from the worktree diff.', source: 'builtin', path: 'builtin://pr-prep', tokensEst: 52 },
     { id: 'visual-qa', name: 'visual-qa', description: 'Capture Desktop (1280), Tablet (768), and Mobile (390) screenshots and verify zero console/network errors.', source: 'repo', path: '.taksal/skills/visual-qa/SKILL.md', tokensEst: 76 },
   ]);
-  const [discoveredPlugins, setDiscoveredPlugins] = useState<readonly DiscoveredPluginEntry[]>([
-    { id: 'worktree-sandbox', name: 'Worktree Sandbox & Diff', kind: 'builtin', description: 'Root-contained file read/write/search, Git worktree diffs, revert & merge tools.', transport: 'native', status: 'ready' },
-    { id: 'visual-preview', name: 'Multi-Viewport Browser & Verify', kind: 'builtin', description: 'Headless Chromium screenshots (1280/768/390), console/network telemetry, and spec verification.', transport: 'native', status: 'ready' },
-    { id: 'process-docker', name: 'Session Processes & Docker', kind: 'builtin', description: 'Deterministic per-worktree port allocation, isolated Compose projects, and process-tree cleanup.', transport: 'native', status: 'ready' },
-    { id: 'github-pr', name: 'GitHub PR & CI Sync', kind: 'builtin', description: 'Branch push, linked multi-repo PRs, CI status checks, and failing job log inspection.', transport: 'native', status: 'ready' },
-    { id: 'taksal-self-mcp', name: 'Taksal Self-MCP Control Plane', kind: 'mcp', description: 'Control Taksal from Taksal (and Claude Code / Cursor / Codex / Gemini CLI) via Streamable HTTP (/api/apps/taksal/v1/$mcp) or stdio (`npx taksal mcp`).', transport: 'mcp', status: 'ready' },
-  ]);
+  const [discoveredPlugins, setDiscoveredPlugins] = useState<readonly DiscoveredPluginEntry[]>(DEFAULT_DISCOVERED_PLUGINS);
 
-  const contextBudget = useMemo<ContextBudgetView>(() => {
-    const model = (activeSession?.model_override ?? 'claude-sonnet-4-6').toLowerCase();
-    const limitTokens = model.includes('gemini-2.5') || model.includes('gemini-3') ? 1_000_000 : model.includes('gpt-4') ? 128_000 : 200_000;
-    const systemTokens = 850;
-    const disabledSkills = new Set(
-      sessionContextList.filter((c) => c.kind === 'skill' && !c.enabled).map((c) => c.ref.toLowerCase()),
-    );
-    const activeSkills = discoveredSkills.filter((s) => !disabledSkills.has(s.id.toLowerCase()));
-    const skillsTokens = activeSkills.reduce((sum, s) => sum + s.tokensEst, 0);
-    let pinnedFilesTokens = 0;
-    let compactedTokens = 0;
-    for (const item of sessionContextList) {
-      if (!item.enabled) continue;
-      if (item.kind === 'compaction') compactedTokens += item.tokens_est ?? 0;
-      else if (item.kind === 'file' || item.kind === 'spec' || item.kind === 'note') {
-        pinnedFilesTokens += item.tokens_est ?? 120;
-      }
-    }
-    const activeMsgs = compactedTokens > 0 ? messageList.slice(-4) : messageList;
-    const historyTokens = activeMsgs.reduce(
-      (sum, m) => sum + Math.ceil(((m.content?.length ?? 0) + (m.reasoning?.length ?? 0)) / 4),
-      0,
-    );
-    const totalTokens = systemTokens + skillsTokens + pinnedFilesTokens + historyTokens + compactedTokens;
-    const utilizationPct = Math.min(100, Math.round((totalTokens / Math.max(1, limitTokens)) * 1000) / 10);
-    const status: ContextBudgetView['status'] = utilizationPct >= 80 ? 'critical' : utilizationPct >= 55 ? 'warn' : 'healthy';
-    return {
-      limitTokens,
-      systemTokens,
-      skillsTokens,
-      pinnedFilesTokens,
-      historyTokens,
-      compactedTokens,
-      totalTokens,
-      utilizationPct,
-      status,
-    };
-  }, [activeSession?.model_override, sessionContextList, discoveredSkills, messageList]);
+  const contextBudget = useMemo<ContextBudgetView>(
+    () => buildContextBudgetView(activeSession?.model_override, sessionContextList, discoveredSkills, messageList),
+    [activeSession?.model_override, sessionContextList, discoveredSkills, messageList],
+  );
 
   const activeSkillsCount = useMemo(() => {
     const disabledSkills = new Set(
@@ -1307,72 +1206,10 @@ function TaksalIDE() {
   const cmdApplyVerifiedChatPatch = page.useCommand('applyVerifiedChatPatch');
   const [autoRepairRunning, setAutoRepairRunning] = useState(false);
   const [autoRepairDigest, setAutoRepairDigest] = useState<string | null>(null);
-  async function handleRunAutoRepairLoop(targetFile?: string) {
-    if (!activeSession) return;
-    setAutoRepairRunning(true);
-    setAutoRepairDigest(null);
-    try {
-      const out = await cmdRunAutoRepairLoop.run(
-        { id: activeSession.id },
-        {
-          ...(targetFile ? { target_file: targetFile } : {}),
-          max_attempts: 3,
-          auto_rollback: true,
-        },
-        { quiet: true },
-      );
-      if (out.status === 'applied' && out.output) {
-        setAutoRepairDigest(out.output.digest);
-        notify(out.output.status === 'passed' ? 'good' : 'info', out.output.digest);
-        void handleRunTestSuite(targetFile);
-      } else {
-        notify('bad', out.status === 'refused' ? out.message : 'Auto-Repair loop failed.');
-      }
-    } finally {
-      setAutoRepairRunning(false);
-    }
-  }
-  async function handleApplyVerifiedChatPatch(block: {
-    readonly filePath: string;
-    readonly content: string;
-    readonly snippetFingerprint: string;
-  }): Promise<boolean> {
-    if (!focusedWorkspace) return false;
-    const out = await cmdApplyVerifiedChatPatch.run(
-      { id: focusedWorkspace.id },
-      {
-        file_path: block.filePath,
-        new_content: block.content,
-        ...(activeSession ? { session_id: activeSession.id } : {}),
-      },
-      { quiet: true },
-    );
-    if (out.status === 'applied' && out.output) {
-      notify('good', out.output.message);
-      void cmdRefreshDiff.run({ id: focusedWorkspace.id }, {}, { quiet: true });
-      if (loadedFile?.path === block.filePath) {
-        void loadWorkspaceFile(focusedWorkspace.id, block.filePath);
-      }
-      return true;
-    }
-    notify('bad', out.status === 'refused' ? out.message : `Failed to apply patch to ${block.filePath}.`);
-    return false;
-  }
+
   const [remoteCompanionInfo, setRemoteCompanionInfo] = useState<RemoteCompanionInfoUi | null>(null);
   const [remoteCompanionLoading, setRemoteCompanionLoading] = useState(false);
-  function handleRefreshRemoteCompanion() {
-    setRemoteCompanionLoading(true);
-    const activePort =
-      typeof window !== 'undefined' && window.location.port ? Number(window.location.port) || 4111 : 4111;
-    void cmdInspectRemoteCompanion
-      .run({}, { port: activePort }, { quiet: true })
-      .then((out) => {
-        if (out.status === 'applied' && out.output?.info_json) {
-          setRemoteCompanionInfo(JSON.parse(out.output.info_json) as RemoteCompanionInfoUi);
-        }
-      })
-      .finally(() => setRemoteCompanionLoading(false));
-  }
+
   const cmdDiscoverGithubRepos = page.useCommand('discoverGithubRepos');
   const cmdToggleWatchRepo = page.useCommand('toggleWatchRepository');
   const cmdRegisterGithubRepo = page.useCommand('registerGithubRepo');
@@ -1527,42 +1364,7 @@ function TaksalIDE() {
   const [hygieneSweeping, setHygieneSweeping] = useState(false);
   const [shippingPr, setShippingPr] = useState(false);
   const [diagnosticsByWs, setDiagnosticsByWs] = useState<Record<number, DiagnosticsReportView>>({});
-  const handleRunDiagnostics = async (workspaceId: number, diagOpts?: { readonly silent?: boolean }) => {
-    const execDiag = async () => {
-      const out = await cmdInspectDiagnostics.run({ id: workspaceId }, {});
-      if (out.status === 'applied' && out.output) {
-        let items: DiagnosticItemView[] = [];
-        try {
-          const parsed = JSON.parse(out.output.items_json || '[]') as unknown;
-          if (Array.isArray(parsed)) items = parsed as DiagnosticItemView[];
-        } catch {
-          items = [];
-        }
-        setDiagnosticsByWs((prev) => ({
-          ...prev,
-          [workspaceId]: {
-            ok: Boolean(out.output.ok),
-            command: out.output.command,
-            exitCode: out.output.exit_code,
-            durationMs: out.output.duration_ms,
-            errorCount: out.output.error_count,
-            warningCount: out.output.warning_count,
-            items,
-            summary: out.output.summary,
-          },
-        }));
-        if (!diagOpts?.silent) {
-          notify(out.output.ok ? 'good' : 'bad', out.output.summary);
-        }
-      }
-      return out;
-    };
-    if (diagOpts?.silent) {
-      await execDiag().catch(() => undefined);
-      return;
-    }
-    await runAction(execDiag);
-  };
+
   const [repoMemoryEntries, setRepoMemoryEntries] = useState<readonly RepoMemoryEntryView[]>([]);
   const [repoPersonas, setRepoPersonas] = useState<readonly AgentPersonaView[]>([]);
   const [worktreeConflicts, setWorktreeConflicts] = useState<readonly ConflictedFileView[]>([]);
@@ -1574,191 +1376,63 @@ function TaksalIDE() {
   const [savingRoutingPolicy, setSavingRoutingPolicy] = useState(false);
   const [analyticsReport, setAnalyticsReport] = useState<WorkspaceAnalyticsView | null>(null);
   const [routingPolicy, setRoutingPolicy] = useState<SmartRoutingPolicyView | null>(null);
-  const loadWorkspaceAnalytics = async (daysOverride?: number) => {
-    const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!targetRepoId) return;
-    const d = daysOverride ?? analyticsDays;
-    setAnalyticsLoading(true);
-    try {
-      const res = await cmdInspectAnalytics.run({ id: targetRepoId }, { days: d });
-      if (res.status === 'applied' && res.output) {
-        try {
-          setAnalyticsReport(JSON.parse(res.output.report_json) as WorkspaceAnalyticsView);
-        } catch {
-          // ignore
-        }
-        try {
-          setRoutingPolicy(JSON.parse(res.output.policy_json) as SmartRoutingPolicyView);
-        } catch {
-          // ignore
-        }
-      }
-    } finally {
-      setAnalyticsLoading(false);
-    }
-  };
-  const handleSaveRoutingPolicy = async (patch: {
-    preset: RoutingPresetView;
-    dailyUsdCap: number;
-    budgetStepDownPct: number;
-  }) => {
-    const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!targetRepoId) return;
-    setSavingRoutingPolicy(true);
-    try {
-      const res = await cmdUpdateRoutingPolicy.run(
-        { id: targetRepoId },
-        {
-          preset: patch.preset,
-          daily_usd_cap: patch.dailyUsdCap,
-          budget_step_down_pct: patch.budgetStepDownPct,
-        },
-      );
-      if (res.status === 'applied' && res.output) {
-        try {
-          setRoutingPolicy(JSON.parse(res.output.policy_json) as SmartRoutingPolicyView);
-        } catch {
-          // ignore
-        }
-        notify('good', res.output.message);
-      }
-    } finally {
-      setSavingRoutingPolicy(false);
-    }
-  };
-  const [visualDiffStatus, setVisualDiffStatus] = useState<VisualDiffStatusView | null>(null);
-  const [workflowTemplates, setWorkflowTemplates] = useState<
-    readonly {
-      readonly slug: string;
-      readonly name: string;
-      readonly description: string;
-      readonly source: 'builtin' | 'repo';
-      readonly nodes: readonly { readonly id: string; readonly title: string; readonly role: string }[];
-    }[]
-  >([
-    {
-      slug: 'fix-ci-and-pr',
-      name: 'Fix CI & Open PR',
-      description: 'Diagnose failing CI logs, apply minimal fix in worktree, run tests, and review diff.',
-      source: 'builtin',
-      nodes: [
-        { id: 'triage', title: 'Triage CI logs', role: 'researcher' },
-        { id: 'patch', title: 'Implement minimal fix', role: 'coder' },
-        { id: 'audit', title: 'Grounded Pre-PR Review', role: 'reviewer' },
-      ],
-    },
-    {
-      slug: 'feature-parallel-swarm',
-      name: 'Feature Spec → Parallel Code & Review',
-      description: 'Research first, run parallel backend + UI coders on disjoint files, then run unified review.',
-      source: 'builtin',
-      nodes: [
-        { id: 'spec', title: 'Map architecture', role: 'researcher' },
-        { id: 'backend', title: 'Server logic & tests', role: 'coder' },
-        { id: 'frontend', title: 'UI & E2E polish', role: 'coder' },
-        { id: 'review', title: 'Cross-cutting review', role: 'reviewer' },
-      ],
-    },
-  ]);
-  useEffect(() => {
-    if (mainTab !== 'routines') return;
-    const targetRepoId = focusedRepo?.id ?? repoList[0]?.id;
-    if (!targetRepoId) return;
-    let active = true;
-    void cmdListWorkflowTemplates.run({ id: targetRepoId }, {}).then((res) => {
-      if (!active || res.status !== 'applied' || !res.output) return;
-      try {
-        const parsed = JSON.parse(res.output.templates_json || '[]') as typeof workflowTemplates;
-        if (Array.isArray(parsed) && parsed.length > 0) setWorkflowTemplates(parsed);
-      } catch {
-        // ignore parse error
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [mainTab, focusedRepo?.id, repoList[0]?.id]);
+
+  const {
+    visualDiffStatus, setVisualDiffStatus,
+    workflowTemplates, setWorkflowTemplates,
+    bulkSessionMode, setBulkSessionMode,
+    selectedSessionIds, setSelectedSessionIds,
+    bulkFileMode, setBulkFileMode,
+    selectedFileKeys, setSelectedFileKeys,
+    commitHistoryOpen, setCommitHistoryOpen,
+    commitHistoryLoading, setCommitHistoryLoading,
+    commitHistoryList, setCommitHistoryList,
+    selectedCommitDiff, setSelectedCommitDiff,
+    blameOpen, setBlameOpen,
+    blameLoading, setBlameLoading,
+    blameLines, setBlameLines,
+    terminalRunning, setTerminalRunning,
+    expandedHunksByFile, setExpandedHunksByFile,
+    patchPasteText, setPatchPasteText,
+    patchCheckNote, setPatchCheckNote,
+    interruptedStepBySession, setInterruptedStepBySession,
+    aiReviewByWs, setAiReviewByWs,
+    runningAiReview, setRunningAiReview,
+    externalMcpProbes, setExternalMcpProbes,
+    probingMcp, setProbingMcp,
+    evalReport, setEvalReport,
+    runningEval, setRunningEval,
+    checkpointsOpen, setCheckpointsOpen,
+    checkpointsList, setCheckpointsList,
+    acpTurnsList, setAcpTurnsList,
+    checkpointsLoading, setCheckpointsLoading,
+    rewindingCheckpointId, setRewindingCheckpointId,
+    termCwdByWs, setTermCwdByWs,
+    termLocationsByWs, setTermLocationsByWs,
+    doctorOpen, setDoctorOpen,
+    doctorLoading, setDoctorLoading,
+    signingInTarget, setSigningInTarget,
+    doctorReport, setDoctorReport,
+    stagedFilesByWs, setStagedFilesByWs,
+    stashCountByWs, setStashCountByWs,
+    autoWatchDiff, setAutoWatchDiff,
+    externalDiskChangePending, setExternalDiskChangePending,
+    chatMoreOpen, setChatMoreOpen,
+    diffMoreOpen, setDiffMoreOpen,
+    shortcutsOpen, setShortcutsOpen,
+    workflowDispatches, setWorkflowDispatches,
+    activeActionArtifacts, setActiveActionArtifacts,
+    discoveredContextPacks, setDiscoveredContextPacks,
+    discoveredDbHooks, setDiscoveredDbHooks,
+    discoveredPorts, setDiscoveredPorts,
+    procTelemetry, setProcTelemetry,
+  } = useWorkbenchPanelState();
+
   const bulkArchiveSession = useBulkCommand<{ readonly id: number }>('archiveSession');
   const bulkApproveRequest = useBulkCommand<{ readonly id: number }>('approveRequest');
   const bulkDenyRequest = useBulkCommand<{ readonly id: number }>('denyRequest');
   const bulkGitOp = useBulkCommand<{ readonly id: number; readonly path: string }>('runGitWorktreeOp');
-  const [bulkSessionMode, setBulkSessionMode] = useState(false);
-  const [selectedSessionIds, setSelectedSessionIds] = useState<number[]>([]);
-  const [bulkFileMode, setBulkFileMode] = useState(false);
-  const [selectedFileKeys, setSelectedFileKeys] = useState<string[]>([]);
-  const [commitHistoryOpen, setCommitHistoryOpen] = useState(false);
-  const [commitHistoryLoading, setCommitHistoryLoading] = useState(false);
-  const [commitHistoryList, setCommitHistoryList] = useState<
-    readonly {
-      readonly sha: string;
-      readonly shortSha: string;
-      readonly subject: string;
-      readonly author: string;
-      readonly relativeDate: string;
-    }[]
-  >([]);
-  const [selectedCommitDiff, setSelectedCommitDiff] = useState<{
-    readonly sha: string;
-    readonly subject: string;
-    readonly stat: string;
-    readonly patch: string;
-  } | null>(null);
-  const [blameOpen, setBlameOpen] = useState(false);
-  const [blameLoading, setBlameLoading] = useState(false);
-  const [blameLines, setBlameLines] = useState<
-    readonly { readonly line: number; readonly shortSha: string; readonly author: string; readonly date: string; readonly summary: string }[]
-  >([]);
-  const [terminalRunning, setTerminalRunning] = useState(false);
-  const [expandedHunksByFile, setExpandedHunksByFile] = useState<Record<string, boolean>>({});
-  const [patchPasteText, setPatchPasteText] = useState('');
-  const [patchCheckNote, setPatchCheckNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const [interruptedStepBySession, setInterruptedStepBySession] = useState<
-    Record<
-      number,
-      {
-        readonly prompt: string;
-        readonly stepNumber: number;
-        readonly lastTool: string | null;
-        readonly reason: string;
-      } | null
-    >
-  >({});
-  const [aiReviewByWs, setAiReviewByWs] = useState<
-    Record<
-      number,
-      {
-        readonly summary: string;
-        readonly highCount: number;
-        readonly mediumCount: number;
-        readonly lowCount: number;
-        readonly findings: readonly {
-          readonly file: string;
-          readonly line: number;
-          readonly severity: 'high' | 'medium' | 'low';
-          readonly category: string;
-          readonly title: string;
-          readonly detail: string;
-          readonly suggestedFix: string;
-        }[];
-      }
-    >
-  >({});
-  const [runningAiReview, setRunningAiReview] = useState(false);
-  const [externalMcpProbes, setExternalMcpProbes] = useState<readonly ExternalMcpProbeView[] | null>(null);
-  const [probingMcp, setProbingMcp] = useState(false);
-  const [evalReport, setEvalReport] = useState<SessionEvalReportView | null>(null);
-  const [runningEval, setRunningEval] = useState(false);
-  const [checkpointsOpen, setCheckpointsOpen] = useState(false);
-  const [checkpointsList, setCheckpointsList] = useState<readonly WorktreeCheckpointView[]>([]);
-  const [checkpointsLoading, setCheckpointsLoading] = useState(false);
-  const [rewindingCheckpointId, setRewindingCheckpointId] = useState<string | null>(null);
-  const [termCwdByWs, setTermCwdByWs] = useState<Record<number, string>>({});
-  const [termLocationsByWs, setTermLocationsByWs] = useState<Record<number, readonly ParsedTerminalLocation[]>>({});
   const lastMidTurnDiffRefreshRef = useRef<{ count: number; ts: number }>({ count: 0, ts: 0 });
-  const [doctorOpen, setDoctorOpen] = useState(false);
-  const [doctorLoading, setDoctorLoading] = useState(false);
-  const [signingInTarget, setSigningInTarget] = useState<string | null>(null);
-  const [doctorReport, setDoctorReport] = useState<EnvironmentDoctorViewReport | null>(null);
   const [optimisticTurn, setOptimisticTurn, submittedTurns] = useSessionValue<{
     readonly sessionId: number;
     readonly prompt: string;
@@ -1789,87 +1463,11 @@ function TaksalIDE() {
       document.removeEventListener('visibilitychange', acknowledge);
     };
   }, [visibleChatId, updates, taskLoading, messages.isPending, messages.isFetching, messageList, markUpdate]);
-  const [stagedFilesByWs, setStagedFilesByWs] = useState<Record<number, readonly string[]>>({});
-  const [stashCountByWs, setStashCountByWs] = useState<Record<number, number>>({});
-  const [autoWatchDiff, setAutoWatchDiff] = useState(false);
-  const [chatMoreOpen, setChatMoreOpen] = useState(false);
-  const [diffMoreOpen, setDiffMoreOpen] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  useEffect(() => {
-    if (!chatMoreOpen && !diffMoreOpen) return;
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        setChatMoreOpen(false);
-        setDiffMoreOpen(false);
-      }
-    };
-    const onPointerDown = (ev: PointerEvent) => {
-      const target = ev.target as HTMLElement | null;
-      if (target && target.closest('.tk-popover-wrap')) return;
-      setChatMoreOpen(false);
-      setDiffMoreOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('pointerdown', onPointerDown);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('pointerdown', onPointerDown);
-    };
-  }, [chatMoreOpen, diffMoreOpen]);
+
+
   const doctorAutoCheckedRef = useRef(false);
 
-  const [workflowDispatches, setWorkflowDispatches] = useState<
-    readonly {
-      readonly file: string;
-      readonly name: string;
-      readonly source: string;
-      readonly inputs: readonly {
-        readonly name: string;
-        readonly description: string;
-        readonly defaultValue: string;
-        readonly type: string;
-      }[];
-    }[]
-  >([]);
-  const [activeActionArtifacts, setActiveActionArtifacts] = useState<
-    readonly {
-      readonly id: number;
-      readonly name: string;
-      readonly sizeBytes: number;
-      readonly expired: boolean;
-      readonly downloadUrl: string;
-    }[]
-  >([]);
-  const [discoveredContextPacks, setDiscoveredContextPacks] = useState<
-    readonly {
-      readonly slug: string;
-      readonly name: string;
-      readonly description: string;
-      readonly files: readonly string[];
-      readonly filePath: string;
-    }[]
-  >([]);
-  const [discoveredDbHooks, setDiscoveredDbHooks] = useState<
-    readonly {
-      readonly workspaceId: number;
-      readonly repoAlias: string;
-      readonly name: string;
-      readonly kind: string;
-      readonly command: string;
-      readonly source: string;
-    }[]
-  >([]);
-  const [discoveredPorts, setDiscoveredPorts] = useState<
-    readonly {
-      readonly port: number;
-      readonly pid: number | null;
-      readonly processName: string;
-      readonly previewUrl: string;
-    }[]
-  >([]);
-  const [procTelemetry, setProcTelemetry] = useState<
-    Record<number, { readonly pid: number; readonly cpuPct: number; readonly memMb: number }>
-  >({});
+
 
   const toastTimerRef = useRef<number | null>(null);
   const notify = (tone: 'good' | 'bad' | 'info', text: string) => {
@@ -2222,43 +1820,17 @@ function TaksalIDE() {
     return one ? [one] : [activeAttached[0]!];
   }, [activeAttached, scopedWorkspaceId]);
 
-  const multiRepoFilePatches = useMemo<MultiRepoFilePatch[]>(() => {
-    const out: MultiRepoFilePatch[] = [];
-    for (const item of scopedWorkspacesForDiff) {
-      const raw =
-        scopedDiffOverride && scopedDiffOverride.workspaceId === item.workspaceId && diffScope !== 'working'
-          ? scopedDiffOverride.patch
-          : extractPatchFromDiffSummary(item.diffSummary);
-      const sliced = splitUnifiedPatchByFile(raw);
-      for (const f of sliced) {
-        out.push({
-          ...f,
-          workspaceId: item.workspaceId,
-          repoAlias: item.alias,
-          shortRepo: item.shortLabel,
-          key: `${item.workspaceId}:${f.path}`,
-        });
-      }
-    }
-    return out;
-  }, [scopedWorkspacesForDiff, scopedDiffOverride, diffScope]);
+  const multiRepoFilePatches = useMemo<MultiRepoFilePatch[]>(
+    () => buildMultiRepoFilePatches(scopedWorkspacesForDiff, scopedDiffOverride, diffScope),
+    [scopedWorkspacesForDiff, scopedDiffOverride, diffScope],
+  );
 
   const reviewFileTree = useMemo(
     () => buildCompactReviewTree(multiRepoFilePatches),
     [multiRepoFilePatches],
   );
 
-  const totalDiffStats = useMemo(() => {
-    let files = 0;
-    let insertions = 0;
-    let deletions = 0;
-    for (const item of scopedWorkspacesForDiff) {
-      files += item.filesChanged;
-      insertions += item.insertions;
-      deletions += item.deletions;
-    }
-    return { files, insertions, deletions };
-  }, [scopedWorkspacesForDiff]);
+  const totalDiffStats = useMemo(() => buildTotalDiffStats(scopedWorkspacesForDiff), [scopedWorkspacesForDiff]);
 
   const activeDiffSelection =
     multiRepoFilePatches.find((f) => f.key === selectedDiffFile || f.path === selectedDiffFile) ??
@@ -2278,50 +1850,10 @@ function TaksalIDE() {
     [multiRepoFilePatches, viewedFiles],
   );
 
-  const fileOverlapsByKey = useMemo(() => {
-    if (!activeSession) return {} as Record<string, { otherSessions: readonly { sessionId: number; sessionTitle: string; sessionStatus: string; workspaceId: number; branch: string }[] }>;
-    const inputs: {
-      sessionId: number;
-      sessionTitle: string;
-      sessionStatus: string;
-      repositoryId: number;
-      workspaceId: number;
-      branch: string;
-      changedPaths: string[];
-    }[] = [];
-    for (const sess of sessionList) {
-      if (sess.archived) continue;
-      const att = attachedBySession.get(sess.id) ?? [];
-      for (const item of att) {
-        const ws = workspaceById.get(item.workspaceId);
-        if (!ws) continue;
-        const patchText = extractPatchFromDiffSummary(item.diffSummary);
-        const changedPaths = extractChangedPathsFromPatch(patchText);
-        if (changedPaths.length === 0) continue;
-        inputs.push({
-          sessionId: sess.id,
-          sessionTitle: sess.title,
-          sessionStatus: sess.status,
-          repositoryId: ws.repository_id,
-          workspaceId: ws.id,
-          branch: ws.branch,
-          changedPaths,
-        });
-      }
-    }
-    const rawOverlaps = computeFileOverlaps(activeSession.id, inputs);
-    const byFileKey: Record<
-      string,
-      { otherSessions: readonly { sessionId: number; sessionTitle: string; sessionStatus: string; workspaceId: number; branch: string }[] }
-    > = {};
-    for (const fileItem of multiRepoFilePatches) {
-      const ws = workspaceById.get(fileItem.workspaceId);
-      if (!ws) continue;
-      const hit = rawOverlaps[`${ws.repository_id}:${fileItem.path}`];
-      if (hit) byFileKey[fileItem.key] = { otherSessions: hit.otherSessions };
-    }
-    return byFileKey;
-  }, [activeSession?.id, sessionList, attachedBySession, workspaceById, multiRepoFilePatches]);
+  const fileOverlapsByKey = useMemo(
+    () => buildFileOverlapsByKey(activeSession?.id, sessionList, attachedBySession, workspaceById, multiRepoFilePatches),
+    [activeSession?.id, sessionList, attachedBySession, workspaceById, multiRepoFilePatches],
+  );
 
   const overlapCount = Object.keys(fileOverlapsByKey).length;
 
@@ -2466,141 +1998,21 @@ function TaksalIDE() {
   // Thread messages merged with live SSE stream (active approvals are owned by the pinned ComposerDock banner).
   const [showInlineTools, setShowInlineTools] = useState(true);
 
-  const persistedThreadMessages = useMemo<AgentThreadMessage[]>(() => {
-    const primaryModel = activeSession?.model_override || 'claude-sonnet-4-6';
-    return messageList.map((m) => {
-      const isUserOrSteer = m.role === 'user' || m.role === 'steer';
-      const role: AgentThreadMessage['role'] =
-        m.role === 'steer' ? 'steer' : m.role === 'user' ? 'user' : m.role === 'system' ? 'system' : 'assistant';
-      const showModel = !isUserOrSteer && Boolean(m.model_used) && m.model_used !== primaryModel;
-      let timestamp: string | undefined;
-      if (m.created_at) {
-        const d = new Date(String(m.created_at));
-        if (!Number.isNaN(d.getTime())) {
-          timestamp = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        }
-      }
-      return {
-        id: String(m.id),
-        role,
-        content: m.content,
-        reasoning: !isUserOrSteer && m.reasoning ? m.reasoning : undefined,
-        model: showModel ? m.model_used || undefined : undefined,
-        timestamp,
-        toolCalls:
-          showInlineTools && !isUserOrSteer && m.tool_name
-            ? m.tool_name
-                .split(',')
-                .map((t) => t.trim())
-                .filter(Boolean)
-                .map((tool, tIdx) => ({
-                  id: `${m.id}-t-${tIdx}`,
-                  name: tool,
-                  status: 'completed' as const,
-                }))
-            : undefined,
-      };
-    });
-  }, [messageList, activeSession?.model_override, showInlineTools]);
+  const persistedThreadMessages = useMemo<AgentThreadMessage[]>(
+    () => buildPersistedThreadMessages(messageList, activeSession?.model_override, showInlineTools),
+    [messageList, activeSession?.model_override, showInlineTools],
+  );
 
-  const threadMessages = useMemo(() => {
-    const hasOptimistic = Boolean(optimisticTurn && activeSession && optimisticTurn.sessionId === activeSession.id);
-    const baseMessages = hasOptimistic
-      ? [
-          ...persistedThreadMessages,
-          {
-            id: `optimistic-user-${optimisticTurn!.sessionId}`,
-            role: 'user' as const,
-            content: optimisticTurn!.prompt,
-          },
-        ]
-      : persistedThreadMessages;
-    const hasLiveTurn =
-      activeSession?.status === 'running' ||
-      stream.turnStatus === 'streaming' ||
-      (stream.status === 'streaming' &&
-        (Boolean(stream.text) || Boolean(stream.reasoning) || stream.toolCalls.length > 0));
-    if (!hasLiveTurn) {
-      if (hasOptimistic) {
-        return [
-          ...baseMessages,
-          {
-            id: `optimistic-assistant-${optimisticTurn!.sessionId}`,
-            role: 'assistant' as const,
-            content: '',
-            streaming: true,
-          },
-        ];
-      }
-      return baseMessages;
-    }
-    const merged = mergeStreamingTurn(baseMessages, stream, {
-      id: activeSession ? `stream-${activeSession.id}` : 'stream',
-      model: activeSession?.model_override || undefined,
-    });
-    const last = merged[merged.length - 1];
-    if (last && last.role === 'assistant') {
-      return [...merged.slice(0, -1), { ...last, streaming: true }];
-    }
-    return [
-      ...merged,
-      {
-        id: activeSession ? `stream-${activeSession.id}` : 'stream',
-        role: 'assistant' as const,
-        content: '',
-        streaming: true,
-      },
-    ];
-  }, [persistedThreadMessages, optimisticTurn, stream, activeSession?.id, activeSession?.status, activeSession?.model_override]);
+  const threadMessages = useMemo(
+    () => mergeThreadMessagesWithLiveStream(persistedThreadMessages, optimisticTurn, stream, activeSession),
+    [persistedThreadMessages, optimisticTurn, stream, activeSession?.id, activeSession?.status, activeSession?.model_override],
+  );
 
   const [messageOrigin, setMessageOrigin] = useState<HTMLElement | null>(null);
   const [lineTarget, setLineTarget] = useState<{ key: string; line: number }>();
   useEffect(() => { setMessageOrigin(null); setLineTarget(undefined); }, [activeSession?.id]);
 
-  function handleOpenThreadRawFileRef(rawRef: string) {
-    setMessageOrigin(document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    const parsed = extractFileRefFromCodeSpan(rawRef);
-    if (parsed) {
-      handleOpenThreadFileRef(parsed.path, parsed.line);
-      return;
-    }
-    handleOpenThreadFileRef(rawRef);
-  }
 
-  function handleOpenThreadFileRef(filePath: string, line?: number, workspaceId?: number) {
-    const normalized = filePath.replace(/^\.\//, '');
-    const matches = multiRepoFilePatches.filter(p =>
-      (!workspaceId || workspaceId === p.workspaceId) && (p.path === normalized || p.path.endsWith(`/${normalized}`)));
-    if (matches.length > 1) {
-      notify('info', 'Multiple matches. Choose the repository and file in Changed files.');
-      setShowDiffPane(true);
-      setReviewPane('diff');
-      setFilesRailOpen(true);
-      return;
-    }
-    const matchedPatch = matches[0];
-    setMainTab('workspace');
-    setShowDiffPane(true);
-    if (matchedPatch) {
-      setCollapsedDiffFiles(prev => ({ ...prev, [matchedPatch.key]: false }));
-      setLineTarget({ key: matchedPatch.key, line: line ?? 0 });
-      setScopedWorkspaceId(matchedPatch.workspaceId);
-      setReviewPane('diff');
-      setSelectedDiffFile(matchedPatch.key);
-      setDiffShowAllStacked(false);
-      notify('info', `Focused ${matchedPatch.path} in Diff`);
-      return;
-    }
-    const targetWsId = workspaceId ?? focusedWorkspace?.id;
-    const resolvedPath = normalized;
-    if (targetWsId) {
-      setScopedWorkspaceId(targetWsId);
-      setFileBrowserTab('all');
-      setReviewPane('code');
-      void loadWorkspaceFile(targetWsId, resolvedPath);
-      notify('info', `Opened ${resolvedPath}${line ? `:${line}` : ''} in Code`);
-    }
-  }
 
   const planViewSteps = useMemo<PlanStep[]>(
     () =>
@@ -2613,52 +2025,9 @@ function TaksalIDE() {
     [planStepList],
   );
 
-  const toolCallItems = useMemo<ToolCallRecord[]>(() => {
-    const fromDb: ToolCallRecord[] = toolCallList.map((t) => {
-      let parsedInput: Readonly<Record<string, unknown>> | undefined;
-      if (t.input_json) {
-        try {
-          const raw = JSON.parse(t.input_json) as unknown;
-          parsedInput =
-            raw && typeof raw === 'object' && !Array.isArray(raw)
-              ? (raw as Record<string, unknown>)
-              : { value: raw };
-        } catch {
-          parsedInput = { raw: t.input_json };
-        }
-      }
-      return {
-        id: String(t.id),
-        name: t.tool_name,
-        label: t.label || undefined,
-        status: t.status as ToolCallRecord['status'],
-        input: parsedInput,
-        output: t.output_preview || undefined,
-        durationMs: t.duration_ms ?? undefined,
-        startedAt: String(t.created_at),
-      };
-    });
-    const live = streamStateToToolCalls(stream);
-    return [...live, ...fromDb];
-  }, [toolCallList, stream]);
+  const toolCallItems = useMemo<ToolCallRecord[]>(() => buildToolCallItems(toolCallList, stream), [toolCallList, stream]);
 
-  const modelOptions = useMemo<ModelOption[]>(() => {
-    const doctorByKey = new Map((doctorReport?.items ?? []).map((c) => [c.id, c.connection === 'unverified' ? 'unverified' : c.status]));
-    return providerList.map((p) => {
-      const prov = p.provider.toLowerCase();
-      let readiness = p.status === 'rate_limited' ? 'cooling' : p.status;
-      if (p.status === 'ready') {
-        const check = doctorByKey.get(providerCheck(prov, p.api_key_env));
-        readiness = !doctorReport ? 'checking' : check === 'ready' ? 'ready' : check && check !== 'unverified' ? 'setup needed' : 'unverified';
-      }
-      return {
-        id: String(p.id),
-        label: p.name.replace(/\s*\([^)]*\)\s*/g, '').trim() || p.name,
-        tier: readiness,
-        disabled: p.status === 'disabled',
-      };
-    });
-  }, [providerList, doctorReport]);
+  const modelOptions = useMemo<ModelOption[]>(() => buildModelOptions(providerList, doctorReport), [providerList, doctorReport]);
 
   const [checkout, setCheckout] = useState<{ id: number; status: CheckoutStatus | null }>();
   const checkoutId = focusedWorkspace?.id;
@@ -2693,36 +2062,10 @@ function TaksalIDE() {
     return sessionList.find((s) => Boolean(s.race_group))?.race_group ?? null;
   }, [activeSession?.race_group, sessionList]);
 
-  const raceCandidates = useMemo<RaceCandidate[]>(() => {
-    if (!raceGroupName) return [];
-    const racers = sessionList.filter((s) => s.race_group === raceGroupName);
-    return racers.map((r) => {
-      const ws = workspaceById.get(r.workspace_id);
-      const acct = providerList.find((p) => p.id === r.provider_account_id);
-      const summary = ws?.diff_summary?.split('\n').slice(0, 4).join('\n') || 'Isolated worktree ready for inspection.';
-      const status: RaceCandidate['status'] =
-        r.status === 'failed' ? 'failed' : r.status === 'running' ? 'running' : 'completed';
-      return {
-        id: String(ws?.id ?? r.id),
-        label: r.title,
-        model: r.model_override || acct?.model_id || 'taksal-local',
-        branch: ws?.branch,
-        status,
-        summary,
-        filesChanged: ws?.files_changed ?? 0,
-        insertions: ws?.insertions ?? 0,
-        deletions: ws?.deletions ?? 0,
-        tokens: r.tokens_used ?? 0,
-        checks: [
-          { label: 'Worktree', passed: Boolean(ws) },
-          {
-            label: 'Approvals',
-            passed: r.status !== 'awaiting_approval' && r.status !== 'failed',
-          },
-        ],
-      };
-    });
-  }, [raceGroupName, sessionList, workspaceById, providerList]);
+  const raceCandidates = useMemo<RaceCandidate[]>(
+    () => buildRaceCandidates(raceGroupName, sessionList, workspaceById, providerList),
+    [raceGroupName, sessionList, workspaceById, providerList],
+  );
 
   const raceWinnerId = useMemo(() => {
     const winner = workspaceList.find((w) => Boolean(w.is_race_winner));
@@ -2734,117 +2077,23 @@ function TaksalIDE() {
   };
 
   // Single unified sidebar session tree (no filter tabs — search filters live across the whole tree).
-  const matchedSessions = useMemo(() => {
-    const q = sidebarQuery.trim().toLowerCase();
+  const matchedSessions = useMemo(
+    () =>
+      filterMatchedSessions(
+        sessionList,
+        sidebarQuery,
+        attachedBySession,
+        selectedProjectId,
+        workspaceById,
+        sessionLabel,
+      ),
+    [sessionList, sidebarQuery, attachedBySession, selectedProjectId, workspaceById, draftsBySession, submittedTurns],
+  );
 
-    const matches = (s: (typeof sessionList)[number]): boolean => {
-      if (selectedProjectId !== 'all') {
-        const attached = attachedBySession.get(s.id) ?? [];
-        const matchesRepo = attached.some((a) => {
-          const ws = workspaceById.get(a.workspaceId);
-          return ws?.repository_id === selectedProjectId;
-        });
-        if (!matchesRepo) return false;
-      }
-      if (!q) return true;
-      const attached = attachedBySession.get(s.id) ?? [];
-      const repoText = attached.map((a) => `${a.alias} ${a.branch}`).join(' ').toLowerCase();
-      return (
-        sessionLabel(s).toLowerCase().includes(q) ||
-        workspaceById.get(s.workspace_id)?.worktree_path?.toLowerCase().includes(q) ||
-        s.agent_role.toLowerCase().includes(q) ||
-        (s.race_group ?? '').toLowerCase().includes(q) ||
-        (s.model_override ?? '').toLowerCase().includes(q) ||
-        repoText.includes(q)
-      );
-    };
-
-    const matchedIds = new Set(sessionList.filter(matches).map((s) => s.id));
-    // Include parents of matched subagents so the tree hierarchy stays intact.
-    for (const s of sessionList) {
-      if (matchedIds.has(s.id) && s.parent_session_id) {
-        matchedIds.add(s.parent_session_id);
-      }
-    }
-
-    return sessionList
-      .filter((s) => matchedIds.has(s.id))
-      .sort((a, b) => {
-        const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
-        if (pinDiff !== 0) return pinDiff;
-        const statusScore = (st: string) => (st === 'awaiting_approval' ? 3 : st === 'running' ? 2 : 1);
-        const sDiff = statusScore(b.status) - statusScore(a.status);
-        if (sDiff !== 0) return sDiff;
-        return String(b.updated_at).localeCompare(String(a.updated_at));
-      });
-  }, [sessionList, sidebarQuery, attachedBySession, selectedProjectId, workspaceById, draftsBySession, submittedTurns]);
-
-  const sidebarTree = useMemo(() => {
-    const visibleIds = new Set(matchedSessions.map((s) => s.id));
-    const childrenByParent = new Map<number, typeof matchedSessions>();
-    const roots: typeof matchedSessions = [];
-
-    for (const s of matchedSessions) {
-      if (s.parent_session_id && visibleIds.has(s.parent_session_id)) {
-        const arr = childrenByParent.get(s.parent_session_id) ?? [];
-        arr.push(s);
-        childrenByParent.set(s.parent_session_id, arr);
-      } else {
-        roots.push(s);
-      }
-    }
-
-    const activeRoots = roots.filter((s) => !s.archived);
-    const archivedRoots = roots.filter((s) => Boolean(s.archived));
-    const pinnedRoots = activeRoots.filter((s) => Boolean(s.pinned));
-    const unpinnedRoots = activeRoots.filter((s) => !s.pinned);
-
-    // Group competing sessions sharing a race_group into collapsible Race tree nodes.
-    const raceBuckets = new Map<string, typeof matchedSessions>();
-    for (const s of unpinnedRoots) {
-      if (s.race_group) {
-        const arr = raceBuckets.get(s.race_group) ?? [];
-        arr.push(s);
-        raceBuckets.set(s.race_group, arr);
-      }
-    }
-    const groupedRaceNames = new Set(
-      Array.from(raceBuckets.entries())
-        .filter(([, arr]) => arr.length >= 2)
-        .map(([name]) => name),
-    );
-    const raceGroups = Array.from(groupedRaceNames).map((name) => ({
-      name,
-      sessions: raceBuckets.get(name) ?? [],
-    }));
-    const regularRoots = unpinnedRoots.filter((s) => !s.race_group || !groupedRaceNames.has(s.race_group));
-
-    return {
-      pinnedRoots,
-      regularRoots,
-      raceGroups,
-      archivedRoots,
-      childrenByParent,
-      totalCount: matchedSessions.length,
-    };
-  }, [matchedSessions]);
+  const sidebarTree = useMemo(() => buildSidebarTree(matchedSessions), [matchedSessions]);
 
   // Observed sessions (explicitly watched + auto-suggested running/needs_you sessions in Observe tab).
-  const observedSessions = useMemo(() => {
-    const explicit = watchedSessionIds
-      .map((id) => sessionList.find((s) => s.id === id))
-      .filter((s): s is (typeof sessionList)[number] => Boolean(s));
-    if (explicit.length > 0) return explicit.slice(0, 4);
-    // In Observe tab with no manual pins yet, show up to 4 active/recent sessions automatically!
-    const candidates = sessionList
-      .filter((s) => !s.archived)
-      .sort((a, b) => {
-        const score = (x: (typeof sessionList)[number]) =>
-          x.status === 'running' ? 3 : x.status === 'awaiting_approval' ? 2 : x.parent_session_id ? 1 : 0;
-        return score(b) - score(a);
-      });
-    return candidates.slice(0, 4);
-  }, [watchedSessionIds, sessionList]);
+  const observedSessions = useMemo(() => selectObservedSessions(watchedSessionIds, sessionList), [watchedSessionIds, sessionList]);
 
   const backgroundWatchedSessions = useMemo(
     () =>
@@ -2943,68 +2192,7 @@ function TaksalIDE() {
     setModal('attach_repo');
   }
 
-  async function handleSyncGithubPr(wsId = focusedWorkspace?.id) {
-    if (!wsId) return;
-    setSyncingPr(true);
-    try {
-      const outcome = await cmdSyncGithubPr.run({ id: wsId }, { import_comments: true });
-      if (outcome.status === 'applied' && outcome.output) {
-        const out = outcome.output;
-        setPrByWorkspace((prev) => ({
-          ...prev,
-          [wsId]: {
-            prNumber: out.pr_number,
-            prUrl: out.pr_url,
-            prState: out.pr_state,
-            reviewDecision: out.review_decision,
-            ciOverall: out.ci_overall,
-            ciPassed: out.ci_passed,
-            ciFailed: out.ci_failed,
-            ciPending: out.ci_pending,
-            ahead: out.ahead,
-            behind: out.behind,
-            checks: out.checks,
-            note: out.message,
-          },
-        }));
-        notify('info', out.message);
-      } else if (outcome.status === 'refused') {
-        notify('bad', outcome.message);
-      }
-    } catch (err) {
-      notify('bad', err instanceof Error ? err.message : String(err));
-    } finally {
-      setSyncingPr(false);
-    }
-  }
 
-  async function handleAskAgentToFixCi() {
-    if (!focusedWorkspace || !activeSession) return;
-    const prState = prByWorkspace[focusedWorkspace.id];
-    const failingNames = (prState?.checks ?? [])
-      .filter((c) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED'].includes(c.conclusion.toUpperCase()))
-      .map((c) => c.name);
-    setBusy(true);
-    try {
-      const logOutcome = await cmdFetchFailedCi.run({ id: focusedWorkspace.id }, {});
-      const excerpt =
-        logOutcome.status === 'applied' && logOutcome.output?.excerpt ? logOutcome.output.excerpt : '';
-      const prompt = [
-        `Fix the failing GitHub CI checks on branch \`${focusedWorkspace.branch}\` (${focusedRepo?.slug ?? focusedWorkspace.name}).`,
-        failingNames.length > 0 ? `Failing checks: ${failingNames.join(', ')}` : '',
-        excerpt ? `\nFailed CI log tail:\n\`\`\`\n${excerpt.slice(0, 2600)}\n\`\`\`` : '',
-        '\nInspect the failure, apply the minimal fix, and re-run tests to verify.',
-      ]
-        .filter(Boolean)
-        .join('\n');
-      setComposerText(prompt);
-      setMainTab('workspace');
-      setShowChatPane(true);
-      notify('info', 'Loaded failing CI logs into composer — review and press Send.');
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function searchTasks(query: string, offset: number) {
     if (!activeSession) throw Error('No session available.');
@@ -3014,25 +2202,7 @@ function TaksalIDE() {
     return result.output;
   }
 
-  function handleAddToChat(snippet: CodeSelectionSnippet) {
-    const range = snippet.startLine === snippet.endLine ? `L${snippet.startLine}` : `L${snippet.startLine}-${snippet.endLine}`;
-    const label = `${snippet.path}:${range}`;
-    setAttachments((prev) => {
-      if (prev.some((a) => a.label === label)) return prev;
-      return [
-        ...prev,
-        {
-          id: `${label}-${Date.now()}`,
-          label,
-          path: snippet.path,
-          range,
-          text: snippet.text.slice(0, 220),
-        },
-      ];
-    });
-    setShowChatPane(true);
-    notify('info', `Attached ${label} to chat composer.`);
-  }
+
 
   const {
     handleSearchCode,
@@ -3091,50 +2261,7 @@ function TaksalIDE() {
     );
   }, [loadedFile, editingFile, draftFileContent]);
 
-  function handleCodeSurfaceKeyDown(ev: ReactKeyboardEvent<HTMLDivElement>) {
-    if (ev.nativeEvent.isComposing) return;
-    if (!ev.shiftKey && !ev.altKey && (ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'i') {
-      ev.preventDefault();
-      ev.stopPropagation();
-      setInlineEditState((prev) => (prev ? null : { startLine: 1 }));
-      return;
-    }
-    if (!editingFile) return;
-    if (ev.key === 'Tab' && inlineCompletion?.insertText && !ev.shiftKey && !ev.metaKey && !ev.ctrlKey) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const snippet = inlineCompletion.insertText;
-      setDraftFileContent((prev) => `${prev}${snippet}`);
-      setInlineCompletion(null);
-      return;
-    }
-    if (ev.key === 'Escape' && inlineCompletion) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      setInlineCompletion(null);
-      return;
-    }
-    if (ev.altKey && (ev.key === '\\' || ev.code === 'Backslash')) {
-      ev.preventDefault();
-      void handleRequestInlineComplete();
-    }
-  }
 
-  function handleCodeSurfaceClick(ev: ReactMouseEvent<HTMLDivElement>) {
-    if (!ev.metaKey && !ev.ctrlKey) return;
-    const sym = extractClickedIdentifierFromMouseEvent(ev);
-    if (!sym) return;
-    ev.preventDefault();
-    if (ev.shiftKey) {
-      setSearchQuery(sym);
-      setMainTab('search');
-      void handleSearchCode(sym, 'attached');
-      notify('info', `Finding references for ${sym}…`);
-      return;
-    }
-    setRenamePreview(null);
-    void handleInspectSymbolDefinition(sym);
-  }
 
   // Wave 102: Preview, GitHub inspection, Doctor, CLI sign-in, git ops, terminal & bulk actions hook.
   const {
@@ -3243,208 +2370,9 @@ function TaksalIDE() {
     setImageAttachments([]);
   }
 
-  async function handleComposerSubmit(raw: string, fromComposer = false) {
-    if (draftConflict) return notify('info', 'Compare drafts before sending.');
-    if (activeSession?.archived || taskLoading) return;
-    if (!activeSession) {
-      notify('bad', 'Select or start a session first.');
-      return;
-    }
-    const text = raw.trim();
-    if (!text && !attachments.length) return;
 
-    // Mode commands change the session. Keep the rest of the prompt as an editable
-    // draft and never send it implicitly, especially after a permission change.
-    const access = /^\/(plan|ask|sandbox|auto|full-access)(?:\s+|$)/.exec(text);
-    if (access) {
-      const mode = access[1] === 'full-access' ? 'full' : access[1] === 'plan' ? 'plan' : access[1] === 'ask' ? 'ask' : 'auto';
-      if (await setSessionAccess(mode)) {
-        setComposerText(current => current.trim() === text ? text.slice(access[0].length) : current);
-      }
-      return;
-    }
-    if (text.startsWith('/steer ')) {
-      const directive = text.slice('/steer '.length).trim();
-      if (directive.length >= 3) {
-        setComposerText('');
-        await runAction(() => cmdSteerSession.run({ id: activeSession.id }, { directive }));
-      }
-      return;
-    }
-    if (text === '/fork') {
-      setComposerText('');
-      openForkModal(activeSession);
-      return;
-    }
-    if (text === '/add-repo') {
-      setComposerText('');
-      openAttachRepoModal();
-      return;
-    }
-    if (text === '/pr') {
-      setComposerText('');
-      openPrModal(isMultiRepoSession);
-      return;
-    }
-    if (text.startsWith('/rename ')) {
-      const nextTitle = text.slice('/rename '.length).trim();
-      if (nextTitle) {
-        setComposerText('');
-        await runAction(() => cmdRenameSession.run({ id: activeSession.id }, { title: nextTitle }));
-      }
-      return;
-    }
-    if (text === '/commit') {
-      setComposerText('');
-      setModal('commit');
-      return;
-    }
-    if (text === '/merge') {
-      setComposerText('');
-      openMergeModal(focusedWorkspace);
-      return;
-    }
-    if (text === '/context' || text === '/skills') {
-      setComposerText('');
-      void handleOpenContextSkills(text === '/skills' ? 'skills' : 'context');
-      return;
-    }
-    if (text === '/capture') {
-      setComposerText('');
-      setMainTab('workspace');
-      setShowDiffPane(true);
-      setReviewPane('preview');
-      void handleCaptureViewports();
-      return;
-    }
-    if (text === '/verify') {
-      setComposerText('');
-      setBottomTab('verify');
-      setBottomCollapsed(false);
-      void handleRunVerification();
-      return;
-    }
-    if (text === '/routines') {
-      setComposerText('');
-      setMainTab('routines');
-      return;
-    }
-    if (text === '/github') {
-      setComposerText('');
-      setMainTab('github');
-      return;
-    }
-    if (text === '/connectors') {
-      setComposerText('');
-      setMainTab('connectors');
-      return;
-    }
-    if (text === '/cluster' || text === '/observe') {
-      setComposerText('');
-      setMainTab('observe');
-      return;
-    }
-    if (text === '/doctor' || text === '/env' || text === '/setup') {
-      setComposerText('');
-      setDoctorOpen(true);
-      void handleRunDoctor();
-      return;
-    }
-    if (text === '/rewind' || text === '/checkpoints') {
-      setComposerText('');
-      void handleOpenCheckpoints();
-      return;
-    }
-    if (text.startsWith('/spawn ') || text.startsWith('/review ')) {
-      const isReview = text.startsWith('/review ');
-      const brief = text.replace(/^\/(spawn|review)\s+/, '').trim();
-      setSubRole(isReview ? 'reviewer' : 'coder');
-      setSubTitle(isReview ? 'Diff review sub-agent' : 'Delegated coder sub-agent');
-      setSubPrompt(brief);
-      setComposerText('');
-      setModal('subagent');
-      return;
-    }
 
-    if (activeSession.status === 'awaiting_approval' || activeSessionApprovals.length) {
-      notify('info', 'Review the pending action first. Your draft is saved.');
-      return;
-    }
-    const fullText = fromComposer ? composePrompt(text, attachments, imageAttachments) : text;
-    const error = promptError(fullText, isRunning);
-    if (error) return notify('bad', error);
-    if (fromComposer) clearComposer();
-    const accepted = await dispatchPrompt(fullText, fromComposer ? raw : undefined, !!(attachments.length || imageAttachments.length));
-    if (!accepted && fromComposer) {
-      // A later draft may already be in progress while the request was pending.
-      setComposerText(next => [raw, next].filter(Boolean).join('\n'));
-      setAttachments(next => [...attachments, ...next]);
-      setImageAttachments(next => [...imageAttachments, ...next]);
-    }
-  }
 
-  async function dispatchPrompt(fullText: string, draft?: string, reattach = false): Promise<boolean> {
-    if (!activeSession) return false;
-    const id = activeSession.id;
-    if (isRunning) {
-      return Boolean(await runAction(() => cmdSteerSession.run({ id }, { directive: fullText })));
-    }
-    queuePaused.current.delete(id);
-    setSetupAccount(null);
-    const pendingKey = scope + 'pending.' + id;
-    if (draft !== undefined) saveLocal(pendingKey, JSON.stringify({ draft, reattach }));
-    setOptimisticTurn({
-      sessionId: id,
-      prompt: fullText,
-      modelLabel: activeSession.model_override ||
-        modelOptions.find(m => Number(m.id) === activeSession.provider_account_id)?.label || 'assistant',
-      startedAt: Date.now(),
-    });
-    try {
-      const result = await runAction(async () => {
-        const response = await cmdSendPrompt.run({ id }, { prompt: fullText }, { quiet: true });
-        if (response.status === 'refused' && /needs sign-in|is unavailable/.test(response.message)) setSetupAccount(activeSession.provider_account_id);
-        return response;
-      }, undefined, id);
-      // A lost response cannot authorize sending the next message.
-      const confirmed = result?.status === 'applied' && typeof result.output?.awaiting_approval === 'boolean';
-      if (!confirmed || result.output.awaiting_approval || result.output.cancelled) queuePaused.current.add(id);
-      if (!confirmed) markUpdate(id, 'Check draft');
-      else if (!result.output.awaiting_approval && !result.output.cancelled) markUpdate(id, 'Ready');
-      if (result && !confirmed) notify('info', 'No turn result received. Check the conversation before resending.');
-      return confirmed;
-    } finally {
-      if (draft !== undefined) saveLocal(pendingKey, null);
-      setOptimisticTurn(null);
-    }
-  }
-
-  async function handleCancelActiveTurn() {
-    if (!activeSession) return;
-    queuePaused.current.add(activeSession.id);
-    const out = await runAction(() => cmdCancelTurn.run({ id: activeSession.id }, {}));
-    if (out?.status === 'applied' && out.output?.cancelled) {
-      setOptimisticTurn(null);
-    }
-  }
-
-  useEffect(() => {
-    if (!autoWatchDiff || !focusedWorkspace?.id || busy) return;
-    const wsId = focusedWorkspace.id;
-    const id = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void cmdRefreshDiff.run({ id: wsId }, {});
-      }
-    }, 6000);
-    return () => window.clearInterval(id);
-  }, [autoWatchDiff, focusedWorkspace?.id, busy]);
-
-  useEffect(() => {
-    if (doctorAutoCheckedRef.current) return;
-    if (!repoList[0]?.id) return;
-    doctorAutoCheckedRef.current = true;
-    void handleRunDoctor(true);
-  }, [repoList[0]?.id]);
 
   // Wave 90: Commit history, blame, hunk ops & replay/patch export hook.
   const {
@@ -3500,221 +2428,17 @@ function TaksalIDE() {
     [checkpointsList, messageList],
   );
 
-  // Silently hydrate checkpoints on session switch so per-turn diff chips render without opening the modal.
-  useEffect(() => {
-    if (!activeSession) return;
-    let cancelled = false;
-    void cmdListCheckpoints.run({ id: activeSession.id }, {}).then((res) => {
-      if (cancelled || res.status !== 'applied' || !res.output) return;
-      try {
-        const parsed = JSON.parse(res.output.checkpoints_json) as WorktreeCheckpointView[];
-        if (Array.isArray(parsed)) setCheckpointsList(parsed);
-      } catch {
-        // ignore parse errors
-      }
-    }).catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [activeSession?.id, activeSession?.turns_count]);
 
-  const activeQueuedPrompts = activeSession ? queuedPromptsBySession[activeSession.id] ?? [] : [];
-  const activeAutoVerifyEnabled = activeSession ? Boolean(autoVerifyBySession[activeSession.id]) : false;
 
-  const handleQueueFollowup = (text: string) => {
-    if (draftConflict) return notify('info', 'Compare drafts before sending.');
-    if (!activeSession || !text.trim()) return;
-    if (activeQueuedPrompts.length >= 8) return notify('bad', 'Queue full. Remove a follow-up to add another.');
-    const prompt = composePrompt(text, attachments, imageAttachments);
-    const error = promptError(prompt);
-    if (error) return notify('bad', error);
-    const item: QueuedFollowupItem = {
-      id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      text: prompt,
-      draft: text,
-      reattach: !!(attachments.length || imageAttachments.length),
-    };
-    setQueuedPromptsBySession((prev) => ({
-      ...prev,
-      [activeSession.id]: [...(prev[activeSession.id] ?? []), item],
-    }));
-    clearComposer();
-  };
 
-  const handleRemoveQueuedFollowup = (id: string) => {
-    if (!activeSession) return;
-    setQueuedPromptsBySession((prev) => ({
-      ...prev,
-      [activeSession.id]: (prev[activeSession.id] ?? []).filter((q) => q.id !== id),
-    }));
-  };
 
-  const handleMoveQueuedFollowupUp = (id: string) => {
-    if (!activeSession) return;
-    setQueuedPromptsBySession((prev) => {
-      const list = [...(prev[activeSession.id] ?? [])];
-      const idx = list.findIndex((q) => q.id === id);
-      if (idx <= 0) return prev;
-      const tmp = list[idx - 1]!;
-      list[idx - 1] = list[idx]!;
-      list[idx] = tmp;
-      return { ...prev, [activeSession.id]: list };
-    });
-  };
 
-  const runQueuedFollowup = async (id: string) => {
-    const target = activeQueuedPrompts.find(q => q.id === id);
-    if (!activeSession || !target || taskLoading || activeSession.archived) return;
-    if (target.review) {
-      setComposerText(text => [text, target.text].filter(Boolean).join('\n'));
-      handleRemoveQueuedFollowup(id);
-      if (target.reattach) notify('info', 'Select your attachments again before sending.');
-      return;
-    }
-    const error = promptError(target.text, isRunning);
-    if (error) return notify('bad', error);
-    handleRemoveQueuedFollowup(id);
-    if (!await dispatchPrompt(target.text, target.draft, target.reattach)) {
-      setQueuedPromptsBySession(prev => ({
-        ...prev, [sid]: [target, ...(prev[sid] ?? [])],
-      }));
-    }
-  };
-
-  // A submitted turn may finish in one response without ever publishing 'running'.
-  useEffect(() => {
-    if (!activeSession) return;
-    const sid = activeSession.id;
-    if (isRunning) {
-      prevRunningStateRef.current[sid] = true;
-      return;
-    }
-    if (busy || !prevRunningStateRef.current[sid]) return;
-    prevRunningStateRef.current[sid] = false;
-
-    if (queuePaused.current.has(sid) && activeSession.status !== 'awaiting_approval') return;
-    // Wave 44.4: Soft audio chime + optional desktop alert on turn settle / approval pause.
-    const needsApproval = activeSession.status === 'awaiting_approval';
-    if (notifyChimePref.audioEnabled) {
-      playTurnCompleteChime(needsApproval ? 'approval' : 'done');
-    }
-    if (notifyChimePref.desktopEnabled) {
-      fireDesktopTurnAlert(
-        needsApproval ? `Needs Approval — ${activeSession.title}` : `Turn Complete — ${activeSession.title}`,
-        needsApproval
-          ? 'An agent action is waiting for your approval in Taksal.'
-          : 'Your coding turn finished and is ready to review.',
-      );
-    }
-
-    if (activeSession.status !== 'idle' || activeSession.last_error || queuePaused.current.has(sid)) return;
-    const nextItem = queuedPromptsBySession[sid]?.[0];
-    if (nextItem?.review) return;
-    if (nextItem) {
-      autoVerifyAttemptsRef.current[sid] = 0;
-      void runQueuedFollowup(nextItem.id);
-      return;
-    }
-
-    // 2. Bounded Auto-Verify & Self-Heal (max 2 passes per turn) if enabled for this session.
-    if (autoVerifyBySession[sid] && focusedWorkspace && totalDiffStats.files > 0 && !autoVerifyRunning) {
-      const attempts = autoVerifyAttemptsRef.current[sid] ?? 0;
-      if (attempts >= 2) return;
-      setAutoVerifyRunning(true);
-      void (async () => {
-        try {
-          const out = await cmdInspectDiagnostics.run({ id: focusedWorkspace.id }, {});
-          if (out.status === 'applied' && out.output) {
-            let items: DiagnosticItemView[] = [];
-            try {
-              const parsed = JSON.parse(out.output.items_json || '[]') as unknown;
-              if (Array.isArray(parsed)) items = parsed as DiagnosticItemView[];
-            } catch {
-              items = [];
-            }
-            setDiagnosticsByWs((prev) => ({
-              ...prev,
-              [focusedWorkspace.id]: {
-                ok: Boolean(out.output.ok),
-                command: out.output.command,
-                exitCode: out.output.exit_code,
-                durationMs: out.output.duration_ms,
-                errorCount: out.output.error_count,
-                warningCount: out.output.warning_count,
-                items,
-                summary: out.output.summary,
-              },
-            }));
-            if (out.output.ok) {
-              autoVerifyAttemptsRef.current[sid] = 0;
-              notify('good', `Auto-Verify passed: ${out.output.summary}`);
-            } else {
-              const nextAttempt = attempts + 1;
-              autoVerifyAttemptsRef.current[sid] = nextAttempt;
-              const excerpt =
-                items.length > 0
-                  ? items
-                      .slice(0, 12)
-                      .map((it) => `${it.file}:${it.line} [${it.severity}] ${it.message}`)
-                      .join('\n')
-                  : out.output.summary;
-              notify(
-                'info',
-                `Auto-Verify caught ${out.output.error_count} error(s) — launching self-heal pass ${nextAttempt}/2…`,
-              );
-              await cmdSendPrompt.run(
-                { id: sid },
-                {
-                  prompt: buildAutoVerifyFixPrompt({
-                    summary: out.output.summary,
-                    diagnosticsExcerpt: excerpt,
-                    attempt: nextAttempt,
-                    maxAttempts: 2,
-                  }),
-                },
-              );
-            }
-          }
-        } finally {
-          setAutoVerifyRunning(false);
-        }
-      })();
-    }
-  }, [
-    activeSession?.id,
-    activeSession?.status,
-    busy,
-    isRunning,
-    queuedPromptsBySession,
-    autoVerifyBySession,
-    focusedWorkspace?.id,
-    totalDiffStats.files,
-    autoVerifyRunning,
-  ]);
-
-  const handlePinTracebackFrames = (frames: readonly ParsedTracebackFrame[]) => {
-    if (frames.length === 0) return;
-    setAttachments((prev) => {
-      const existing = new Set(prev.map((a) => a.label));
-      const additions: ComposerAttachment[] = [];
-      for (const fr of frames) {
-        const label = `${fr.path}:L${fr.line}`;
-        if (existing.has(label)) continue;
-        existing.add(label);
-        additions.push({
-          id: `tb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          label,
-          path: fr.path,
-          range: `L${fr.line}`,
-          text: `Traceback reference: ${fr.path}:${fr.line}${fr.column ? `:${fr.column}` : ''}`,
-        });
-      }
-      return [...prev, ...additions].slice(-12);
-    });
-    notify('good', `Pinned ${frames.length} traceback file reference(s) to composer context.`);
-  };
 
   const {
+    watchConnected,
+    watchPaused,
+    lastWatchChangeAt,
+    toggleWatchPaused,
     handleOpenInExternalEditor,
     handleShipPr,
     handleScanWorktrees,
@@ -3749,6 +2473,15 @@ function TaksalIDE() {
     setMainTab: (tab) => setMainTab(tab),
     setShowDiffPane,
     setReviewPane: (pane) => setReviewPane(pane),
+    onWorktreeDiskChange: (wsId) => {
+      if (loadedFile && loadedFile.workspaceId === wsId) {
+        if (editingFile && draftFileContent !== loadedFile.content) {
+          setExternalDiskChangePending(true);
+        } else {
+          void loadWorkspaceFile(wsId, loadedFile.path);
+        }
+      }
+    },
     commands: {
       cmdOpenInExternalEditor,
       cmdDraftPrProofBody,
@@ -3760,44 +2493,63 @@ function TaksalIDE() {
     },
   });
 
-  // Checkpoint inspection, rewind, branch/stash, handoff, PR proof, multi-repo sync & PR draft review extracted to `useWorkbenchCheckpointsAndGitOps` (Wave 98).
-
-  async function handleSavePromptTemplate(input: { readonly name: string; readonly description: string; readonly body: string }) {
-    const targetRepoId = focusedWorkspace?.repository_id ?? focusedRepo?.id ?? repoList[0]?.id;
-    if (!targetRepoId) return;
-    const res = await cmdSavePromptTemplate.run({ id: targetRepoId }, {
-      name: input.name,
-      description: input.description,
-      body: input.body,
-    });
-    if (res.status === 'applied' && res.output) {
-      try {
-        const parsed = JSON.parse(res.output.templates_json) as PromptTemplateUiItem[];
-        if (Array.isArray(parsed)) setPromptTemplates(parsed);
-      } catch {
-        // ignore
+  async function handleCheckoutGithubRef(ref: ParsedGithubUrlRef) {
+    if (ref.kind === 'pull') {
+      const matchedPr = githubPrList.find((p) => p.pr_number === ref.number);
+      if (matchedPr) {
+        await runAction(async () => {
+          const out = await cmdOpenPrInWorkbench.run({ id: matchedPr.id }, { intent: 'review' });
+          if (out.status === 'applied' && out.output?.session_id) {
+            setSessionParam(out.output.session_id);
+            setMainTab('workspace');
+            setShowDiffPane(true);
+            setReviewPane('diff');
+            notify('good', `Checked out PR #${ref.number} into Diff Review.`);
+          }
+          return out;
+        });
+        return;
       }
-      notify(res.output.ok ? 'good' : 'bad', res.output.message);
     }
+    const targetRepo = focusedRepo ?? repoList[0];
+    if (!targetRepo) {
+      notify('info', 'Attach a repository first to check out a GitHub PR/Issue worktree.');
+      return;
+    }
+    const branchSlug = `${ref.kind === 'pull' ? 'pr' : 'issue'}-${ref.number}-${Date.now().toString(36).slice(-4)}`;
+    await runAction(async () => {
+      const wsRes = await cmdCreateWorkspace.run(
+        { id: targetRepo.id },
+        { name: `${ref.kind === 'pull' ? 'PR' : 'Issue'} #${ref.number}`, branch: branchSlug },
+      );
+      if (wsRes.status === 'applied' && wsRes.output?.workspace_id) {
+        const sessRes = await cmdStartSession.run(
+          { id: wsRes.output.workspace_id },
+          {
+            title: `${ref.kind === 'pull' ? 'Review PR' : 'Implement Issue'} #${ref.number} (${ref.label})`.slice(0, 120),
+            permission_mode: 'ask',
+            runtime_kind: 'native',
+          },
+        );
+        if (sessRes.status === 'applied' && sessRes.output?.session_id) {
+          setSessionParam(sessRes.output.session_id);
+          setMainTab('workspace');
+          setShowDiffPane(true);
+          setReviewPane('diff');
+          setComposerText(buildGithubUrlPrompt(ref));
+          notify('good', `Created isolated worktree ${branchSlug} for ${ref.label}.`);
+        }
+        return sessRes;
+      }
+      return wsRes;
+    });
   }
 
-  useEffect(() => {
-    const targetRepoId = focusedWorkspace?.repository_id ?? focusedRepo?.id ?? repoList[0]?.id;
-    if (!targetRepoId) return;
-    let cancelled = false;
-    void cmdListPromptTemplates.run({ id: targetRepoId }, {}).then((res) => {
-      if (cancelled || res.status !== 'applied' || !res.output) return;
-      try {
-        const parsed = JSON.parse(res.output.templates_json) as PromptTemplateUiItem[];
-        if (Array.isArray(parsed)) setPromptTemplates(parsed);
-      } catch {
-        // ignore
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [focusedWorkspace?.repository_id, focusedRepo?.id, repoList.length]);
+  // Checkpoint inspection, rewind, branch/stash, handoff, PR proof, multi-repo sync & PR draft review extracted to `useWorkbenchCheckpointsAndGitOps` (Wave 98).
+
+
+
+
 
   const activeBranchSnapshot = focusedWorkspace ? branchSnapshotByWs[focusedWorkspace.id] ?? null : null;
 
@@ -3855,6 +2607,7 @@ function TaksalIDE() {
     setCheckpointsOpen,
     setCheckpointsLoading,
     setCheckpointsList,
+    setAcpTurnsList,
     setRewindingCheckpointId,
     setInterruptedStepBySession,
     setBranchDrawerLoading,
@@ -3952,50 +2705,11 @@ function TaksalIDE() {
     cmdManageWorklistTasks,
   });
 
-  useEffect(() => {
-    if (!focusedWorkspace?.id) return;
-    let cancelled = false;
-    void cmdWorktreeBranchStash.run({ id: focusedWorkspace.id }, { op: 'list' }).then((res) => {
-      if (cancelled || res.status !== 'applied' || !res.output) return;
-      try {
-        const snap = JSON.parse(res.output.snapshot_json) as WorktreeBranchStashSnapshot;
-        setBranchSnapshotByWs((prev) => ({ ...prev, [focusedWorkspace.id]: snap }));
-      } catch {
-        // ignore
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [focusedWorkspace?.id, focusedWorkspace?.branch]);
+
 
   // `handleSubmitLocalPrReviewDraft` and `handleRewindCheckpoint` provided by `useWorkbenchCheckpointsAndGitOps` above.
 
-  // Auto-refresh Pierre diff mid-turn when a mutating tool completes on the live SSE stream (debounced 2.5s).
-  useEffect(() => {
-    if (!focusedWorkspace) return;
-    const completedMutating = stream.toolCalls.filter(
-      (t) =>
-        t.status === 'completed' &&
-        (t.name === 'write_file' ||
-          t.name === 'edit_file' ||
-          t.name === 'apply_patch' ||
-          t.name === 'run_shell' ||
-          t.name === 'external_mcp_call'),
-    ).length;
-    if (completedMutating === 0) {
-      lastMidTurnDiffRefreshRef.current.count = 0;
-      return;
-    }
-    const nowMs = Date.now();
-    if (
-      completedMutating > lastMidTurnDiffRefreshRef.current.count &&
-      nowMs - lastMidTurnDiffRefreshRef.current.ts > 2500
-    ) {
-      lastMidTurnDiffRefreshRef.current = { count: completedMutating, ts: nowMs };
-      void cmdRefreshDiff.run({ id: focusedWorkspace.id }, {});
-    }
-  }, [stream.toolCalls, focusedWorkspace?.id]);
+
 
   // Wave 90: Preview, Services, Verification, Skills, MCP, Eval & Context Hygiene hook.
   const {
@@ -4111,6 +2825,204 @@ function TaksalIDE() {
     );
   };
 
+  // Wave 117: Diagnostics, analytics, auto-repair, GitHub PR sync, code surface & mention ops hook.
+  const {
+    handleRunAutoRepairLoop,
+    handleApplyVerifiedChatPatch,
+    handleRefreshRemoteCompanion,
+    handleRunDiagnostics,
+    loadWorkspaceAnalytics,
+    handleSaveRoutingPolicy,
+    handleOpenThreadFileRef,
+    handleOpenThreadRawFileRef,
+    handleSyncGithubPr,
+    handleAskAgentToFixCi,
+    handleAddToChat,
+    handleCodeSurfaceKeyDown,
+    handleCodeSurfaceClick,
+    handlePinTracebackFrames,
+    handleSavePromptTemplate,
+    handlePickMention,
+  } = useWorkbenchDiagnosticsAndOps({
+    activeSession,
+    focusedWorkspace,
+    focusedRepo,
+    fallbackRepoId: repoList[0]?.id,
+    loadedFile,
+    editingFile,
+    inlineCompletion,
+    composerText,
+    analyticsDays,
+    multiRepoFilePatches,
+    prByWorkspace,
+    sessionProcessList,
+    livingSpecGoal: livingSpecState?.goal,
+    notify,
+    runAction,
+    loadWorkspaceFile,
+    handleRunTestSuite,
+    handleSearchCode,
+    handleInspectSymbolDefinition,
+    handleRequestInlineComplete,
+    handleUpsertContext,
+    handleLivingSpecSteering,
+    setAutoRepairRunning,
+    setAutoRepairDigest,
+    setRemoteCompanionLoading,
+    setRemoteCompanionInfo,
+    setDiagnosticsByWs,
+    setAnalyticsLoading,
+    setAnalyticsReport,
+    setRoutingPolicy,
+    setSavingRoutingPolicy,
+    setSyncingPr,
+    setPrByWorkspace,
+    setBusy,
+    setComposerText,
+    setMainTab,
+    setShowChatPane,
+    setShowDiffPane,
+    setReviewPane,
+    setFilesRailOpen,
+    setFileBrowserTab,
+    setScopedWorkspaceId,
+    setSelectedDiffFile,
+    setDiffShowAllStacked,
+    setCollapsedDiffFiles,
+    setMessageOrigin,
+    setLineTarget,
+    setAttachments,
+    setInlineEditState,
+    setDraftFileContent,
+    setInlineCompletion,
+    setSearchQuery,
+    setRenamePreview,
+    setPromptTemplates,
+    commands: {
+      cmdRunAutoRepairLoop,
+      cmdApplyVerifiedChatPatch,
+      cmdRefreshDiff,
+      cmdInspectRemoteCompanion,
+      cmdInspectDiagnostics,
+      cmdInspectAnalytics,
+      cmdUpdateRoutingPolicy,
+      cmdSyncGithubPr,
+      cmdFetchFailedCi,
+      cmdSavePromptTemplate,
+      cmdQueryCodeIntelligence,
+    },
+  });
+
+  // Wave 117: Composer submission, follow-up queue & turn-settle chime/auto-verify hook.
+  const {
+    activeQueuedPrompts,
+    activeAutoVerifyEnabled,
+    handleComposerSubmit,
+    handleCancelActiveTurn,
+    handleQueueFollowup,
+    handleRemoveQueuedFollowup,
+    handleMoveQueuedFollowupUp,
+    runQueuedFollowup,
+  } = useWorkbenchTurnFlow({
+    scope,
+    sid,
+    activeSession,
+    focusedWorkspace,
+    isMultiRepoSession,
+    draftConflict,
+    taskLoading,
+    isRunning,
+    busy,
+    activeSessionApprovalsLength: activeSessionApprovals.length,
+    attachments,
+    imageAttachments,
+    modelOptions,
+    queuedPromptsBySession,
+    autoVerifyBySession,
+    autoVerifyRunning,
+    totalDiffFiles: totalDiffStats.files,
+    notifyChimePref,
+    queuePaused,
+    prevRunningStateRef,
+    autoVerifyAttemptsRef,
+    notify,
+    runAction,
+    markUpdate,
+    clearComposer,
+    setSessionAccess,
+    openForkModal,
+    openAttachRepoModal,
+    openPrModal,
+    openMergeModal,
+    handleOpenContextSkills,
+    handleCaptureViewports,
+    handleRunVerification,
+    handleRunDoctor,
+    handleOpenCheckpoints,
+    setComposerText,
+    setAttachments,
+    setImageAttachments,
+    setSetupAccount,
+    setOptimisticTurn,
+    setModal,
+    setMainTab,
+    setShowDiffPane,
+    setReviewPane,
+    setBottomTab,
+    setBottomCollapsed,
+    setDoctorOpen,
+    setSubRole,
+    setSubTitle,
+    setSubPrompt,
+    setQueuedPromptsBySession,
+    setAutoVerifyRunning,
+    setDiagnosticsByWs,
+    commands: {
+      cmdSteerSession,
+      cmdRenameSession,
+      cmdSendPrompt,
+      cmdCancelTurn,
+      cmdInspectDiagnostics,
+    },
+  });
+
+  // Wave 117: Background hydration, palette focus-trap & popover dismissal effects.
+  useWorkbenchHydrationEffects({
+    paletteOpen,
+    setPaletteOpen,
+    setTaskQuery,
+    chatMoreOpen,
+    diffMoreOpen,
+    setChatMoreOpen,
+    setDiffMoreOpen,
+    mainTab,
+    focusedRepoId: focusedRepo?.id,
+    fallbackRepoId: repoList[0]?.id,
+    repoListLength: repoList.length,
+    activeSessionId: activeSession?.id,
+    activeSessionTurnsCount: activeSession?.turns_count,
+    focusedWorkspaceId: focusedWorkspace?.id,
+    focusedWorkspaceRepoId: focusedWorkspace?.repository_id,
+    focusedWorkspaceBranch: focusedWorkspace?.branch,
+    autoWatchDiff,
+    busy,
+    streamToolCalls: stream.toolCalls,
+    doctorAutoCheckedRef,
+    lastMidTurnDiffRefreshRef,
+    handleRunDoctor,
+    setWorkflowTemplates,
+    setCheckpointsList,
+    setPromptTemplates,
+    setBranchSnapshotByWs,
+    commands: {
+      cmdListWorkflowTemplates,
+      cmdListCheckpoints,
+      cmdListPromptTemplates,
+      cmdWorktreeBranchStash,
+      cmdRefreshDiff,
+    },
+  });
+
   // Command palette (⌘K) with frecency ranking (Wave 46.1 / extracted Wave 52).
   const { paletteItems, handlePaletteSelect } = useWorkbenchCommandPalette({
     resolvedTheme,
@@ -4131,6 +3043,7 @@ function TaksalIDE() {
     focusedWorkspace,
     focusedRepoName: focusedRepo?.name ?? null,
     activeDiffFile: selectedDiffFile ? selectedDiffFile.split(':').slice(1).join(':') : loadedFile?.path ?? null,
+    composerText,
     doctorSummary: doctorReport ? { readyCount: doctorReport.readyCount, totalCount: doctorReport.totalCount } : null,
     promptTemplates,
     jumpSessions: sessionList
@@ -4154,6 +3067,7 @@ function TaksalIDE() {
       setComposerText(expanded);
       notify('info', `Inserted /${slug} prompt template.`);
     },
+    onCheckoutGithubRef: (ref) => void handleCheckoutGithubRef(ref),
     onJumpSession: id => resumeSession(id),
     onJumpWorkspace: (workspaceId) => {
       setScopedWorkspaceId(workspaceId);
@@ -4244,173 +3158,21 @@ function TaksalIDE() {
   const focusedPrUrl = focusedPrState?.prUrl || focusedWorkspace?.pr_url || '';
   const focusedPrNumber = focusedPrState?.prNumber || extractPrNumber(focusedPrUrl);
 
-  const composerMentionCandidates = useMemo<ComposerMentionCandidate[]>(() => {
-    const out: ComposerMentionCandidate[] = [
-      {
-        id: 'm-codebase',
-        kind: 'codebase',
-        token: '@codebase',
-        label: 'Semantic Codebase',
-        detail: 'BM25 + import-graph auto-pack top relevant files for this prompt',
-      },
-      {
-        id: 'm-spec',
-        kind: 'spec',
-        token: '@spec',
-        label: 'Living Shared Spec',
-        detail: '.taksal/spec.md goal, shared contracts & open acceptance checks',
-      },
-      {
-        id: 'm-diff',
-        kind: 'diff',
-        token: '@diff',
-        label: 'Active Diff',
-        detail: `${multiRepoFilePatches.length} modified file(s) across attached worktrees`,
-      },
-      {
-        id: 'm-pr',
-        kind: 'pr',
-        token: '@pr',
-        label: 'Active PR & CI',
-        detail: focusedPrState ? `PR #${focusedPrState.prNumber ?? ''} (${focusedPrState.ciOverall})` : 'Current branch PR tracking',
-      },
-      {
-        id: 'm-verify',
-        kind: 'verify',
-        token: '@verify',
-        label: 'Latest Verification',
-        detail: latestVerification
-          ? `${latestVerification.status} (${latestVerification.passed_checks ?? 0}/${latestVerification.total_checks ?? 0})`
-          : 'SPEC.md checks',
-      },
-    ];
-    for (const p of sessionProcessList.slice(0, 4)) {
-      out.push({
-        id: `m-proc-${p.id}`,
-        kind: 'process',
-        token: `@process:${p.name}`,
-        label: p.name,
-        detail: `${p.status}${p.port ? ` :${p.port}` : ''} · attach log tail`,
-        ref: String(p.id),
-      });
-    }
-    const seenFiles = new Set<string>();
-    for (const fp of multiRepoFilePatches.slice(0, 12)) {
-      if (seenFiles.has(fp.path)) continue;
-      seenFiles.add(fp.path);
-      out.push({
-        id: `m-file-${fp.key}`,
-        kind: 'file',
-        token: `@file:${fp.path}`,
-        label: fp.path,
-        detail: `${fp.repoAlias} (+${fp.additions}/-${fp.deletions})`,
-        ref: fp.path,
-      });
-    }
-    for (const cachedPath of (focusedWorkspace ? workspaceFilesCache[focusedWorkspace.id] ?? [] : []).slice(0, 18)) {
-      if (seenFiles.has(cachedPath)) continue;
-      seenFiles.add(cachedPath);
-      out.push({
-        id: `m-cfile-${cachedPath}`,
-        kind: 'file',
-        token: `@file:${cachedPath}`,
-        label: cachedPath,
-        detail: 'Pin live worktree file into context',
-        ref: cachedPath,
-      });
-    }
-    for (const sk of discoveredSkills.slice(0, 6)) {
-      out.push({
-        id: `m-skill-${sk.id}`,
-        kind: 'skill',
-        token: `@skill:${sk.id}`,
-        label: sk.name,
-        detail: sk.description.slice(0, 80),
-        ref: sk.id,
-      });
-    }
-    return out;
-  }, [multiRepoFilePatches, focusedPrState, latestVerification, sessionProcessList, focusedWorkspace, workspaceFilesCache, discoveredSkills]);
+  const composerMentionCandidates = useMemo<ComposerMentionCandidate[]>(
+    () =>
+      buildComposerMentionCandidates({
+        multiRepoFilePatches,
+        focusedPrState,
+        latestVerification,
+        sessionProcessList,
+        focusedWorkspaceId: focusedWorkspace?.id,
+        workspaceFilesCache,
+        discoveredSkills,
+      }),
+    [multiRepoFilePatches, focusedPrState, latestVerification, sessionProcessList, focusedWorkspace, workspaceFilesCache, discoveredSkills],
+  );
 
-  function handlePickMention(cand: ComposerMentionCandidate) {
-    if (!activeSession) return;
-    if (cand.kind === 'codebase') {
-      const repoId = focusedRepo?.id ?? repoList[0]?.id;
-      const seedQuery = composerText.replace(/@\S*/g, '').trim() || activeSession.title || 'worktree commands';
-      if (repoId) {
-        void cmdQueryCodeIntelligence
-          .run({ id: repoId }, { action: 'semantic_search', query: seedQuery, limit: 3 })
-          .then((out) => {
-            if (out.status === 'applied' && out.output) {
-              try {
-                const hits = JSON.parse(out.output.results_json) as readonly SemanticHitUi[];
-                const summary = hits.map((h) => `${h.path}:${h.line} (BM25 ${h.score.toFixed(1)})`).join(', ');
-                for (const h of hits.slice(0, 3)) {
-                  void handleUpsertContext({
-                    kind: h.path.toLowerCase().endsWith('.md') ? 'spec' : 'file',
-                    ref: `${h.path}:${Math.max(1, h.line - 15)}-${h.line + 45}`,
-                    title: `${h.path}:L${h.line}`,
-                    enabled: true,
-                  });
-                }
-                setAttachments((prev) =>
-                  prev.some((a) => a.id === cand.id)
-                    ? prev
-                    : [...prev, { id: cand.id, label: '@codebase', text: summary || 'Semantic index synced' }],
-                );
-                notify('good', hits.length > 0 ? `Pinned ${hits.length} semantic @codebase file(s): ${summary}` : 'Semantic index queried.');
-              } catch {
-                // ignore
-              }
-            }
-          });
-      }
-      return;
-    }
-    if (cand.kind === 'spec') {
-      void handleLivingSpecSteering({ action: 'snapshot' }, { silent: true });
-      setAttachments((prev) =>
-        prev.some((a) => a.id === cand.id)
-          ? prev
-          : [
-              ...prev,
-              {
-                id: cand.id,
-                label: '@spec',
-                path: '.taksal/spec.md',
-                text: livingSpecState?.goal || 'Active .taksal/spec.md contracts & acceptance checklist',
-              },
-            ],
-      );
-      return;
-    }
-    if (cand.kind === 'file' && cand.ref) {
-      void handleUpsertContext({
-        kind: cand.ref.toLowerCase().endsWith('.md') ? 'spec' : 'file',
-        ref: cand.ref,
-        title: cand.ref,
-        enabled: true,
-      });
-      setAttachments((prev) =>
-        prev.some((a) => a.id === cand.id)
-          ? prev
-          : [...prev, { id: cand.id, label: cand.token, path: cand.ref, text: `Live-pinned ${cand.ref}` }],
-      );
-    } else if (cand.kind === 'process' && cand.ref) {
-      const proc = sessionProcessList.find((p) => String(p.id) === cand.ref);
-      setAttachments((prev) =>
-        prev.some((a) => a.id === cand.id)
-          ? prev
-          : [...prev, { id: cand.id, label: cand.token, text: (proc?.log_tail || proc?.command || '').slice(-300) }],
-      );
-    } else {
-      setAttachments((prev) =>
-        prev.some((a) => a.id === cand.id)
-          ? prev
-          : [...prev, { id: cand.id, label: cand.token, text: cand.detail }],
-      );
-    }
-  }
+
 
   const runningCount = sessionList.filter((s) => !s.archived && (s.status === 'running' || submittedTurns[s.id])).length;
 
@@ -4435,260 +3197,6 @@ function TaksalIDE() {
   const viewedFileCount = multiRepoFilePatches.filter((f) => viewedFiles[f.key]).length;
 
   // Single-row sleek 40px Review Bar (extracted & memoized Wave 57).
-  const renderMultiRepoAndGithubBar = () => (
-    <DiffReviewHeaderBar
-      floatingTree={floatingTree}
-      filesRailOpen={treeVisible}
-      viewedFileCount={viewedFileCount}
-      totalFilePatchCount={multiRepoFilePatches.length}
-      reviewProgress={reviewProgress}
-      activeAttached={activeAttached}
-      isMultiRepoSession={isMultiRepoSession}
-      scopedWorkspaceId={scopedWorkspaceId}
-      hasActiveSession={Boolean(activeSession)}
-      focusedWorkspace={focusedWorkspace}
-      focusedPrUrl={focusedPrUrl}
-      focusedPrNumber={focusedPrNumber}
-      focusedPrState={focusedPrState}
-      checksExpanded={checksExpanded}
-      activeBranchSnapshot={activeBranchSnapshot}
-      overlapCount={overlapCount}
-      reviewPane={reviewPane}
-      activeProcessCount={activeProcessCount}
-      diffStyle={diffStyle}
-      busy={busy}
-      runningAiReview={runningAiReview}
-      shippingPr={shippingPr}
-      syncingPr={syncingPr}
-      commitHistoryOpen={commitHistoryOpen}
-      diffMoreOpen={diffMoreOpen}
-      autoWatchDiff={autoWatchDiff}
-      onOpenFilesRail={toggleFileTreeBrowser}
-      onSelectScopeWorkspace={setScopedWorkspaceId}
-      onDetachWorkspace={(workspaceId) => {
-        if (!activeSession) return;
-        void runAction(() => cmdDetachWorkspace.run({ id: activeSession.id }, { workspace_id: workspaceId }));
-      }}
-      onToggleChecksExpanded={() => setChecksExpanded((v) => !v)}
-      onOpenBranchDrawer={() => void handleOpenBranchDrawer()}
-      onOpenConflicts={() => {
-        setConflictsPanelOpen(true);
-        void handleInspectConflicts();
-      }}
-      onTogglePreviewPane={() => {
-        if (reviewPane === 'preview') {
-          setReviewPane('diff');
-        } else {
-          setReviewPane('preview');
-          const runningWeb = preferredPreview(sessionProcessList, selectedProcessId);
-          if (runningWeb && ['healthy', 'running'].includes(runningWeb.status)) {
-            setSelectedProcessId(runningWeb.id);
-            void handleInspectPreview(runningWeb.preview_url || `http://127.0.0.1:${runningWeb.port}`);
-          }
-        }
-      }}
-      onToggleDiffStyle={() => {
-        setReviewPane('diff');
-        setDiffStyle((m) => (m === 'unified' ? 'split' : 'unified'));
-      }}
-      onAskAgentFixCi={() => void handleAskAgentToFixCi()}
-      onToggleCommitHistory={() => {
-        if (commitHistoryOpen) {
-          setCommitHistoryOpen(false);
-          setSelectedCommitDiff(null);
-        } else {
-          void handleLoadCommitHistory();
-        }
-      }}
-      onRunAiDiffReview={(mode) => void handleRunAiDiffReview(mode)}
-      onOpenCommitModal={() => setModal('commit')}
-      onOpenPrModal={() => openPrModal(isMultiRepoSession)}
-      onToggleDiffMore={() => {
-        setChatMoreOpen(false);
-        setDiffMoreOpen((v) => !v);
-      }}
-      onCloseDiffMore={() => setDiffMoreOpen(false)}
-      onRunDiagnostics={(workspaceId) => void handleRunDiagnostics(workspaceId)}
-      onShipPr={() => void handleShipPr()}
-      onOpenExternalEditor={(ed) => void handleOpenInExternalEditor(ed, loadedFile?.path)}
-      onOpenAttachRepoModal={() => openAttachRepoModal()}
-      onOpenMergeModal={() => openMergeModal(focusedWorkspace)}
-      onDownloadPatch={handleDownloadPatch}
-      onOpenApplyPatchModal={() => {
-        setPatchPasteText('');
-        setPatchCheckNote(null);
-        setModal('apply_patch');
-      }}
-      onToggleAutoWatchDiff={() => {
-        const next = !autoWatchDiff;
-        setAutoWatchDiff(next);
-        if (next && focusedWorkspace) void handleGitWorktreeOp(focusedWorkspace.id, 'inspect', { silent: true });
-      }}
-      onSyncGithubPr={(workspaceId) => void handleSyncGithubPr(workspaceId)}
-    />
-  );
-
-  // Reusable memoized Pierre Diff list + inline review comments panel (extracted Wave 75).
-  const renderPierreDiffContent = () => (
-    <PierreDiffReviewList
-      focusedWorkspace={focusedWorkspace}
-      focusedRepo={focusedRepo}
-      activeSessionId={activeSession?.id}
-      scopedWorkspaceId={scopedWorkspaceId}
-      isMultiRepoSession={isMultiRepoSession}
-      activeBranchSnapshot={activeBranchSnapshot}
-      branchBusyOp={branchBusyOp}
-      spendBudget={spendBudget}
-      prDraftComments={prDraftComments}
-      matchingOpenPrForBranch={matchingOpenPrForBranch}
-      prDraftEvent={prDraftEvent}
-      prDraftSummary={prDraftSummary}
-      submittingPrDraft={submittingPrDraft}
-      pendingComment={pendingComment}
-      commentBody={commentBody}
-      busy={busy}
-      multiRepoFilePatches={multiRepoFilePatches}
-      diffShowAllStacked={diffShowAllStacked}
-      activeDiffSelection={activeDiffSelection}
-      viewedFiles={viewedFiles}
-      collapsedDiffFiles={collapsedDiffFiles}
-      selectedDiffFile={selectedDiffFile}
-      expandedHunksByFile={expandedHunksByFile}
-      stagedFilesByWs={stagedFilesByWs}
-      fileOverlapsByKey={fileOverlapsByKey}
-      activeHunkCursor={activeHunkCursor}
-      diffStyle={diffStyle}
-      diffCommentList={diffCommentList}
-      scopedComments={scopedComments}
-      lineTarget={lineTarget}
-      onRevealComment={c => handleOpenThreadFileRef(c.file_path, c.line_number, c.workspace_id)}
-      onBackToMessage={messageOrigin ? () => {
-        messageOrigin.focus({ preventScroll: true });
-        messageOrigin.scrollIntoView({ block: 'center' });
-        setMessageOrigin(null);
-      } : undefined}
-      annotationsForPatchFile={annotationsForPatchFile}
-      onOpenBranchDrawer={() => void handleOpenBranchDrawer()}
-      onRebaseBase={() => void handleRunBranchStashOp('rebase_base')}
-      onOpenSettings={() => setSettingsOpen(true)}
-      onClearPrDraft={() => setPrDraftComments([])}
-      onRemovePrDraftComment={(id) => setPrDraftComments((prev) => prev.filter((item) => item.id !== id))}
-      onChangePrDraftEvent={setPrDraftEvent}
-      onChangePrDraftSummary={setPrDraftSummary}
-      onSubmitLocalPrReviewDraft={() => void handleSubmitLocalPrReviewDraft()}
-      onDismissPendingComment={() => {
-        setPendingComment(null);
-        setCommentBody('');
-      }}
-      onChangeCommentBody={setCommentBody}
-      onAddPrDraftFromPending={(item) => {
-        setPrDraftComments((prev) => [...prev, item]);
-        setPendingComment(null);
-        setCommentBody('');
-        notify('good', `Added ${item.file}:${item.line} to GitHub PR Review draft.`);
-      }}
-      onQueuePendingCommentInComposer={(snippet, file, line) => {
-        setComposerText((prev) => (prev.trim() ? `${prev.trim()}\n${snippet}` : snippet));
-        setPendingComment(null);
-        setCommentBody('');
-        notify('good', `Queued review note for ${file}:${line} in composer.`);
-      }}
-      onSubmitLineComment={(sendImmediately) => void handleSubmitLineComment(sendImmediately)}
-      onBrowseCode={() => {
-        setMainTab('workspace');
-        setShowDiffPane(true);
-        setFilesRailOpen(true);
-        setReviewPane('code');
-        if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id);
-      }}
-      onWriteMcpConfig={() => {
-        if (!focusedWorkspace) return;
-        const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:4111';
-        void runAction(async () => {
-          const res = await cmdWriteMcpConfigToRepo.run({ id: focusedWorkspace.id }, { base_url: origin });
-          await handleSyncSkills();
-          return res;
-        });
-      }}
-      onPromptAgent={() => {
-        setMainTab('workspace');
-        setShowChatPane(true);
-      }}
-      onScanRepoGenerateSpec={() => {
-        if (!activeSession) return;
-        setMainTab('workspace');
-        setShowChatPane(true);
-        void runAction(() =>
-          cmdSendPrompt.run(
-            { id: activeSession.id },
-            {
-              prompt:
-                'Scan this repository (list_files, package.json / README / key entrypoints) and propose a concise, verification-ready SPEC.md listing core architecture invariants and runnable test/lint checks.',
-            },
-          ),
-        );
-      }}
-      onSyncGithubCockpit={() => {
-        if (!focusedRepo) return;
-        setMainTab('github');
-        void runAction(() => cmdSyncGithubCockpit.run({ id: focusedRepo.id }, {}));
-      }}
-      onOpenConnectors={() => setMainTab('connectors')}
-      onSpawnResearcher={() => {
-        if (!activeSession) return;
-        void runAction(() =>
-          cmdSpawnSubagent.run(
-            { id: activeSession.id },
-            {
-              title: `Codebase Map · ${focusedRepo?.name ?? 'repo'}`,
-              agent_role: 'researcher',
-              prompt:
-                'Explore this repository read-only using list_files and read_file, then summarize the architecture, key modules, test commands, and risky areas.',
-            },
-          ),
-        );
-      }}
-      onToggleCollapsedDiffFile={toggleCollapsedDiffFile}
-      onOpenConflicts={() => {
-        setConflictsPanelOpen(true);
-        void handleInspectConflicts();
-      }}
-      onToggleExpandedHunks={(fileKey) =>
-        setExpandedHunksByFile((prev) => ({ ...prev, [fileKey]: !prev[fileKey] }))
-      }
-      onStageOrUnstageFile={(workspaceId, filePath, isStaged) =>
-        void handleGitWorktreeOp(workspaceId, isStaged ? 'unstage' : 'stage', { filePath })
-      }
-      onToggleViewedFile={toggleViewedFile}
-      onStartComment={(comment) => {
-        setPendingComment(comment);
-        setCommentBody('');
-      }}
-      onOpenFileInCodeEditor={(workspaceId, filePath) => {
-        setScopedWorkspaceId(workspaceId);
-        setMainTab('workspace');
-        setShowDiffPane(true);
-        setFilesRailOpen(true);
-        setReviewPane('code');
-        void loadWorkspaceFile(workspaceId, filePath);
-      }}
-      onRevertFile={(workspaceId, filePath) => void handleRevertFile(workspaceId, filePath)}
-      onSelectHunk={(fileKey, hunkIndex) => {
-        setSelectedDiffFile(fileKey);
-        setActiveHunkCursor({ fileKey, hunkIndex });
-      }}
-      onStageHunk={(workspaceId, patch) => void handleGitHunkOp(workspaceId, 'stage_hunk', patch)}
-      onRevertHunk={(workspaceId, patch) => void handleGitHunkOp(workspaceId, 'revert_hunk', patch)}
-      onRunHunkAiPrompt={(prompt) => {
-        setShowChatPane(true);
-        setComposerText(prompt);
-        void handleComposerSubmit(prompt);
-      }}
-      onAddToChat={handleAddToChat}
-      onSendSavedComment={(commentId) => void runAction(() => cmdSendComment.run({ id: commentId }, {}))}
-    />
-  );
-
   const cycleReasoningEffort = () => {
     const order: ReasoningEffort[] = ['off', 'low', 'medium', 'high'];
     const next = order[(order.indexOf(reasoningEffort) + 1) % order.length]!;
@@ -5034,480 +3542,68 @@ function TaksalIDE() {
             {/* === TAB 1: CO-PRIMARY WORKSPACE (CODE & DIFF + CHAT, SWAPPABLE) === */}
             {mainTab === 'workspace' && (
               <div ref={workspaceStageRef} style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
-                {/* CO-PRIMARY PANE A: CODE & DIFF */}
+                {/* CO-PRIMARY PANE A: CODE & DIFF (extracted Wave 117) */}
                 {showDiffPane && (
-                  <section
-                    style={{
-                      flex: showChatPane ? 1 - fit.ratio : 1,
-                      order: chatPosition === 'center' ? 3 : 1,
-                      minWidth: 0,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      minHeight: 0,
-                      overflow: 'hidden',
+                  <WorkspaceDiffAndCodeStage
+                    ctx={{
+                      showChatPane, fit, chatPosition, floatingTree, treeVisible, setPickerOpen,
+                      viewedFileCount, multiRepoFilePatches, reviewProgress, activeAttached,
+                      isMultiRepoSession, scopedWorkspaceId, activeSession, focusedWorkspace,
+                      focusedRepo, focusedPrUrl, focusedPrNumber, focusedPrState, checksExpanded,
+                      activeBranchSnapshot, overlapCount, reviewPane, activeProcessCount, diffStyle,
+                      busy, runningAiReview, shippingPr, syncingPr, commitHistoryOpen, diffMoreOpen,
+                      autoWatchDiff, watchConnected, watchPaused, lastWatchChangeAt, toggleWatchPaused,
+                      externalDiskChangePending, setExternalDiskChangePending,
+                      toggleFileTreeBrowser, setScopedWorkspaceId, runAction,
+                      cmdDetachWorkspace, setChecksExpanded, handleOpenBranchDrawer,
+                      setConflictsPanelOpen, handleInspectConflicts, setReviewPane,
+                      sessionProcessList, selectedProcessId, setSelectedProcessId, handleInspectPreview,
+                      setDiffStyle, handleAskAgentToFixCi, setCommitHistoryOpen, setSelectedCommitDiff,
+                      handleLoadCommitHistory, handleRunAiDiffReview, setModal, openPrModal,
+                      setChatMoreOpen, setDiffMoreOpen, handleRunDiagnostics, handleShipPr,
+                      handleOpenInExternalEditor, loadedFile, openAttachRepoModal, openMergeModal,
+                      handleDownloadPatch, setPatchPasteText, setPatchCheckNote, setAutoWatchDiff,
+                      handleGitWorktreeOp, handleSyncGithubPr, branchBusyOp, spendBudget,
+                      prDraftComments, matchingOpenPrForBranch, prDraftEvent, prDraftSummary,
+                      submittingPrDraft, pendingComment, commentBody, diffShowAllStacked,
+                      activeDiffSelection, viewedFiles, collapsedDiffFiles, selectedDiffFile,
+                      expandedHunksByFile, stagedFilesByWs, fileOverlapsByKey, activeHunkCursor,
+                      diffCommentList, scopedComments, lineTarget, handleOpenThreadFileRef,
+                      messageOrigin, setMessageOrigin, annotationsForPatchFile,
+                      handleRunBranchStashOp, setSettingsOpen, setPrDraftComments, setPrDraftEvent,
+                      setPrDraftSummary, handleSubmitLocalPrReviewDraft, setPendingComment,
+                      setCommentBody, notify, setComposerText, handleSubmitLineComment, setMainTab,
+                      setShowDiffPane, setFilesRailOpen, loadWorkspaceFile, cmdWriteMcpConfigToRepo,
+                      handleSyncSkills, setShowChatPane, cmdSendPrompt, cmdSyncGithubCockpit,
+                      cmdSpawnSubagent, toggleCollapsedDiffFile, setExpandedHunksByFile,
+                      toggleViewedFile, handleRevertFile, setSelectedDiffFile, setActiveHunkCursor,
+                      handleGitHunkOp, handleComposerSubmit, handleAddToChat, cmdSendComment,
+                      setFilesRailWidth, draggingPane, fileBrowserTab, reviewFileTree,
+                      collapsedReviewDirs, fileTreeEntries, fileTreeRoots, diffScope,
+                      handleSwitchDiffScope, setFileBrowserTab, setDiffShowAllStacked,
+                      toggleReviewDir, handleCopyPatch, startResizeDrag, bulkFileMode,
+                      selectedFileKeys, bulkGitOp, setBulkFileMode, setSelectedFileKeys,
+                      handleBulkGitStageOp, commitHistoryList, commitHistoryLoading,
+                      selectedCommitDiff, handleInspectCommit, handleRunCommitOp,
+                      conflictsPanelOpen, worktreeConflicts, cmdResolveConflict, setWorktreeConflicts,
+                      cmdRefreshDiff, cmdInspectConflicts, diagnosticsByWs, setDiagnosticsByWs,
+                      aiReviewByWs, setAiReviewByWs, visualSnapshotList, previewPath,
+                      previewSnapshot, previewLoading, setPreviewPath, handleInteractPreview,
+                      handleCaptureViewports, handleRunVerification, handleStartService,
+                      handleStopService, setBottomTab, setBottomCollapsed, setSearchQuery,
+                      openEditorTabs, fileLoading, editingFile, draftFileContent, codeViewMode,
+                      resolvedTheme, blameOpen, blameLoading, blameLines, inspectedSymbol,
+                      inspectSymbolLoading, renamePreview, autoInlineSuggest, inlineCompletion,
+                      activeFileDiagnostics, activeFileAnnotations, inlineEditState,
+                      setOpenEditorTabs, setLoadedFile, setCodeViewMode, handleToggleBlame,
+                      setBlameOpen, setInlineEditState, setDraftFileContent, setEditingFile,
+                      setInlineCompletion, cmdSaveFile, handleCodeSurfaceKeyDown,
+                      handleCodeSurfaceClick, setInspectedSymbol, setRenamePreview, handleInspectSymbolDefinition,
+                      handleSymbolRename, setAutoInlineSuggest, handleRequestInlineComplete,
+                      handleSearchCode,
                     }}
-                  >
-                    {renderMultiRepoAndGithubBar()}
-
-                    <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden', position: 'relative' }}>
-                      {treeVisible && (
-                        <div className={floatingTree ? 'tk-file-picker' : 'tk-docked-tree'}
-                          onClick={(e) => {
-                            if (floatingTree && !bulkFileMode && (e.target as Element).closest('.tk-file-row')) setPickerOpen(false);
-                          }}>
-                        <ReviewFileTree
-                          width={fit.fileWidth}
-                          onResizeWidth={setFilesRailWidth}
-                          dragging={draggingPane === 'files'}
-                          fileBrowserTab={fileBrowserTab}
-                          reviewPane={reviewPane}
-                          multiRepoFilePatches={multiRepoFilePatches}
-                          reviewFileTree={reviewFileTree}
-                          activeDiffKey={activeDiffSelection?.key}
-                          diffShowAllStacked={diffShowAllStacked}
-                          viewedFiles={viewedFiles}
-                          viewedFileCount={viewedFileCount}
-                          collapsedReviewDirs={collapsedReviewDirs}
-                          attachedWorkspaces={activeAttached}
-                          focusedWorkspaceId={focusedWorkspace?.id}
-                          fileTreeEntries={fileTreeEntries}
-                          fileTreeRoots={fileTreeRoots}
-                          loadedFilePath={loadedFile?.path}
-                          busy={busy}
-                          fileOverlapsByKey={fileOverlapsByKey}
-                          diffScope={diffScope}
-                          onChangeDiffScope={(sc) => void handleSwitchDiffScope(sc)}
-                          onOpenConflicts={() => {
-                            setConflictsPanelOpen(true);
-                            void handleInspectConflicts();
-                          }}
-                          onChangeTab={(tab) => {
-                            setFileBrowserTab(tab);
-                            if (tab === 'changed') {
-                              setReviewPane('diff');
-                            } else {
-                              setReviewPane('code');
-                              if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id, loadedFile?.path);
-                            }
-                          }}
-                          onSelectAllChanged={() => {
-                            setReviewPane('diff');
-                            setDiffShowAllStacked(true);
-                          }}
-                          onSelectChangedFile={(f) => {
-                            setReviewPane('diff');
-                            setSelectedDiffFile(f.key);
-                            setDiffShowAllStacked(false);
-                          }}
-                          onOpenChangedFileInEditor={(f) => {
-                            setScopedWorkspaceId(f.workspaceId);
-                            setFileBrowserTab('all');
-                            setReviewPane('code');
-                            void loadWorkspaceFile(f.workspaceId, f.path);
-                          }}
-                          onToggleDir={toggleReviewDir}
-                          onCopyPatch={() => void handleCopyPatch()}
-                          onSelectRepoRoot={(wsId) => {
-                            setScopedWorkspaceId(wsId);
-                            setReviewPane('code');
-                            void loadWorkspaceFile(wsId);
-                          }}
-                          onSelectRepoFile={(path) => {
-                            setReviewPane('code');
-                            if (focusedWorkspace) void loadWorkspaceFile(focusedWorkspace.id, path);
-                          }}
-                          onSelectFileInRoot={(wsId, path) => {
-                            setScopedWorkspaceId(wsId);
-                            setReviewPane('code');
-                            void loadWorkspaceFile(wsId, path);
-                          }}
-                          onStartResize={startResizeDrag('files')}
-                          onResetWidth={() => setFilesRailWidth(196)}
-                          bulkMode={bulkFileMode}
-                          selectedFileKeys={selectedFileKeys}
-                          bulkRunning={bulkGitOp.running}
-                          onToggleBulkMode={() => {
-                            setBulkFileMode((v) => !v);
-                            setSelectedFileKeys([]);
-                          }}
-                          onToggleSelectFile={(key) =>
-                            setSelectedFileKeys((prev) =>
-                              prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key],
-                            )
-                          }
-                          onBulkStageSelected={() => void handleBulkGitStageOp('stage')}
-                          onBulkUnstageSelected={() => void handleBulkGitStageOp('unstage')}
-                        />
-                        </div>
-                      )}
-
-                      {/* Pierre Diff / Built-In Preview / Code Editor Surface */}
-                      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-                        {reviewPane === 'diff' ? (
-                          <div className="tk-canvas tk-diff-scroll" data-style={diffStyle} style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: 0, background: 'var(--surface)' }}>
-                            {commitHistoryOpen && focusedWorkspace && (
-                              <CommitHistoryPanel
-                                branch={focusedWorkspace.branch}
-                                commits={commitHistoryList}
-                                loading={commitHistoryLoading}
-                                selectedCommitDiff={selectedCommitDiff}
-                                diffStyle={diffStyle}
-                                onInspectCommit={(sha) => void handleInspectCommit(sha)}
-                                onCherryPick={(sha) => void handleRunCommitOp('cherry_pick', sha)}
-                                onSquashLastTwo={() => void handleRunCommitOp('squash_last', undefined, 2)}
-                                onRefresh={() => void handleLoadCommitHistory()}
-                                onHideDiff={() => setSelectedCommitDiff(null)}
-                                onClose={() => {
-                                  setCommitHistoryOpen(false);
-                                  setSelectedCommitDiff(null);
-                                }}
-                              />
-                            )}
-
-                            {(conflictsPanelOpen || worktreeConflicts.length > 0) && focusedWorkspace && (
-                              <ConflictResolverPanel
-                                conflicts={worktreeConflicts}
-                                busy={busy}
-                                onResolve={(filePath, blockIndex, strategy) => {
-                                  void runAction(async () => {
-                                    const out = await cmdResolveConflict.run(
-                                      { id: focusedWorkspace.id },
-                                      { file_path: filePath, block_index: blockIndex, strategy },
-                                    );
-                                    if (out.status === 'applied') {
-                                      try {
-                                        setWorktreeConflicts(JSON.parse(out.output.conflicts_json) as ConflictedFileView[]);
-                                      } catch {
-                                        // ignore
-                                      }
-                                      void cmdRefreshDiff.run({ id: focusedWorkspace.id }, {});
-                                    }
-                                    return out;
-                                  });
-                                }}
-                                onAskAgentResolve={(filePath, blockIndex) => {
-                                  setComposerText(
-                                    `Resolve Git merge conflict hunk #${blockIndex + 1} in ${filePath} cleanly, preserving intended behavior from both sides, and verify tests pass.`,
-                                  );
-                                  setShowChatPane(true);
-                                  notify('info', `Queued conflict resolution prompt for ${filePath} in Composer.`);
-                                }}
-                                onRefresh={() => {
-                                  void (async () => {
-                                    const out = await cmdInspectConflicts.run({ id: focusedWorkspace.id }, {});
-                                    if (out.status === 'applied') {
-                                      try {
-                                        setWorktreeConflicts(JSON.parse(out.output.conflicts_json) as ConflictedFileView[]);
-                                      } catch {
-                                        // ignore
-                                      }
-                                    }
-                                  })();
-                                }}
-                                onClose={() => setConflictsPanelOpen(false)}
-                              />
-                            )}
-
-                            {focusedWorkspace && diagnosticsByWs[focusedWorkspace.id] && (
-                              <div style={{ marginBottom: 10 }}>
-                                <DiagnosticsStrip
-                                  report={diagnosticsByWs[focusedWorkspace.id]!}
-                                  busy={busy}
-                                  onRerun={() => void handleRunDiagnostics(focusedWorkspace.id)}
-                                  onOpenFileLine={(file, line) => {
-                                    setReviewPane('code');
-                                    void loadWorkspaceFile(focusedWorkspace.id, file);
-                                    notify('info', `Opened ${file}:${line} from diagnostics.`);
-                                  }}
-                                  onFixAllWithAgent={(prompt) => {
-                                    setComposerText(prompt);
-                                    setShowChatPane(true);
-                                    notify('info', 'Loaded diagnostics into chat composer — press Enter to fix.');
-                                  }}
-                                  onDismiss={() =>
-                                    setDiagnosticsByWs((prev) => {
-                                      const next = { ...prev };
-                                      delete next[focusedWorkspace.id];
-                                      return next;
-                                    })
-                                  }
-                                />
-                              </div>
-                            )}
-
-                            {focusedWorkspace && aiReviewByWs[focusedWorkspace.id] && (
-                              <PrePrReviewCard
-                                branch={focusedWorkspace.branch}
-                                report={aiReviewByWs[focusedWorkspace.id]!}
-                                changedFiles={multiRepoFilePatches.map((f) => ({
-                                  path: f.path,
-                                  insertions: f.additions,
-                                  deletions: f.deletions,
-                                }))}
-                                onCopyWalkthrough={(md) => {
-                                  void navigator.clipboard?.writeText(md);
-                                  notify('good', 'Copied structured PR Walkthrough Markdown to clipboard.');
-                                }}
-                                onFixAll={(prompt) => {
-                                  setComposerText(prompt);
-                                  setShowChatPane(true);
-                                  notify('info', 'Loaded review findings into chat composer — press Enter to fix.');
-                                }}
-                                onOpenFinding={(f) => {
-                                  setReviewPane('code');
-                                  void loadWorkspaceFile(focusedWorkspace.id, f.file);
-                                  notify('info', `${f.file}:${f.line} — ${f.title}`);
-                                }}
-                                onDismiss={() =>
-                                  setAiReviewByWs((prev) => {
-                                    const next = { ...prev };
-                                    delete next[focusedWorkspace.id];
-                                    return next;
-                                  })
-                                }
-                              />
-                            )}
-                            {renderPierreDiffContent()}
-                          </div>
-                        ) : reviewPane === 'preview' ? (
-                          <AppPreviewPane
-                            processes={sessionProcessList}
-                            visualSnapshots={visualSnapshotList}
-                            selectedProcessId={selectedProcessId}
-                            previewPath={previewPath}
-                            snapshot={previewSnapshot}
-                            loading={previewLoading}
-                            busy={busy}
-                            onBackToDiffs={() => setReviewPane('diff')}
-                            onSelectProcess={(procId) => {
-                              setSelectedProcessId(procId);
-                              const match = sessionProcessList.find((p) => p.id === procId);
-                              if (match && (match.preview_url || match.port)) {
-                                void handleInspectPreview(match.preview_url || `http://127.0.0.1:${match.port}`);
-                              }
-                            }}
-                            onPreviewPathChange={setPreviewPath}
-                            onRefreshPreview={({ captureScreenshot, viewportWidth }) => {
-                              const match = preferredPreview(sessionProcessList, selectedProcessId);
-                              if (match && (match.preview_url || match.port)) {
-                                void handleInspectPreview(match.preview_url || `http://127.0.0.1:${match.port}`, {
-                                  path: previewPath,
-                                  captureScreenshot,
-                                  viewportWidth,
-                                });
-                              }
-                            }}
-                            onInteractPreview={(opts) => void handleInteractPreview(opts)}
-                            onCaptureAllViewports={() => void handleCaptureViewports()}
-                            onRunVerifySpec={() => void handleRunVerification()}
-                            onStartService={(proc) => {
-                              if (proc) {
-                                void handleStartService({
-                                  name: proc.name,
-                                  command: proc.command,
-                                  port: proc.port ?? undefined,
-                                  processId: proc.id,
-                                  openPreview: true,
-                                });
-                              } else {
-                                void handleStartService({
-                                  name: 'demo-app',
-                                  command: 'taksal:demo-http',
-                                  openPreview: true,
-                                });
-                              }
-                            }}
-                            onStopService={(procId) => void handleStopService(procId)}
-                            onSendErrorsToAgent={(summary) => {
-                              if (!activeSession) return;
-                              setShowChatPane(true);
-                              void runAction(() =>
-                                cmdSendPrompt.run({ id: activeSession.id }, { prompt: summary }),
-                              );
-                            }}
-                            onOpenProcessesDrawer={() => {
-                              setBottomTab('processes');
-                              setBottomCollapsed(false);
-                            }}
-                            onJumpToSourceQuery={(query) => {
-                              setSearchQuery(query);
-                              setMainTab('search');
-                              notify('info', `Searching workspace source for "${query}"…`);
-                            }}
-                          />
-                        ) : (
-                          <WorkspaceCodeEditorPane
-                            openEditorTabs={openEditorTabs}
-                            loadedFile={loadedFile}
-                            fileLoading={fileLoading}
-                            editingFile={editingFile}
-                            draftFileContent={draftFileContent}
-                            codeViewMode={codeViewMode}
-                            themeMode={resolvedTheme}
-                            busy={busy}
-                            blameOpen={blameOpen}
-                            blameLoading={blameLoading}
-                            blameLines={blameLines}
-                            inspectedSymbol={inspectedSymbol}
-                            inspectSymbolLoading={inspectSymbolLoading}
-                            renamePreview={renamePreview}
-                            autoInlineSuggest={autoInlineSuggest}
-                            inlineCompletion={inlineCompletion}
-                            activeFileDiagnostics={activeFileDiagnostics}
-                            activeFileAnnotations={activeFileAnnotations}
-                            inlineEditState={inlineEditState}
-                            onSelectTab={(tab) => {
-                              setScopedWorkspaceId(tab.workspaceId);
-                              void loadWorkspaceFile(tab.workspaceId, tab.path);
-                            }}
-                            onCloseTab={(tab) => {
-                              const { nextTabs, nextActive } = closeOpenEditorTab(
-                                openEditorTabs,
-                                tab.workspaceId,
-                                tab.path,
-                              );
-                              setOpenEditorTabs(nextTabs);
-                              if (loadedFile && loadedFile.workspaceId === tab.workspaceId && loadedFile.path === tab.path) {
-                                if (nextActive) {
-                                  void loadWorkspaceFile(nextActive.workspaceId, nextActive.path);
-                                } else {
-                                  setLoadedFile(null);
-                                  setReviewPane('diff');
-                                }
-                              }
-                            }}
-                            onJumpToDiff={(fp) => {
-                              setSelectedDiffFile(fp);
-                              setReviewPane('diff');
-                            }}
-                            onBackToDiffs={() => {
-                              setReviewPane('diff');
-                              setFileBrowserTab('changed');
-                            }}
-                            onChangeCodeViewMode={setCodeViewMode}
-                            onToggleBlame={() => void handleToggleBlame()}
-                            onCloseBlame={() => setBlameOpen(false)}
-                            onExplainFile={(fp) => {
-                              setComposerText(`Explain \`${fp}\` concisely — key responsibilities, invariants, and edge cases.`);
-                              setShowChatPane(true);
-                              notify('info', `Loaded Explain prompt for ${fp}.`);
-                            }}
-                            onRefactorFile={(fp) => {
-                              setComposerText(`Review and suggest clean, minimal refactors for \`${fp}\` without changing public behavior.`);
-                              setShowChatPane(true);
-                              notify('info', `Loaded Refactor prompt for ${fp}.`);
-                            }}
-                            onToggleInlineEdit={() => setInlineEditState((prev) => (prev ? null : { startLine: 1 }))}
-                            onSetInlineEditState={setInlineEditState}
-                            onToggleEditFile={(richKind) => {
-                              if (!loadedFile) return;
-                              const nextEditing = !editingFile;
-                              setDraftFileContent(loadedFile.content);
-                              setEditingFile(nextEditing);
-                              if (nextEditing && richKind && codeViewMode === 'preview') {
-                                setCodeViewMode('split');
-                              }
-                            }}
-                            onSaveEditedFile={() => {
-                              if (!loadedFile) return;
-                              void runAction(async () => {
-                                const res = await cmdSaveFile.run(
-                                  { id: loadedFile.workspaceId },
-                                  { file_path: loadedFile.path, content: draftFileContent },
-                                );
-                                if (res.status === 'applied') {
-                                  setLoadedFile((prev) => (prev ? { ...prev, content: draftFileContent } : prev));
-                                  setEditingFile(false);
-                                  setInlineCompletion(null);
-                                  void handleRunDiagnostics(loadedFile.workspaceId, { silent: true });
-                                }
-                                return res;
-                              });
-                            }}
-                            onChangeDraftContent={setDraftFileContent}
-                            onAddToChat={handleAddToChat}
-                            onCodeSurfaceKeyDown={handleCodeSurfaceKeyDown}
-                            onCodeSurfaceClick={handleCodeSurfaceClick}
-                            onInspectSymbol={(sym) => {
-                              setRenamePreview(null);
-                              void handleInspectSymbolDefinition(sym);
-                            }}
-                            onClearInspectedSymbol={() => {
-                              setInspectedSymbol(null);
-                              setRenamePreview(null);
-                            }}
-                            onJumpToDefinition={(path) => {
-                              if (!focusedWorkspace) return;
-                              setReviewPane('code');
-                              void loadWorkspaceFile(focusedWorkspace.id, path);
-                            }}
-                            onPreviewRename={(oldName, newName) => void handleSymbolRename(oldName, newName, false)}
-                            onApplyRename={(oldName, newName) => void handleSymbolRename(oldName, newName, true)}
-                            onToggleAutoInlineSuggest={() => setAutoInlineSuggest((v) => !v)}
-                            onRequestInlineComplete={() => void handleRequestInlineComplete()}
-                            onAcceptInlineComplete={(insertText) => {
-                              setDraftFileContent((prev) => `${prev}${insertText}`);
-                              setInlineCompletion(null);
-                            }}
-                            onDismissInlineComplete={() => setInlineCompletion(null)}
-                            onFixFileDiagnostics={
-                              loadedFile && activeFileDiagnostics.length > 0
-                                ? () => {
-                                    const summary = activeFileDiagnostics
-                                      .slice(0, 6)
-                                      .map((d) => `- ${loadedFile.path}:${d.line} [${d.severity}${d.code ? ` ${d.code}` : ''}] ${d.message}`)
-                                      .join('\n');
-                                    setComposerText(`Fix these diagnostics in \`${loadedFile.path}\`:\n${summary}`);
-                                    setShowChatPane(true);
-                                    notify('info', `Loaded ${activeFileDiagnostics.length} diagnostic(s) into composer.`);
-                                  }
-                                : undefined
-                            }
-                            onQuickFixDiagnostic={
-                              loadedFile
-                                ? (diag) => {
-                                    setInlineEditState({
-                                      startLine: Math.max(1, diag.line - 2),
-                                      endLine: diag.line + 3,
-                                      instruction: `Fix LSP ${diag.severity}${diag.code ? ` (${diag.code})` : ''} at line ${diag.line}: ${diag.message}`,
-                                    });
-                                  }
-                                : undefined
-                            }
-                            onFindReferences={(sym) => {
-                              setSearchQuery(sym);
-                              setMainTab('search');
-                              void handleSearchCode(sym, 'attached');
-                            }}
-                            onApplyInlineContent={(nextContent, summary) => {
-                              if (!loadedFile) return;
-                              void runAction(async () => {
-                                const res = await cmdSaveFile.run(
-                                  { id: loadedFile.workspaceId },
-                                  { file_path: loadedFile.path, content: nextContent },
-                                );
-                                if (res.status === 'applied') {
-                                  setLoadedFile((prev) => (prev ? { ...prev, content: nextContent } : prev));
-                                  setDraftFileContent(nextContent);
-                                  setEditingFile(false);
-                                  notify('good', summary);
-                                  void handleRunDiagnostics(loadedFile.workspaceId, { silent: true });
-                                }
-                                return res;
-                              });
-                            }}
-                            onDispatchScopedEdit={(prompt) => {
-                              setComposerText(prompt);
-                              setShowChatPane(true);
-                              void handleComposerSubmit(prompt);
-                            }}
-                          />
-                        )}
-                      </div>
-                    </div>
-                  </section>
+                  />
                 )}
-
                 {/* DRAG HANDLE: CODE & DIFF <-> CHAT */}
                 {showDiffPane && showChatPane && (
                   <div
@@ -5707,6 +3803,7 @@ function TaksalIDE() {
                     onAckSteeringNote={(noteId) =>
                       void handleLivingSpecSteering({ action: 'ack_steering', note_id: noteId }, { silent: true })
                     }
+                    onCheckoutGithubRef={(ref) => void handleCheckoutGithubRef(ref)}
                     contextSummary={{
                       utilizationPct: contextBudget.utilizationPct,
                       pinnedCount: activePinnedCount,
@@ -6287,6 +4384,7 @@ function TaksalIDE() {
             checkpointsOpen={checkpointsOpen}
             setCheckpointsOpen={setCheckpointsOpen}
             checkpointsList={checkpointsList}
+            acpTurnsList={acpTurnsList}
             checkpointsLoading={checkpointsLoading}
             rewindingCheckpointId={rewindingCheckpointId}
             selectedCheckpointId={selectedCheckpointId}

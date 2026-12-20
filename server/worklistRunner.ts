@@ -10,6 +10,7 @@
  */
 import { loadRepoPermissionPolicy, evaluateCommandPermission } from './permissions.ts';
 import { probeDockerSandbox, runInDockerSandbox } from './dockerSandbox.ts';
+import { probeOsSandbox, runInOsSandbox } from './osSandbox.ts';
 import { loadRemoteRunners, runOnRemoteRunner } from './remoteRunner.ts';
 import {
   buildFixFailingTestPrompt,
@@ -107,7 +108,7 @@ export async function runAutonomousWorklistBatch(
     readonly maxTasks?: number;
     readonly autoRunTests?: boolean;
     readonly maxTestRetries?: number;
-    readonly sandboxMode?: 'host' | 'docker' | 'ssh';
+    readonly sandboxMode?: 'host' | 'os' | 'docker' | 'ssh';
     readonly dockerImage?: string;
     readonly dockerNetworkMode?: 'none' | 'bridge';
     readonly remoteRunnerName?: string;
@@ -132,8 +133,15 @@ export async function runAutonomousWorklistBatch(
   const autoRunTests = Boolean(options?.autoRunTests);
   const maxTestRetries = Math.max(0, Math.min(3, options?.maxTestRetries ?? 1));
   const sandboxMode =
-    options?.sandboxMode === 'docker' ? 'docker' : options?.sandboxMode === 'ssh' ? 'ssh' : 'host';
+    options?.sandboxMode === 'docker'
+      ? 'docker'
+      : options?.sandboxMode === 'ssh'
+        ? 'ssh'
+        : options?.sandboxMode === 'os'
+          ? 'os'
+          : 'host';
   const dockerProbe = sandboxMode === 'docker' ? probeDockerSandbox() : null;
+  const osSandboxProbe = sandboxMode === 'os' ? probeOsSandbox() : null;
   const remoteRunner =
     sandboxMode === 'ssh'
       ? loadRemoteRunners(repoRoot).find(
@@ -218,6 +226,23 @@ export async function runAutonomousWorklistBatch(
                 ? `SSH (${remoteRunner.name}) passed in ${sshRes.durationMs}ms`
                 : `SSH (${remoteRunner.name}) exited ${sshRes.exitCode}`,
               failureExcerpt: (sshRes.stderr || sshRes.stdout).slice(0, 1200),
+            };
+          } else if (sandboxMode === 'os' && osSandboxProbe?.available) {
+            const detected = detectWorkspaceTestRunner(repoRoot);
+            const testCmd = [detected.cmd, ...detected.baseArgs].join(' ');
+            const osRes = await runInOsSandbox({
+              worktreePath: repoRoot,
+              command: testCmd,
+              networkMode: 'none',
+              timeoutMs: 45_000,
+            });
+            testRes = {
+              ok: osRes.ok,
+              command: testCmd,
+              summary: osRes.ok
+                ? `OS Sandbox (${osRes.engine}) passed in ${osRes.durationMs}ms`
+                : `OS Sandbox (${osRes.engine}) exited ${osRes.exitCode}`,
+              failureExcerpt: (osRes.stderr || osRes.stdout).slice(0, 1200),
             };
           } else if (sandboxMode === 'docker' && dockerProbe?.daemonReachable) {
             const detected = detectWorkspaceTestRunner(repoRoot);

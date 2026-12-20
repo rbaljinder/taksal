@@ -180,6 +180,34 @@ export function EnvironmentDoctorModal({
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {report && (
+              <button
+                type="button"
+                className="tk-btn-secondary"
+                disabled={loading}
+                title="Download a redacted diagnostic JSON bundle (zero secret values)"
+                onClick={() => {
+                  const bundle = {
+                    schemaVersion: '1.0',
+                    redacted: true,
+                    exportedAt: new Date().toISOString(),
+                    doctor: report,
+                    worktreeHygiene: worktreeHygiene ?? null,
+                  };
+                  const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `taksal-doctor-bundle-${new Date().toISOString().slice(0, 10)}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  onCopyNotice?.('Exported redacted diagnostic bundle (zero secrets).');
+                }}
+              >
+                <UiIcon name="copy" size={11} />
+                <span>Export Bundle</span>
+              </button>
+            )}
             <button
               type="button"
               className="tk-btn-secondary"

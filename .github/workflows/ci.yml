@@ -28,10 +28,11 @@ jobs:
           npm run migrate
           npm run seed:domain
 
-      - name: Static, Design, Security, Index & Migration Lint Checks
+      - name: Static, Design, Security, Index, Desktop & Migration Lint Checks
         run: |
           npm run check:all
           npm run check:migrations
+          npm run check:desktop
 
       - name: Install Playwright Chromium for E2E & Preview Tests
         run: npx playwright install --with-deps chromium
