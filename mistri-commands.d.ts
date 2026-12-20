@@ -24,6 +24,7 @@ export type Commands = {
   cancelTerminalCommand: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["cancelTerminalCommand"]> };
   captureSessionViewports: { target: "session"; targets: "one"; input: "url" | "path" | "label" | "viewports" | "color_scheme" | "process_id"; output: CommandOutput<CommandModule["captureSessionViewports"]> };
   cascadeRebasePrStack: { target: "repository"; targets: "one"; input: "pr_ids_json" | "dry_run"; output: CommandOutput<CommandModule["cascadeRebasePrStack"]> };
+  checkoutGithubUrlWorktree: { target: "repository"; targets: "one"; input: "kind" | "number" | "repo_slug" | "url"; output: CommandOutput<CommandModule["checkoutGithubUrlWorktree"]> };
   commitWorkspace: { target: "workspace"; targets: "one"; input: "commit_message"; output: CommandOutput<CommandModule["commitWorkspace"]> };
   compactAndContinueSession: { target: "session"; targets: "one"; input: "title" | "drop_stale_pins"; output: CommandOutput<CommandModule["compactAndContinueSession"]> };
   compactSessionContext: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["compactSessionContext"]> };
@@ -77,7 +78,7 @@ export type Commands = {
   manageLspIntelligence: { target: "repository"; targets: "one"; input: "action" | "symbol_name" | "new_name" | "file_path" | "content" | "cursor_offset"; output: CommandOutput<CommandModule["manageLspIntelligence"]> };
   manageRepoHooks: { target: "repository"; targets: "one"; input: "action" | "hooks_json" | "preset_id" | "hook_id" | "event" | "tool_name" | "tool_input_json"; output: CommandOutput<CommandModule["manageRepoHooks"]> };
   manageRepoMemory: { target: "repository"; targets: "one"; input: "action" | "category" | "title" | "content" | "tags" | "entry_id"; output: CommandOutput<CommandModule["manageRepoMemory"]> };
-  manageRepoPermissions: { target: "repository"; targets: "one"; input: "action" | "allow_csv" | "ask_csv" | "deny_csv" | "deny_paths_csv"; output: CommandOutput<CommandModule["manageRepoPermissions"]> };
+  manageRepoPermissions: { target: "repository"; targets: "one"; input: "action" | "allow_csv" | "ask_csv" | "deny_csv" | "deny_paths_csv" | "sandbox_shell" | "sandbox_network"; output: CommandOutput<CommandModule["manageRepoPermissions"]> };
   manageRepoPersonas: { target: "repository"; targets: "one"; input: "action" | "slug" | "name" | "role" | "summary" | "instructions" | "recommended_tier"; output: CommandOutput<CommandModule["manageRepoPersonas"]> };
   manageWorklistTasks: { target: "repository"; targets: "one"; input: "action" | "task_id" | "title" | "prompt" | "branch" | "source_kind" | "status" | "summary" | "auto_run_tests" | "max_tasks" | "daily_usd_cap" | "current_spend_usd" | "sandbox_mode" | "remote_runner_name"; output: CommandOutput<CommandModule["manageWorklistTasks"]> };
   mergeGithubPullRequest: { target: "github_pr"; targets: "one"; input: "expected_head" | "method"; output: CommandOutput<CommandModule["mergeGithubPullRequest"]> };

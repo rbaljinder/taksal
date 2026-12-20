@@ -16,3 +16,4 @@ dist/
 .taksal-autonomy-policy.json
 .taksal/acp-sessions.db*
 .taksal/knowledge/.vectors.json
+.taksal/pty-snapshots/

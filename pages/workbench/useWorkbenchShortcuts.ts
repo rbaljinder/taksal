@@ -37,6 +37,7 @@ export interface WorkbenchShortcutsHandlers {
   readonly onToggleDiffPane: () => void;
   readonly onToggleChatPane: () => void;
   readonly onToggleBottomDrawer: () => void;
+  readonly onToggleZenMode?: () => void;
   readonly onToggleSearchTab: () => void;
   readonly onToggleObserveTab: () => void;
 }
@@ -168,7 +169,8 @@ export function useWorkbenchShortcuts(handlers: WorkbenchShortcutsHandlers): voi
         h.onToggleBottomDrawer();
       } else if (k === '\\') {
         ev.preventDefault();
-        h.onToggleChatPane();
+        if (h.onToggleZenMode) h.onToggleZenMode();
+        else h.onToggleChatPane();
       } else if (k === 'f' && ev.shiftKey) {
         ev.preventDefault();
         h.onToggleSearchTab();

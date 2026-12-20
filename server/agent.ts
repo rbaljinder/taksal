@@ -193,6 +193,10 @@ export interface CodingAgentRunContext {
   readonly maxCostUsd?: number;
   /** Optional Mistri 1.6.0 crash-recovery step checkpoint hook. */
   readonly onStepCheckpoint?: (checkpoint: AgentTurnCheckpoint) => Promise<void> | void;
+  /** Wave 121.1: Force or disable native OS-sandboxed execution (`bwrap` / `sandbox-exec`) for `run_shell`. */
+  readonly osSandboxShell?: boolean;
+  /** Wave 121.1: Network mode when running `run_shell` inside native OS sandbox. */
+  readonly osSandboxNetwork?: 'none' | 'host';
 }
 
 const MUTATING_TOOLS = new Set([

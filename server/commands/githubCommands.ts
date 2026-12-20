@@ -1695,3 +1695,226 @@ export const mergePrTrain = defineCommand({
     };
   },
 });
+
+/** Wave 122.1: Check out a pasted GitHub PR (`refs/pull/<N>/head` + live PR review threads) or Issue URL into an isolated worktree session. */
+export const checkoutGithubUrlWorktree = defineCommand({
+  source: home,
+  target: 'repository',
+  read: ['repository', 'provider_account'],
+  sources: { taksal: ['provider_account'] } as const,
+  write: ['workspace', 'session', 'session_workspace', 'diff_comment', 'message'],
+  input: {
+    kind: field.choice(['pull', 'issues'] as const),
+    number: field.int({ min: 1, max: 9_999_999 }),
+    repo_slug: field.text({ optional: true, max: 180 }),
+    url: field.text({ optional: true, max: 500 }),
+  },
+  output: shape({
+    workspace_id: int(),
+    session_id: int(),
+    branch: text({ max: 120 }),
+    comments_imported: int(),
+    fetched_ref: bool(),
+    message: text({ max: 240 }),
+  }),
+  async prepare({ record, sources }, input) {
+    const accounts = await sources.taksal.provider_account.where({ status: 'ready' }).orderBy('priority', 'asc');
+    const slug = input.repo_slug?.trim() || parseGithubSlug(record.remote_url) || record.slug;
+    const suffix = Date.now().toString(36).slice(-4);
+    const branch = `${input.kind === 'pull' ? 'pr' : 'issue'}-${input.number}-${suffix}`;
+    let worktreePath = defaultWorktreePath(record.slug, branch);
+
+    try {
+      const wt = await provisionWorktree({
+        repoPath: record.local_path,
+        repoSlug: record.slug,
+        branch,
+        baseBranch: record.default_branch,
+        worktreePath,
+      });
+      worktreePath = wt.worktreePath;
+    } catch {
+      // Keep deterministic worktree path if repository has no local git clone yet.
+    }
+
+    let fetchedRef = false;
+    let fetchNote = '';
+    let title =
+      input.kind === 'pull'
+        ? `PR #${input.number} (${slug})`
+        : `Issue #${input.number} (${slug})`;
+    let importedThreads: Array<{ file: string; line: number; author: string; body: string }> = [];
+    let filesChanged = 0;
+    let insertions = 0;
+    let deletions = 0;
+    let diffPatch: string | null = null;
+    let diffSummary = `${input.kind === 'pull' ? 'PR' : 'Issue'} #${input.number} (${slug})${input.url ? `\n${input.url}` : ''}`;
+
+    if (input.kind === 'pull') {
+      const refRes = await checkoutPrRefIntoWorktree({
+        worktreePath,
+        prNumber: input.number,
+        branch,
+      }).catch(() => ({ ok: false, note: 'PR ref fetch skipped (offline)' }));
+      fetchedRef = refRes.ok;
+      fetchNote = refRes.note;
+
+      try {
+        const detail = await fetchGithubPrDetail({
+          repoSlug: slug,
+          prNumber: input.number,
+          fallbackTitle: title,
+          fallbackAuthor: 'reviewer',
+          fallbackState: 'OPEN',
+          headBranch: branch,
+          baseBranch: record.default_branch,
+        });
+        if (detail.source === 'live') {
+          if (detail.title) title = `PR #${input.number}: ${detail.title}`;
+          importedThreads = detail.threads.slice(0, 15).map((t) => ({
+            file: t.file,
+            line: Math.max(1, Number(t.line) || 1),
+            author: t.author || 'reviewer',
+            body: t.body,
+          }));
+        }
+      } catch {
+        // Offline or unauthenticated `gh` — continue cleanly without review threads.
+      }
+
+      try {
+        const diff = await inspectWorktreeDiff(worktreePath);
+        filesChanged = diff.filesChanged;
+        insertions = diff.insertions;
+        deletions = diff.deletions;
+        if (diff.unifiedDiff) {
+          diffSummary = `${diffSummary}\n\n${diff.unifiedDiff}`.slice(0, 180_000);
+        }
+      } catch {
+        // Ignore diff inspection error if worktree is not materialized.
+      }
+    }
+
+    return {
+      slug,
+      branch,
+      worktreePath,
+      fetchedRef,
+      fetchNote,
+      title,
+      importedThreads,
+      filesChanged,
+      insertions,
+      deletions,
+      diffSummary,
+      defaultAccount: accounts[0] ?? null,
+    };
+  },
+  async handle({ db, record, prepared, now }, input) {
+    const stamp = isoNow(now);
+    const prUrl =
+      input.url?.trim() ||
+      `https://github.com/${prepared.slug}/${input.kind === 'pull' ? 'pull' : 'issues'}/${input.number}`;
+
+    const ws = await db.workspace.insert({
+      repository_id: record.id,
+      name: prepared.title.slice(0, 80),
+      branch: prepared.branch,
+      base_branch: record.default_branch,
+      worktree_path: prepared.worktreePath,
+      status: 'ready',
+      files_changed: prepared.filesChanged,
+      insertions: prepared.insertions,
+      deletions: prepared.deletions,
+      diff_summary: prepared.diffSummary,
+      pr_url: input.kind === 'pull' ? prUrl : null,
+      is_race_winner: false,
+      created_at: stamp,
+    });
+    const wsId = Number(ws.id);
+
+    const sess = await db.session.insert({
+      workspace_id: wsId,
+      parent_session_id: null,
+      title: `${input.kind === 'pull' ? 'Review' : 'Implement'} ${prepared.title}`.slice(0, 110),
+      agent_role: input.kind === 'pull' ? 'reviewer' : 'coder',
+      runtime_kind: 'native',
+      permission_mode: 'ask',
+      provider_account_id: prepared.defaultAccount?.id ?? null,
+      model_override: prepared.defaultAccount?.model_id ?? 'claude-sonnet-4-6',
+      race_group: null,
+      acp_session_id: null,
+      checkpoint_json: null,
+      status: 'idle',
+      turns_count: 0,
+      tokens_used: 0,
+      input_tokens: 0,
+      cached_tokens: 0,
+      output_tokens: 0,
+      tokens_saved: 0,
+      estimated_cost_usd: 0,
+      token_budget: 200_000,
+      auto_compact_pct: 70,
+      last_error: null,
+      pinned: false,
+      archived: false,
+      full_access: false,
+      created_at: stamp,
+      updated_at: stamp,
+    });
+    const sessId = Number(sess.id);
+
+    await db.session_workspace.insert({
+      session_id: sessId,
+      workspace_id: wsId,
+      role: 'primary',
+      alias: record.slug.split('/').pop() || record.slug,
+      added_by: 'auto',
+      created_at: stamp,
+    });
+
+    let importedCount = 0;
+    for (const thread of prepared.importedThreads) {
+      await db.diff_comment.insert({
+        workspace_id: wsId,
+        session_id: sessId,
+        file_path: thread.file,
+        line_number: thread.line,
+        body: `[GH @${thread.author}] ${thread.body}`.slice(0, 2000),
+        status: 'open',
+        created_at: stamp,
+      });
+      importedCount += 1;
+    }
+
+    const summaryLine =
+      input.kind === 'pull'
+        ? prepared.fetchedRef
+          ? `Checked out refs/pull/${input.number}/head into ${prepared.branch}${importedCount > 0 ? ` · ${importedCount} review thread(s) imported` : ''}.`
+          : `Created worktree ${prepared.branch} for PR #${input.number} (${prepared.fetchNote || 'local branch fallback'}).`
+        : `Created isolated worktree ${prepared.branch} for Issue #${input.number}.`;
+
+    await db.message.insert({
+      session_id: sessId,
+      role: 'system',
+      content: `${summaryLine}\nURL: ${prUrl}`,
+      reasoning: null,
+      tool_name: 'github_pr',
+      model_used: null,
+      tokens: 0,
+      input_tokens: 0,
+      cached_tokens: 0,
+      output_tokens: 0,
+      created_at: stamp,
+    });
+
+    return {
+      workspace_id: wsId,
+      session_id: sessId,
+      branch: prepared.branch,
+      comments_imported: importedCount,
+      fetched_ref: prepared.fetchedRef,
+      message: summaryLine.slice(0, 240),
+    };
+  },
+});

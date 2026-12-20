@@ -26,6 +26,7 @@ export interface UseWorkbenchCommandPaletteOptions {
   readonly showChatPane: boolean;
   readonly chatPosition: 'center' | 'right';
   readonly bottomCollapsed: boolean;
+  readonly zenMode?: boolean;
   readonly diffStyle: 'unified' | 'split';
   readonly isMultiRepoSession: boolean;
   readonly activeAttachedCount: number;
@@ -85,6 +86,7 @@ export interface UseWorkbenchCommandPaletteOptions {
     readonly toggleFileTreeBrowser: () => void;
     readonly toggleDiffPane: () => void;
     readonly toggleChatPane: () => void;
+    readonly toggleZenMode?: () => void;
     readonly swapPanes: () => void;
     readonly togglePlanMode: () => void;
     readonly toggleFullAccess: () => void;
@@ -120,6 +122,7 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
     showChatPane,
     chatPosition,
     bottomCollapsed,
+    zenMode = false,
     diffStyle,
     isMultiRepoSession,
     activeAttachedCount,
@@ -175,6 +178,7 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
       { id: 'toggle-file-tree', label: filesRailOpen ? 'Hide File Tree Browser' : 'Show File Tree Browser', shortcut: shortcut('⌘⇧E'), group: 'Layout' },
       { id: 'toggle-diff-pane', label: showDiffPane ? 'Hide Code & Diff Pane' : 'Show Code & Diff Pane', shortcut: shortcut('⌘E'), group: 'Layout' },
       { id: 'toggle-chat-pane', label: showChatPane ? 'Hide Chat Pane (Full Diff)' : 'Show Chat Pane', shortcut: shortcut('⌘L'), group: 'Layout' },
+      { id: 'toggle-zen-mode', label: zenMode ? 'Exit Zen Focus Mode' : 'Enter Zen Focus Mode (Hide Sidebars & Drawer)', shortcut: shortcut('⌘\\'), group: 'Layout' },
       {
         id: 'swap-panes',
         label: chatPosition === 'center' ? 'Swap Sides: Put Diff Left & Chat Right' : 'Swap Sides: Put Chat Center & Diff Right',
@@ -432,6 +436,9 @@ export function useWorkbenchCommandPalette(opts: UseWorkbenchCommandPaletteOptio
           break;
         case 'toggle-chat-pane':
           actions.toggleChatPane();
+          break;
+        case 'toggle-zen-mode':
+          actions.toggleZenMode?.();
           break;
         case 'swap-panes':
           actions.swapPanes();

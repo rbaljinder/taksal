@@ -89,6 +89,7 @@ export function TerminalPanel({
     { id: 'shell-1', label: 'Shell 1' },
   ]);
   const [activePtyTabId, setActivePtyTabId] = useState<string>('shell-1');
+  const [splitPtyTabId, setSplitPtyTabId] = useState<string | null>(null);
   const [ptyReconnectNonce, setPtyReconnectNonce] = useState<number>(0);
   const [ptyStatus, setPtyStatus] = useState<{
     readonly connected: boolean;
@@ -204,6 +205,10 @@ export function TerminalPanel({
     'Run a command inside the isolated Git worktree (supports live SSE streaming, cd, ↑/↓ history, Stop Ctrl+C, clickable file:line traces)…';
 
   const activePtyTab = ptyTabs.find((t) => t.id === activePtyTabId) ?? ptyTabs[0]!;
+  const splitPtyTab =
+    splitPtyTabId && splitPtyTabId !== activePtyTab.id
+      ? (ptyTabs.find((t) => t.id === splitPtyTabId) ?? null)
+      : null;
   const showInteractivePty = terminalMode === 'pty' && canUsePty;
 
   const handleAddPtyTab = () => {
@@ -215,19 +220,42 @@ export function TerminalPanel({
     setActivePtyTabId(id);
   };
 
+  const handleToggleSplitPty = () => {
+    if (splitPtyTab) {
+      setSplitPtyTabId(null);
+      return;
+    }
+    const other = ptyTabs.find((t) => t.id !== activePtyTab.id);
+    if (other) {
+      setSplitPtyTabId(other.id);
+      return;
+    }
+    if (ptyTabs.length >= 6) return;
+    const nextNum = ptyTabs.length + 1;
+    const id = `shell-${Date.now().toString(36).slice(-4)}`;
+    setPtyTabs([...ptyTabs, { id, label: `Shell ${nextNum}` }]);
+    setSplitPtyTabId(id);
+  };
+
   const handleClosePtyTab = (tabId: string) => {
     if (workspaceId) {
       void postPtyInput({ action: 'close', workspaceId, tabId });
+    }
+    if (splitPtyTabId === tabId) {
+      setSplitPtyTabId(null);
     }
     const remaining = ptyTabs.filter((t) => t.id !== tabId);
     if (remaining.length === 0) {
       const freshId = `shell-${Date.now().toString(36).slice(-4)}`;
       setPtyTabs([{ id: freshId, label: 'Shell 1' }]);
       setActivePtyTabId(freshId);
+      setSplitPtyTabId(null);
     } else {
       setPtyTabs(remaining);
       if (activePtyTabId === tabId) {
-        setActivePtyTabId(remaining[remaining.length - 1]!.id);
+        const nextActive = remaining.find((t) => t.id !== splitPtyTabId) ?? remaining[remaining.length - 1]!;
+        setActivePtyTabId(nextActive.id);
+        if (nextActive.id === splitPtyTabId) setSplitPtyTabId(null);
       }
     }
   };
@@ -267,7 +295,7 @@ export function TerminalPanel({
                     alignItems: 'center',
                     gap: 2,
                     borderRadius: 'var(--radius)',
-                    border: `1px solid ${tab.id === activePtyTab.id ? 'var(--accent)' : 'var(--line)'}`,
+                    border: `1px solid ${tab.id === activePtyTab.id ? 'var(--accent)' : tab.id === splitPtyTab?.id ? 'color-mix(in srgb, var(--accent) 55%, var(--line))' : 'var(--line)'}`,
                     background: tab.id === activePtyTab.id ? 'var(--accent-soft)' : 'var(--raised)',
                     padding: '1px 6px',
                   }}
@@ -282,7 +310,10 @@ export function TerminalPanel({
                       border: 'none',
                       background: 'transparent',
                     }}
-                    onClick={() => setActivePtyTabId(tab.id)}
+                    onClick={() => {
+                      if (tab.id === splitPtyTabId) setSplitPtyTabId(activePtyTab.id);
+                      setActivePtyTabId(tab.id);
+                    }}
                   >
                     {tab.label}
                   </button>
@@ -310,6 +341,16 @@ export function TerminalPanel({
                   + Tab
                 </button>
               )}
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-sm"
+                data-active={splitPtyTab ? 'true' : undefined}
+                style={{ fontSize: 10.5, fontFamily: 'var(--mono)', padding: '1px 6px' }}
+                onClick={handleToggleSplitPty}
+                title={splitPtyTab ? 'Close side-by-side split terminal pane' : 'Split interactive terminal side-by-side (e.g., dev server + tests)'}
+              >
+                {splitPtyTab ? 'Unsplit' : 'Split'}
+              </button>
             </div>
           )}
         </div>
@@ -506,14 +547,61 @@ export function TerminalPanel({
             </div>
           }
         >
-          <LazyPtyTerminalCanvas
-            key={`${workspaceId}:${activePtyTab.id}:${ptyReconnectNonce}`}
-            workspaceId={workspaceId}
-            tabId={activePtyTab.id}
-            label={activePtyTab.label}
-            resolvedTheme={resolvedTheme}
-            onStatusChange={setPtyStatus}
-          />
+          {splitPtyTab ? (
+            <div
+              style={{
+                flex: 1,
+                minHeight: 0,
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+                gap: 6,
+              }}
+            >
+              <div style={{ minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', padding: '0 4px' }}>
+                  <span>{activePtyTab.label} (Primary)</span>
+                </div>
+                <LazyPtyTerminalCanvas
+                  key={`${workspaceId}:${activePtyTab.id}:${ptyReconnectNonce}`}
+                  workspaceId={workspaceId}
+                  tabId={activePtyTab.id}
+                  label={activePtyTab.label}
+                  resolvedTheme={resolvedTheme}
+                  onStatusChange={setPtyStatus}
+                />
+              </div>
+              <div style={{ minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--ink-muted)', padding: '0 4px' }}>
+                  <span>{splitPtyTab.label} (Split)</span>
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-xs"
+                    style={{ fontSize: 10, padding: '0 4px', height: 18 }}
+                    onClick={() => setSplitPtyTabId(null)}
+                    title="Close split terminal pane"
+                  >
+                    Unsplit ×
+                  </button>
+                </div>
+                <LazyPtyTerminalCanvas
+                  key={`${workspaceId}:${splitPtyTab.id}:${ptyReconnectNonce}`}
+                  workspaceId={workspaceId}
+                  tabId={splitPtyTab.id}
+                  label={splitPtyTab.label}
+                  resolvedTheme={resolvedTheme}
+                />
+              </div>
+            </div>
+          ) : (
+            <LazyPtyTerminalCanvas
+              key={`${workspaceId}:${activePtyTab.id}:${ptyReconnectNonce}`}
+              workspaceId={workspaceId}
+              tabId={activePtyTab.id}
+              label={activePtyTab.label}
+              resolvedTheme={resolvedTheme}
+              onStatusChange={setPtyStatus}
+            />
+          )}
         </Suspense>
       ) : (
         <div className="tk-terminal-wrap" style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>

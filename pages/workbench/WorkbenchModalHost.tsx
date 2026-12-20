@@ -229,10 +229,12 @@ export interface WorkbenchModalHostProps {
   readonly onChangeNotifyChimePref: (next: NotifyChimePref) => void;
   readonly repoPermissions: SettingsModalProps['repoPermissions'];
   readonly onSaveRepoPermissions: (patch: {
-    readonly allowCsv: string;
-    readonly askCsv: string;
-    readonly denyCsv: string;
-    readonly denyPathsCsv: string;
+    readonly allowCsv?: string;
+    readonly askCsv?: string;
+    readonly denyCsv?: string;
+    readonly denyPathsCsv?: string;
+    readonly sandboxShell?: 'host' | 'os';
+    readonly sandboxNetwork?: 'none' | 'host';
   }) => Promise<void>;
   readonly repoHooks: SettingsModalProps['repoHooks'];
   readonly onInstallHookPreset: (presetId: string) => Promise<void>;
@@ -958,6 +960,22 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
         remoteCompanionInfo={remoteCompanionInfo}
         remoteCompanionLoading={remoteCompanionLoading}
         onRefreshRemoteCompanion={onRefreshRemoteCompanion}
+        doctorReport={doctorReport}
+        doctorLoading={doctorLoading}
+        onRefreshDoctor={() => void onRunDoctor(false)}
+        routingPolicy={routingPolicy}
+        savingRoutingPolicy={savingRoutingPolicy}
+        onChangeRoutingPreset={(preset) =>
+          void onSaveRoutingPolicy({
+            preset,
+            dailyUsdCap: routingPolicy?.dailyUsdCap ?? spendCapPolicy.dailyHardCapUsd,
+            budgetStepDownPct: routingPolicy?.budgetStepDownPct ?? 80,
+          })
+        }
+        contextBudget={contextBudget}
+        activePinnedCount={sessionContextList.filter((i) => i.enabled).length}
+        activeSkillsCount={discoveredSkills.length}
+        repoMemoryCount={repoMemoryEntries.length}
         onClose={() => setSettingsOpen(false)}
       />
 

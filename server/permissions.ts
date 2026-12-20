@@ -8,12 +8,17 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
+export type SandboxShellMode = 'host' | 'os';
+export type SandboxNetworkMode = 'none' | 'host';
+
 export interface RepoPermissionPolicy {
   readonly version: 1;
   readonly allowCommands: readonly string[];
   readonly askCommands: readonly string[];
   readonly denyCommands: readonly string[];
   readonly denyPaths: readonly string[];
+  readonly sandboxShell?: SandboxShellMode;
+  readonly sandboxNetwork?: SandboxNetworkMode;
 }
 
 export const DEFAULT_REPO_PERMISSION_POLICY: RepoPermissionPolicy = {
@@ -47,7 +52,17 @@ export const DEFAULT_REPO_PERMISSION_POLICY: RepoPermissionPolicy = {
     '*.key',
     'id_rsa*',
   ],
+  sandboxShell: 'host',
+  sandboxNetwork: 'none',
 };
+
+function normalizeSandboxShell(raw: unknown, fallback: SandboxShellMode): SandboxShellMode {
+  return raw === 'os' || raw === 'host' ? raw : fallback;
+}
+
+function normalizeSandboxNetwork(raw: unknown, fallback: SandboxNetworkMode): SandboxNetworkMode {
+  return raw === 'host' || raw === 'none' ? raw : fallback;
+}
 
 function globToRegex(pattern: string): RegExp {
   const escaped = pattern
@@ -89,6 +104,11 @@ export function loadRepoPermissionPolicy(repoRoot: string): {
         askCommands: normalizePatterns(parsed.askCommands, DEFAULT_REPO_PERMISSION_POLICY.askCommands),
         denyCommands: normalizePatterns(parsed.denyCommands, DEFAULT_REPO_PERMISSION_POLICY.denyCommands),
         denyPaths: normalizePatterns(parsed.denyPaths, DEFAULT_REPO_PERMISSION_POLICY.denyPaths),
+        sandboxShell: normalizeSandboxShell(parsed.sandboxShell, DEFAULT_REPO_PERMISSION_POLICY.sandboxShell ?? 'host'),
+        sandboxNetwork: normalizeSandboxNetwork(
+          parsed.sandboxNetwork,
+          DEFAULT_REPO_PERMISSION_POLICY.sandboxNetwork ?? 'none',
+        ),
       },
     };
   } catch {
@@ -114,6 +134,8 @@ export function saveRepoPermissionPolicy(
     askCommands: patch.askCommands !== undefined ? normalizePatterns(patch.askCommands, []) : current.askCommands,
     denyCommands: patch.denyCommands !== undefined ? normalizePatterns(patch.denyCommands, []) : current.denyCommands,
     denyPaths: patch.denyPaths !== undefined ? normalizePatterns(patch.denyPaths, []) : current.denyPaths,
+    sandboxShell: normalizeSandboxShell(patch.sandboxShell, current.sandboxShell ?? 'host'),
+    sandboxNetwork: normalizeSandboxNetwork(patch.sandboxNetwork, current.sandboxNetwork ?? 'none'),
   };
   mkdirSync(dir, { recursive: true });
   writeFileSync(abs, `${JSON.stringify(next, null, 2)}\n`, 'utf8');

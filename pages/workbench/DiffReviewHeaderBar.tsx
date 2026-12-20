@@ -7,7 +7,7 @@ import { shortcut } from './desktopLayout.ts';
  * `React.memo` so typing in the chat composer or streaming tokens never re-evaluates
  * the multi-repo diff toolbar, GitHub PR controls, or overflow popover menu.
  */
-import { memo } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { ciToneColor, UiIcon, type AttachedWorkspaceItem, type ReviewPane } from './uiPrimitives.tsx';
 
 export interface DiffReviewHeaderBarProps {
@@ -82,6 +82,15 @@ export interface DiffReviewHeaderBarProps {
 }
 
 export const DiffReviewHeaderBar = memo(function DiffReviewHeaderBar(p: DiffReviewHeaderBarProps) {
+  const [syncedPulse, setSyncedPulse] = useState(false);
+
+  useEffect(() => {
+    if (!p.lastWatchChangeAt || p.watchPaused) return;
+    setSyncedPulse(true);
+    const timer = window.setTimeout(() => setSyncedPulse(false), 2400);
+    return () => window.clearTimeout(timer);
+  }, [p.lastWatchChangeAt, p.watchPaused]);
+
   return (
     <div className="tk-review-header" style={{ display: 'flex', flexDirection: 'column', borderBottom: '1px solid var(--line)', background: 'var(--surface)', flexShrink: 0 }}>
       <div
@@ -264,9 +273,13 @@ export const DiffReviewHeaderBar = memo(function DiffReviewHeaderBar(p: DiffRevi
                 fontFamily: 'var(--mono)',
                 flexShrink: 0,
                 padding: '0 6px',
+                borderRadius: 999,
+                background: syncedPulse && !p.watchPaused
+                  ? 'color-mix(in srgb, var(--status-good) 14%, transparent)'
+                  : undefined,
                 color: p.watchPaused
                   ? 'var(--ink-muted)'
-                  : p.watchConnected
+                  : p.watchConnected || syncedPulse
                     ? 'var(--status-good)'
                     : 'var(--ink-muted)',
               }}
@@ -286,13 +299,14 @@ export const DiffReviewHeaderBar = memo(function DiffReviewHeaderBar(p: DiffRevi
                   borderRadius: '50%',
                   background: p.watchPaused
                     ? 'var(--line-strong)'
-                    : p.watchConnected
+                    : p.watchConnected || syncedPulse
                       ? 'var(--status-good)'
                       : 'var(--status-warning)',
+                  boxShadow: syncedPulse && !p.watchPaused ? '0 0 0 3px color-mix(in srgb, var(--status-good) 28%, transparent)' : undefined,
                   display: 'inline-block',
                 }}
               />
-              <span>{p.watchPaused ? 'Paused' : 'Live'}</span>
+              <span>{p.watchPaused ? 'Paused' : syncedPulse ? 'Synced' : 'Live'}</span>
             </button>
           )}
 

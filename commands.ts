@@ -92,6 +92,7 @@ import {
 } from './server/commands/shared.ts';
 import {
   cancelGithubActionRun,
+  checkoutGithubUrlWorktree,
   createMultiRepoPRs,
   createPullRequest,
   discoverGithubRepos,
@@ -302,6 +303,7 @@ export {
   searchSessions,
   togglePinSession,
   cancelGithubActionRun,
+  checkoutGithubUrlWorktree,
   createMultiRepoPRs,
   createPullRequest,
   discoverGithubRepos,
@@ -2130,6 +2132,7 @@ export default defineCommands({
   registerGithubRepo,
   syncGithubCockpit,
   openPrInWorkbench,
+  checkoutGithubUrlWorktree,
   submitPrReview,
   mergeGithubPullRequest,
   rerunGithubChecks,

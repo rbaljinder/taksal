@@ -13,6 +13,9 @@ import {
   RemoteCompanionSection,
   type RemoteCompanionInfoUi,
 } from './RemoteCompanionSection.tsx';
+import type { EnvironmentDoctorViewReport } from './EnvironmentDoctorModal.tsx';
+import type { RoutingPresetView, SmartRoutingPolicyView } from './AnalyticsModal.tsx';
+import type { ContextBudgetView } from './ContextSkillsModal.tsx';
 import { UiIcon } from './uiPrimitives.tsx';
 
 export type ThemeModePref = 'system' | 'light' | 'dark';
@@ -49,13 +52,17 @@ export interface SettingsModalProps {
     readonly askCommands: readonly string[];
     readonly denyCommands: readonly string[];
     readonly denyPaths: readonly string[];
+    readonly sandboxShell?: 'host' | 'os';
+    readonly sandboxNetwork?: 'none' | 'host';
     readonly existsOnDisk: boolean;
   } | null;
   readonly onSaveRepoPermissions?: (patch: {
-    readonly allowCsv: string;
-    readonly askCsv: string;
-    readonly denyCsv: string;
-    readonly denyPathsCsv: string;
+    readonly allowCsv?: string;
+    readonly askCsv?: string;
+    readonly denyCsv?: string;
+    readonly denyPathsCsv?: string;
+    readonly sandboxShell?: 'host' | 'os';
+    readonly sandboxNetwork?: 'none' | 'host';
   }) => void;
   readonly repoHooks?: {
     readonly hooks: readonly {
@@ -137,6 +144,16 @@ export interface SettingsModalProps {
   readonly remoteCompanionInfo?: RemoteCompanionInfoUi | null;
   readonly remoteCompanionLoading?: boolean;
   readonly onRefreshRemoteCompanion?: () => void;
+  readonly doctorReport?: EnvironmentDoctorViewReport | null;
+  readonly doctorLoading?: boolean;
+  readonly onRefreshDoctor?: () => void;
+  readonly routingPolicy?: SmartRoutingPolicyView | null;
+  readonly savingRoutingPolicy?: boolean;
+  readonly onChangeRoutingPreset?: (preset: RoutingPresetView) => void;
+  readonly contextBudget?: ContextBudgetView | null;
+  readonly activePinnedCount?: number;
+  readonly activeSkillsCount?: number;
+  readonly repoMemoryCount?: number;
   readonly onClose: () => void;
 }
 
@@ -211,6 +228,16 @@ export function SettingsModal({
   remoteCompanionInfo = null,
   remoteCompanionLoading = false,
   onRefreshRemoteCompanion,
+  doctorReport = null,
+  doctorLoading = false,
+  onRefreshDoctor,
+  routingPolicy = null,
+  savingRoutingPolicy = false,
+  onChangeRoutingPreset,
+  contextBudget = null,
+  activePinnedCount = 0,
+  activeSkillsCount = 0,
+  repoMemoryCount = 0,
   onClose,
 }: SettingsModalProps) {
   const [activeSection, setActiveSection] = useState<SettingsSectionId>('appearance');
@@ -1079,6 +1106,73 @@ export function SettingsModal({
                   </div>
                 </div>
 
+                {repoPermissions && onSaveRepoPermissions && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: '1px solid var(--line)',
+                      background: 'var(--raised)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <div>
+                        <strong style={{ fontSize: 12 }}>Agent <code>run_shell</code> Isolation</strong>
+                        <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
+                          Route live agent shell commands through zero-Docker OS sandboxing (<code>bwrap</code> / <code>sandbox-exec</code>) with automatic host fallback.
+                        </div>
+                      </div>
+                      <div className="tk-seg-track">
+                        <button
+                          type="button"
+                          className="tk-seg"
+                          data-active={(repoPermissions.sandboxShell ?? 'host') === 'host' ? 'true' : undefined}
+                          onClick={() => onSaveRepoPermissions({ sandboxShell: 'host' })}
+                        >
+                          Host
+                        </button>
+                        <button
+                          type="button"
+                          className="tk-seg"
+                          data-active={repoPermissions.sandboxShell === 'os' ? 'true' : undefined}
+                          onClick={() => onSaveRepoPermissions({ sandboxShell: 'os' })}
+                          title={remoteRunners.osSandbox?.note ?? 'Run agent shell commands in OS sandbox'}
+                        >
+                          OS Sandbox
+                        </button>
+                      </div>
+                    </div>
+                    {repoPermissions.sandboxShell === 'os' && (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 4, borderTop: '1px solid var(--line)' }}>
+                        <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                          Sandbox network policy (<code>.taksal/permissions.json</code>)
+                        </span>
+                        <div className="tk-seg-track">
+                          <button
+                            type="button"
+                            className="tk-seg"
+                            data-active={(repoPermissions.sandboxNetwork ?? 'none') === 'none' ? 'true' : undefined}
+                            onClick={() => onSaveRepoPermissions({ sandboxNetwork: 'none' })}
+                          >
+                            Network: None
+                          </button>
+                          <button
+                            type="button"
+                            className="tk-seg"
+                            data-active={repoPermissions.sandboxNetwork === 'host' ? 'true' : undefined}
+                            onClick={() => onSaveRepoPermissions({ sandboxNetwork: 'host' })}
+                          >
+                            Network: Host
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {remoteRunners.runners.length > 0 ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {remoteRunners.runners.map((r) => (
@@ -1223,120 +1317,354 @@ export function SettingsModal({
 
             {effectiveSection === 'control_env' && (
               <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-                  Environment Doctor, Provider Keys &amp; CLI Auth
-                </div>
-                <div
-                  style={{
-                    border: '1px solid var(--line)',
-                    borderRadius: 10,
-                    padding: 14,
-                    background: 'var(--raised)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                  }}
-                >
-                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                    Verify `git`, `gh`, Node, ACP CLI binaries (`claude`, `codex`, `gemini`), OS/Docker sandboxes,
-                    API key health, worktree hygiene, and export redacted diagnostic bundles from the Environment Doctor.
-                  </p>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="tk-primary-cta"
-                      onClick={() => {
-                        onClose();
-                        onOpenDoctor();
-                      }}
-                    >
-                      Open Environment Doctor &amp; Keys →
-                    </button>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div>
+                    <strong style={{ fontSize: 13 }}>Environment Doctor, Provider Keys &amp; CLI Auth</strong>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                      Live readiness for LLM keys, ACP workers, OS/Docker sandboxes, and CLI toolchain.
+                    </div>
                   </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {doctorReport && (
+                      <span
+                        className="tk-badge tk-num"
+                        style={{
+                          fontSize: 10.5,
+                          fontFamily: 'var(--mono)',
+                          color: doctorReport.canRunLiveAi ? 'var(--status-good)' : 'var(--status-warning)',
+                        }}
+                      >
+                        {doctorReport.readyCount}/{doctorReport.totalCount} ready
+                      </span>
+                    )}
+                    {onRefreshDoctor && (
+                      <button
+                        type="button"
+                        className="tk-btn-secondary"
+                        style={{ fontSize: 11 }}
+                        disabled={doctorLoading}
+                        onClick={onRefreshDoctor}
+                      >
+                        {doctorLoading ? 'Checking…' : 'Re-check'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {doctorReport && doctorReport.items.length > 0 ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                    {doctorReport.items.slice(0, 8).map((item) => (
+                      <div
+                        key={item.id}
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          border: '1px solid var(--line)',
+                          background: 'var(--raised)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 3,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                          <strong style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {item.name}
+                          </strong>
+                          <span
+                            className="tk-badge"
+                            style={{
+                              fontSize: 9.5,
+                              fontFamily: 'var(--mono)',
+                              color:
+                                item.status === 'ready'
+                                  ? 'var(--status-good)'
+                                  : item.status === 'warning'
+                                    ? 'var(--status-warning)'
+                                    : 'var(--ink-muted)',
+                            }}
+                          >
+                            {item.status}
+                          </span>
+                        </div>
+                        <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.detail}>
+                          {item.detail}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      border: '1px dashed var(--line-strong)',
+                      borderRadius: 10,
+                      padding: 12,
+                      background: 'var(--raised)',
+                      fontSize: 12,
+                      color: 'var(--ink-muted)',
+                    }}
+                  >
+                    Run a quick environment check to inspect API keys, ACP CLI workers, sandboxes, and toolchain status.
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="tk-primary-cta"
+                    onClick={() => {
+                      onClose();
+                      onOpenDoctor();
+                    }}
+                  >
+                    Open Full Doctor &amp; Diagnostic Bundle →
+                  </button>
                 </div>
               </section>
             )}
 
             {effectiveSection === 'control_cost' && (
               <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-                  Spend Caps, Analytics &amp; Smart Model Routing
-                </div>
-                <div
-                  style={{
-                    border: '1px solid var(--line)',
-                    borderRadius: 10,
-                    padding: 14,
-                    background: 'var(--raised)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', fontFamily: 'var(--mono)', fontSize: 12 }}>
-                    <span>
-                      Today: <strong style={{ color: 'var(--ink)' }}>${todaySpendUsd.toFixed(3)}</strong>
-                    </span>
-                    <span>
-                      Repo: <strong style={{ color: 'var(--ink)' }}>${repoSpendUsd.toFixed(3)}</strong>
-                    </span>
-                    {spendCapPolicy && (
-                      <span>
-                        Daily cap: <strong style={{ color: 'var(--ink)' }}>${spendCapPolicy.dailyHardCapUsd.toFixed(2)}</strong>
-                      </span>
-                    )}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div>
+                    <strong style={{ fontSize: 13 }}>Spend Caps, Analytics &amp; Smart Routing</strong>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                      Live daily spend guardrails and automatic model-tier routing preset.
+                    </div>
                   </div>
-                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                    Inspect token cache-hit efficiency, per-model spend breakdown, and Smart Routing tier fallback policies.
-                  </p>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                  <div style={{ padding: '9px 11px', borderRadius: 8, border: '1px solid var(--line)', background: 'var(--raised)' }}>
+                    <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--ink-muted)' }}>Today Spend</div>
+                    <div className="tk-num" style={{ fontSize: 16, fontWeight: 600, fontFamily: 'var(--mono)', marginTop: 3 }}>
+                      ${todaySpendUsd.toFixed(3)}
+                    </div>
+                  </div>
+                  <div style={{ padding: '9px 11px', borderRadius: 8, border: '1px solid var(--line)', background: 'var(--raised)' }}>
+                    <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--ink-muted)' }}>Active Repo</div>
+                    <div className="tk-num" style={{ fontSize: 16, fontWeight: 600, fontFamily: 'var(--mono)', marginTop: 3 }}>
+                      ${repoSpendUsd.toFixed(3)}
+                    </div>
+                  </div>
+                  <div style={{ padding: '9px 11px', borderRadius: 8, border: '1px solid var(--line)', background: 'var(--raised)' }}>
+                    <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--ink-muted)' }}>Daily Hard Cap</div>
+                    <div className="tk-num" style={{ fontSize: 16, fontWeight: 600, fontFamily: 'var(--mono)', marginTop: 3 }}>
+                      ${(spendCapPolicy?.dailyHardCapUsd ?? 20).toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+
+                {onChangeRoutingPreset && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: '1px solid var(--line)',
+                      background: 'var(--raised)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div>
+                      <strong style={{ fontSize: 12 }}>Smart Routing Preset</strong>
+                      <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
+                        Balances frontier reasoning models vs fast, low-cost worker tiers.
+                      </div>
+                    </div>
+                    <div className="tk-seg-track">
+                      {(['balanced', 'max_quality', 'low_cost'] as const).map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className="tk-seg"
+                          disabled={savingRoutingPolicy}
+                          data-active={(routingPolicy?.preset ?? 'balanced') === preset ? 'true' : undefined}
+                          onClick={() => onChangeRoutingPreset(preset)}
+                        >
+                          {preset === 'balanced' ? 'Balanced' : preset === 'max_quality' ? 'Max Quality' : 'Low Cost'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {spendCapPolicy && onChangeSpendCapPolicy && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: '1px solid var(--line)',
+                      background: 'var(--raised)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5 }}>
+                        <span style={{ color: 'var(--ink-muted)' }}>Warn $</span>
+                        <div className="tk-compact-field" style={{ width: 68 }}>
+                          <TextField
+                            label="Daily warn USD"
+                            labelHidden
+                            value={String(spendCapPolicy.dailyWarnUsd)}
+                            onValueChange={(raw) => {
+                              const parsed = Number(raw);
+                              if (!Number.isFinite(parsed) || parsed <= 0) return;
+                              const val = Math.max(0.25, parsed);
+                              onChangeSpendCapPolicy({
+                                ...spendCapPolicy,
+                                dailyWarnUsd: val,
+                                dailyHardCapUsd: Math.max(val, spendCapPolicy.dailyHardCapUsd),
+                              });
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5 }}>
+                        <span style={{ color: 'var(--ink-muted)' }}>Cap $</span>
+                        <div className="tk-compact-field" style={{ width: 68 }}>
+                          <TextField
+                            label="Daily hard cap USD"
+                            labelHidden
+                            value={String(spendCapPolicy.dailyHardCapUsd)}
+                            onValueChange={(raw) => {
+                              const parsed = Number(raw);
+                              if (!Number.isFinite(parsed) || parsed <= 0) return;
+                              const val = Math.max(spendCapPolicy.dailyWarnUsd, parsed);
+                              onChangeSpendCapPolicy({ ...spendCapPolicy, dailyHardCapUsd: val });
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
                     <button
                       type="button"
-                      className="tk-primary-cta"
-                      onClick={() => {
-                        onClose();
-                        onOpenAnalytics();
-                      }}
+                      className="tk-btn-secondary"
+                      data-active={spendCapPolicy.hardPauseEnabled ? 'true' : undefined}
+                      style={{ fontSize: 11 }}
+                      onClick={() =>
+                        onChangeSpendCapPolicy({
+                          ...spendCapPolicy,
+                          hardPauseEnabled: !spendCapPolicy.hardPauseEnabled,
+                        })
+                      }
                     >
-                      Open Cost Analytics &amp; Smart Routing →
+                      Hard Pause: {spendCapPolicy.hardPauseEnabled ? 'On' : 'Off'}
                     </button>
                   </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="tk-primary-cta"
+                    onClick={() => {
+                      onClose();
+                      onOpenAnalytics();
+                    }}
+                  >
+                    Open Full Cost Analytics &amp; Tier Breakdown →
+                  </button>
                 </div>
               </section>
             )}
 
             {effectiveSection === 'control_context' && (
               <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-                  Context Budget, Skills, Personas &amp; Repo Memory
-                </div>
-                <div
-                  style={{
-                    border: '1px solid var(--line)',
-                    borderRadius: 10,
-                    padding: 14,
-                    background: 'var(--raised)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                  }}
-                >
-                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                    Manage pinned files, knowledge-base docs, discovered `.taksal` skills, external `.mcp.json` tools,
-                    agent personas, and persistent cross-session repository memory.
-                  </p>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="tk-primary-cta"
-                      onClick={() => {
-                        onClose();
-                        onOpenContext();
-                      }}
-                    >
-                      Open Context, Skills &amp; Memory →
-                    </button>
+                <div>
+                  <strong style={{ fontSize: 13 }}>Context Budget, Skills, Personas &amp; Repo Memory</strong>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                    Live token budget utilization and pinned context inventory for the active session.
                   </div>
+                </div>
+
+                {contextBudget && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: '1px solid var(--line)',
+                      background: 'var(--raised)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 7,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5, fontFamily: 'var(--mono)' }}>
+                      <span>
+                        Token Budget: <strong>{contextBudget.totalTokens.toLocaleString()}</strong> / {contextBudget.limitTokens.toLocaleString()}
+                      </span>
+                      <span
+                        className="tk-badge tk-num"
+                        style={{
+                          fontSize: 10,
+                          color:
+                            contextBudget.status === 'critical'
+                              ? 'var(--status-critical)'
+                              : contextBudget.status === 'warn'
+                                ? 'var(--status-warning)'
+                                : 'var(--status-good)',
+                        }}
+                      >
+                        {contextBudget.utilizationPct}% · {contextBudget.status}
+                      </span>
+                    </div>
+                    <div style={{ height: 6, borderRadius: 999, background: 'var(--line)', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          width: `${Math.min(100, Math.max(2, contextBudget.utilizationPct))}%`,
+                          height: '100%',
+                          background:
+                            contextBudget.status === 'critical'
+                              ? 'var(--status-critical)'
+                              : contextBudget.status === 'warn'
+                                ? 'var(--status-warning)'
+                                : 'var(--accent)',
+                          borderRadius: 999,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                  <div style={{ padding: '9px 11px', borderRadius: 8, border: '1px solid var(--line)', background: 'var(--raised)' }}>
+                    <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--ink-muted)' }}>Pinned Items</div>
+                    <div className="tk-num" style={{ fontSize: 16, fontWeight: 600, fontFamily: 'var(--mono)', marginTop: 3 }}>
+                      {activePinnedCount}
+                    </div>
+                  </div>
+                  <div style={{ padding: '9px 11px', borderRadius: 8, border: '1px solid var(--line)', background: 'var(--raised)' }}>
+                    <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--ink-muted)' }}>Repo Skills</div>
+                    <div className="tk-num" style={{ fontSize: 16, fontWeight: 600, fontFamily: 'var(--mono)', marginTop: 3 }}>
+                      {activeSkillsCount}
+                    </div>
+                  </div>
+                  <div style={{ padding: '9px 11px', borderRadius: 8, border: '1px solid var(--line)', background: 'var(--raised)' }}>
+                    <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--ink-muted)' }}>Repo Memories</div>
+                    <div className="tk-num" style={{ fontSize: 16, fontWeight: 600, fontFamily: 'var(--mono)', marginTop: 3 }}>
+                      {repoMemoryCount}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="tk-primary-cta"
+                    onClick={() => {
+                      onClose();
+                      onOpenContext();
+                    }}
+                  >
+                    Open Full Context, Skills &amp; Memory →
+                  </button>
                 </div>
               </section>
             )}

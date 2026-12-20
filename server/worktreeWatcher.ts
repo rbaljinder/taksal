@@ -191,6 +191,30 @@ export function subscribeWorktreeWatch(
   };
 }
 
+/**
+ * Wave 121.2: Programmatically notify any active worktree watchers for `worktreePath`
+ * (used by live agent `write_file` / `edit_file` / `run_shell` tools so the Pierre diff
+ * refreshes mid-turn even on filesystems where recursive `fs.watch` coalesces or misses events).
+ */
+export function notifyWorktreeChanged(worktreePath: string, changedPath = '.'): number {
+  const abs = resolve(worktreePath);
+  const cleanRel = changedPath.trim().replace(/^\/+/, '') || '.';
+  if (cleanRel !== '.' && shouldIgnoreWatchPath(cleanRel)) return 0;
+
+  let matched = 0;
+  for (const entry of activeWatches.values()) {
+    if (entry.worktreePath !== abs && !abs.startsWith(`${entry.worktreePath}/`)) continue;
+    matched += 1;
+    entry.pendingPaths.add(cleanRel);
+    entry.lastActivityAt = Date.now();
+    if (!entry.debounceTimer) {
+      entry.debounceTimer = setTimeout(() => flushEntry(entry), DEBOUNCE_MS);
+      entry.debounceTimer.unref?.();
+    }
+  }
+  return matched;
+}
+
 /** Return count of currently active worktree `fs.watch` handles (diagnostics & tests). */
 export function getActiveWorktreeWatcherCount(): number {
   return activeWatches.size;

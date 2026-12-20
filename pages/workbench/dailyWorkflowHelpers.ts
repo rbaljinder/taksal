@@ -753,5 +753,65 @@ export function buildGithubUrlPrompt(ref: ParsedGithubUrlRef): string {
   ].join('\n');
 }
 
+export interface ReviewThreadPromptItem {
+  readonly file_path: string;
+  readonly line_number: number;
+  readonly body: string;
+}
 
+/** Wave 122.2 — Build a single structured prompt to address multiple selected diff/PR review threads in one pass. */
+export function buildBatchReviewThreadsPrompt(threads: readonly ReviewThreadPromptItem[]): string {
+  if (threads.length === 0) return '';
+  const items = threads.slice(0, 20).map((t, idx) => {
+    const cleanBody = t.body.trim().replace(/\s+/g, ' ').slice(0, 400);
+    return `${idx + 1}. \`${t.file_path}:${t.line_number}\` — ${cleanBody}`;
+  });
+  return [
+    `Address the following ${items.length} review thread${items.length === 1 ? '' : 's'} in this worktree in a single cohesive pass:`,
+    '',
+    ...items,
+    '',
+    `For each thread:`,
+    `- Apply the minimal, clean fix at the referenced location without unrelated refactors.`,
+    `- Run relevant checks/tests to confirm nothing regresses.`,
+    `- Summarize how each numbered thread was addressed.`,
+  ].join('\n');
+}
 
+export interface ZenLayoutSnapshot {
+  readonly sidebarMode: 'wide' | 'thin' | 'hidden';
+  readonly filesRailOpen: boolean;
+  readonly bottomCollapsed: boolean;
+}
+
+/** Wave 123.3 — Pure toggle helper for Zen / Focus Mode (`⌘\`) that saves & restores panel layout cleanly. */
+export function computeZenModeToggle(
+  currentlyZen: boolean,
+  currentLayout: ZenLayoutSnapshot,
+  savedSnapshot: ZenLayoutSnapshot | null,
+): {
+  readonly nextZen: boolean;
+  readonly nextLayout: ZenLayoutSnapshot;
+  readonly nextSaved: ZenLayoutSnapshot | null;
+} {
+  if (!currentlyZen) {
+    return {
+      nextZen: true,
+      nextLayout: {
+        sidebarMode: 'hidden',
+        filesRailOpen: false,
+        bottomCollapsed: true,
+      },
+      nextSaved: { ...currentLayout },
+    };
+  }
+  return {
+    nextZen: false,
+    nextLayout: savedSnapshot ?? {
+      sidebarMode: 'wide',
+      filesRailOpen: true,
+      bottomCollapsed: true,
+    },
+    nextSaved: null,
+  };
+}

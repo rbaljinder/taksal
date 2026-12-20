@@ -185,6 +185,12 @@ export function useWorkbenchPanelState() {
   const [procTelemetry, setProcTelemetry] = useState<
     Record<number, { readonly pid: number; readonly cpuPct: number; readonly memMb: number }>
   >({});
+  const [zenMode, setZenMode] = useState(false);
+  const [zenSavedLayout, setZenSavedLayout] = useState<{
+    readonly sidebarMode: 'wide' | 'thin' | 'hidden';
+    readonly filesRailOpen: boolean;
+    readonly bottomCollapsed: boolean;
+  } | null>(null);
 
   return {
     visualDiffStatus, setVisualDiffStatus,
@@ -235,5 +241,7 @@ export function useWorkbenchPanelState() {
     discoveredDbHooks, setDiscoveredDbHooks,
     discoveredPorts, setDiscoveredPorts,
     procTelemetry, setProcTelemetry,
+    zenMode, setZenMode,
+    zenSavedLayout, setZenSavedLayout,
   };
 }

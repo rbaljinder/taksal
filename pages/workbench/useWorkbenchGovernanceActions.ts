@@ -55,6 +55,8 @@ export interface RepoPermissionsUiState {
   readonly askCommands: readonly string[];
   readonly denyCommands: readonly string[];
   readonly denyPaths: readonly string[];
+  readonly sandboxShell?: 'host' | 'os';
+  readonly sandboxNetwork?: 'none' | 'host';
   readonly existsOnDisk: boolean;
 }
 
@@ -93,6 +95,8 @@ export interface UseWorkbenchGovernanceActionsOptions {
       ask_csv?: string;
       deny_csv?: string;
       deny_paths_csv?: string;
+      sandbox_shell?: 'host' | 'os';
+      sandbox_network?: 'none' | 'host';
     },
     { readonly policy_json: string; readonly exists_on_disk: boolean; readonly message: string }
   >;
@@ -187,12 +191,16 @@ export function useWorkbenchGovernanceActions(opts: UseWorkbenchGovernanceAction
           askCommands?: string[];
           denyCommands?: string[];
           denyPaths?: string[];
+          sandboxShell?: 'host' | 'os';
+          sandboxNetwork?: 'none' | 'host';
         };
         setRepoPermissions({
           allowCommands: parsed.allowCommands ?? [],
           askCommands: parsed.askCommands ?? [],
           denyCommands: parsed.denyCommands ?? [],
           denyPaths: parsed.denyPaths ?? [],
+          sandboxShell: parsed.sandboxShell === 'os' ? 'os' : 'host',
+          sandboxNetwork: parsed.sandboxNetwork === 'host' ? 'host' : 'none',
           existsOnDisk: out.output.exists_on_disk,
         });
       } catch {
@@ -202,10 +210,12 @@ export function useWorkbenchGovernanceActions(opts: UseWorkbenchGovernanceAction
   }
 
   async function handleSaveRepoPermissions(patch: {
-    readonly allowCsv: string;
-    readonly askCsv: string;
-    readonly denyCsv: string;
-    readonly denyPathsCsv: string;
+    readonly allowCsv?: string;
+    readonly askCsv?: string;
+    readonly denyCsv?: string;
+    readonly denyPathsCsv?: string;
+    readonly sandboxShell?: 'host' | 'os';
+    readonly sandboxNetwork?: 'none' | 'host';
   }) {
     const repoId = resolveRepoId();
     if (!repoId) return;
@@ -214,10 +224,12 @@ export function useWorkbenchGovernanceActions(opts: UseWorkbenchGovernanceAction
         { id: repoId },
         {
           action: 'save',
-          allow_csv: patch.allowCsv,
-          ask_csv: patch.askCsv,
-          deny_csv: patch.denyCsv,
-          deny_paths_csv: patch.denyPathsCsv,
+          ...(patch.allowCsv !== undefined ? { allow_csv: patch.allowCsv } : {}),
+          ...(patch.askCsv !== undefined ? { ask_csv: patch.askCsv } : {}),
+          ...(patch.denyCsv !== undefined ? { deny_csv: patch.denyCsv } : {}),
+          ...(patch.denyPathsCsv !== undefined ? { deny_paths_csv: patch.denyPathsCsv } : {}),
+          ...(patch.sandboxShell !== undefined ? { sandbox_shell: patch.sandboxShell } : {}),
+          ...(patch.sandboxNetwork !== undefined ? { sandbox_network: patch.sandboxNetwork } : {}),
         },
       );
       if (out.status === 'applied' && out.output) {

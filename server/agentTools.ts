@@ -50,6 +50,9 @@ import {
   type MailboxMessageKind,
 } from './agentMesh.ts';
 import { getPtyScreenSnapshot, listPtyTabs } from './ptyManager.ts';
+import { probeOsSandbox, runInOsSandbox } from './osSandbox.ts';
+import { loadRepoPermissionPolicy } from './permissions.ts';
+import { notifyWorktreeChanged } from './worktreeWatcher.ts';
 import {
   redactSecrets,
   resolveRepoTarget,
@@ -313,6 +316,7 @@ export function buildWorktreeTools(ctx: CodingAgentRunContext) {
       const content = String(input.content);
       const { target, sandbox } = getSandbox(input.repo, toolCtx.sandbox);
       await sandbox.writeFile(path, content);
+      notifyWorktreeChanged(target.worktreePath, path);
       return {
         label: `Wrote ${target.isPrimary ? path : `${target.alias}:${path}`} (${content.length} bytes)`,
         summary: { repo: target.alias, path, bytes: content.length, ok: true },
@@ -344,6 +348,7 @@ export function buildWorktreeTools(ctx: CodingAgentRunContext) {
       }
       const updated = current.slice(0, first) + newText + current.slice(first + oldText.length);
       await sandbox.writeFile(path, updated);
+      notifyWorktreeChanged(target.worktreePath, path);
       return {
         label: `Edited ${target.isPrimary ? path : `${target.alias}:${path}`}`,
         summary: { repo: target.alias, path, ok: true },
@@ -363,21 +368,65 @@ export function buildWorktreeTools(ctx: CodingAgentRunContext) {
     async run(input: Record<string, unknown>, toolCtx: AgentToolContext) {
       const command = String(input.command);
       const { target, sandbox } = getSandbox(input.repo, toolCtx.sandbox);
-      const res = await sandbox.exec(command, { timeoutMs: 25_000, signal: toolCtx.signal });
-      const combinedOutput = [res.stdout, res.stderr].filter(Boolean).join('\n').trim() || '(no output)';
+      const repoPolicy = loadRepoPermissionPolicy(target.worktreePath).policy;
+      const wantOsSandbox = ctx.osSandboxShell ?? repoPolicy.sandboxShell === 'os';
+      const networkMode = ctx.osSandboxNetwork ?? repoPolicy.sandboxNetwork ?? 'none';
+
+      let exitCode = 0;
+      let stdout = '';
+      let stderr = '';
+      let sandboxEngine: 'host' | 'bwrap' | 'sandbox-exec' = 'host';
+      let engineBadge = '';
+
+      if (wantOsSandbox) {
+        const probe = probeOsSandbox();
+        if (probe.available && probe.engine !== 'none') {
+          const osRes = await runInOsSandbox({
+            worktreePath: target.worktreePath,
+            command,
+            networkMode,
+            timeoutMs: 25_000,
+          });
+          exitCode = osRes.exitCode;
+          stdout = osRes.stdout;
+          stderr = osRes.stderr;
+          sandboxEngine = probe.engine;
+          engineBadge = `[${probe.engine}] `;
+        } else {
+          const res = await sandbox.exec(command, { timeoutMs: 25_000, signal: toolCtx.signal });
+          exitCode = res.exitCode;
+          stdout = res.stdout;
+          stderr = res.stderr;
+          sandboxEngine = 'host';
+          engineBadge = '[host fallback] ';
+        }
+      } else {
+        const res = await sandbox.exec(command, { timeoutMs: 25_000, signal: toolCtx.signal });
+        exitCode = res.exitCode;
+        stdout = res.stdout;
+        stderr = res.stderr;
+      }
+
+      if (exitCode === 0) {
+        notifyWorktreeChanged(target.worktreePath, '.');
+      }
+
+      const combinedOutput = [stdout, stderr].filter(Boolean).join('\n').trim() || '(no output)';
+      const prefixedCmd = `${engineBadge}${target.isPrimary ? command : `[${target.alias}] ${command}`}`;
       ctx.terminalLogs?.push({
-        command: target.isPrimary ? command : `[${target.alias}] ${command}`,
+        command: prefixedCmd,
         output: redactSecrets(combinedOutput).slice(0, 8000),
-        exitCode: res.exitCode,
+        exitCode,
       });
       return {
-        label: `Ran "${command.slice(0, 60)}" in ${target.alias} (exit ${res.exitCode})`,
+        label: `${engineBadge}Ran "${command.slice(0, 60)}" in ${target.alias} (exit ${exitCode})`,
         summary: {
           repo: target.alias,
           command,
-          exitCode: res.exitCode,
-          stdout: res.stdout.slice(0, 3000),
-          stderr: res.stderr.slice(0, 1500),
+          sandboxEngine,
+          exitCode,
+          stdout: stdout.slice(0, 3000),
+          stderr: stderr.slice(0, 1500),
         },
       };
     },

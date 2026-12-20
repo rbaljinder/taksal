@@ -1,0 +1,100 @@
+name: Taksal Desktop Release (Tauri v2)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag label (e.g. desktop-v0.1.0)'
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'desktop-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  verify-desktop:
+    name: Verify Web Bundle & Rust Sidecar Tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Linux Tauri system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Node dependencies & verify desktop manifest
+        run: |
+          npm ci
+          npm run check:desktop
+          npm run build
+
+      - name: Run Rust sidecar lifecycle unit tests
+        working-directory: desktop/src-tauri
+        run: cargo test
+
+  bundle-desktop:
+    name: Build Tauri Bundle (${{ matrix.label }})
+    needs: verify-desktop
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS Apple Silicon (arm64)
+            os: macos-latest
+            args: '--target aarch64-apple-darwin'
+          - label: macOS Intel (x64)
+            os: macos-latest
+            args: '--target x86_64-apple-darwin'
+          - label: Linux x64 (AppImage / deb)
+            os: ubuntu-22.04
+            args: ''
+          - label: Windows x64 (MSI / NSIS)
+            os: windows-latest
+            args: ''
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Linux WebKit2GTK dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Build Taksal prebuilt workbench bundle
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build Tauri v2 Desktop Installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+          releaseName: 'Taksal Desktop __VERSION__'
+          releaseBody: 'Native Tauri v2 desktop wrapper bundling the prebuilt Taksal local workbench.'
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}

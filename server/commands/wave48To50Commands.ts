@@ -60,6 +60,8 @@ export const manageRepoPermissions = defineCommand({
     ask_csv: field.text({ max: 4000, optional: true }),
     deny_csv: field.text({ max: 4000, optional: true }),
     deny_paths_csv: field.text({ max: 4000, optional: true }),
+    sandbox_shell: field.choice(['host', 'os'] as const, { optional: true }),
+    sandbox_network: field.choice(['none', 'host'] as const, { optional: true }),
   },
   output: shape({
     policy_json: text({ max: 12_000 }),
@@ -82,12 +84,14 @@ export const manageRepoPermissions = defineCommand({
         ...(input.ask_csv !== undefined ? { askCommands: parseLines(input.ask_csv) } : {}),
         ...(input.deny_csv !== undefined ? { denyCommands: parseLines(input.deny_csv) } : {}),
         ...(input.deny_paths_csv !== undefined ? { denyPaths: parseLines(input.deny_paths_csv) } : {}),
+        ...(input.sandbox_shell !== undefined ? { sandboxShell: input.sandbox_shell } : {}),
+        ...(input.sandbox_network !== undefined ? { sandboxNetwork: input.sandbox_network } : {}),
       });
       return {
         policy: saved,
         existsOnDisk: true,
         filePath: '.taksal/permissions.json',
-        message: `Saved repo permission rules to .taksal/permissions.json (${saved.allowCommands.length} allow, ${saved.askCommands.length} ask, ${saved.denyCommands.length} deny).`,
+        message: `Saved repo permission rules to .taksal/permissions.json (${saved.allowCommands.length} allow, ${saved.askCommands.length} ask, ${saved.denyCommands.length} deny, shell=${saved.sandboxShell ?? 'host'}).`,
       };
     }
 

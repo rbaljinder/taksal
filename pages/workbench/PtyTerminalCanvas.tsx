@@ -199,6 +199,7 @@ export function PtyTerminalCanvas({
           const parsed = JSON.parse((ev as MessageEvent).data) as {
             pid?: number;
             vtEngine?: 'libghostty-vt' | 'raw';
+            previousSnapshot?: string | null;
           };
           activePid = typeof parsed.pid === 'number' ? parsed.pid : activePid;
           activeExitCode = null;
@@ -214,6 +215,11 @@ export function PtyTerminalCanvas({
           if (!firstConnect) {
             // Reconnect replays canonical libghostty-vt screen state; reset canvas first to avoid duplication.
             term.reset();
+          } else if (typeof parsed.previousSnapshot === 'string' && parsed.previousSnapshot.trim().length > 0) {
+            const restored = parsed.previousSnapshot.trim().replace(/\r?\n/g, '\r\n');
+            term.writeln('\x1b[90m── Restored prior terminal scrollback ──\x1b[0m');
+            term.writeln(restored);
+            term.writeln('\x1b[90m── Live shell ──\x1b[0m');
           }
           firstConnect = false;
         } catch {

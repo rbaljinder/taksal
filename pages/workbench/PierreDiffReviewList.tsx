@@ -4,7 +4,7 @@ import { extractPatchHunks, PatchReviewBar, type PatchHunkDecision } from '@mist
 import { parseUnifiedDiff } from '@mistriwork/agent-ui/diff-parser';
 import { Select, TextArea, TextField } from '@mistriwork/mistri/page';
 import { splitFilePatchIntoHunks } from '../workbenchHelpers.ts';
-import { buildHunkAiPrompt } from './dailyWorkflowHelpers.ts';
+import { buildBatchReviewThreadsPrompt, buildHunkAiPrompt } from './dailyWorkflowHelpers.ts';
 import { type WorktreeBranchStashSnapshot } from './GitBranchStashModal.tsx';
 import { UiIcon, type MultiRepoFilePatch, type PendingLineComment } from './uiPrimitives.tsx';
 
@@ -175,7 +175,11 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
   const [currentThread, setCurrentThread] = useState<number>();
   const [staleLine, setStaleLine] = useState(false);
   const [hunkDecisions, setHunkDecisions] = useState<Record<string, PatchHunkDecision>>({});
+  const [selectedThreadIds, setSelectedThreadIds] = useState<Record<number, boolean>>({});
   const open = scopedComments.filter(c => c.status === 'open');
+  const selectedOpenThreads = open.filter((c) => selectedThreadIds[c.id]);
+  const toggleThreadSelection = (id: number) =>
+    setSelectedThreadIds((prev) => ({ ...prev, [id]: !prev[id] }));
   const parsedFilesByKey = useMemo(() => {
     const out = new Map<string, ReturnType<typeof parseUnifiedDiff>>();
     for (const item of visiblePatches) {
@@ -990,48 +994,132 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
       {/* Inline & Imported GitHub PR Review Comments */}
       {scopedComments.length > 0 && (
         <div className="tk-threads" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
-          <div className="tk-section-kicker" style={{ marginBottom: 8 }}>
-            Review Comments &amp; PR Threads ({scopedComments.length})
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap',
+              marginBottom: 8,
+            }}
+          >
+            <div className="tk-section-kicker">
+              Review Comments &amp; PR Threads ({scopedComments.length})
+            </div>
+            {open.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {open.length > 1 && (
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-xs"
+                    style={{ fontSize: 10.5 }}
+                    onClick={() => {
+                      const allSelected = selectedOpenThreads.length === open.length;
+                      if (allSelected) {
+                        setSelectedThreadIds({});
+                      } else {
+                        const next: Record<number, boolean> = {};
+                        for (const item of open) next[item.id] = true;
+                        setSelectedThreadIds(next);
+                      }
+                    }}
+                  >
+                    {selectedOpenThreads.length === open.length ? 'Clear' : `Select all (${open.length})`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={selectedOpenThreads.length > 0 ? 'tk-primary-cta' : 'tk-btn-secondary'}
+                  style={{ height: 22, padding: '0 9px', fontSize: 11 }}
+                  disabled={busy}
+                  onClick={() => {
+                    const targets = selectedOpenThreads.length > 0 ? selectedOpenThreads : open;
+                    const prompt = buildBatchReviewThreadsPrompt(targets);
+                    if (prompt) {
+                      onRunHunkAiPrompt(prompt);
+                      setSelectedThreadIds({});
+                    }
+                  }}
+                >
+                  {selectedOpenThreads.length > 0
+                    ? `Address ${selectedOpenThreads.length} Thread${selectedOpenThreads.length === 1 ? '' : 's'} with Agent`
+                    : `Address All ${open.length} Open Thread${open.length === 1 ? '' : 's'}`}
+                </button>
+              </div>
+            )}
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
             {scopedComments.map((c) => {
               const isGh = c.body.startsWith('[GH @');
+              const isChecked = Boolean(selectedThreadIds[c.id]);
               return (
                 <div
                   key={c.id}
                   style={{
                     fontSize: 12,
                     padding: '9px 12px',
-                    border: '1px solid var(--line)',
+                    border: isChecked ? '1px solid var(--accent)' : '1px solid var(--line)',
                     borderLeft: isGh ? '2.5px solid var(--status-info)' : '2.5px solid var(--accent)',
                     borderRadius: 8,
-                    background: 'var(--surface)',
+                    background: isChecked
+                      ? 'color-mix(in srgb, var(--accent) 7%, var(--surface))'
+                      : 'var(--surface)',
                     boxShadow: 'var(--tk-shadow-sm)',
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="tk-ghost tk-ghost-xs"
-                      aria-pressed={currentThread === c.id}
-                      style={{
-                        whiteSpace: 'normal',
-                        overflowWrap: 'anywhere',
-                        height: 'auto',
-                        padding: '1px 4px',
-                        marginLeft: -4,
-                        fontFamily: 'var(--mono)',
-                        fontSize: 11,
-                        fontWeight: 600,
-                        color: 'var(--ink)',
-                      }}
-                      onClick={() => reveal(c)}
-                    >
-                      <span>{c.file_path}:{c.line_number}</span>
-                      <span style={{ color: c.status === 'open' ? 'var(--status-warning)' : 'var(--ink-muted)', fontWeight: 500 }}>
-                        · {c.status}
-                      </span>
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                      {c.status === 'open' && (
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={isChecked}
+                          aria-label={`Select review thread at ${c.file_path}:${c.line_number}`}
+                          onClick={() => toggleThreadSelection(c.id)}
+                          style={{
+                            width: 15,
+                            height: 15,
+                            borderRadius: 4,
+                            border: isChecked ? '1px solid var(--accent)' : '1px solid var(--line-strong)',
+                            background: isChecked ? 'var(--accent)' : 'var(--raised)',
+                            color: 'var(--surface)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: 0,
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {isChecked ? '✓' : ''}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="tk-ghost tk-ghost-xs"
+                        aria-pressed={currentThread === c.id}
+                        style={{
+                          whiteSpace: 'normal',
+                          overflowWrap: 'anywhere',
+                          height: 'auto',
+                          padding: '1px 4px',
+                          marginLeft: -4,
+                          fontFamily: 'var(--mono)',
+                          fontSize: 11,
+                          fontWeight: 600,
+                          color: 'var(--ink)',
+                        }}
+                        onClick={() => reveal(c)}
+                      >
+                        <span>{c.file_path}:{c.line_number}</span>
+                        <span style={{ color: c.status === 'open' ? 'var(--status-warning)' : 'var(--ink-muted)', fontWeight: 500 }}>
+                          · {c.status}
+                        </span>
+                      </button>
+                    </div>
                     {c.status === 'open' && (
                       <button
                         type="button"

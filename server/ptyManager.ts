@@ -12,9 +12,9 @@
  *      (ANSI-free canonical screen state — zero browser CSP / WASM friction).
  * - Gracefully degrades to bounded raw scrollback if `libghostty-vt-node` is unavailable.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { buildSafeChildEnv } from '@mistriwork/acp';
 
 interface NativePtyProcess {
@@ -77,6 +77,7 @@ export interface PtyStreamEvent {
   readonly rows?: number;
   readonly vtEngine?: 'libghostty-vt' | 'raw';
   readonly vtVersion?: string | null;
+  readonly previousSnapshot?: string | null;
   readonly data?: string;
   readonly exitCode?: number;
 }
@@ -135,6 +136,7 @@ interface ActivePtySession {
   alive: boolean;
   exitCode: number | null;
   scrollback: string;
+  previousSnapshot: string | null;
   readonly subscribers: Set<PtyListener>;
 }
 
@@ -270,11 +272,95 @@ function stripAnsiBasic(text: string): string {
   return text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)/g, '');
 }
 
+const MAX_PERSISTED_SNAPSHOT_CHARS = 32_000;
+const PTY_SECRET_PATTERNS: readonly RegExp[] = [
+  /sk-ant-[a-zA-Z0-9_-]{12,}/g,
+  /sk-[a-zA-Z0-9_-]{16,}/g,
+  /ghp_[a-zA-Z0-9]{20,}/g,
+  /github_pat_[a-zA-Z0-9_]{20,}/g,
+  /AIza[0-9A-Za-z_-]{20,}/g,
+  /(Bearer\s+)[A-Za-z0-9._-]{20,}/gi,
+];
+
+function redactPtySecrets(raw: string): string {
+  let out = raw;
+  for (const rx of PTY_SECRET_PATTERNS) {
+    out = out.replace(rx, (match, prefix?: string) => (prefix ? `${prefix}[REDACTED]` : '[REDACTED]'));
+  }
+  return out;
+}
+
+/**
+ * Wave 123.2: Persist a bounded (<=32 KB), secret-redacted plain-text scrollback snapshot
+ * inside `<worktreePath>/.taksal/pty-snapshots/<tabId>.txt` so restarts preserve terminal context.
+ */
+export function savePtyScrollbackSnapshot(
+  worktreePath: string,
+  tabId: string,
+  rawText: string,
+): string | null {
+  const root = resolve(worktreePath);
+  if (!existsSync(root)) return null;
+  const safeTab = sanitizePtyTabId(tabId);
+  const dir = resolve(root, '.taksal', 'pty-snapshots');
+  const abs = resolve(dir, `${safeTab}.txt`);
+  if (!abs.startsWith(`${root}/`)) return null;
+
+  const clean = redactPtySecrets(stripAnsiBasic(rawText)).trim();
+  if (!clean) return null;
+  const bounded =
+    clean.length > MAX_PERSISTED_SNAPSHOT_CHARS
+      ? clean.slice(clean.length - MAX_PERSISTED_SNAPSHOT_CHARS)
+      : clean;
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(abs, `${bounded}\n`, 'utf8');
+    return join('.taksal', 'pty-snapshots', `${safeTab}.txt`).replace(/\\/g, '/');
+  } catch {
+    return null;
+  }
+}
+
+/** Wave 123.2: Load a prior persisted PTY scrollback snapshot from `<worktreePath>/.taksal/pty-snapshots/<tabId>.txt`. */
+export function loadPtyScrollbackSnapshot(worktreePath: string, tabId: string): string | null {
+  const root = resolve(worktreePath);
+  const safeTab = sanitizePtyTabId(tabId);
+  const abs = resolve(root, '.taksal', 'pty-snapshots', `${safeTab}.txt`);
+  if (!abs.startsWith(`${root}/`) || !existsSync(abs)) return null;
+  try {
+    const raw = readFileSync(abs, 'utf8').trim();
+    if (!raw) return null;
+    return raw.length > MAX_PERSISTED_SNAPSHOT_CHARS
+      ? raw.slice(raw.length - MAX_PERSISTED_SNAPSHOT_CHARS)
+      : raw;
+  } catch {
+    return null;
+  }
+}
+
+function persistSessionSnapshot(entry: ActivePtySession): void {
+  try {
+    let text = '';
+    if (entry.vt && !entry.vt.isDisposed) {
+      text = entry.vt.text({ trim: true, unwrap: true });
+    }
+    if (!text && entry.scrollback) {
+      text = stripAnsiBasic(entry.scrollback);
+    }
+    if (text.trim()) {
+      savePtyScrollbackSnapshot(entry.cwd, entry.tabId, text);
+    }
+  } catch {
+    // ignore snapshot write errors
+  }
+}
+
 function reapIdleSessions(): void {
   const now = Date.now();
   for (const [key, s] of sessions.entries()) {
     if (s.subscribers.size > 0) continue;
     if (!s.alive || now - s.lastActivityAt > IDLE_TTL_MS) {
+      persistSessionSnapshot(s);
       try {
         if (s.alive) s.proc.kill();
       } catch {
@@ -413,6 +499,7 @@ export function createOrAttachPtySession(input: {
     alive: true,
     exitCode: null,
     scrollback: '',
+    previousSnapshot: loadPtyScrollbackSnapshot(cwd, tabId),
     subscribers: existing ? existing.subscribers : new Set(),
   };
   sessions.set(key, entry);
@@ -442,6 +529,7 @@ export function createOrAttachPtySession(input: {
     entry.alive = false;
     entry.exitCode = typeof exitCode === 'number' ? exitCode : 0;
     entry.lastActivityAt = Date.now();
+    persistSessionSnapshot(entry);
     emitEvent(entry, {
       type: 'exit',
       workspaceId: entry.workspaceId,
@@ -464,6 +552,9 @@ export function subscribePtySession(
   entry.subscribers.add(listener);
   entry.lastActivityAt = Date.now();
 
+  const snapshotToRestore = entry.previousSnapshot;
+  entry.previousSnapshot = null;
+
   listener({
     type: 'ready',
     workspaceId: entry.workspaceId,
@@ -474,6 +565,7 @@ export function subscribePtySession(
     rows: entry.rows,
     vtEngine: entry.vtEngine,
     vtVersion: entry.vtVersion,
+    ...(snapshotToRestore ? { previousSnapshot: snapshotToRestore } : {}),
   });
 
   // Replay canonical libghostty-vt screen state when available (eliminates TUI flicker on reconnect).
@@ -614,6 +706,7 @@ export function closePtySession(workspaceId: number, tabId: string): { readonly 
   const key = makeKey(workspaceId, tabId);
   const entry = sessions.get(key);
   if (!entry) return { closed: false };
+  persistSessionSnapshot(entry);
   entry.alive = false;
   try {
     entry.proc.kill();
@@ -629,6 +722,7 @@ export function closeAllWorkspacePtySessions(workspaceId: number): number {
   let closed = 0;
   for (const [key, entry] of sessions.entries()) {
     if (entry.workspaceId !== workspaceId) continue;
+    persistSessionSnapshot(entry);
     entry.alive = false;
     try {
       entry.proc.kill();
@@ -645,6 +739,7 @@ export function closeAllWorkspacePtySessions(workspaceId: number): number {
 export function closeAllPtySessions(): number {
   let closed = 0;
   for (const [key, entry] of sessions.entries()) {
+    persistSessionSnapshot(entry);
     entry.alive = false;
     try {
       entry.proc.kill();

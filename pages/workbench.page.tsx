@@ -232,6 +232,7 @@ import {
   stepHunkCursor,
   type ParsedTracebackFrame,
   buildGithubUrlPrompt,
+  computeZenModeToggle,
   type ParsedGithubUrlRef,
   type PromptTemplateUiItem,
   type SpendCapPolicyClient,
@@ -362,6 +363,7 @@ const page = definePage({
     'registerGithubRepo',
     'syncGithubCockpit',
     'openPrInWorkbench',
+    'checkoutGithubUrlWorktree',
     'submitPrReview',
     'mergeGithubPullRequest',
     'rerunGithubChecks',
@@ -1215,6 +1217,7 @@ function TaksalIDE() {
   const cmdRegisterGithubRepo = page.useCommand('registerGithubRepo');
   const cmdSyncGithubCockpit = page.useCommand('syncGithubCockpit');
   const cmdOpenPrInWorkbench = page.useCommand('openPrInWorkbench');
+  const cmdCheckoutGithubUrlWorktree = page.useCommand('checkoutGithubUrlWorktree');
   const cmdSubmitPrReview = page.useCommand('submitPrReview');
   const cmdMergeGithubPr = page.useCommand('mergeGithubPullRequest');
   const cmdRerunGithubChecks = page.useCommand('rerunGithubChecks');
@@ -1426,6 +1429,8 @@ function TaksalIDE() {
     discoveredDbHooks, setDiscoveredDbHooks,
     discoveredPorts, setDiscoveredPorts,
     procTelemetry, setProcTelemetry,
+    zenMode, setZenMode,
+    zenSavedLayout, setZenSavedLayout,
   } = useWorkbenchPanelState();
 
   const bulkArchiveSession = useBulkCommand<{ readonly id: number }>('archiveSession');
@@ -1699,9 +1704,19 @@ function TaksalIDE() {
     onToggleDiffPane: toggleDiffPane,
     onToggleChatPane: toggleChatPane,
     onToggleBottomDrawer: () => setBottomCollapsed((v) => !v),
+    onToggleZenMode: toggleZenMode,
     onToggleSearchTab: () => setMainTab((t) => (t === 'search' ? 'workspace' : 'search')),
     onToggleObserveTab: () => setMainTab((t) => (t === 'observe' ? 'workspace' : 'observe')),
   });
+
+  function toggleZenMode() {
+    const res = computeZenModeToggle(zenMode, { sidebarMode, filesRailOpen, bottomCollapsed }, zenSavedLayout);
+    setZenMode(res.nextZen);
+    setZenSavedLayout(res.nextSaved);
+    setSidebarMode(res.nextLayout.sidebarMode);
+    setFilesRailOpen(res.nextLayout.filesRailOpen);
+    setBottomCollapsed(res.nextLayout.bottomCollapsed);
+  }
 
   function resumeSession(id: number, fresh = false) {
     setSidebarQuery('');
@@ -2516,32 +2531,20 @@ function TaksalIDE() {
       notify('info', 'Attach a repository first to check out a GitHub PR/Issue worktree.');
       return;
     }
-    const branchSlug = `${ref.kind === 'pull' ? 'pr' : 'issue'}-${ref.number}-${Date.now().toString(36).slice(-4)}`;
     await runAction(async () => {
-      const wsRes = await cmdCreateWorkspace.run(
+      const out = await cmdCheckoutGithubUrlWorktree.run(
         { id: targetRepo.id },
-        { name: `${ref.kind === 'pull' ? 'PR' : 'Issue'} #${ref.number}`, branch: branchSlug },
+        { kind: ref.kind, number: ref.number, repo_slug: ref.repoSlug, url: ref.url },
       );
-      if (wsRes.status === 'applied' && wsRes.output?.workspace_id) {
-        const sessRes = await cmdStartSession.run(
-          { id: wsRes.output.workspace_id },
-          {
-            title: `${ref.kind === 'pull' ? 'Review PR' : 'Implement Issue'} #${ref.number} (${ref.label})`.slice(0, 120),
-            permission_mode: 'ask',
-            runtime_kind: 'native',
-          },
-        );
-        if (sessRes.status === 'applied' && sessRes.output?.session_id) {
-          setSessionParam(sessRes.output.session_id);
-          setMainTab('workspace');
-          setShowDiffPane(true);
-          setReviewPane('diff');
-          setComposerText(buildGithubUrlPrompt(ref));
-          notify('good', `Created isolated worktree ${branchSlug} for ${ref.label}.`);
-        }
-        return sessRes;
+      if (out.status === 'applied' && out.output?.session_id) {
+        setSessionParam(out.output.session_id);
+        setMainTab('workspace');
+        setShowDiffPane(true);
+        setReviewPane('diff');
+        setComposerText(buildGithubUrlPrompt(ref));
+        notify('good', out.output.message || `Checked out ${ref.label}.`);
       }
-      return wsRes;
+      return out;
     });
   }
 
@@ -3032,6 +3035,7 @@ function TaksalIDE() {
     showChatPane,
     chatPosition,
     bottomCollapsed,
+    zenMode,
     diffStyle,
     isMultiRepoSession,
     activeAttachedCount: activeAttached.length,
@@ -3120,6 +3124,7 @@ function TaksalIDE() {
       toggleFileTreeBrowser,
       toggleDiffPane,
       toggleChatPane,
+      toggleZenMode,
       swapPanes: () => setChatPosition((p) => (p === 'center' ? 'right' : 'center')),
       togglePlanMode,
       toggleFullAccess,
@@ -4570,6 +4575,18 @@ function TaksalIDE() {
             setBottomCollapsed(false);
           }}
         />
+
+        {zenMode && (
+          <button
+            type="button"
+            className="tk-btn-secondary"
+            onClick={toggleZenMode}
+            style={{ position: 'fixed', right: 16, bottom: 16, zIndex: 60, fontSize: 11, fontFamily: 'var(--mono)', boxShadow: 'var(--tk-shadow-md)' }}
+            title="Exit Zen Focus Mode (⌘\)"
+          >
+            Exit Zen · ⌘\
+          </button>
+        )}
 
         {/* Wave 50.2: Screen-reader ARIA live announcements for status & approvals */}
         <div

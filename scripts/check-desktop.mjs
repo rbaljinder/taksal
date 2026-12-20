@@ -115,6 +115,28 @@ if (!existsSync(capDir) || readdirSync(capDir).filter((f) => f.endsWith('.json')
 if (!existsSync(cliBinPath)) fail('sidecar CLI', 'missing bin/taksal.mjs');
 else pass('sidecar CLI', 'bin/taksal.mjs present');
 
+// 5. Cross-platform GitHub Actions Tauri release workflow
+const workflowPath = join(root, '.github', 'workflows', 'desktop.yml');
+if (!existsSync(workflowPath)) {
+  fail('desktop.yml workflow', 'missing .github/workflows/desktop.yml');
+} else {
+  const yml = readFileSync(workflowPath, 'utf8');
+  const requiredWorkflowTokens = [
+    'check:desktop',
+    'cargo test',
+    'tauri-apps/tauri-action',
+    'macos-latest',
+    'ubuntu-22.04',
+    'windows-latest',
+  ];
+  const missingWf = requiredWorkflowTokens.filter((t) => !yml.includes(t));
+  if (missingWf.length > 0) {
+    fail('desktop.yml workflow', `missing tokens: ${missingWf.join(', ')}`);
+  } else {
+    pass('desktop.yml workflow', 'macOS (arm64/x64), Linux, Windows matrix + cargo test verified');
+  }
+}
+
 for (const c of checks) {
   console.log(`[check:desktop] ${c.ok ? 'PASS' : 'FAIL'} ${c.label}: ${c.detail}`);
 }

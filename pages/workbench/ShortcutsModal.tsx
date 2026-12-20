@@ -42,6 +42,7 @@ const SHORTCUT_GROUPS: readonly { readonly title: string; readonly items: readon
       { keys: ['⌘', 'E'], label: 'Toggle Diff & Code Pane' },
       { keys: ['⌘', '⇧', 'E'], label: 'Toggle Repository File Tree Rail' },
       { keys: ['⌘', 'L'], label: 'Toggle Assistant Chat Pane' },
+      { keys: ['⌘', '\\'], label: 'Toggle Zen / Focus Mode (hide sidebars & bottom drawer)' },
       { keys: ['⌘', 'J'], label: 'Toggle Bottom Drawer (Terminal, Verify, Processes)' },
       { keys: ['⌘', '⇧', 'O'], label: 'Toggle Live Multi-Session Observe View' },
     ],

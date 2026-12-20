@@ -5210,6 +5210,135 @@ test('Wave 120: buildRedactedDoctorBundle strips secrets, taksal doctor --bundle
   }
 });
 
+test('Wave 121: repo sandboxShell/sandboxNetwork policy persistence & programmatic notifyWorktreeChanged mid-turn diff sync', async () => {
+  const { loadRepoPermissionPolicy, saveRepoPermissionPolicy } = await import('../server/permissions.ts');
+  const { closeAllWorktreeWatchers, notifyWorktreeChanged, subscribeWorktreeWatch } = await import('../server/worktreeWatcher.ts');
+  const { readFileSync } = await import('node:fs');
+
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w121-'));
+  try {
+    const initial = loadRepoPermissionPolicy(dir);
+    assert.equal(initial.policy.sandboxShell, 'host');
+    assert.equal(initial.policy.sandboxNetwork, 'none');
+
+    const saved = saveRepoPermissionPolicy(dir, { sandboxShell: 'os', sandboxNetwork: 'host' });
+    assert.equal(saved.sandboxShell, 'os');
+    assert.equal(saved.sandboxNetwork, 'host');
+
+    const reloaded = loadRepoPermissionPolicy(dir);
+    assert.equal(reloaded.existsOnDisk, true);
+    assert.equal(reloaded.policy.sandboxShell, 'os');
+    assert.equal(reloaded.policy.sandboxNetwork, 'host');
+
+    // Programmatic mid-turn watcher notification delivers debounced event
+    const received: string[][] = [];
+    const unsub = subscribeWorktreeWatch(99121, dir, (ev) => {
+      received.push([...ev.changedPaths]);
+    });
+    try {
+      const matched = notifyWorktreeChanged(dir, 'src/index.ts');
+      assert.equal(matched, 1);
+      // Ignored paths (.git/*) should return 0
+      assert.equal(notifyWorktreeChanged(dir, '.git/HEAD'), 0);
+      await new Promise((r) => setTimeout(r, 340));
+      assert.ok(received.length >= 1, 'Expected debounced worktree_changed notification');
+      assert.ok(received[0]?.includes('src/index.ts'));
+    } finally {
+      unsub();
+      closeAllWorktreeWatchers();
+    }
+
+    const agentToolsSrc = readFileSync(join(process.cwd(), 'server', 'agentTools.ts'), 'utf8');
+    assert.ok(agentToolsSrc.includes('runInOsSandbox') && agentToolsSrc.includes('notifyWorktreeChanged'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 122: checkoutGithubUrlWorktree command & batch review thread prompt builder', async () => {
+  const { buildBatchReviewThreadsPrompt } = await import('../pages/workbench/dailyWorkflowHelpers.ts');
+  const { checkoutGithubUrlWorktree } = await import('../commands.ts');
+  const { readFileSync } = await import('node:fs');
+
+  assert.ok(checkoutGithubUrlWorktree, 'checkoutGithubUrlWorktree must be exported from commands.ts');
+  assert.equal(buildBatchReviewThreadsPrompt([]), '');
+
+  const prompt = buildBatchReviewThreadsPrompt([
+    { file_path: 'server/auth.ts', line_number: 42, body: '[GH @alice] Validate audience claim before returning.' },
+    { file_path: 'pages/workbench.page.tsx', line_number: 18, body: 'Remove stale console.log call.' },
+  ]);
+  assert.ok(prompt.includes('2 review threads'));
+  assert.ok(prompt.includes('`server/auth.ts:42`'));
+  assert.ok(prompt.includes('`pages/workbench.page.tsx:18`'));
+
+  const diffListSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'PierreDiffReviewList.tsx'), 'utf8');
+  assert.ok(diffListSrc.includes('buildBatchReviewThreadsPrompt') && diffListSrc.includes('selectedThreadIds'));
+});
+
+test('Wave 123: secret-redacted persistent PTY scrollback snapshots, Split PTY & Zen Focus Mode toggle', async () => {
+  const { loadPtyScrollbackSnapshot, savePtyScrollbackSnapshot } = await import('../server/ptyManager.ts');
+  const { computeZenModeToggle } = await import('../pages/workbench/dailyWorkflowHelpers.ts');
+  const { readFileSync } = await import('node:fs');
+
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w123-'));
+  try {
+    const rel = savePtyScrollbackSnapshot(
+      dir,
+      'shell-1',
+      '\x1b[32m$ npm test\x1b[0m\nAPI_KEY=sk-ant-supersecret1234567890\nAll 174 tests passed!',
+    );
+    assert.equal(rel, '.taksal/pty-snapshots/shell-1.txt');
+
+    const loaded = loadPtyScrollbackSnapshot(dir, 'shell-1');
+    assert.ok(loaded);
+    assert.ok(loaded!.includes('$ npm test'));
+    assert.ok(loaded!.includes('All 174 tests passed!'));
+    assert.equal(loaded!.includes('sk-ant-supersecret'), false, 'PTY snapshot must redact secrets');
+    assert.equal(loaded!.includes('\x1b['), false, 'PTY snapshot must strip ANSI escape codes');
+
+    // Zen mode save & restore
+    const enter = computeZenModeToggle(
+      false,
+      { sidebarMode: 'wide', filesRailOpen: true, bottomCollapsed: false },
+      null,
+    );
+    assert.equal(enter.nextZen, true);
+    assert.deepEqual(enter.nextLayout, { sidebarMode: 'hidden', filesRailOpen: false, bottomCollapsed: true });
+    assert.deepEqual(enter.nextSaved, { sidebarMode: 'wide', filesRailOpen: true, bottomCollapsed: false });
+
+    const exit = computeZenModeToggle(true, enter.nextLayout, enter.nextSaved);
+    assert.equal(exit.nextZen, false);
+    assert.deepEqual(exit.nextLayout, { sidebarMode: 'wide', filesRailOpen: true, bottomCollapsed: false });
+    assert.equal(exit.nextSaved, null);
+
+    const termPanelSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'TerminalPanel.tsx'), 'utf8');
+    assert.ok(termPanelSrc.includes('splitPtyTabId') && termPanelSrc.includes('handleToggleSplitPty'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 124: inline Control Center inside SettingsModal & cross-platform Tauri v2 desktop CI workflow', async () => {
+  const { readFileSync } = await import('node:fs');
+  const execFileAsync = promisify(execFile);
+
+  const settingsSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'SettingsModal.tsx'), 'utf8');
+  assert.ok(settingsSrc.includes('Smart Routing Preset'), 'SettingsModal renders inline Smart Routing Preset controls');
+  assert.ok(settingsSrc.includes('Token Budget:'), 'SettingsModal renders inline Context Budget meter');
+  assert.ok(settingsSrc.includes('Agent <code>run_shell</code> Isolation'), 'SettingsModal renders OS sandbox run_shell toggle');
+
+  const workflowSrc = readFileSync(join(process.cwd(), '.github', 'workflows', 'desktop.yml'), 'utf8');
+  assert.ok(workflowSrc.includes('tauri-apps/tauri-action@v0'));
+  assert.ok(workflowSrc.includes('aarch64-apple-darwin') && workflowSrc.includes('x86_64-apple-darwin'));
+  assert.ok(workflowSrc.includes('ubuntu-22.04') && workflowSrc.includes('windows-latest'));
+
+  const desktopRes = await execFileAsync(process.execPath, [join(process.cwd(), 'scripts', 'check-desktop.mjs')], {
+    cwd: process.cwd(),
+  });
+  assert.ok(desktopRes.stdout.includes('desktop.yml workflow'));
+  assert.ok(desktopRes.stdout.includes('[check:desktop] OK'));
+});
+
 
 
 
