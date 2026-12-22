@@ -540,6 +540,15 @@ const WRITE_COMMANDS = new Set([
   'run',
 ]);
 
+if (cmd === 'version' || rawArgs.includes('--version') || rawArgs.includes('-v') || rawArgs.includes('-V')) {
+  if (rawArgs.includes('--json')) {
+    console.log(JSON.stringify({ name: 'taksal', version: pkgVersion }));
+  } else {
+    console.log(`taksal ${pkgVersion}`);
+  }
+  process.exit(0);
+}
+
 if (cmd === 'help' || rawArgs.includes('--help') || rawArgs.includes('-h')) {
   console.log(`Taksal ${pkgVersion} CLI — Zero-config Multi-Agent Coding IDE, GitHub PR Cockpit, Connectors & Self-MCP
 
