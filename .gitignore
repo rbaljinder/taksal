@@ -13,6 +13,7 @@ taksal.db-shm
 dist/
 *.png
 !docs/media/*.png
+!desktop/src-tauri/icons/*.png
 .taksal-autonomy-policy.json
 .taksal/acp-sessions.db*
 .taksal/knowledge/.vectors.json
