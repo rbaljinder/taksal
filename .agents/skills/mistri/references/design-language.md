@@ -14,14 +14,14 @@ Write `ui.theme` with the look and a palette, an accent or a theme with `brand`:
 | --- | --- | --- |
 | Operations, field work, a desk, anything run from a dashboard home | `preset: 'workshop'` (the default) | `mistri docs looks` |
 | A polished workspace product: sales, a client-facing desk | `preset: 'lumen'` | [lintel/app.ts:178](../../../../node_modules/@mistriwork/mistri/examples/apps/lintel/app.ts#L178) |
-| Dense back office: ledgers, admin tables, read in rows all day | `preset: 'mono'` | `mistri docs looks` |
+| A plain, high-contrast tool that keeps out of the work's way: one bold sans in black and white, ink rules in place of boxes | `preset: 'mono'` | `mistri docs looks` |
 | Books and figures kept in ruled columns | `preset: 'ledger'` | `mistri docs looks` |
 | Read more than worked: a client's portal, a report, a catalogue | `preset: 'atelier'` | `mistri docs looks` |
 | A dense console people are in all day: operations, support, finance | `preset: 'graphite'` | `mistri docs looks` |
 | Editorial public site, curated catalog, gallery or storefront: warm linen ground, lifted white tiles, book-serif display headlines, accent primary buttons | `preset: 'gallery'` | [foundry/app.ts](../../../../node_modules/@mistriwork/mistri/examples/apps/foundry/app.ts) |
-| Warm hospitality, memberships, booking or editorial workspace: warm stone ground, peach sidebar, navy ink, Gabarito headings and generous rounded cards | `preset: 'parlor'` | `mistri docs looks` |
+| Warm hospitality, memberships, booking, clinics: a peach page of white rounded tiles, the menu one of them, navy ink, Gabarito headings | `preset: 'parlor'` | `mistri docs looks` |
 | Technical telemetry, observability or Swiss-precision console: dot-matrix field, Geist Mono headings and figures over Inter, inverted-ink primary buttons | `preset: 'signal'` | `mistri docs looks` |
-| Quiet neo-minimalist workspace (light Porcelain / dark Obsidian): alabaster sidebar, mineral-indigo cobalt accent, unboxed divided KPI strips, hairline tables | `preset: 'porcelain'` | `mistri docs looks` |
+| A clear, composed product with one strong color in its frame: a deep cobalt menu round a white page drawn in one blue, set in Manrope | `preset: 'porcelain'` | `mistri docs looks` |
 | Architectural editorial commerce (SRP catalogs & PDP detail pages): white & warm alabaster surfaces, crisp 2px hairlines, Newsreader serif titles & prices over optical Inter, monochrome obsidian CTA | `preset: 'storefront'` | `mistri docs looks` |
 | A brand or a reading product with its own grounds and inks | a `defineTheme` in `theme.ts`, `extends` a built-in | `mistri docs themes` |
 | A tenant App whose tenants want their own logo and accent | `branding` plus a `brandingForm()` section | `mistri docs themes` |
@@ -279,6 +279,9 @@ sections follow the period, and say "now" figures in their `query` without it.
 - A metric card alone on a row; more than two columns in an aside; a summary
   wider than a row (`check --design` measures it).
 - Every new chart shape on one dashboard: pick the one the question asks for.
+- A scrolling wall of 20+ sidebar links or `+ New …` `commandForm` entries mounted in navigation (`crowded-nav`, `command-form-in-nav`): keep primary nav to 3–4 focused groups (≤ 16 items) and launch create forms from list actions or the command palette.
+- Standard lists with 8+ wide columns under `sizing: 'fit'` (`crowded-list-columns`): show the 4–7 highest-signal columns and keep the rest on the record page.
+- Bare `<Card>` wrappers with inline `<div style={{ fontSize: 28 }}>` KPI numbers in custom pages when `StatCard`, `Figure`, `Sparkline`, `AreaChart`, `DonutChart`, and `BreakdownList` exist.
 - The query language, a column name or a table name where a reader expects a sentence.
 - A page that scrolls sideways, at a desk or at 320 wide.
 
@@ -291,19 +294,19 @@ record's label column, captions without `_at`/`_on`, a state's stamp
 rule only where the App differs: `check --defaults` prints what each column is
 drawn by, and `check --design --fix` deletes a rule that restates one.
 
-## Custom pages: compose primitives, write little or no CSS
+## Custom pages & signature screens: compose rich primitives, write little or no CSS
 
-A free-form page (`pages/<path>.page.tsx`) should look native to the App's active look — light, dark, and phone —
-without hand-rolling CSS cards, forms, or grids. Start from [foundry/app.ts](../../../../node_modules/@mistriwork/mistri/examples/apps/foundry/app.ts) (`preset: 'gallery'`,
-0 lines of custom CSS) and compose from `@mistriwork/mistri/page`:
+Use built-in lists, record pages, and forms for standard CRUD rooms — and use a free-form page (`pages/<path>.page.tsx`) whenever a product's **signature screen** deserves higher visual craft (a telemetry/fleet cockpit with a live hero + sparklines, a branded editorial storefront, or a rich executive overview). Start from [foundry/app.ts](../../../../node_modules/@mistriwork/mistri/examples/apps/foundry/app.ts) (`preset: 'gallery'`, 0 lines of custom CSS) and compose from `@mistriwork/mistri/page`, `@mistriwork/mistri/ui`, and `@mistriwork/mistri/charts`:
 
-| Need | Primitive from `@mistriwork/mistri/page` |
+| Need | Primitive from `@mistriwork/mistri/page`, `/ui`, or `/charts` |
 | --- | --- |
 | Split hero, filter rail, or detail + action rail | `Beside` (`rail`, `railWidth`, `side="start" \| "end"`, `stackBelow`) |
 | Responsive card grid | `Cluster` (`min`, `gap`) |
 | Vertical / horizontal rhythm | `Stack`, `Row` (`gap`, `align`, `justify`) |
+| KPI & metric readouts (never raw inline-styled divs) | `StatCard`, `Figure` (`value`, `was`, `note`), `Sparkline` |
+| Telemetry, trends & breakdowns | `AreaChart`, `LineChart`, `BarChart`, `DonutChart`, `BreakdownList` from `@mistriwork/mistri/charts` |
 | Image-first item or feature card | `MediaCard` (`href`, `media`, `aspect`, `badge`, `eyebrow`, `title`, `value`, `was`, `note`, `meta`) |
-| Display headline, kicker, primary figure | `Heading` (`level={1..4}`, `size="xs" \| ... \| "2xl" \| "display"`), `Eyebrow`, `Figure` (`value`, `was`, `note`) |
+| Display headline, kicker | `Heading` (`level={1..4}`, `size="xs" \| ... \| "2xl" \| "display"`), `Eyebrow` |
 | Call-to-action links & buttons | `ButtonLink` (`href`, `variant="primary" \| "outline" \| "ghost"`), `Button`, `CommandButton` |
 | Panels, metadata, photo gallery, facets | `Card`, `DescriptionList`, `Photos` (`aspect`), `ListFilters`, `Value` (`resource`, `column`, `row`) |
 | Form controls (never raw `<input>`/`<select>`) | `TextField`, `TextArea`, `Select`, `Dropdown`, `Checkbox`, `Switch`, `ChoiceCards` |

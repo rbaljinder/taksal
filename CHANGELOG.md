@@ -4,8 +4,9 @@ All notable changes to **Taksal** are documented in this file.
 
 ## [Unreleased] — Release Candidate (`0.1.0` on `main`)
 
-### Mistri `1.26.0` & Waves 125–128
-- **Mistri `1.26.0` Platform Upgrade:** Upgraded `@mistriwork/mistri`, `@mistriwork/agent-ui`, and `@mistriwork/acp` to `^1.26.0`, adopted `@mistriwork/agent-ui/agentIde.css` & `workbench.css`, native `<AgentComposer onPasteFiles onDropFiles />`, and added `mistri-upgrade-verify` diagnostics in `server/doctor.ts`.
+### Mistri `1.27.0` & Waves 125–128
+- **Mistri `1.27.0` Runtime Upgrade:** Upgraded `@mistriwork/mistri` and `@mistriwork/acp` to `^1.27.0` (with refreshed `.claude/skills/mistri` & `.agents/skills/mistri`, provisioned `insert-receipts` store for idempotent `ui.pwa.offline.queue` writes, ordered presence & live-stream catch-up, and `views.ts` tuned to 7 columns for `crowded-list-columns`; `@mistriwork/agent-ui` temporarily pinned at `1.26.0` pending upstream `useShown` re-export fix).
+- **Mistri `1.26.0` Platform Upgrade:** Adopted `@mistriwork/agent-ui/agentIde.css` & `workbench.css`, native `<AgentComposer onPasteFiles onDropFiles />`, and added `mistri-upgrade-verify` diagnostics in `server/doctor.ts`.
 - **Native Turn Actions, Inline `[n]` Citations & Turn Quality Feedback (Wave 125):** Added user `Edit`, assistant `Retry` / `Fork` / `↑` / `↓` controls with `.taksal/turn-feedback.json` persistence (`recordTurnFeedback` command + Analytics per-model approval scorecard), and clickable inline `[n]` citation pills jumping directly to `file:line` or `.taksal/knowledge/`.
 - **Versioned Session Artifact Canvas (Wave 126):** Added multi-turn artifact extraction (`shared/sessionArtifacts.ts`) and CSP-safe `SessionArtifactCanvas.tsx` (HTML/SVG via `blob:` URLs, CSV tables, `@mistriwork/mistri/charts` Bar/Line charts, titled Markdown & code) with `v1`/`v2` version switching, inline chat chips, and a dedicated **Artifacts** tab in `AppPreviewPane.tsx`.
 - **Live Preview Runtime Error Capture & Search Hardening (Wave 127):** Injected lightweight `window.onerror` / `unhandledrejection` / `console.error` capture into HTML previews with 1-click **Send Errors to Agent**, and eliminated a sidebar search focus-clear race in `SessionTreeSidebar.tsx` / `workbench.page.tsx`.

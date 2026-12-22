@@ -1,15 +1,15 @@
 {
-  "mistri": "1.26.0",
+  "mistri": "1.27.0",
   "files": {
-    "SKILL.md": "f4aa788e25d402b0edfda1587ab598ace8fce57e5d96ffa57d7622599f72d181",
-    "references/brief-template.md": "8a5251a86dab7fa93e9a78d8fb5d615482a19dc653d1f8ca5a8937e5cce2146e",
-    "references/choices.md": "8b44d809bb1837e362891a01ac2045e431afa11c9911db2e06f28a6be43b30e7",
-    "references/design-language.md": "0574ab5288a265da2c45fb6f839163f9cfbbdb65e3f35e6a35616ee0d2ddf396",
+    "SKILL.md": "b9843e85baca9ad5b6134cf8329cc471a25f24c1457356919168bc1f2215393e",
+    "references/brief-template.md": "aad99e6e41f9af9ccb6133f8d7f176b7908c12a9f0144a76f265f691908a8226",
+    "references/choices.md": "ca0a00da982f52eec7c32f41ec62393d9455d7fdff7da452b4c167e5f7862ea4",
+    "references/design-language.md": "fa3fe9601eb54088968b63dbd04293a1149d9eae439dcbb916180c326e757276",
     "references/handback.md": "9df14e70d07992baec25ffef9173a37aa5464ccdd55b30b97ced1d964f6992ba",
-    "references/interview.md": "1928f5aec091c16d89d1c182f3ee58a9f7fda3e5dcc218b98592565e5c5c2798",
-    "references/patterns.md": "5ea9c7fcbf5aa1fadc403e033ea07c54c1ecf5f6c3860a01befa2e842e58218d",
+    "references/interview.md": "36bfa423bd3d499a64301206dbb869b35d75e87c6b6d930e15f1843819312746",
+    "references/patterns.md": "cf240aa30a01cc62e794733ed6672f0a5d151606af86c8abf763e9b9505fd8ca",
     "references/recipes.md": "a29a8d532370744c901781c92b1cf69db65cb82eff56860e7ae5c7047bcfc3da",
-    "references/rubric.md": "a5d0c51d74b888c10bf3f733fc5592c0fe5e4051524350c165f5a02f28c80ac2",
+    "references/rubric.md": "939abf7a80f2608fbb691be0128cf0cde5e3a8a1cb33aef7a97966fefdeec91b",
     "references/security.md": "66662c744e519bb402891b1a3e1f291761027935d50c57999caf62c6e887f319",
     "references/testing.md": "7182d5fb60c5c57d0efa47b777bec43fc062dc6373dc7be13e51bcf2bddcfe32"
   }

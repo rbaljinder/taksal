@@ -363,7 +363,7 @@ export function EnvironmentDoctorModal({
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <div>
                   <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink)' }}>
-                    Deploy Readiness (Mistri 1.26)
+                    Deploy Readiness (Mistri 1.27)
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
                     Prebuilt bundle, production overlays, Docker/Cloud Run/ECS, and Cloudflare targets.

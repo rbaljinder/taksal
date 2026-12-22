@@ -31,7 +31,7 @@ export const views = {
     icon: 'terminal',
     show: [
       'title', 'status', 'agent_role', 'permission_mode', 'workspace_id.branch',
-      'provider_account_id.name', 'race_group', 'tokens_used',
+      'provider_account_id.name', 'tokens_used',
     ],
     filters: ['agent_role', 'permission_mode', 'provider_account_id', 'status'],
     sort: 'updated_at desc',

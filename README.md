@@ -203,7 +203,7 @@ See [SECURITY.md](SECURITY.md) for our threat model and how to report vulnerabil
 ```bash
 npm install
 npm run migrate        # initialize local SQLite schema
-npm run check:all      # static, schema, design, security & index checks (Mistri 1.26.0)
+npm run check:all      # static, schema, design, security & index checks (Mistri 1.27.0)
 npx tsc --noEmit       # strict TypeScript typecheck
 npm run check:desktop  # headless Tauri v2 desktop manifest, icon & workflow checks
 npm test               # 178 unit & integration tests
@@ -223,7 +223,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ARCHITECTURE.md](docs/ARCHITECT
 
 ---
 
-*Built with [Mistri][^1] `1.26.0` for the local-first full-stack control plane and agent runtime, and [Pierre Diffs][^2] for syntax-highlighted code diffs and in-place editing.*
+*Built with [Mistri][^1] `1.27.0` for the local-first full-stack control plane and agent runtime, and [Pierre Diffs][^2] for syntax-highlighted code diffs and in-place editing.*
 
 [^1]: [Mistri](https://github.com/rbaljinder/mistri) (`@mistriwork/mistri`, `@mistriwork/acp`, `@mistriwork/agent-ui`)
 [^2]: [Pierre Diffs](https://diffs.com) (`@pierre/diffs`)

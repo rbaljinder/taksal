@@ -720,7 +720,7 @@ export function SwarmConductorPanel({
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <strong style={{ fontSize: 12.5, color: 'var(--ink)' }}>Mistri 1.26.0 Durable Workflows &amp; Jobs</strong>
+            <strong style={{ fontSize: 12.5, color: 'var(--ink)' }}>Mistri 1.27.0 Durable Workflows &amp; Jobs</strong>
             <Badge dot tone={workflowsSnapshot?.storeReady ? 'good' : 'neutral'}>
               {workflowsSnapshot
                 ? workflowsSnapshot.storeReady
