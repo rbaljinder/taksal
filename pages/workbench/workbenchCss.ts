@@ -1146,7 +1146,7 @@ export const TAKSAL_CSS = `
     box-shadow: none !important;
   }
   .tk-composer-card .kit-agent-composer-foot {
-    padding-top: 7px;
+    padding: 7px 0 0 0;
     border-top: 1px solid var(--line);
     gap: 6px;
   }
@@ -1207,7 +1207,7 @@ export const TAKSAL_CSS = `
     background: var(--raised) !important;
     color: var(--ink) !important;
   }
-  .tk-composer-card .kit-agent-composer-foot > button[type="submit"],
+  .tk-composer-card .kit-agent-composer-foot button[type="submit"],
   .tk-composer-card [data-slot="button"] {
     min-height: 27px !important;
     height: 27px !important;
@@ -1219,7 +1219,7 @@ export const TAKSAL_CSS = `
     color: var(--tk-cta-ink, #ffffff) !important;
     border-color: transparent !important;
   }
-  .tk-composer-card .kit-agent-composer-foot > button[type="submit"]:disabled {
+  .tk-composer-card .kit-agent-composer-foot button[type="submit"]:disabled {
     background: var(--raised) !important;
     color: var(--ink-muted) !important;
     border: 1px solid transparent !important;

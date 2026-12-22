@@ -53,6 +53,8 @@ import {
   type RaceCandidate,
   type ToolCallRecord,
 } from '@mistriwork/agent-ui';
+import '@mistriwork/agent-ui/agentIde.css';
+import '@mistriwork/agent-ui/workbench.css';
 import { createPierreSurfaces } from '@mistriwork/agent-ui/pierre';
 import {
   Checkbox,

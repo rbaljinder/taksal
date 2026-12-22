@@ -4740,7 +4740,7 @@ test('Wave 103-106: Monochrome Precision UI/UX redesign tokens, quiet topbar, fl
   assert.ok(chatPaneSrc.includes('tk-chat-subtabs'), 'Quiet borderless chat subtabs in WorkspaceChatPane');
 });
 
-test('Wave 109: Mistri 1.20.3 upgrade, SQLite migration lint script, and native AgentComposer variant="borderless"', async () => {
+test('Wave 109+: Mistri 1.26.0 upgrade, SQLite migration lint script, and native AgentComposer variant="borderless"', async () => {
   const { readFileSync } = await import('node:fs');
   const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
     version: string;
@@ -4748,13 +4748,13 @@ test('Wave 109: Mistri 1.20.3 upgrade, SQLite migration lint script, and native 
     scripts: Record<string, string>;
   };
   assert.equal(pkg.version, '0.1.0');
-  assert.match(pkg.dependencies['@mistriwork/mistri'] ?? '', /1\.20\.3/);
-  assert.match(pkg.dependencies['@mistriwork/agent-ui'] ?? '', /1\.20\.3/);
-  assert.match(pkg.dependencies['@mistriwork/acp'] ?? '', /1\.20\.3/);
+  assert.match(pkg.dependencies['@mistriwork/mistri'] ?? '', /1\.26\.0/);
+  assert.match(pkg.dependencies['@mistriwork/agent-ui'] ?? '', /1\.26\.0/);
+  assert.match(pkg.dependencies['@mistriwork/acp'] ?? '', /1\.26\.0/);
   assert.match(pkg.scripts['check:migrations'] ?? '', /--dialect sqlite/);
 
   const composerSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'ComposerDock.tsx'), 'utf8');
-  assert.ok(composerSrc.includes('variant="borderless"'), 'AgentComposer uses Mistri 1.20.3 variant="borderless"');
+  assert.ok(composerSrc.includes('variant="borderless"'), 'AgentComposer uses Mistri variant="borderless"');
 });
 
 test('Wave 110: native <AgentDagView>, <PatchReviewBar>, and @mistriwork/agent-ui/diff-parser integration', async () => {
