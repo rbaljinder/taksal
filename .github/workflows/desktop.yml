@@ -1,15 +1,25 @@
 name: Taksal Desktop Release (Tauri v2)
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'pages/workbench/desktopBridge.ts'
+      - '.github/workflows/desktop.yml'
+    tags:
+      - 'desktop-v*'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'pages/workbench/desktopBridge.ts'
+      - '.github/workflows/desktop.yml'
   workflow_dispatch:
     inputs:
       release_tag:
         description: 'Optional release tag label (e.g. desktop-v0.1.0)'
         required: false
         default: ''
-  push:
-    tags:
-      - 'desktop-v*'
 
 permissions:
   contents: write
@@ -23,7 +33,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install Linux Tauri system libraries
@@ -33,19 +43,25 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
       - name: Install Node dependencies & verify desktop manifest
         run: |
           npm ci
           npm run check:desktop
-          npm run build
 
-      - name: Run Rust sidecar lifecycle unit tests
+      - name: Run Rust sidecar lifecycle unit tests & cargo check
         working-directory: desktop/src-tauri
-        run: cargo test
+        run: |
+          cargo test
+          cargo check
 
   bundle-desktop:
     name: Build Tauri Bundle (${{ matrix.label }})
     needs: verify-desktop
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/desktop-v')
     strategy:
       fail-fast: false
       matrix:
@@ -68,7 +84,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install Linux WebKit2GTK dependencies
@@ -80,6 +96,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
 
       - name: Build Taksal prebuilt workbench bundle
         run: |

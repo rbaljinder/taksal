@@ -311,7 +311,7 @@ export function DataExplorerPanel({ workspaceId, branchLabel, onSendToAgent }: D
             {selectedDb.location}
           </code>
           <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-            Credentials are redacted automatically. Mistri 1.14 supports PostgreSQL, MySQL 8/MariaDB, DuckDB/Parquet,
+            Credentials are redacted automatically. Mistri supports PostgreSQL, MySQL 8/MariaDB, DuckDB/Parquet,
             SQL Server, and ClickHouse adapters via <code>mistri.json</code>.
           </div>
         </div>

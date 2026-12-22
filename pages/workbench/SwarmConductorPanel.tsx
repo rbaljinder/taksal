@@ -374,7 +374,7 @@ export function SwarmConductorPanel({
                   className="tk-seg"
                   data-active={dagViewMode === 'dag' ? 'true' : undefined}
                   onClick={() => setDagViewMode('dag')}
-                  title="Mistri 1.20.3 native topological AgentDagView"
+                  title="Mistri native topological AgentDagView"
                 >
                   Topology DAG
                 </button>
@@ -737,7 +737,7 @@ export function SwarmConductorPanel({
                 disabled={workflowsLoading}
                 onClick={() => onWorkflowMaintenance({ action: 'prune', olderThanDays: 7 })}
                 style={{ height: 22, padding: '0 8px', fontSize: 11 }}
-                title="Prune completed Mistri 1.17.0 workflows & succeeded jobs older than 7 days"
+                title="Prune completed Mistri workflows & succeeded jobs older than 7 days"
               >
                 Prune 7d
               </button>

@@ -2,9 +2,22 @@
 
 All notable changes to **Taksal** are documented in this file.
 
-## [0.2.0] — Unreleased (Prepared on `main`)
+## [Unreleased] — Release Candidate (`0.1.0` on `main`)
 
-### Platform & Architecture
+### Mistri `1.26.0` & Waves 125–128
+- **Mistri `1.26.0` Platform Upgrade:** Upgraded `@mistriwork/mistri`, `@mistriwork/agent-ui`, and `@mistriwork/acp` to `^1.26.0`, adopted `@mistriwork/agent-ui/agentIde.css` & `workbench.css`, native `<AgentComposer onPasteFiles onDropFiles />`, and added `mistri-upgrade-verify` diagnostics in `server/doctor.ts`.
+- **Native Turn Actions, Inline `[n]` Citations & Turn Quality Feedback (Wave 125):** Added user `Edit`, assistant `Retry` / `Fork` / `↑` / `↓` controls with `.taksal/turn-feedback.json` persistence (`recordTurnFeedback` command + Analytics per-model approval scorecard), and clickable inline `[n]` citation pills jumping directly to `file:line` or `.taksal/knowledge/`.
+- **Versioned Session Artifact Canvas (Wave 126):** Added multi-turn artifact extraction (`shared/sessionArtifacts.ts`) and CSP-safe `SessionArtifactCanvas.tsx` (HTML/SVG via `blob:` URLs, CSV tables, `@mistriwork/mistri/charts` Bar/Line charts, titled Markdown & code) with `v1`/`v2` version switching, inline chat chips, and a dedicated **Artifacts** tab in `AppPreviewPane.tsx`.
+- **Live Preview Runtime Error Capture & Search Hardening (Wave 127):** Injected lightweight `window.onerror` / `unhandledrejection` / `console.error` capture into HTML previews with 1-click **Send Errors to Agent**, and eliminated a sidebar search focus-clear race in `SessionTreeSidebar.tsx` / `workbench.page.tsx`.
+- **Workbench Modularity Diet, GitHub PR Suggestion Apply & Side-by-Side Patch Delta (Wave 128):** Extracted `WorkbenchOverlaysHost.tsx` and `WorkbenchSecondaryAndDrawerHost.tsx` (trimming `pages/workbench.page.tsx` to `4,162` lines, nearly 500 lines under budget), added worktree-contained 1-click **Apply suggestion** for GitHub `` ```suggestion `` blocks in `PierreDiffReviewList.tsx`, and added a **Side-by-Side Patch Delta** comparison table in `RaceArenaView.tsx`.
+- **Release Readiness & Tauri v2 Desktop Companion Polish:** Generated cross-platform monochrome Taksal app icons (`PNG`, `ICO`, `ICNS`) for `desktop/src-tauri/icons/`, resolved Rust deprecation warnings, expanded `scripts/check-desktop.mjs` (10/10 checks), consolidated Tauri CI into `.github/workflows/desktop.yml`, and updated UI version labels & docs.
+
+### Waves 109–124 (Daily-Driver Craft, Sandboxing, Live Sync & Desktop Companion)
+- **OS-Sandboxed `run_shell`, Live Mid-Turn Diff Sync & PR/Issue Worktree Checkout (Waves 121–122):** Enforced opt-in OS sandboxing (`bwrap` / `sandbox-exec`) on `run_shell`, wired immediate worktree watch notifications after mid-turn edits, added `checkoutGithubUrlWorktree` for 1-click PR/Issue branch checkouts, and added **Batch Address Open Review Threads** in `PierreDiffReviewList.tsx`.
+- **Split PTY, Persistent Scrollback, Zen Focus Mode & Inline Control Center (Waves 123–124):** Added secret-redacted `.taksal/pty-snapshots/` persistence, side-by-side Split PTY panes in `TerminalPanel.tsx`, **`⌘\`** Zen Focus Mode, inline Smart Routing / Context Budget / OS Sandbox controls inside `SettingsModal.tsx`, and cross-platform Tauri v2 CI.
+- **Architecture Diet, Native Swarm/ACP Wiring & Warm Editorial Visual Parity (Waves 107–120):** Unified Mistri `1.20.3` borderless composer + fused approval dock, upgraded Warm Editorial Light & Monochrome Precision Dark themes, extracted `WorkspaceDiffAndCodeStage.tsx` & modular command handlers, hardened Tauri v2 sidecar lifecycle (`desktop/src-tauri/src/main.rs`), and added `scripts/check-perf-budget.mjs` + `scripts/check-desktop.mjs`.
+
+### Platform & Architecture (Waves 55–86)
 - **Native Background Autonomy (`jobs.ts`), Long-Session Context Hygiene, Architecture Diet & Studio UI/UX Sharpness Pass (Wave 86):**
   - Added Mistri `1.15.11` native [`jobs.ts`](jobs.ts) (`defineJobs` + least-privilege `scheduler_bot` service role) running non-overlapping background sweeps (`routine_sweep` every 5m, `pr_autopilot_sweep` every 15m, `connector_sync_sweep` every 30m) backed by pure unit-tested planners in `server/jobsRuntime.ts` and wired through `mistri.json`, `scripts/build-dist.mjs`, `scripts/verify-pack.mjs`, and `bin/taksal.mjs`.
   - Added **Long-Session Context Hygiene** (`server/contextHygiene.ts`, `inspectSessionHygiene`, `compactAndContinueSession`) with symlink-safe stale pinned-file detection, token pressure reporting, distilled continuation briefs, and 1-click **Compact & Continue →** inside `ContextSkillsModal.tsx`.

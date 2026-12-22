@@ -102,14 +102,15 @@ Use the layout picker or press **Ctrl+1** for Build, **Ctrl+2** for Review, or *
 
 **Approve once** applies to one request. To change future requests, choose the permission mode in the composer. Switching to Full access requires confirmation.
 
-- **Assistant + Code/Diff side by side:** Switch cleanly between unified diffs, split diffs, an in-place code editor with symbol outline, and a live app preview.
-- **Line-level feedback loop:** Click any diff line to attach a review comment and send it straight into the active agent thread.
-- **Granular Git controls:** Stage, unstage, or revert individual hunks; browse commit history, cherry-pick, squash, and inspect inline git blame; resolve merge conflicts block by block.
-- **Built-in quality checks:** Run worktree diagnostics (`tsc`, linters, or `.taksal/checks.json`), click `file:line` jumps or **Fix All with Agent**, trigger a Pre-PR AI diff review, and rewind any turn with per-turn Git tree checkpoints (`/rewind`).
-- **Multimodal input & worktree terminal:** Paste (`⌘V`) or drag-and-drop screenshots directly into the composer, and run shell commands in a streaming, multi-repo worktree terminal with secrets stripped from the child environment.
+- **Assistant + Code/Diff side by side:** Switch cleanly between unified diffs, split diffs, an in-place code editor with symbol outline, a live app preview with runtime error capture (**Send Errors to Agent**), and a **Versioned Session Artifact Canvas** (`html`, `svg`, `csv`, `chart`, `markdown`, `code`).
+- **Native turn controls & inline `[n]` citations:** Edit user prompts, retry or fork assistant turns, rate responses (`↑`/`↓`) into `.taksal/turn-feedback.json` for Analytics scorecards, and click inline `[n]` citation pills to jump straight to `file:line` or `.taksal/knowledge/`.
+- **Line-level feedback loop & 1-click PR suggestions:** Click any diff line to attach a review comment, batch-address open review threads, or apply GitHub `` ```suggestion `` blocks directly to the active worktree in one click.
+- **Granular Git controls & live diff sync:** Stage, unstage, or revert individual hunks; browse commit history, cherry-pick, squash, and inspect inline git blame; resolve merge conflicts block by block; and watch mid-turn agent file writes live.
+- **Built-in quality checks & OS sandboxing:** Run worktree diagnostics (`tsc`, linters, or `.taksal/checks.json`), isolate agent `run_shell` commands inside OS sandboxes (`bwrap` / `sandbox-exec`) or Docker/SSH runners, trigger a Pre-PR AI diff review, and rewind any turn with per-turn Git tree checkpoints (`/rewind`).
+- **Multimodal input, Split PTY & Zen Focus Mode:** Paste (`⌘V`) or drag-and-drop images/PDFs natively into the composer, run side-by-side persistent PTY terminals (`libghostty-vt`) with secret-redacted scrollback snapshots, and press **`⌘\`** (`Ctrl+\`) for distraction-free Zen Focus Mode.
 
-### 2. Live Cluster Studio & Multi-Agent Workflows
-Orchestrate parallel agents across branches with real-time streaming visibility and conflict-overlap alerts before branches collide.
+### 2. Live Cluster Studio, Race Arena & Multi-Agent Workflows
+Orchestrate parallel agents across branches with real-time streaming visibility, conflict-overlap alerts before branches collide, and **Side-by-Side Patch Delta** comparisons in the Race Arena before cherry-picking a winner.
 
 <p align="center">
   <img src="docs/media/cluster-studio.webp" alt="Taksal Live Cluster Studio — Isometric Forge and multi-track execution stream with overlap alerts" width="100%" />
@@ -121,8 +122,8 @@ Author reusable multi-agent DAG workflows in `.taksal/workflows/*.json` visually
   <img src="docs/media/workflows-dag.webp" alt="Taksal Multi-Agent Workflow DAG Builder and Scheduled Routines" width="100%" />
 </p>
 
-### 3. Cost Telemetry, Prompt Caching & Smart Routing
-Track token usage, prompt-cache hit rates, and estimated spend per model, and define repo-native `.taksal/routing.json` policies that automatically route roles (`lead`, `coder`, `researcher`, `reviewer`) to the right model tier and step down under budget caps.
+### 3. Cost Telemetry, Turn Quality Scorecards & Smart Routing
+Track token usage, prompt-cache hit rates, per-model turn quality ratings (`↑`/`↓`), and estimated spend, and define repo-native `.taksal/routing.json` policies (in Analytics or the inline **Settings Control Center**) that route roles (`lead`, `coder`, `researcher`, `reviewer`) to the right model tier and step down under budget caps.
 
 <p align="center">
   <img src="docs/media/analytics-routing.webp" alt="Taksal Cost, Efficiency and Smart Routing Policy modal" width="100%" />
@@ -138,13 +139,16 @@ Track token usage, prompt-cache hit rates, and estimated spend per model, and de
 Sync GitHub before merging. Taksal requires an open, approved PR with passing checks, a known commit and zero unresolved review threads. A merge train requires every member to qualify. After confirmation, Taksal checks the live head, base, reviews, checks and threads again. If GitHub cannot confirm a merge, check the remote PR and queue before retrying.
 
 - Track **My PRs**, **Review Queue**, and **Stacked PR** trains (with cascade rebase and merge-gate checks).
-- Queue batched inline PR comments with GitHub suggestion blocks, resolve review threads, inspect Actions job logs with clickable `file:line` annotations, and check out any PR into an isolated worktree.
+- Queue batched inline PR comments, apply GitHub `` ```suggestion `` blocks directly from review thread cards, resolve review threads, inspect Actions job logs with clickable `file:line` annotations, and check out any PR or Issue URL into an isolated worktree.
 - Sync tickets, specs, and alerts with **Jira, Confluence, Slack, and Microsoft Teams** — start a worktree branch directly from any ticket.
 
-### 6. App Previews, Visual Diff Baselines & Shareable Replays
+### 6. App Previews, Versioned Artifacts, Visual Baselines & Shareable Replays
 - Auto-discover and run local dev services per worktree with deterministic port allocation and live CPU/memory stats.
-- Preview your app interactively inside the workbench, save pure-Node PNG baselines (`.taksal/baselines/*.png`), and inspect visual regressions with a 3-way **Diff Overlay / Current / Baseline** toggle.
+- Preview your app interactively with live runtime error capture (`window.onerror`, `unhandledrejection`, `console.error`) + 1-click **Send Errors to Agent**, switch to **Artifacts** to inspect versioned HTML/SVG/CSV/Chart/Markdown outputs, save PNG baselines (`.taksal/baselines/*.png`), and compare regressions with a 3-way **Diff Overlay / Current / Baseline** toggle.
 - Export any session as a self-contained, XSS-safe **HTML Replay Report** or Markdown summary to attach to PRs or hand off to teammates.
+
+### 7. Optional Native Desktop Companion (`desktop/`, Tauri v2)
+Run Taksal as a native macOS, Linux, or Windows desktop app with system tray status, `taksal://` deep links, `CmdOrCtrl+Shift+T` global summon, and OS notifications for **Needs You** approvals (`npm run check:desktop`).
 
 ---
 
@@ -187,7 +191,7 @@ node bin/taksal.mjs mcp-config
 
 - **Loopback-only by default:** Binds to `127.0.0.1` with local zero-sign-in mode; preview proxy guards against SSRF outside loopback.
 - **Zero secrets in SQLite:** API keys, GitHub tokens, and connector credentials are read from environment variables by name only — never stored in the database or committed to `.taksal/memory.md`.
-- **Sandbox-first tool approvals:** Plan mode blocks all writes and shell calls; Sandbox mode allows local worktree edits while pausing risky operations (`git push`, external commands, repo attach) in a **Needs You** approval queue.
+- **Sandbox-first tool approvals:** Plan mode blocks all writes and shell calls; Sandbox mode allows local worktree edits (optionally isolated inside OS `bwrap`/`sandbox-exec` or Docker containers) while pausing risky operations (`git push`, external commands, repo attach) in a **Needs You** approval queue.
 - **Stripped terminal environment:** Child terminal and diagnostic processes run with API keys and secrets stripped from `process.env`.
 
 See [SECURITY.md](SECURITY.md) for our threat model and how to report vulnerabilities.
@@ -199,10 +203,14 @@ See [SECURITY.md](SECURITY.md) for our threat model and how to report vulnerabil
 ```bash
 npm install
 npm run migrate        # initialize local SQLite schema
-npm run check:all      # static, schema, design, security & index checks
-npm test               # unit & integration test suite
-npm run qa:e2e         # 3-viewport headless Playwright E2E regression suite
+npm run check:all      # static, schema, design, security & index checks (Mistri 1.26.0)
+npx tsc --noEmit       # strict TypeScript typecheck
+npm run check:desktop  # headless Tauri v2 desktop manifest, icon & workflow checks
+npm test               # 178 unit & integration tests
+npm run build          # prebuilt fast-start dist/ bundle
+npm run check:perf     # file-size & bundle performance budget gates
 npm run verify:pack    # clean-machine npm pack + isolated CLI smoke test
+npm run qa:e2e         # multi-viewport headless Playwright E2E regression suite
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for codebase layout and contribution guidelines.
@@ -215,7 +223,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ARCHITECTURE.md](docs/ARCHITECT
 
 ---
 
-*Built with [Mistri][^1] for the local-first full-stack control plane and agent runtime, and [Pierre Diffs][^2] for syntax-highlighted code diffs and in-place editing.*
+*Built with [Mistri][^1] `1.26.0` for the local-first full-stack control plane and agent runtime, and [Pierre Diffs][^2] for syntax-highlighted code diffs and in-place editing.*
 
 [^1]: [Mistri](https://github.com/rbaljinder/mistri) (`@mistriwork/mistri`, `@mistriwork/acp`, `@mistriwork/agent-ui`)
 [^2]: [Pierre Diffs](https://diffs.com) (`@pierre/diffs`)

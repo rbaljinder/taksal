@@ -278,7 +278,7 @@ import {
 const page = definePage({
   label: 'Taksal',
   description:
-    'Focused code/diff viewer, GitHub PR & review cockpit, Jira/Confluence/Slack/Teams connectors, built-in browser preview & multi-viewport visual gallery, repo-native verification & Race scorecards, token efficiency & metrics, scheduled/event routines, skills/plugins & context management, session processes & Docker tracker, and multi-repo coding IDE on Mistri 1.6.0 + @pierre/diffs@1.7.2.',
+    'Focused code/diff viewer, GitHub PR & review cockpit, Jira/Confluence/Slack/Teams connectors, built-in browser preview, versioned artifact canvas & visual gallery, repo-native verification & Race scorecards, token efficiency & metrics, scheduled/event routines, skills/plugins & context management, session processes & Docker tracker, and multi-repo coding IDE on Mistri 1.26.0 + @pierre/diffs.',
   icon: 'terminal',
   layout: 'bare',
   nav: { position: 1 },

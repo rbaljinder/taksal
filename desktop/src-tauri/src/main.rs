@@ -380,6 +380,7 @@ fn main() {
                     }
                     "open_browser" => {
                         let url = format!("http://127.0.0.1:{port}/");
+                        #[allow(deprecated)]
                         let _ = tauri_plugin_shell::ShellExt::shell(app_handle).open(url, None);
                     }
                     "quit" => app_handle.exit(0),

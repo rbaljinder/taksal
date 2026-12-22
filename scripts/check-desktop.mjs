@@ -115,6 +115,15 @@ if (!existsSync(capDir) || readdirSync(capDir).filter((f) => f.endsWith('.json')
 if (!existsSync(cliBinPath)) fail('sidecar CLI', 'missing bin/taksal.mjs');
 else pass('sidecar CLI', 'bin/taksal.mjs present');
 
+const iconsDir = join(tauriDir, 'icons');
+const requiredIcons = ['icon.png', '32x32.png', '128x128.png', '128x128@2x.png', 'icon.ico', 'icon.icns'];
+const missingIcons = requiredIcons.filter((f) => !existsSync(join(iconsDir, f)));
+if (missingIcons.length > 0) {
+  fail('desktop icons', `missing under desktop/src-tauri/icons/: ${missingIcons.join(', ')}`);
+} else {
+  pass('desktop icons', `${requiredIcons.length} cross-platform icons verified (PNG/ICO/ICNS)`);
+}
+
 // 5. Cross-platform GitHub Actions Tauri release workflow
 const workflowPath = join(root, '.github', 'workflows', 'desktop.yml');
 if (!existsSync(workflowPath)) {
