@@ -82,6 +82,8 @@ export const WorkspaceDiffAndCodeStage = memo(function WorkspaceDiffAndCodeStage
     handleCodeSurfaceClick, setInspectedSymbol, setRenamePreview, handleInspectSymbolDefinition,
     handleSymbolRename, setAutoInlineSuggest, handleRequestInlineComplete,
     handleSearchCode,
+    sessionArtifacts, selectedArtifactId, selectedArtifactVersionId, onSelectArtifact,
+    handleApplyPrSuggestion,
   } = ctx;
 
   const renderMultiRepoAndGithubBar = () => (
@@ -339,6 +341,7 @@ export const WorkspaceDiffAndCodeStage = memo(function WorkspaceDiffAndCodeStage
       }}
       onAddToChat={handleAddToChat}
       onSendSavedComment={(commentId) => void runAction(() => cmdSendComment.run({ id: commentId }, {}))}
+      onApplyPrSuggestion={handleApplyPrSuggestion}
     />
   );
 
@@ -642,6 +645,10 @@ export const WorkspaceDiffAndCodeStage = memo(function WorkspaceDiffAndCodeStage
                               setMainTab('search');
                               notify('info', `Searching workspace source for "${query}"…`);
                             }}
+                            sessionArtifacts={sessionArtifacts}
+                            selectedArtifactId={selectedArtifactId}
+                            selectedArtifactVersionId={selectedArtifactVersionId}
+                            onSelectArtifact={onSelectArtifact}
                           />
                         ) : (
                           <WorkspaceCodeEditorPane

@@ -4,6 +4,7 @@ import { extractPatchHunks, PatchReviewBar, type PatchHunkDecision } from '@mist
 import { parseUnifiedDiff } from '@mistriwork/agent-ui/diff-parser';
 import { Select, TextArea, TextField } from '@mistriwork/mistri/page';
 import { splitFilePatchIntoHunks } from '../workbenchHelpers.ts';
+import { parseGithubSuggestionBlocks } from '../../shared/prSuggestions.ts';
 import { buildBatchReviewThreadsPrompt, buildHunkAiPrompt } from './dailyWorkflowHelpers.ts';
 import { type WorktreeBranchStashSnapshot } from './GitBranchStashModal.tsx';
 import { UiIcon, type MultiRepoFilePatch, type PendingLineComment } from './uiPrimitives.tsx';
@@ -94,6 +95,12 @@ export interface PierreDiffReviewListProps {
   readonly onRunHunkAiPrompt: (prompt: string) => void;
   readonly onAddToChat: (snippet: CodeSelectionSnippet) => void;
   readonly onSendSavedComment: (commentId: number) => void;
+  readonly onApplyPrSuggestion?: (args: {
+    readonly workspaceId: number;
+    readonly filePath: string;
+    readonly startLine: number;
+    readonly replacement: string;
+  }) => Promise<void> | void;
   readonly setPendingComment?: Dispatch<SetStateAction<PendingLineComment | null>>;
 }
 
@@ -165,7 +172,9 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
   onRunHunkAiPrompt,
   onAddToChat,
   onSendSavedComment,
+  onApplyPrSuggestion,
 }: PierreDiffReviewListProps) {
+  const [applyingSuggestionKey, setApplyingSuggestionKey] = useState<string | null>(null);
   const visiblePatches = diffShowAllStacked
     ? multiRepoFilePatches
     : activeDiffSelection
@@ -1135,6 +1144,80 @@ export const PierreDiffReviewList = memo(function PierreDiffReviewList({
                   <div style={{ marginTop: 5, whiteSpace: 'pre-wrap', lineHeight: 1.5, color: 'color-mix(in srgb, var(--ink) 88%, var(--ink-muted))' }}>
                     {c.body}
                   </div>
+                  {(() => {
+                    const suggestions = parseGithubSuggestionBlocks(c.body);
+                    if (suggestions.length === 0) return null;
+                    return (
+                      <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {suggestions.map((sg) => {
+                          const sgKey = `${c.id}:${sg.index}`;
+                          return (
+                            <div
+                              key={sgKey}
+                              style={{
+                                border: '1px solid color-mix(in srgb, var(--status-good) 35%, var(--line))',
+                                borderRadius: 6,
+                                background: 'var(--raised)',
+                                overflow: 'hidden',
+                              }}
+                            >
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 8,
+                                  padding: '4px 8px',
+                                  borderBottom: '1px solid var(--line)',
+                                  fontSize: 10.5,
+                                  fontFamily: 'var(--mono)',
+                                }}
+                              >
+                                <span style={{ color: 'var(--status-good)', fontWeight: 600 }}>
+                                  Suggested change · L{c.line_number} ({sg.lineCount}L)
+                                </span>
+                                {onApplyPrSuggestion && (
+                                  <button
+                                    type="button"
+                                    className="tk-primary-cta"
+                                    style={{ height: 21, padding: '0 8px', fontSize: 10.5 }}
+                                    disabled={busy || applyingSuggestionKey === sgKey}
+                                    onClick={async () => {
+                                      setApplyingSuggestionKey(sgKey);
+                                      try {
+                                        await onApplyPrSuggestion({
+                                          workspaceId: c.workspace_id,
+                                          filePath: c.file_path,
+                                          startLine: c.line_number,
+                                          replacement: sg.replacement,
+                                        });
+                                      } finally {
+                                        setApplyingSuggestionKey(null);
+                                      }
+                                    }}
+                                  >
+                                    {applyingSuggestionKey === sgKey ? 'Applying…' : 'Apply suggestion'}
+                                  </button>
+                                )}
+                              </div>
+                              <pre
+                                style={{
+                                  margin: 0,
+                                  padding: '6px 9px',
+                                  fontSize: 11,
+                                  fontFamily: 'var(--mono)',
+                                  overflowX: 'auto',
+                                  color: 'var(--ink)',
+                                }}
+                              >
+                                {sg.replacement}
+                              </pre>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}

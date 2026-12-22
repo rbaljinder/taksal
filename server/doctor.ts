@@ -509,7 +509,7 @@ export async function probeDeployReadiness(cwd = process.cwd()): Promise<{
     },
     {
       id: 'fly-k8s-targets',
-      label: 'Fly.io / Kubernetes (Mistri 1.11)',
+      label: 'Fly.io / Kubernetes (Mistri 1.26)',
       ok: flyVer.available || hasFlyToml || kubectlVer.available || hasK8sManifest,
       detail:
         flyVer.available || hasFlyToml
@@ -518,6 +518,15 @@ export async function probeDeployReadiness(cwd = process.cwd()): Promise<{
             ? `${kubectlVer.available ? 'kubectl' : ''}${hasK8sManifest ? ' · k8s/' : ''}`.replace(/^ · /, '')
             : 'flyctl/kubectl not detected',
       hint: 'Run `npx mistri deploy init --target fly` or `--target k8s` to scaffold manifests.',
+    },
+    {
+      id: 'mistri-upgrade-verify',
+      label: 'Mistri 1.26 Live Health & Upgrade Gate',
+      ok: hasMistriJson && hasDist,
+      detail: hasMistriJson && hasDist
+        ? 'mistri.json + dist/ ready for `mistri doctor --live` & `mistri verify-upgrade`'
+        : 'Build dist/ to enable live upgrade verification',
+      hint: 'Run `npx mistri doctor --live` and `npx mistri verify-upgrade --app .` before deploying upgrades.',
     },
   ];
 

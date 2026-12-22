@@ -11,13 +11,19 @@ import { isWebService, preferredPreview } from './previewServices.ts';
  *   `Send Errors to Agent` feedback!
  */
 import { useEffect, useRef, useState } from 'react';
+import type { AgentArtifact } from '@mistriwork/agent-ui/artifacts';
 import { layoutPoint, TextField } from '@mistriwork/mistri/page';
+import { SessionArtifactCanvas } from './SessionArtifactCanvas.tsx';
 import {
+  buildLivePreviewErrorsPrompt,
   buildPickedElementPrompt,
   buildSourceSearchQueryForPickedElement,
   injectDomPickerIntoHtml,
+  injectPreviewErrorCaptureIntoHtml,
   parseDomPickMessage,
+  parsePreviewErrorMessage,
   type PickedDomElement,
+  type PreviewRuntimeErrorEvent,
 } from './previewDomPicker.ts';
 import { statusDotColor, UiIcon } from './uiPrimitives.tsx';
 
@@ -107,6 +113,10 @@ export interface AppPreviewPaneProps {
   readonly onSendErrorsToAgent: (summary: string) => void;
   readonly onOpenProcessesDrawer: () => void;
   readonly onJumpToSourceQuery?: (query: string) => void;
+  readonly sessionArtifacts?: readonly AgentArtifact[];
+  readonly selectedArtifactId?: string | null;
+  readonly selectedArtifactVersionId?: string | null;
+  readonly onSelectArtifact?: (artifactId: string, versionId?: string) => void;
 }
 
 export function AppPreviewPane({
@@ -129,8 +139,12 @@ export function AppPreviewPane({
   onSendErrorsToAgent,
   onOpenProcessesDrawer,
   onJumpToSourceQuery,
+  sessionArtifacts = [],
+  selectedArtifactId,
+  selectedArtifactVersionId,
+  onSelectArtifact,
 }: AppPreviewPaneProps) {
-  const [renderMode, setRenderMode] = useState<'html' | 'screenshot' | 'gallery'>('html');
+  const [renderMode, setRenderMode] = useState<'html' | 'screenshot' | 'gallery' | 'artifacts'>('html');
   const [galleryFilter, setGalleryFilter] = useState<'all' | 'desktop' | 'tablet' | 'mobile'>('all');
   const [compareBeforeAfter, setCompareBeforeAfter] = useState(false);
   const [viewport, setViewport] = useState<ViewportPreset>('full');
@@ -140,6 +154,17 @@ export function AppPreviewPane({
   const [curtainPct, setCurtainPct] = useState(50);
   const [pickElementMode, setPickElementMode] = useState(false);
   const [pickedElement, setPickedElement] = useState<PickedDomElement | null>(null);
+  const [liveRuntimeErrors, setLiveRuntimeErrors] = useState<readonly PreviewRuntimeErrorEvent[]>([]);
+
+  // Switch directly into Artifacts mode when a user clicks an artifact chip from chat.
+  useEffect(() => {
+    if (selectedArtifactId && sessionArtifacts.some((a) => a.id === selectedArtifactId)) {
+      setRenderMode('artifacts');
+    }
+  }, [selectedArtifactId, selectedArtifactVersionId, sessionArtifacts]);
+
+  const activeArtifact =
+    sessionArtifacts.find((a) => a.id === selectedArtifactId) ?? sessionArtifacts[sessionArtifacts.length - 1] ?? null;
 
   const webCandidates = processes.filter(isWebService);
   const activeProc = preferredPreview(webCandidates, selectedProcessId);
@@ -154,11 +179,13 @@ export function AppPreviewPane({
   const requestedWidth = viewport === 'full' ? canvasWidth : parseInt(VIEWPORT_WIDTHS[viewport], 10);
 
   useEffect(() => {
+    setLiveRuntimeErrors([]);
     if (!snapshot?.html) {
       setBlobUrl(null);
       return;
     }
-    const htmlSource = pickElementMode ? injectDomPickerIntoHtml(snapshot.html) : snapshot.html;
+    const withErrors = injectPreviewErrorCaptureIntoHtml(snapshot.html);
+    const htmlSource = pickElementMode ? injectDomPickerIntoHtml(withErrors) : withErrors;
     const url = URL.createObjectURL(new Blob([htmlSource], { type: 'text/html;charset=utf-8' }));
     setBlobUrl(url);
     return () => {
@@ -167,18 +194,25 @@ export function AppPreviewPane({
   }, [snapshot?.html, pickElementMode]);
 
   useEffect(() => {
-    if (!pickElementMode || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
     const onMsg = (ev: MessageEvent) => {
-      const picked = parseDomPickMessage(ev.data);
-      if (picked) {
-        setPickedElement(picked);
+      if (pickElementMode) {
+        const picked = parseDomPickMessage(ev.data);
+        if (picked) setPickedElement(picked);
+      }
+      const runtimeErr = parsePreviewErrorMessage(ev.data);
+      if (runtimeErr) {
+        setLiveRuntimeErrors((prev) => {
+          if (prev.some((e) => e.kind === runtimeErr.kind && e.message === runtimeErr.message)) return prev;
+          return [...prev, runtimeErr].slice(-20);
+        });
       }
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
   }, [pickElementMode]);
 
-  const errorCount = (snapshot?.consoleErrors.length ?? 0) + (snapshot?.failedRequests.length ?? 0);
+  const errorCount = (snapshot?.consoleErrors.length ?? 0) + (snapshot?.failedRequests.length ?? 0) + liveRuntimeErrors.length;
   const isRunning = activeProc && (activeProc.status === 'healthy' || activeProc.status === 'running' || activeProc.status === 'starting');
   const filteredGallery = visualSnapshots.filter((s) => galleryFilter === 'all' || s.viewport === galleryFilter);
 
@@ -310,9 +344,18 @@ export function AppPreviewPane({
             >
               Gallery{visualSnapshots.length > 0 ? ` (${visualSnapshots.length})` : ''}
             </button>
+            <button
+              type="button"
+              className="tk-seg tk-num"
+              data-active={renderMode === 'artifacts' ? 'true' : undefined}
+              onClick={() => setRenderMode('artifacts')}
+              title="Inspect versioned HTML, SVG, CSV table, chart, and Markdown artifacts extracted from this session"
+            >
+              Artifacts{sessionArtifacts.length > 0 ? ` (${sessionArtifacts.length})` : ''}
+            </button>
           </div>
 
-          {renderMode !== 'gallery' && (isRunning || Boolean(snapshot?.html)) && (
+          {renderMode !== 'gallery' && renderMode !== 'artifacts' && (isRunning || Boolean(snapshot?.html)) && (
             <div className="tk-seg-track">
               {(['full', 'desktop', 'tablet', 'mobile'] as const).map((vp) => (
                 <button
@@ -542,6 +585,51 @@ export function AppPreviewPane({
         </div>
       )}
 
+      {liveRuntimeErrors.length > 0 && renderMode !== 'artifacts' && (
+        <div
+          role="alert"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            padding: '6px 14px',
+            borderBottom: '1px solid color-mix(in srgb, var(--status-critical) 35%, var(--line))',
+            background: 'color-mix(in srgb, var(--status-critical) 9%, var(--surface))',
+            fontSize: 11.5,
+            flexShrink: 0,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+            <span className="tk-badge" style={{ color: 'var(--status-critical)', fontFamily: 'var(--mono)', fontSize: 10 }}>
+              {liveRuntimeErrors.length} LIVE ERROR{liveRuntimeErrors.length === 1 ? '' : 'S'}
+            </span>
+            <span style={{ color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {liveRuntimeErrors[liveRuntimeErrors.length - 1]?.message}
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="tk-primary-cta"
+              style={{ padding: '3px 9px', fontSize: 11 }}
+              disabled={busy}
+              onClick={() => onSendErrorsToAgent(buildLivePreviewErrorsPrompt(liveRuntimeErrors, snapshot?.url))}
+            >
+              Send Errors to Agent
+            </button>
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-sm"
+              onClick={() => setLiveRuntimeErrors([])}
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Browser Canvas */}
       <div
         ref={canvas}
@@ -550,13 +638,64 @@ export function AppPreviewPane({
           flex: 1,
           minHeight: 0,
           overflow: 'auto',
-          padding: renderMode === 'gallery' ? 14 : viewport === 'full' && !snapshot?.screenshotDataUrl ? 0 : 16,
+          padding:
+            renderMode === 'gallery' || renderMode === 'artifacts'
+              ? 14
+              : viewport === 'full' && !snapshot?.screenshotDataUrl
+                ? 0
+                : 16,
           display: 'flex',
           flexDirection: 'column',
-          alignItems: renderMode === 'gallery' ? 'stretch' : 'center',
+          alignItems: renderMode === 'gallery' || renderMode === 'artifacts' ? 'stretch' : 'center',
         }}
       >
-        {renderMode === 'gallery' ? (
+        {renderMode === 'artifacts' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: 1, minHeight: 0 }}>
+            {sessionArtifacts.length > 1 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {sessionArtifacts.map((art) => (
+                  <button
+                    key={art.id}
+                    type="button"
+                    className="tk-seg"
+                    data-active={activeArtifact?.id === art.id ? 'true' : undefined}
+                    onClick={() => onSelectArtifact?.(art.id, art.versions?.[art.versions.length - 1]?.id)}
+                  >
+                    {art.title}
+                    {art.versions && art.versions.length > 1 ? ` (v${art.versions.length})` : ''}
+                  </button>
+                ))}
+              </div>
+            )}
+            {activeArtifact ? (
+              <SessionArtifactCanvas
+                artifact={activeArtifact}
+                activeVersionId={
+                  selectedArtifactVersionId &&
+                  activeArtifact.versions?.some((v) => v.id === selectedArtifactVersionId)
+                    ? selectedArtifactVersionId
+                    : undefined
+                }
+                onVersionChange={(versionId) => onSelectArtifact?.(activeArtifact.id, versionId)}
+                onClose={() => setRenderMode('html')}
+              />
+            ) : (
+              <div
+                style={{
+                  padding: 28,
+                  border: '1px dashed var(--line)',
+                  borderRadius: 'var(--radius)',
+                  background: 'var(--surface)',
+                  textAlign: 'center',
+                  fontSize: 12,
+                  color: 'var(--ink-muted)',
+                }}
+              >
+                No session artifacts yet. Ask the agent to generate an HTML prototype, SVG diagram, CSV table, chart JSON, or titled Markdown brief to inspect and version it here.
+              </div>
+            )}
+          </div>
+        ) : renderMode === 'gallery' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
               <div className="tk-seg-track">

@@ -1248,17 +1248,6 @@ export function ComposerDock({
 
       <div
         className="tk-composer-card"
-        onPaste={(ev) => {
-          const items = Array.from(ev.clipboardData?.items ?? []);
-          const mediaFiles = items
-            .filter((item) => item.kind === 'file' && (item.type.startsWith('image/') || item.type === 'application/pdf'))
-            .map((item) => item.getAsFile())
-            .filter((f): f is File => f !== null);
-          if (mediaFiles.length > 0) {
-            ev.preventDefault();
-            ingestImageFiles(mediaFiles);
-          }
-        }}
         onDragOver={(ev) => {
           if (Array.from(ev.dataTransfer?.items ?? []).some((i) => i.kind === 'file')) {
             ev.preventDefault();
@@ -1266,16 +1255,7 @@ export function ComposerDock({
           }
         }}
         onDragLeave={() => setDragOverImage(false)}
-        onDrop={(ev) => {
-          setDragOverImage(false);
-          const files = Array.from(ev.dataTransfer?.files ?? []).filter(
-            (f) => f.type.startsWith('image/') || f.type === 'application/pdf',
-          );
-          if (files.length > 0) {
-            ev.preventDefault();
-            ingestImageFiles(files);
-          }
-        }}
+        onDrop={() => setDragOverImage(false)}
         onKeyDownCapture={(ev) => {
           if (!(ev.target instanceof HTMLTextAreaElement)) return;
           if (filteredMentions.length > 0 && !ev.nativeEvent.isComposing) {
@@ -1340,6 +1320,15 @@ export function ComposerDock({
           variant="borderless"
           value={composerText}
           onValueChange={onComposerTextChange}
+          onPasteFiles={(files) => {
+            const mediaFiles = files.filter((f) => f.type.startsWith('image/') || f.type === 'application/pdf');
+            if (mediaFiles.length > 0) ingestImageFiles(mediaFiles);
+          }}
+          onDropFiles={(files) => {
+            setDragOverImage(false);
+            const mediaFiles = files.filter((f) => f.type.startsWith('image/') || f.type === 'application/pdf');
+            if (mediaFiles.length > 0) ingestImageFiles(mediaFiles);
+          }}
           onSubmit={async (text) => {
             if (isActiveRunning && onQueuePrompt && text.trim()) {
               onQueuePrompt(text.trim());

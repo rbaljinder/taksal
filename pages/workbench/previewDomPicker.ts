@@ -265,3 +265,107 @@ export function buildSourceSearchQueryForPickedElement(el: PickedDomElement): st
   return el.tagName;
 }
 
+export const TAKSAL_PREVIEW_ERROR_EVENT = 'taksal:preview-error';
+
+export interface PreviewRuntimeErrorEvent {
+  readonly kind: 'error' | 'rejection' | 'console';
+  readonly message: string;
+  readonly source?: string;
+  readonly line?: number;
+}
+
+const PREVIEW_ERROR_CAPTURE_SCRIPT = `
+<script data-taksal-error-capture="true">
+(function () {
+  if (window.__taksalErrorCaptureMounted) return;
+  window.__taksalErrorCaptureMounted = true;
+  function send(kind, message, source, line) {
+    try {
+      window.parent.postMessage({
+        type: '${TAKSAL_PREVIEW_ERROR_EVENT}',
+        error: {
+          kind: kind,
+          message: String(message || 'Unknown error').slice(0, 480),
+          source: source ? String(source).slice(0, 200) : undefined,
+          line: typeof line === 'number' && isFinite(line) ? line : undefined
+        }
+      }, '*');
+    } catch (_e) {}
+  }
+  window.addEventListener('error', function (ev) {
+    send('error', ev.message || (ev.error && ev.error.message) || 'Runtime error', ev.filename, ev.lineno);
+  });
+  window.addEventListener('unhandledrejection', function (ev) {
+    var r = ev.reason;
+    send('rejection', (r && r.message) ? r.message : String(r || 'Unhandled promise rejection'));
+  });
+  if (window.console && typeof window.console.error === 'function') {
+    var orig = window.console.error;
+    window.console.error = function () {
+      try {
+        var parts = Array.prototype.slice.call(arguments).map(function (a) {
+          if (a instanceof Error) return a.message;
+          if (typeof a === 'object' && a !== null) {
+            try { return JSON.stringify(a).slice(0, 200); } catch (_e) { return String(a); }
+          }
+          return String(a);
+        });
+        send('console', parts.join(' '));
+      } catch (_e) {}
+      return orig.apply(window.console, arguments);
+    };
+  }
+})();
+</script>
+`.trim();
+
+/** Inject lightweight runtime error & console.error capture into an HTML preview snapshot. */
+export function injectPreviewErrorCaptureIntoHtml(html: string): string {
+  if (!html) return html;
+  if (html.includes('data-taksal-error-capture="true"')) return html;
+  const headIdx = html.indexOf('<head>');
+  if (headIdx >= 0) {
+    return `${html.slice(0, headIdx + 6)}\n${PREVIEW_ERROR_CAPTURE_SCRIPT}\n${html.slice(headIdx + 6)}`;
+  }
+  return `${PREVIEW_ERROR_CAPTURE_SCRIPT}\n${html}`;
+}
+
+/** Validate and normalize a live preview error postMessage payload. */
+export function parsePreviewErrorMessage(raw: unknown): PreviewRuntimeErrorEvent | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const msg = raw as { type?: unknown; error?: unknown };
+  if (msg.type !== TAKSAL_PREVIEW_ERROR_EVENT || !msg.error || typeof msg.error !== 'object') {
+    return null;
+  }
+  const err = msg.error as Record<string, unknown>;
+  const message = typeof err.message === 'string' ? err.message.trim().slice(0, 480) : '';
+  if (!message) return null;
+  const kind: PreviewRuntimeErrorEvent['kind'] =
+    err.kind === 'rejection' ? 'rejection' : err.kind === 'console' ? 'console' : 'error';
+  return {
+    kind,
+    message,
+    source: typeof err.source === 'string' && err.source.trim() ? err.source.trim().slice(0, 200) : undefined,
+    line: typeof err.line === 'number' && Number.isFinite(err.line) ? Math.floor(err.line) : undefined,
+  };
+}
+
+/** Format captured live preview errors into a concise fix prompt for the agent. */
+export function buildLivePreviewErrorsPrompt(
+  errors: readonly PreviewRuntimeErrorEvent[],
+  url?: string,
+): string {
+  const lines = [
+    `Live preview captured ${errors.length} runtime error(s)${url ? ` on ${url}` : ''}:`,
+    '',
+    ...errors.slice(0, 10).map((e) => {
+      const loc = e.source ? ` (${e.source}${e.line ? `:${e.line}` : ''})` : '';
+      return `- [${e.kind}] ${e.message}${loc}`;
+    }),
+    '',
+    'Inspect the root cause, fix it in the active worktree, and verify the preview renders cleanly.',
+  ];
+  return lines.join('\n');
+}
+
+

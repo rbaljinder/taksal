@@ -11,6 +11,7 @@ type CommandModule = typeof import("./commands.ts").default;
 export type Commands = {
   addDiffComment: { target: "workspace"; targets: "one"; input: "file_path" | "line_number" | "body" | "session_id" | "dispatch_immediately"; output: CommandOutput<CommandModule["addDiffComment"]> };
   adoptDiscoveredPort: { target: "session"; targets: "one"; input: "port" | "name" | "pid"; output: CommandOutput<CommandModule["adoptDiscoveredPort"]> };
+  applyPrSuggestion: { target: "workspace"; targets: "one"; input: "file_path" | "start_line" | "end_line" | "replacement"; output: CommandOutput<CommandModule["applyPrSuggestion"]> };
   applySessionContextPack: { target: "session"; targets: "one"; input: "slug"; output: CommandOutput<CommandModule["applySessionContextPack"]> };
   applyVerifiedChatPatch: { target: "workspace"; targets: "one"; input: "file_path" | "new_content" | "expected_base_fingerprint" | "session_id"; output: CommandOutput<CommandModule["applyVerifiedChatPatch"]> };
   approveRequest: { target: "approval"; targets: "one"; input: "decision_note" | "always_allow" | "edited_command"; output: CommandOutput<CommandModule["approveRequest"]> };
@@ -92,6 +93,7 @@ export type Commands = {
   probeExternalMcpServers: { target: "session"; targets: "one"; input: never; output: CommandOutput<CommandModule["probeExternalMcpServers"]> };
   queryCodeIntelligence: { target: "repository"; targets: "one"; input: "action" | "query" | "symbol_name" | "from_file" | "limit" | "command" | "docker_image" | "network_mode" | "dry_run"; output: CommandOutput<CommandModule["queryCodeIntelligence"]> };
   readWorktreeFile: { target: "workspace"; targets: "one"; input: "file_path"; output: CommandOutput<CommandModule["readWorktreeFile"]> };
+  recordTurnFeedback: { target: "session"; targets: "one"; input: "action" | "message_id" | "rating" | "model" | "note"; output: CommandOutput<CommandModule["recordTurnFeedback"]> };
   refreshDiff: { target: "workspace"; targets: "one"; input: never; output: CommandOutput<CommandModule["refreshDiff"]> };
   registerGithubRepo: { target: "repository"; targets: "one"; input: "slug" | "name" | "default_branch" | "remote_url"; output: CommandOutput<CommandModule["registerGithubRepo"]> };
   renameSession: { target: "session"; targets: "one"; input: "title" | "agent_role"; output: CommandOutput<CommandModule["renameSession"]> };

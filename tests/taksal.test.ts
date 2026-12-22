@@ -5339,6 +5339,239 @@ test('Wave 124: inline Control Center inside SettingsModal & cross-platform Taur
   assert.ok(desktopRes.stdout.includes('[check:desktop] OK'));
 });
 
+test('Wave 125: inline [n] citations, turn feedback persistence & Analytics scorecard aggregation', async () => {
+  const { splitTextWithCitations, extractTurnCitations, summarizeTurnFeedback } = await import(
+    '../shared/agentCitations.ts'
+  );
+  const { loadTurnFeedback, recordTurnFeedback } = await import('../server/turnFeedback.ts');
+  const { recordTurnFeedback: recordTurnFeedbackCmdExport } = await import('../commands.ts');
+  const { readFileSync } = await import('node:fs');
 
+  assert.ok(recordTurnFeedbackCmdExport, 'recordTurnFeedback command must be exported from commands.ts');
 
+  const segments = splitTextWithCitations('See auth handler [1] and knowledge guide [2] (ignore [9]).', 2);
+  assert.deepEqual(
+    segments.filter((s) => s.kind === 'citation').map((s) => s.index),
+    [1, 2],
+  );
+  assert.ok(
+    segments.some((s) => s.kind === 'text' && s.value.includes('[9]')),
+    'Out-of-range bracketed numbers remain plain text',
+  );
 
+  const md = [
+    'Auth verification lives in [1] and follows policy [2].',
+    '',
+    '[1]: server/auth.ts:42 — Validate audience claim',
+  ].join('\n');
+  const cites = extractTurnCitations(md, [
+    { index: 2, filename: 'security-guide.md', title: 'Security Guide', snippet: 'Always verify aud claim' },
+  ]);
+  assert.equal(cites.length, 2);
+  assert.equal(cites[0]?.filePath, 'server/auth.ts');
+  assert.equal(cites[0]?.line, 42);
+  assert.equal(cites[1]?.knowledgeDoc, 'security-guide.md');
+  assert.equal(cites[1]?.label, 'Security Guide');
+
+  const dir = await mkdtemp(join(tmpdir(), 'taksal-w125-'));
+  try {
+    assert.equal(loadTurnFeedback(dir).length, 0);
+    recordTurnFeedback(dir, { sessionId: 10, messageId: 'm-1', rating: 'up', model: 'claude-sonnet' });
+    recordTurnFeedback(dir, { sessionId: 10, messageId: 'm-2', rating: 'down', model: 'claude-sonnet' });
+    // Updating an existing (sessionId, messageId) replaces rather than duplicates
+    const updated = recordTurnFeedback(dir, { sessionId: 10, messageId: 'm-2', rating: 'up', model: 'claude-sonnet' });
+    recordTurnFeedback(dir, { sessionId: 11, messageId: 'm-3', rating: 'down', model: 'gpt-5' });
+
+    const loaded = loadTurnFeedback(dir);
+    assert.equal(loaded.length, 3);
+    assert.equal(updated.summary.approvalRatePct, 100);
+
+    const summary = summarizeTurnFeedback(loaded);
+    assert.equal(summary.total, 3);
+    assert.equal(summary.up, 2);
+    assert.equal(summary.down, 1);
+    assert.equal(summary.approvalRatePct, 67);
+    assert.equal(summary.byModel[0]?.model, 'claude-sonnet');
+    assert.equal(summary.byModel[0]?.approvalRatePct, 100);
+
+    const chatSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'ChatThreadView.tsx'), 'utf8');
+    assert.ok(chatSrc.includes('kit-agent-cite-pill') && chatSrc.includes('onFeedback'));
+    const analyticsSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'AnalyticsModal.tsx'), 'utf8');
+    assert.ok(analyticsSrc.includes('Turn Quality Feedback'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 126: versioned session artifact extraction & CSP-safe SessionArtifactCanvas', async () => {
+  const { extractSessionArtifacts } = await import('../shared/sessionArtifacts.ts');
+  const { readFileSync } = await import('node:fs');
+
+  const extracted = extractSessionArtifacts([
+    {
+      id: 'm1',
+      role: 'assistant',
+      timestamp: '2026-12-22T01:00:00Z',
+      content: [
+        'Here is v1 of the interactive card:',
+        '```html title="Pricing Card"',
+        '<!doctype html><html><body><h1>Pricing v1</h1></body></html>',
+        '```',
+        '```csv title="Latency Table"',
+        'Endpoint,P50,P99',
+        '/api/chat,42,118',
+        '/api/diff,18,54',
+        '```',
+      ].join('\n'),
+    },
+    {
+      id: 'm2',
+      role: 'assistant',
+      timestamp: '2026-12-22T01:05:00Z',
+      content: [
+        'Updated v2 with chart and SVG:',
+        '```html title="Pricing Card"',
+        '<!doctype html><html><body><h1>Pricing v2 Pro</h1></body></html>',
+        '```',
+        '```chart title="Throughput"',
+        '{"chartType":"line","xKey":"day","series":[{"key":"runs","label":"Runs"}],"data":[{"day":"Mon","runs":12},{"day":"Tue","runs":19}]}',
+        '```',
+        '```svg title="Badge"',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="24"><rect width="80" height="24" rx="4"/></svg>',
+        '```',
+      ].join('\n'),
+    },
+  ]);
+
+  assert.equal(extracted.artifacts.length, 4);
+  const pricing = extracted.artifacts.find((a) => a.title === 'Pricing Card');
+  assert.ok(pricing);
+  assert.equal(pricing!.kind, 'html');
+  assert.equal(pricing!.versions?.length, 2, 'Iterating same artifact title creates v1 -> v2 versions');
+  assert.equal(pricing!.versions?.[0]?.label, 'v1');
+  assert.equal(pricing!.versions?.[1]?.label, 'v2');
+  assert.ok(pricing!.content.includes('Pricing v2 Pro'));
+
+  const tableArt = extracted.artifacts.find((a) => a.kind === 'table');
+  assert.equal(tableArt?.table?.columns.length, 3);
+  assert.equal(tableArt?.table?.rows[0]?.[1], 42);
+
+  const chartArt = extracted.artifacts.find((a) => a.kind === 'chart');
+  assert.equal(chartArt?.chart?.chartType, 'line');
+  assert.equal(chartArt?.chart?.data.length, 2);
+
+  assert.equal(extracted.byMessageId['m1']?.length, 2);
+  assert.equal(extracted.byMessageId['m2']?.length, 3);
+
+  const canvasSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'SessionArtifactCanvas.tsx'), 'utf8');
+  assert.ok(canvasSrc.includes('@mistriwork/mistri/charts'), 'Uses @mistriwork/mistri/charts directly');
+  assert.equal(/\bsrcDoc\s*=/.test(canvasSrc), false, 'Must use CSP-safe blob: URLs without srcDoc attribute');
+  const previewSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'AppPreviewPane.tsx'), 'utf8');
+  assert.ok(previewSrc.includes('SessionArtifactCanvas') && previewSrc.includes("'artifacts'"));
+});
+
+test('Wave 127: Composer 1.26 paste/drop, preview runtime error capture & Mistri 1.26 doctor verify', async () => {
+  const {
+    TAKSAL_PREVIEW_ERROR_EVENT,
+    injectPreviewErrorCaptureIntoHtml,
+    parsePreviewErrorMessage,
+    buildLivePreviewErrorsPrompt,
+  } = await import('../pages/workbench/previewDomPicker.ts');
+  const { probeDeployReadiness } = await import('../server/doctor.ts');
+  const { readFileSync } = await import('node:fs');
+
+  const html = '<!doctype html><html><head><title>App</title></head><body><div id="root"></div></body></html>';
+  const injected = injectPreviewErrorCaptureIntoHtml(html);
+  assert.ok(injected.includes('data-taksal-error-capture="true"'));
+  assert.ok(injected.includes(TAKSAL_PREVIEW_ERROR_EVENT));
+  assert.equal(injectPreviewErrorCaptureIntoHtml(injected), injected, 'Injection is idempotent');
+
+  const parsed = parsePreviewErrorMessage({
+    type: TAKSAL_PREVIEW_ERROR_EVENT,
+    error: { kind: 'error', message: 'TypeError: Cannot read properties of null', source: 'app.js', line: 88 },
+  });
+  assert.ok(parsed);
+  assert.equal(parsed!.kind, 'error');
+  assert.equal(parsed!.line, 88);
+  assert.equal(parsePreviewErrorMessage({ type: 'other', error: { message: 'x' } }), null);
+
+  const prompt = buildLivePreviewErrorsPrompt([parsed!], 'http://127.0.0.1:4111');
+  assert.ok(prompt.includes('1 runtime error(s)') && prompt.includes('app.js:88'));
+
+  const composerSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'ComposerDock.tsx'), 'utf8');
+  assert.ok(composerSrc.includes('onPasteFiles=') && composerSrc.includes('onDropFiles='));
+
+  const readiness = await probeDeployReadiness(process.cwd());
+  const mistriUpgradeCheck = readiness.checks.find((c) => c.id === 'mistri-upgrade-verify');
+  assert.ok(mistriUpgradeCheck, 'probeDeployReadiness includes mistri-upgrade-verify diagnostic');
+});
+
+test('Wave 128: GitHub PR suggestion apply, side-by-side patch compare & workbench modularity diet', async () => {
+  const { parseGithubSuggestionBlocks, applyLineSuggestionToContent, compareSessionPatches } = await import(
+    '../shared/prSuggestions.ts'
+  );
+  const { applyPrSuggestion } = await import('../commands.ts');
+  const { readFileSync } = await import('node:fs');
+
+  assert.ok(applyPrSuggestion, 'applyPrSuggestion command must be exported from commands.ts');
+
+  const comment = [
+    'Please guard against empty input:',
+    '```suggestion',
+    'if (!input.trim()) return null;',
+    'return input.trim();',
+    '```',
+  ].join('\n');
+  const blocks = parseGithubSuggestionBlocks(comment);
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0]?.lineCount, 2);
+
+  // Single-line & CRLF preservation
+  const crlfOrig = 'const a = 1;\r\nreturn input;\r\nconst z = 9;\r\n';
+  const applied = applyLineSuggestionToContent(crlfOrig, 2, 2, blocks[0]!.replacement);
+  assert.equal(applied.ok, true);
+  assert.ok(applied.nextContent.includes('if (!input.trim()) return null;\r\nreturn input.trim();\r\n'));
+  assert.ok(applied.previewDiff.includes('-return input;') && applied.previewDiff.includes('+if (!input.trim()) return null;'));
+
+  const oob = applyLineSuggestionToContent(crlfOrig, 99, 99, 'x');
+  assert.equal(oob.ok, false);
+
+  // Side-by-side patch compare
+  const patchA = [
+    'diff --git a/src/same.ts b/src/same.ts',
+    '+++ b/src/same.ts',
+    '+const ok = true;',
+    'diff --git a/src/shared.ts b/src/shared.ts',
+    '+++ b/src/shared.ts',
+    '+export const mode = "fast";',
+    'diff --git a/src/only-a.ts b/src/only-a.ts',
+    '+++ b/src/only-a.ts',
+    '+export const a = 1;',
+  ].join('\n');
+  const patchB = [
+    'diff --git a/src/same.ts b/src/same.ts',
+    '+++ b/src/same.ts',
+    '+const ok = true;',
+    'diff --git a/src/shared.ts b/src/shared.ts',
+    '+++ b/src/shared.ts',
+    '+export const mode = "safe";',
+    'diff --git a/src/only-b.ts b/src/only-b.ts',
+    '+++ b/src/only-b.ts',
+    '+export const b = 2;',
+  ].join('\n');
+  const cmp = compareSessionPatches(patchA, patchB, 'Claude', 'Codex');
+  assert.equal(cmp.sharedFiles, 2);
+  assert.equal(cmp.differingSharedFiles, 1);
+  assert.equal(cmp.onlyInA, 1);
+  assert.equal(cmp.onlyInB, 1);
+  assert.equal(cmp.files.find((f) => f.path === 'src/same.ts')?.status, 'both-same');
+  assert.equal(cmp.files.find((f) => f.path === 'src/shared.ts')?.status, 'both-different');
+
+  const diffListSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'PierreDiffReviewList.tsx'), 'utf8');
+  assert.ok(diffListSrc.includes('parseGithubSuggestionBlocks') && diffListSrc.includes('Apply suggestion'));
+  const raceSrc = readFileSync(join(process.cwd(), 'pages', 'workbench', 'RaceArenaView.tsx'), 'utf8');
+  assert.ok(raceSrc.includes('compareSessionPatches') && raceSrc.includes('Side-by-Side Patch Delta'));
+
+  const workbenchLines = readFileSync(join(process.cwd(), 'pages', 'workbench.page.tsx'), 'utf8').split('\n').length;
+  assert.ok(workbenchLines < 4300, `Expected workbench.page.tsx < 4300 lines after modularity diet, got ${workbenchLines}`);
+});

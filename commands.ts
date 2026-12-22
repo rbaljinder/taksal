@@ -257,14 +257,20 @@ import {
   startFolderSession,
   startSession,
 } from './server/commands/sessionLaunchCommands.ts';
+import {
+  applyPrSuggestionCmd as applyPrSuggestion,
+  recordTurnFeedbackCmd as recordTurnFeedback,
+} from './server/commands/wave125To128Commands.ts';
 
 export {
   addDiffComment,
+  applyPrSuggestion,
   applyVerifiedChatPatch,
   archiveSession,
   archiveWorkspace,
   browseLocalFolders,
   cancelActiveSessionTurn,
+  recordTurnFeedback,
   commitWorkspace,
   compactAndContinueSession,
   createWorkspace,
@@ -2228,6 +2234,8 @@ export default defineCommands({
   inspectDurableWorkflows,
   runAutoRepairLoop,
   applyVerifiedChatPatch,
+  recordTurnFeedback,
+  applyPrSuggestion,
 }, {
   wrap: {
     async aroundHandle(_ctx, _input, next, info) {

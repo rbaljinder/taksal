@@ -794,8 +794,9 @@ export function SessionTreeSidebar<T extends SidebarSessionRecord>({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              const liveValue = e.currentTarget.querySelector('input')?.value;
-              onDeepSearchSubmit(typeof liveValue === 'string' ? liveValue : sidebarQuery);
+              const inputEl = e.currentTarget.querySelector('input');
+              const liveValue = typeof inputEl?.value === 'string' ? inputEl.value : '';
+              onDeepSearchSubmit(liveValue || sidebarQuery);
             }}
           >
             <TextField

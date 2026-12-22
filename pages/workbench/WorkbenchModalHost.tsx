@@ -201,6 +201,7 @@ export interface WorkbenchModalHostProps {
   readonly onLoadWorkspaceAnalytics: (days?: number) => Promise<void>;
   readonly onSaveRoutingPolicy: AnalyticsModalProps['onSavePolicy'];
   readonly onDownloadDigest: (days: number) => Promise<void>;
+  readonly feedbackSummary?: import('../../shared/agentCitations.ts').TurnFeedbackSummary | null;
 
   // Settings
   readonly settingsOpen: boolean;
@@ -574,6 +575,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
     onLoadWorkspaceAnalytics,
     onSaveRoutingPolicy,
     onDownloadDigest,
+    feedbackSummary,
     settingsOpen,
     setSettingsOpen,
     themePref,
@@ -901,6 +903,7 @@ export const WorkbenchModalHost = memo(function WorkbenchModalHost(props: Workbe
           onRefresh={() => void onLoadWorkspaceAnalytics()}
           onSavePolicy={(patch) => void onSaveRoutingPolicy(patch)}
           onDownloadDigest={(d) => void onDownloadDigest(d)}
+          feedbackSummary={feedbackSummary}
         />
       )}
 

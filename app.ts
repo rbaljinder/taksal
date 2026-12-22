@@ -164,6 +164,8 @@ const operatorCommands = [
   'inspectDurableWorkflows',
   'runAutoRepairLoop',
   'applyVerifiedChatPatch',
+  'recordTurnFeedback',
+  'applyPrSuggestion',
 ] as const;
 
 const operatorFields = {
@@ -482,6 +484,8 @@ export default defineApp({
       'inspectDurableWorkflows',
       'runAutoRepairLoop',
       'applyVerifiedChatPatch',
+      'recordTurnFeedback',
+      'applyPrSuggestion',
     ],
   },
   resources,

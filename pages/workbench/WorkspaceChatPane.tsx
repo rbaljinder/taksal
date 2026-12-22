@@ -101,6 +101,15 @@ export interface WorkspaceChatPaneProps {
   readonly onDenyFromChat: (approvalId: number) => void;
   readonly onCancelActiveTurn: () => void;
   readonly onEditAndForkMessage: (messageId: number, editedPrompt: string, createWorktree: boolean) => Promise<void>;
+  readonly onEditMessage?: (msg: AgentThreadMessage) => void;
+  readonly onRegenerateMessage?: (msg: AgentThreadMessage) => void;
+  readonly onForkTurnMessage?: (msg: AgentThreadMessage) => void;
+  readonly onFeedbackMessage?: (messageId: string, rating: 'up' | 'down', model?: string) => void;
+  readonly feedbackByMessage?: Readonly<Record<string, 'up' | 'down'>>;
+  readonly knowledgeCitations?: readonly import('../../shared/agentCitations.ts').KnowledgeCitationSeed[];
+  readonly onCitationClick?: (citation: import('../../shared/agentCitations.ts').ResolvedAgentCitation) => void;
+  readonly artifactsByMessageId?: Readonly<Record<string, readonly import('../../shared/sessionArtifacts.ts').MessageArtifactRef[]>>;
+  readonly onOpenArtifact?: (artifactId: string, versionId?: string) => void;
   readonly turnDiffByMessageId: Readonly<Record<string, TurnDiffBadge>>;
   readonly onApplyPatchBlock?: (patchText: string) => void;
   readonly onApplyVerifiedPatch?: (block: {
@@ -525,6 +534,15 @@ export const WorkspaceChatPane = memo(function WorkspaceChatPane(props: Workspac
                 if (Number.isFinite(numId)) onDenyFromChat(numId);
               }}
               onEditAndFork={onEditAndForkMessage}
+              onEditMessage={props.onEditMessage}
+              onRegenerate={props.onRegenerateMessage}
+              onForkTurn={props.onForkTurnMessage}
+              onFeedback={props.onFeedbackMessage}
+              feedbackByMessage={props.feedbackByMessage}
+              knowledgeCitations={props.knowledgeCitations}
+              onCitationClick={props.onCitationClick}
+              artifactsByMessageId={props.artifactsByMessageId}
+              onOpenArtifact={props.onOpenArtifact}
               turnDiffByMessageId={turnDiffByMessageId}
               onInspectTurnDiff={(cpId) => onOpenCheckpoints(cpId)}
               onApplyPatchBlock={onApplyPatchBlock}

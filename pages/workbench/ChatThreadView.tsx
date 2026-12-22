@@ -21,15 +21,53 @@ import {
   type AgentThreadMessage,
   type CodeSelectionSnippet,
 } from '@mistriwork/agent-ui';
+import {
+  extractTurnCitations,
+  splitTextWithCitations,
+  type KnowledgeCitationSeed,
+  type ResolvedAgentCitation,
+} from '../../shared/agentCitations.ts';
+import type { MessageArtifactRef } from '../../shared/sessionArtifacts.ts';
 import { sanitizePreviewHref } from '../workbenchHelpers.ts';
 import { extractFencedFileCodeBlocks } from './chatPatchHelpers.ts';
 import { AgentCodeBlockRenderer } from './RichPreviewSurface.tsx';
 import { TurnElapsedLabel } from './TurnElapsedLabel.tsx';
 
+function renderTextWithCitations(
+  text: string,
+  citations: readonly ResolvedAgentCitation[] | undefined,
+  onCitationClick: ((citation: ResolvedAgentCitation) => void) | undefined,
+  keyPrefix: string,
+): ReactNode {
+  if (!citations || citations.length === 0) return text;
+  const byIdx = new Map(citations.map((c) => [c.index, c]));
+  const maxIdx = Math.max(...citations.map((c) => c.index));
+  const parts = splitTextWithCitations(text, maxIdx);
+  if (parts.length === 1 && parts[0]?.kind === 'text') return text;
+  return parts.map((part, idx) => {
+    if (part.kind === 'text') return <Fragment key={`${keyPrefix}-t${idx}`}>{part.value}</Fragment>;
+    const cite = byIdx.get(part.index);
+    if (!cite) return <Fragment key={`${keyPrefix}-c${idx}`}>[{part.index}]</Fragment>;
+    return (
+      <button
+        key={`${keyPrefix}-c${idx}`}
+        type="button"
+        className="kit-agent-cite-pill"
+        title={cite.excerpt ? `${cite.label} — ${cite.excerpt}` : cite.label}
+        onClick={() => onCitationClick?.(cite)}
+      >
+        {part.index}
+      </button>
+    );
+  });
+}
+
 function renderInlineTokens(
   tokens: readonly Token[] | undefined,
   onOpenFileRef: (rawRef: string) => void,
   keyPrefix: string,
+  citations?: readonly ResolvedAgentCitation[],
+  onCitationClick?: (citation: ResolvedAgentCitation) => void,
 ): ReactNode[] {
   if (!tokens || tokens.length === 0) return [];
   const out: ReactNode[] = [];
@@ -39,17 +77,17 @@ function renderInlineTokens(
     switch (tok.type) {
       case 'strong': {
         const t = tok as Tokens.Strong;
-        out.push(<strong key={key}>{renderInlineTokens(t.tokens, onOpenFileRef, key)}</strong>);
+        out.push(<strong key={key}>{renderInlineTokens(t.tokens, onOpenFileRef, key, citations, onCitationClick)}</strong>);
         break;
       }
       case 'em': {
         const t = tok as Tokens.Em;
-        out.push(<em key={key}>{renderInlineTokens(t.tokens, onOpenFileRef, key)}</em>);
+        out.push(<em key={key}>{renderInlineTokens(t.tokens, onOpenFileRef, key, citations, onCitationClick)}</em>);
         break;
       }
       case 'del': {
         const t = tok as Tokens.Del;
-        out.push(<del key={key}>{renderInlineTokens(t.tokens, onOpenFileRef, key)}</del>);
+        out.push(<del key={key}>{renderInlineTokens(t.tokens, onOpenFileRef, key, citations, onCitationClick)}</del>);
         break;
       }
       case 'codespan': {
@@ -80,7 +118,7 @@ function renderInlineTokens(
         const t = tok as Tokens.Link;
         const safeHref = sanitizePreviewHref(t.href || '');
         const label = t.tokens?.length
-          ? renderInlineTokens(t.tokens, onOpenFileRef, key)
+          ? renderInlineTokens(t.tokens, onOpenFileRef, key, citations, onCitationClick)
           : t.text || t.href;
         if (safeHref) {
           out.push(
@@ -128,15 +166,29 @@ function renderInlineTokens(
       case 'text': {
         const t = tok as Tokens.Text;
         if (t.tokens && t.tokens.length > 0) {
-          out.push(<Fragment key={key}>{renderInlineTokens(t.tokens, onOpenFileRef, key)}</Fragment>);
+          out.push(
+            <Fragment key={key}>
+              {renderInlineTokens(t.tokens, onOpenFileRef, key, citations, onCitationClick)}
+            </Fragment>,
+          );
         } else {
-          out.push(<Fragment key={key}>{t.text}</Fragment>);
+          out.push(
+            <Fragment key={key}>
+              {renderTextWithCitations(t.text, citations, onCitationClick, key)}
+            </Fragment>,
+          );
         }
         break;
       }
       default: {
         const fallback = 'text' in tok && typeof tok.text === 'string' ? tok.text : tok.raw ?? '';
-        if (fallback) out.push(<Fragment key={key}>{fallback}</Fragment>);
+        if (fallback) {
+          out.push(
+            <Fragment key={key}>
+              {renderTextWithCitations(fallback, citations, onCitationClick, key)}
+            </Fragment>,
+          );
+        }
         break;
       }
     }
@@ -148,6 +200,8 @@ function renderBlockTokens(
   tokens: readonly Token[],
   onOpenFileRef: (rawRef: string) => void,
   keyPrefix: string,
+  citations?: readonly ResolvedAgentCitation[],
+  onCitationClick?: (citation: ResolvedAgentCitation) => void,
 ): ReactNode[] {
   const out: ReactNode[] = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -158,7 +212,7 @@ function renderBlockTokens(
         break;
       case 'heading': {
         const t = tok as Tokens.Heading;
-        const children = renderInlineTokens(t.tokens, onOpenFileRef, key);
+        const children = renderInlineTokens(t.tokens, onOpenFileRef, key, citations, onCitationClick);
         if (t.depth === 1) out.push(<h1 key={key}>{children}</h1>);
         else if (t.depth === 2) out.push(<h2 key={key}>{children}</h2>);
         else if (t.depth === 3) out.push(<h3 key={key}>{children}</h3>);
@@ -167,12 +221,12 @@ function renderBlockTokens(
       }
       case 'paragraph': {
         const t = tok as Tokens.Paragraph;
-        out.push(<p key={key}>{renderInlineTokens(t.tokens, onOpenFileRef, key)}</p>);
+        out.push(<p key={key}>{renderInlineTokens(t.tokens, onOpenFileRef, key, citations, onCitationClick)}</p>);
         break;
       }
       case 'blockquote': {
         const t = tok as Tokens.Blockquote;
-        out.push(<blockquote key={key}>{renderBlockTokens(t.tokens, onOpenFileRef, key)}</blockquote>);
+        out.push(<blockquote key={key}>{renderBlockTokens(t.tokens, onOpenFileRef, key, citations, onCitationClick)}</blockquote>);
         break;
       }
       case 'list': {
@@ -185,8 +239,14 @@ function renderBlockTokens(
               const isSimpleTight =
                 item.tokens.length === 1 && item.tokens[0]?.type === 'text' && !t.loose;
               const inner = isSimpleTight
-                ? renderInlineTokens((item.tokens[0] as Tokens.Text).tokens ?? [item.tokens[0]!], onOpenFileRef, itemKey)
-                : renderBlockTokens(item.tokens, onOpenFileRef, itemKey);
+                ? renderInlineTokens(
+                    (item.tokens[0] as Tokens.Text).tokens ?? [item.tokens[0]!],
+                    onOpenFileRef,
+                    itemKey,
+                    citations,
+                    onCitationClick,
+                  )
+                : renderBlockTokens(item.tokens, onOpenFileRef, itemKey, citations, onCitationClick);
               return (
                 <li key={itemKey}>
                   {item.task && (
@@ -220,7 +280,7 @@ function renderBlockTokens(
               <tr>
                 {t.header.map((cell, ci) => (
                   <th key={`${key}-h${ci}`} style={{ textAlign: t.align[ci] ?? undefined }}>
-                    {renderInlineTokens(cell.tokens, onOpenFileRef, `${key}-h${ci}`)}
+                    {renderInlineTokens(cell.tokens, onOpenFileRef, `${key}-h${ci}`, citations, onCitationClick)}
                   </th>
                 ))}
               </tr>
@@ -230,7 +290,7 @@ function renderBlockTokens(
                 <tr key={`${key}-r${ri}`}>
                   {row.map((cell, ci) => (
                     <td key={`${key}-r${ri}-c${ci}`} style={{ textAlign: t.align[ci] ?? undefined }}>
-                      {renderInlineTokens(cell.tokens, onOpenFileRef, `${key}-r${ri}-c${ci}`)}
+                      {renderInlineTokens(cell.tokens, onOpenFileRef, `${key}-r${ri}-c${ci}`, citations, onCitationClick)}
                     </td>
                   ))}
                 </tr>
@@ -255,15 +315,15 @@ function renderBlockTokens(
       case 'text': {
         const t = tok as Tokens.Text;
         if (t.tokens && t.tokens.length > 0) {
-          out.push(<p key={key}>{renderInlineTokens(t.tokens, onOpenFileRef, key)}</p>);
+          out.push(<p key={key}>{renderInlineTokens(t.tokens, onOpenFileRef, key, citations, onCitationClick)}</p>);
         } else if (t.text.trim()) {
-          out.push(<p key={key}>{t.text}</p>);
+          out.push(<p key={key}>{renderTextWithCitations(t.text, citations, onCitationClick, key)}</p>);
         }
         break;
       }
       default: {
         const fallback = 'text' in tok && typeof tok.text === 'string' ? tok.text : tok.raw ?? '';
-        if (fallback.trim()) out.push(<p key={key}>{fallback}</p>);
+        if (fallback.trim()) out.push(<p key={key}>{renderTextWithCitations(fallback, citations, onCitationClick, key)}</p>);
         break;
       }
     }
@@ -275,10 +335,14 @@ const MarkdownProseBlock = memo(function MarkdownProseBlock({
   text,
   streaming,
   onOpenFileRef,
+  citations,
+  onCitationClick,
 }: {
   readonly text: string;
   readonly streaming: boolean;
   readonly onOpenFileRef: (rawRef: string) => void;
+  readonly citations?: readonly ResolvedAgentCitation[];
+  readonly onCitationClick?: (citation: ResolvedAgentCitation) => void;
 }) {
   const [copiedFp, setCopiedFp] = useState<string | null>(null);
   const tokens = useMemo(() => {
@@ -293,7 +357,7 @@ const MarkdownProseBlock = memo(function MarkdownProseBlock({
 
   return (
     <div className="tk-md">
-      {renderBlockTokens(tokens, onOpenFileRef, 'md')}
+      {renderBlockTokens(tokens, onOpenFileRef, 'md', citations, onCitationClick)}
       {fileBlocks.length > 0 && (
         <div
           style={{
@@ -719,6 +783,15 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onDeny,
   onStop,
   onEditAndFork,
+  onEditMessage,
+  onRegenerate,
+  onForkTurn,
+  onFeedback,
+  feedbackRating,
+  knowledgeCitations,
+  onCitationClick,
+  messageArtifacts,
+  onOpenArtifact,
   turnDiffBadge,
   onInspectTurnDiff,
   onApplyPatchBlock,
@@ -739,6 +812,15 @@ const ChatMessageRow = memo(function ChatMessageRow({
     editedPrompt: string,
     createWorktree: boolean,
   ) => Promise<void> | void;
+  readonly onEditMessage?: (msg: AgentThreadMessage) => void;
+  readonly onRegenerate?: (msg: AgentThreadMessage) => void;
+  readonly onForkTurn?: (msg: AgentThreadMessage) => void;
+  readonly onFeedback?: (messageId: string, rating: 'up' | 'down', model?: string) => void;
+  readonly feedbackRating?: 'up' | 'down';
+  readonly knowledgeCitations?: readonly KnowledgeCitationSeed[];
+  readonly onCitationClick?: (citation: ResolvedAgentCitation) => void;
+  readonly messageArtifacts?: readonly MessageArtifactRef[];
+  readonly onOpenArtifact?: (artifactId: string, versionId?: string) => void;
   readonly turnDiffBadge?: { readonly checkpointId: string; readonly filesChanged: number; readonly label: string } | null;
   readonly onInspectTurnDiff?: (checkpointId: string) => void;
   readonly onApplyPatchBlock?: (patchText: string) => void;
@@ -761,6 +843,10 @@ const ChatMessageRow = memo(function ChatMessageRow({
   const fencedFileBlocks = useMemo(
     () => (isStreaming ? [] : extractFencedFileCodeBlocks(msg.content || '')),
     [msg.content, isStreaming],
+  );
+  const resolvedCitations = useMemo(
+    () => (msg.role === 'assistant' ? extractTurnCitations(msg.content || '', knowledgeCitations) : []),
+    [msg.role, msg.content, knowledgeCitations],
   );
 
   const handleCopy = () => {
@@ -850,6 +936,16 @@ const ChatMessageRow = memo(function ChatMessageRow({
                 <div className="tk-chat-user-text">{msg.content}</div>
               </div>
               <div className="tk-chat-user-actions">
+                {onEditMessage && !isSteer && msg.content && (
+                  <button
+                    type="button"
+                    className="tk-ghost tk-ghost-xs"
+                    onClick={() => onEditMessage(msg)}
+                    title="Load this prompt into the composer to edit and resend"
+                  >
+                    Edit
+                  </button>
+                )}
                 {canEditFork && (
                   <button
                     type="button"
@@ -957,6 +1053,60 @@ const ChatMessageRow = memo(function ChatMessageRow({
               Stop
             </button>
           )}
+          {!isStreaming && msg.content && onRegenerate && (
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-xs tk-chat-copy-btn"
+              onClick={() => onRegenerate(msg)}
+              title="Regenerate this response"
+            >
+              Retry
+            </button>
+          )}
+          {!isStreaming && msg.content && onForkTurn && (
+            <button
+              type="button"
+              className="tk-ghost tk-ghost-xs tk-chat-copy-btn"
+              onClick={() => onForkTurn(msg)}
+              title="Fork a new session branching from this turn"
+            >
+              Fork
+            </button>
+          )}
+          {!isStreaming && msg.content && onFeedback && (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-xs tk-chat-copy-btn"
+                aria-label="Helpful response"
+                aria-pressed={feedbackRating === 'up'}
+                style={
+                  feedbackRating === 'up'
+                    ? { opacity: 1, color: 'var(--status-good)', fontWeight: 600 }
+                    : undefined
+                }
+                onClick={() => onFeedback(String(msg.id), 'up', msg.model)}
+                title="Mark turn helpful (feeds Analytics scorecard)"
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                className="tk-ghost tk-ghost-xs tk-chat-copy-btn"
+                aria-label="Needs improvement"
+                aria-pressed={feedbackRating === 'down'}
+                style={
+                  feedbackRating === 'down'
+                    ? { opacity: 1, color: 'var(--status-critical)', fontWeight: 600 }
+                    : undefined
+                }
+                onClick={() => onFeedback(String(msg.id), 'down', msg.model)}
+                title="Flag turn for improvement (feeds Analytics scorecard)"
+              >
+                ↓
+              </button>
+            </span>
+          )}
           {!isStreaming && msg.content && (
             <button
               type="button"
@@ -1009,10 +1159,71 @@ const ChatMessageRow = memo(function ChatMessageRow({
                 text={seg.text}
                 streaming={isStreaming && idx === segments.length - 1}
                 onOpenFileRef={onOpenFileRef}
+                citations={resolvedCitations}
+                onCitationClick={onCitationClick}
               />
             ),
           )}
           {isStreaming && <span className="tk-stream-caret" aria-hidden="true" />}
+          {!isStreaming && resolvedCitations.length > 0 && (
+            <div className="kit-agent-citations" role="region" aria-label="Turn citations" style={{ marginTop: 8 }}>
+              {resolvedCitations.map((cite) => (
+                <button
+                  key={cite.id}
+                  type="button"
+                  className="kit-agent-citation-card"
+                  onClick={() => onCitationClick?.(cite)}
+                  title={cite.excerpt || cite.source || cite.label}
+                >
+                  <span className="kit-agent-cite-pill">{cite.index}</span>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {cite.label}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {!isStreaming && messageArtifacts && messageArtifacts.length > 0 && onOpenArtifact && (
+            <div
+              role="region"
+              aria-label="Session artifacts"
+              style={{
+                marginTop: 8,
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: 6,
+                paddingTop: 6,
+                borderTop: '1px solid var(--line)',
+              }}
+            >
+              {messageArtifacts.map((art) => (
+                <button
+                  key={art.versionId}
+                  type="button"
+                  className="tk-btn-secondary"
+                  style={{
+                    height: 24,
+                    fontSize: 11,
+                    padding: '0 9px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontFamily: 'var(--mono)',
+                  }}
+                  onClick={() => onOpenArtifact(art.artifactId, art.versionId)}
+                  title={`Open ${art.title} (${art.kind}, ${art.versionLabel}) in ArtifactViewer`}
+                >
+                  <span style={{ color: 'var(--ink-muted)', textTransform: 'uppercase', fontSize: 9.5 }}>
+                    {art.kind}
+                  </span>
+                  <span style={{ color: 'var(--ink)', fontFamily: 'var(--sans)', fontWeight: 500 }}>
+                    {art.title}
+                  </span>
+                  <span style={{ color: 'var(--accent)', fontSize: 10 }}>{art.versionLabel} →</span>
+                </button>
+              ))}
+            </div>
+          )}
           {!isStreaming && fencedFileBlocks.length > 0 && (
             <div
               style={{
@@ -1168,6 +1379,15 @@ export function ChatThreadView({
   onDeny,
   onStop,
   onEditAndFork,
+  onEditMessage,
+  onRegenerate,
+  onForkTurn,
+  onFeedback,
+  feedbackByMessage,
+  knowledgeCitations,
+  onCitationClick,
+  artifactsByMessageId,
+  onOpenArtifact,
   turnDiffByMessageId,
   onInspectTurnDiff,
   onApplyPatchBlock,
@@ -1191,6 +1411,15 @@ export function ChatThreadView({
     editedPrompt: string,
     createWorktree: boolean,
   ) => Promise<void> | void;
+  readonly onEditMessage?: (msg: AgentThreadMessage) => void;
+  readonly onRegenerate?: (msg: AgentThreadMessage) => void;
+  readonly onForkTurn?: (msg: AgentThreadMessage) => void;
+  readonly onFeedback?: (messageId: string, rating: 'up' | 'down', model?: string) => void;
+  readonly feedbackByMessage?: Readonly<Record<string, 'up' | 'down'>>;
+  readonly knowledgeCitations?: readonly KnowledgeCitationSeed[];
+  readonly onCitationClick?: (citation: ResolvedAgentCitation) => void;
+  readonly artifactsByMessageId?: Readonly<Record<string, readonly MessageArtifactRef[]>>;
+  readonly onOpenArtifact?: (artifactId: string, versionId?: string) => void;
   readonly turnDiffByMessageId?: Readonly<
     Record<string, { readonly checkpointId: string; readonly filesChanged: number; readonly label: string }>
   >;
@@ -1350,6 +1579,15 @@ export function ChatThreadView({
             onDeny={onDeny}
             onStop={msg.streaming ? onStop : undefined}
             onEditAndFork={onEditAndFork}
+            onEditMessage={onEditMessage}
+            onRegenerate={onRegenerate}
+            onForkTurn={onForkTurn}
+            onFeedback={onFeedback}
+            feedbackRating={feedbackByMessage?.[String(msg.id)]}
+            knowledgeCitations={knowledgeCitations}
+            onCitationClick={onCitationClick}
+            messageArtifacts={artifactsByMessageId?.[String(msg.id)]}
+            onOpenArtifact={onOpenArtifact}
             turnDiffBadge={turnDiffByMessageId?.[String(msg.id)] ?? null}
             onInspectTurnDiff={onInspectTurnDiff}
             onApplyPatchBlock={onApplyPatchBlock}

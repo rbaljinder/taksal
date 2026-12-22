@@ -2,6 +2,7 @@
  * Parallel Race Comparison Arena & Multi-Agent Diff Matrix View (`pages/workbench/RaceArenaView.tsx`).
  */
 import { RaceCompare, type RaceCandidate } from '@mistriwork/agent-ui';
+import { compareSessionPatches } from '../../shared/prSuggestions.ts';
 import { buildMultiAgentOverlapMatrix } from './dailyWorkflowHelpers.ts';
 import {
   ModelShootoutPanel,
@@ -289,6 +290,86 @@ export function RaceArenaView({
           </div>
         </div>
       )}
+
+      {candidates.length >= 2 && (candidates[0]?.diff || candidates[1]?.diff) && (() => {
+        const cmp = compareSessionPatches(
+          candidates[0]!.diff || '',
+          candidates[1]!.diff || '',
+          candidates[0]!.label,
+          candidates[1]!.label,
+        );
+        if (cmp.files.length === 0) return null;
+        return (
+          <div
+            style={{
+              marginBottom: 14,
+              border: '1px solid var(--line)',
+              borderRadius: 'var(--radius)',
+              background: 'var(--surface)',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                padding: '7px 12px',
+                borderBottom: '1px solid var(--line)',
+                background: 'var(--raised)',
+                fontSize: 11.5,
+                flexWrap: 'wrap',
+              }}
+            >
+              <strong style={{ color: 'var(--ink)' }}>
+                Side-by-Side Patch Delta ({cmp.labelA} vs {cmp.labelB})
+              </strong>
+              <span className="tk-num" style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
+                {cmp.sharedFiles} shared ({cmp.differingSharedFiles} differing) · {cmp.onlyInA} only A · {cmp.onlyInB} only B
+              </span>
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5, fontFamily: 'var(--mono)' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--line)', color: 'var(--ink-muted)' }}>
+                    <th style={{ textAlign: 'left', padding: '5px 12px', fontWeight: 500 }}>File</th>
+                    <th style={{ textAlign: 'left', padding: '5px 10px', fontWeight: 500 }}>Parity</th>
+                    <th style={{ textAlign: 'right', padding: '5px 10px', fontWeight: 500 }}>{cmp.labelA}</th>
+                    <th style={{ textAlign: 'right', padding: '5px 12px', fontWeight: 500 }}>{cmp.labelB}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cmp.files.slice(0, 14).map((f) => (
+                    <tr key={f.path} style={{ borderBottom: '1px solid var(--line)' }}>
+                      <td style={{ padding: '5px 12px', color: 'var(--ink)' }}>{f.path}</td>
+                      <td
+                        style={{
+                          padding: '5px 10px',
+                          color:
+                            f.status === 'both-different'
+                              ? 'var(--status-warning)'
+                              : f.status === 'both-same'
+                                ? 'var(--status-good)'
+                                : 'var(--ink-muted)',
+                        }}
+                      >
+                        {f.status}
+                      </td>
+                      <td style={{ textAlign: 'right', padding: '5px 10px', color: 'var(--ink)' }}>
+                        +{f.aAdd} / -{f.aDel}
+                      </td>
+                      <td style={{ textAlign: 'right', padding: '5px 12px', color: 'var(--ink)' }}>
+                        +{f.bAdd} / -{f.bDel}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
 
       <RaceCompare
         candidates={candidates}

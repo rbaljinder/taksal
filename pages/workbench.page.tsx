@@ -1,9 +1,10 @@
 import { useTaskDrafts } from './workbench/useTaskDrafts.tsx';
-import { TaskFinder } from './workbench/TaskFinder.tsx';
 import { readLocal, saveLocal, mergeById, useTaskUpdates, useSavedQueues, useInterruptedPrompts } from './workbench/continuity.ts';
 import type { TaskActivity } from './workbench/SessionActivity.tsx';
 import { providerCheck, runtimeForProvider } from '../shared/providerRuntime.ts';
 import type { CheckoutStatus } from '../shared/checkout.ts';
+import type { ResolvedAgentCitation, TurnFeedbackSummary } from '../shared/agentCitations.ts';
+import { extractSessionArtifacts } from '../shared/sessionArtifacts.ts';
 import { composePrompt, promptError, useSessionValue } from './workbench/sessionWorkflow.ts';
 import { preferredPreview } from './workbench/previewServices.ts';
 import { fitDesktop, BUILD_RATIO, clamp } from './workbench/desktopLayout.ts';
@@ -11,13 +12,11 @@ import { resizeKeys, useWindowSize } from './workbench/desktopControls.tsx';
 /**
  * Taksal — Focused Code/Diff, GitHub PR & Multi-Repo Multi-Agent Coding IDE (`pages/workbench.page.tsx`).
  *
- * Built natively on Mistri 1.7.0 (`layout: 'bare'`, `useLook`, `useBlocker`, `page.useRows`, `page.useCommand`,
+ * Built natively on Mistri 1.26.0 (`layout: 'bare'`, `useLook`, `useBlocker`, `page.useRows`, `page.useCommand`,
  * `page.useAgentStream`, `page.useAgentStreams`), `@mistriwork/agent-ui`, and `@mistriwork/agent-ui/pierre`
  * backed by `@pierre/diffs@1.7.2` + `@pierre/diffs/edit`.
  */
 import {
-  lazy,
-  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -32,7 +31,6 @@ import * as pierreDiffs from '@pierre/diffs/react';
 import { Editor as PierreEditor } from '@pierre/diffs/edit';
 import {
   AgentUiProvider,
-  CommandPalette,
   RaceCompare,
   TabStrip,
   mergeStreamingTurn,
@@ -128,20 +126,17 @@ import { useWorkbenchGovernanceActions } from './workbench/useWorkbenchGovernanc
 import { useWorkbenchCheckpointsAndGitOps } from './workbench/useWorkbenchCheckpointsAndGitOps.ts';
 import { useWorkbenchPreviewAndOps } from './workbench/useWorkbenchPreviewAndOps.ts';
 import { useWorkbenchDiffKeyboard } from './workbench/useWorkbenchDiffKeyboard.ts';
-import { WorkbenchBottomDrawer } from './workbench/WorkbenchBottomDrawer.tsx';
-import { PierreDiffReviewList } from './workbench/PierreDiffReviewList.tsx';
-import { WorkspaceCodeEditorPane } from './workbench/WorkspaceCodeEditorPane.tsx';
+import {
+  loadWorkbenchModalHost,
+  WorkbenchOverlaysHost,
+} from './workbench/WorkbenchOverlaysHost.tsx';
+import {
+  loadWorkbenchSecondaryViews,
+  WorkbenchDrawerHost,
+  WorkbenchSecondaryViewsHost,
+} from './workbench/WorkbenchSecondaryAndDrawerHost.tsx';
 import { WorkspaceChatPane } from './workbench/WorkspaceChatPane.tsx';
 import { WorkspaceDiffAndCodeStage } from './workbench/WorkspaceDiffAndCodeStage.tsx';
-
-const loadWorkbenchSecondaryViews = () => import('./workbench/WorkbenchSecondaryViews.tsx');
-const loadWorkbenchModalHost = () => import('./workbench/WorkbenchModalHost.tsx');
-const LazyWorkbenchSecondaryViews = lazy(() =>
-  loadWorkbenchSecondaryViews().then((m) => ({ default: m.WorkbenchSecondaryViews })),
-);
-const LazyWorkbenchModalHost = lazy(() =>
-  loadWorkbenchModalHost().then((m) => ({ default: m.WorkbenchModalHost })),
-);
 import {
   type AccentPalettePref,
   type DensityPref,
@@ -459,6 +454,8 @@ const page = definePage({
     'inspectDurableWorkflows',
     'runAutoRepairLoop',
     'applyVerifiedChatPatch',
+    'recordTurnFeedback',
+    'applyPrSuggestion',
   ],
   params: { session: 'id' },
   component: TaksalIDE,
@@ -1208,6 +1205,12 @@ function TaksalIDE() {
   const cmdInspectDurableWorkflows = page.useCommand('inspectDurableWorkflows');
   const cmdRunAutoRepairLoop = page.useCommand('runAutoRepairLoop');
   const cmdApplyVerifiedChatPatch = page.useCommand('applyVerifiedChatPatch');
+  const cmdRecordTurnFeedback = page.useCommand('recordTurnFeedback');
+  const cmdApplyPrSuggestion = page.useCommand('applyPrSuggestion');
+  const [feedbackByMessage, setFeedbackByMessage] = useState<Record<string, 'up' | 'down'>>({});
+  const [feedbackSummary, setFeedbackSummary] = useState<TurnFeedbackSummary | null>(null);
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
+  const [selectedArtifactVersionId, setSelectedArtifactVersionId] = useState<string | null>(null);
   const [autoRepairRunning, setAutoRepairRunning] = useState(false);
   const [autoRepairDigest, setAutoRepairDigest] = useState<string | null>(null);
 
@@ -1721,7 +1724,13 @@ function TaksalIDE() {
   }
 
   function resumeSession(id: number, fresh = false) {
-    setSidebarQuery('');
+    const activePlaceholder =
+      typeof document !== 'undefined' && document.activeElement instanceof HTMLInputElement
+        ? document.activeElement.placeholder
+        : '';
+    if (activePlaceholder !== 'Find a task or folder…') {
+      setSidebarQuery('');
+    }
     setSelectedProjectId('all');
     setCollapsedTreeNodes(prev => ({ ...prev, 'section:sessions': false }));
     focusSession(id, fresh ? { openChat: true, compose: true } : {});
@@ -3233,6 +3242,123 @@ function TaksalIDE() {
     return [{ id: s.id, status, title: sessionLabel(s), folder: workspace?.folderName ?? workspace?.shortLabel ?? '',
       path: workspace?.path }];
   });
+  const extractedArtifacts = useMemo(() => extractSessionArtifacts(threadMessages), [threadMessages]);
+
+  const handleOpenArtifact = (artifactId: string, versionId?: string) => {
+    setSelectedArtifactId(artifactId);
+    setSelectedArtifactVersionId(versionId ?? null);
+    setMainTab('workspace');
+    setShowDiffPane(true);
+    setReviewPane('preview');
+  };
+
+  const handleEditMessage = (msg: AgentThreadMessage) => {
+    if (!msg.content) return;
+    setComposerText(msg.content);
+    setShowChatPane(true);
+    notify('info', 'Loaded prompt into composer — edit and press Enter to resend.');
+  };
+
+  const handleRegenerateMessage = (msg: AgentThreadMessage) => {
+    if (!activeSession || busy) return;
+    const idx = threadMessages.findIndex((m) => String(m.id) === String(msg.id));
+    let promptToRun = '';
+    for (let i = idx - 1; i >= 0; i--) {
+      if (threadMessages[i]?.role === 'user' && threadMessages[i]?.content?.trim()) {
+        promptToRun = threadMessages[i]!.content.trim();
+        break;
+      }
+    }
+    if (!promptToRun) {
+      notify('info', 'No preceding user prompt found to regenerate.');
+      return;
+    }
+    void handleComposerSubmit(promptToRun);
+  };
+
+  const handleForkTurnMessage = (msg: AgentThreadMessage) => {
+    if (!activeSession || busy) return;
+    const turnIdx = threadMessages
+      .slice(0, threadMessages.findIndex((m) => String(m.id) === String(msg.id)) + 1)
+      .filter((m) => m.role === 'assistant').length;
+    void runAction(async () => {
+      const out = await cmdForkSession.run(
+        { id: activeSession.id },
+        {
+          title: `${activeSession.title} (branch #${Math.max(1, turnIdx)})`,
+          create_worktree: false,
+          up_to_turn_index: Math.max(0, turnIdx - 1),
+        },
+      );
+      if (out.status === 'applied' && out.output?.session_id) {
+        showCreatedSession(out.output.session_id);
+      }
+      return out;
+    }, 'Forked session from selected turn.');
+  };
+
+  const handleFeedbackMessage = (messageId: string, rating: 'up' | 'down', model?: string) => {
+    if (!activeSession) return;
+    setFeedbackByMessage((prev) => ({ ...prev, [messageId]: rating }));
+    void runAction(async () => {
+      const out = await cmdRecordTurnFeedback.run(
+        { id: activeSession.id },
+        {
+          action: 'record',
+          message_id: messageId,
+          rating,
+          ...(model ? { model } : {}),
+        },
+      );
+      if (out.status === 'applied' && out.output?.summary_json) {
+        try {
+          setFeedbackSummary(JSON.parse(out.output.summary_json) as TurnFeedbackSummary);
+        } catch {
+          // ignore malformed JSON
+        }
+      }
+      return out;
+    });
+  };
+
+  const handleCitationClick = (citation: ResolvedAgentCitation) => {
+    if (citation.filePath) {
+      const ref = citation.line ? `${citation.filePath}:${citation.line}` : citation.filePath;
+      handleOpenThreadRawFileRef(ref);
+      return;
+    }
+    if (citation.knowledgeDoc) {
+      void handleOpenContextSkills('context');
+      notify('info', `Opened Knowledge Base citation: ${citation.label}`);
+      return;
+    }
+    if (citation.href && /^https?:\/\//i.test(citation.href)) {
+      window.open(citation.href, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleApplyPrSuggestion = async (args: {
+    readonly workspaceId: number;
+    readonly filePath: string;
+    readonly startLine: number;
+    readonly replacement: string;
+  }) => {
+    await runAction(async () => {
+      const out = await cmdApplyPrSuggestion.run(
+        { id: args.workspaceId },
+        {
+          file_path: args.filePath,
+          start_line: args.startLine,
+          replacement: args.replacement,
+        },
+      );
+      if (out.status === 'applied') {
+        void cmdRefreshDiff.run({ id: args.workspaceId }, {});
+      }
+      return out;
+    });
+  };
+
   const activeContextLabel =
     activeAttached.length > 0
       ? `${activeAttached.map((a) => a.shortLabel).join(' + ')}${focusedWorkspace?.branch ? ` · ${focusedWorkspace.branch}` : ''}`
@@ -3608,6 +3734,14 @@ function TaksalIDE() {
                       handleCodeSurfaceClick, setInspectedSymbol, setRenamePreview, handleInspectSymbolDefinition,
                       handleSymbolRename, setAutoInlineSuggest, handleRequestInlineComplete,
                       handleSearchCode,
+                      sessionArtifacts: extractedArtifacts.artifacts,
+                      selectedArtifactId,
+                      selectedArtifactVersionId,
+                      onSelectArtifact: (artId: string, verId?: string) => {
+                        setSelectedArtifactId(artId);
+                        setSelectedArtifactVersionId(verId ?? null);
+                      },
+                      handleApplyPrSuggestion,
                     }}
                   />
                 )}
@@ -3718,6 +3852,20 @@ function TaksalIDE() {
                     }
                     onCancelActiveTurn={() => void handleCancelActiveTurn()}
                     onEditAndForkMessage={handleEditAndForkMessage}
+                    onEditMessage={handleEditMessage}
+                    onRegenerateMessage={handleRegenerateMessage}
+                    onForkTurnMessage={handleForkTurnMessage}
+                    onFeedbackMessage={handleFeedbackMessage}
+                    feedbackByMessage={feedbackByMessage}
+                    knowledgeCitations={knowledgeCitations.map((c, idx) => ({
+                      index: idx + 1,
+                      filename: c.filename,
+                      title: c.filename,
+                      excerpt: c.excerpt,
+                    }))}
+                    onCitationClick={handleCitationClick}
+                    artifactsByMessageId={extractedArtifacts.byMessageId}
+                    onOpenArtifact={handleOpenArtifact}
                     turnDiffByMessageId={turnDiffByMessageId}
                     onApplyPatchBlock={
                       focusedWorkspace
@@ -3860,751 +4008,153 @@ function TaksalIDE() {
               </div>
             )}
 
-            {/* === TABS 2-7 SECONDARY VIEWS (code-split via React.lazy + memoized) === */}
-            {mainTab !== 'workspace' && (
-              <Suspense
-                fallback={
-                  <div style={{ flex: 1, minHeight: 0, display: 'grid', placeItems: 'center', fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                    Loading view…
-                  </div>
-                }
-              >
-                <LazyWorkbenchSecondaryViews
-                  mainTab={mainTab}
-                themeMode={resolvedTheme}
-                busy={busy}
-                activeSessionId={activeSession?.id}
-                focusedWorkspace={focusedWorkspace}
-                focusedRepo={focusedRepo}
-                repoList={repoList}
-                workspaceList={workspaceList}
-                workspaceById={workspaceById}
-                sessionList={sessionList}
-                activeAttachedCount={activeAttached.length}
-                isMultiRepoAllScope={isMultiRepoSession && scopedWorkspaceId === 'all'}
-                spendBudget={spendBudget}
-                latestVerificationBySession={latestVerificationBySession}
-                latestVerificationStatus={latestVerification?.status ?? null}
-                notify={notify}
-                runAction={runAction}
-                onFocusSession={focusSession}
-                onBackToWorkspace={() => setMainTab('workspace')}
-                onOpenWorkspaceFile={(workspaceId, filePath) => {
-                  setScopedWorkspaceId(workspaceId);
-                  setMainTab('workspace');
-                  setShowDiffPane(true);
-                  setFilesRailOpen(true);
-                  setReviewPane('code');
-                  void loadWorkspaceFile(workspaceId, filePath);
-                }}
-                onLoadComposerAndFocusChat={(text, toastMessage, tone) => {
-                  setComposerText(text);
-                  setMainTab('workspace');
-                  setShowChatPane(true);
-                  if (toastMessage) notify(tone ?? 'info', toastMessage);
-                }}
-                onOpenSettings={() => setSettingsOpen(true)}
-                onOpenDoctor={() => {
-                  setDoctorOpen(true);
-                  void handleRunDoctor(true);
-                }}
-                onOpenMergeWorkspaceId={(wsId) => {
-                  const targetWs = wsId != null ? workspaceList.find((w) => w.id === wsId) : undefined;
-                  openMergeModal(targetWs ?? focusedWorkspace);
-                }}
-                onLaunchRaceModal={() => setModal('race')}
-                onOpenRenameModal={openRenameModal}
-                onAddToChat={handleAddToChat}
-                onUpsertContext={handleUpsertContext}
-                observeViewMode={observeViewMode}
-                onChangeObserveViewMode={setObserveViewMode}
-                observedSessions={observedSessions}
-                observedStreamsStatus={observedStreams.status}
-                observedStreamsMap={observedStreams.streams}
-                attachedBySession={attachedBySession}
-                messagesBySession={messagesBySession}
-                toolsBySession={toolsBySession}
-                latestToolBySession={latestToolBySession}
-                pendingApprovalList={pendingApprovalList}
-                processesBySession={processesBySession}
-                onToggleWatchSession={toggleWatchSession}
-                meshState={meshState}
-                onRunAgentMesh={handleRunAgentMesh}
-                livingSpecState={livingSpecState}
-                onLivingSpecSteering={handleLivingSpecSteering}
-                searchQuery={searchQuery}
-                searchGlob={searchGlob}
-                searchRegex={searchRegex}
-                searchCaseSensitive={searchCaseSensitive}
-                searchScope={searchScope}
-                searchLoading={searchLoading}
-                searchMeta={searchMeta}
-                readPreview={async hit => {
-                  const result = await cmdReadFile.run({ id: hit.workspaceId }, { file_path: hit.path });
-                  if (result.status === 'applied' && result.output?.path === hit.path) return result.output.content;
-                }}
-                searchHits={searchHits}
-                historyHits={historyHits}
-                semanticHits={semanticHits}
-                semanticStats={semanticStats}
-                onSearchQueryChange={setSearchQuery}
-                onSearchGlobChange={setSearchGlob}
-                onToggleRegex={() => setSearchRegex((v) => !v)}
-                onToggleCaseSensitive={() => setSearchCaseSensitive((v) => !v)}
-                onSelectScope={setSearchScope}
-                onSubmitSearch={(q, scopeOverride) => void handleSearchCode(q, scopeOverride)}
-                raceGroupName={raceGroupName}
-                raceWinnerId={raceWinnerId}
-                raceCandidates={raceCandidates}
-                routineList={routineList}
-                routineRunList={routineRunList}
-                workflowTemplates={workflowTemplates}
-                setWorkflowTemplates={setWorkflowTemplates}
-                dagRunning={dagRunning}
-                setDagRunning={setDagRunning}
-                latestDagRun={latestDagRun}
-                setLatestDagRun={setLatestDagRun}
-                githubPrList={githubPrList}
-                githubNotifications={githubNotifications}
-                discoveredGithubRepos={discoveredGithubRepos}
-                setDiscoveredGithubRepos={setDiscoveredGithubRepos}
-                prDetailById={prDetailById}
-                actionsRuns={actionsRuns}
-                activeActionDetail={activeActionDetail}
-                workflowDispatches={workflowDispatches}
-                activeActionArtifacts={activeActionArtifacts}
-                syncingCockpit={syncingCockpit}
-                setSyncingCockpit={setSyncingCockpit}
-                onInspectPr={handleInspectPr}
-                onSyncPrProof={handleSyncPrProof}
-                onPlanPrAutoFix={handlePlanPrAutoFix}
-                onListActionsRuns={handleListActionsRuns}
-                onInspectActionJob={handleInspectActionJob}
-                connectorList={connectorList}
-                externalItemList={externalItemList}
-                providerModels={providerList.map((p) => ({
-                  id: p.id,
-                  name: p.name,
-                  provider: p.provider,
-                  modelId: p.model_id,
-                }))}
-                commands={{
-                  cmdApprove,
-                  cmdDeny,
-                  cmdSteerSession,
-                  cmdStopSession,
-                  cmdAttachWorkspace,
-                  cmdRunVerification,
-                  cmdPickRaceWinner,
-                  cmdRunModelShootout,
-                  cmdRunSwarmConductor,
-                  cmdInspectDurableWorkflows,
-                  cmdRunRoutineNow,
-                  cmdToggleRoutine,
-                  cmdManageAutonomyPolicy,
-                  cmdRunBackgroundRoutineSweep,
-                  cmdRunPrAutopilotSweep,
-                  cmdRunConnectorSyncSweep,
-                  cmdCreateRoutine,
-                  cmdRunWorkflowDag,
-                  cmdSaveWorkflowTemplate,
-                  cmdDispatchGithubWorkflow,
-                  cmdMergePrTrain,
-                  cmdCascadeRebasePrStack,
-                  cmdSyncGithubCockpit,
-                  cmdToggleWatchRepo,
-                  cmdDiscoverGithubRepos,
-                  cmdRegisterGithubRepo,
-                  cmdOpenPrInWorkbench,
-                  cmdSendPrompt,
-                  cmdSubmitPrReview,
-                  cmdMergeGithubPr,
-                  cmdRerunGithubChecks,
-                  cmdTogglePrDraft,
-                  cmdReplyGithubPr,
-                  cmdSubmitBatchedPrReview,
-                  cmdResolveGithubThread,
-                  cmdUpdatePrBranchFromBase,
-                  cmdFixAllPrThreads,
-                  cmdCancelGithubActionRun,
-                  cmdStartSessionFromExternalItem,
-                  cmdPinExternalItemToSession,
-                  cmdSyncConnector,
-                  cmdSendConnectorTestAlert,
+            {/* === TABS 2-7 SECONDARY VIEWS (extracted Wave 128A) === */}
+            <WorkbenchSecondaryViewsHost
+              ctx={{
+                mainTab, resolvedTheme, busy, activeSession, focusedWorkspace, focusedRepo,
+                repoList, workspaceList, workspaceById, sessionList, activeAttached,
+                isMultiRepoSession, scopedWorkspaceId, spendBudget, latestVerificationBySession,
+                latestVerification, notify, runAction, focusSession, setMainTab,
+                setScopedWorkspaceId, setShowDiffPane, setFilesRailOpen, setReviewPane,
+                loadWorkspaceFile, setComposerText, setShowChatPane, setSettingsOpen,
+                setDoctorOpen, handleRunDoctor, openMergeModal, setModal, openRenameModal,
+                handleAddToChat, handleUpsertContext, observeViewMode, setObserveViewMode,
+                observedSessions, observedStreams, attachedBySession, messagesBySession,
+                toolsBySession, latestToolBySession, pendingApprovalList, processesBySession,
+                toggleWatchSession, meshState, handleRunAgentMesh, livingSpecState,
+                handleLivingSpecSteering, searchQuery, searchGlob, searchRegex,
+                searchCaseSensitive, searchScope, searchLoading, searchMeta, cmdReadFile,
+                searchHits, historyHits, semanticHits, semanticStats, setSearchQuery,
+                setSearchGlob, setSearchRegex, setSearchCaseSensitive, setSearchScope,
+                handleSearchCode, raceGroupName, raceWinnerId, raceCandidates, routineList,
+                routineRunList, workflowTemplates, setWorkflowTemplates, dagRunning,
+                setDagRunning, latestDagRun, setLatestDagRun, githubPrList,
+                githubNotifications, discoveredGithubRepos, setDiscoveredGithubRepos,
+                prDetailById, actionsRuns, activeActionDetail, workflowDispatches,
+                activeActionArtifacts, syncingCockpit, setSyncingCockpit, handleInspectPr,
+                handleSyncPrProof, handlePlanPrAutoFix, handleListActionsRuns,
+                handleInspectActionJob, connectorList, externalItemList, providerList,
+                commands: {
+                  cmdApprove, cmdDeny, cmdSteerSession, cmdStopSession, cmdAttachWorkspace,
+                  cmdRunVerification, cmdPickRaceWinner, cmdRunModelShootout, cmdRunSwarmConductor,
+                  cmdInspectDurableWorkflows, cmdRunRoutineNow, cmdToggleRoutine,
+                  cmdManageAutonomyPolicy, cmdRunBackgroundRoutineSweep, cmdRunPrAutopilotSweep,
+                  cmdRunConnectorSyncSweep, cmdCreateRoutine, cmdRunWorkflowDag,
+                  cmdSaveWorkflowTemplate, cmdDispatchGithubWorkflow, cmdMergePrTrain,
+                  cmdCascadeRebasePrStack, cmdSyncGithubCockpit, cmdToggleWatchRepo,
+                  cmdDiscoverGithubRepos, cmdRegisterGithubRepo, cmdOpenPrInWorkbench,
+                  cmdSendPrompt, cmdSubmitPrReview, cmdMergeGithubPr, cmdRerunGithubChecks,
+                  cmdTogglePrDraft, cmdReplyGithubPr, cmdSubmitBatchedPrReview,
+                  cmdResolveGithubThread, cmdUpdatePrBranchFromBase, cmdFixAllPrThreads,
+                  cmdCancelGithubActionRun, cmdStartSessionFromExternalItem,
+                  cmdPinExternalItemToSession, cmdSyncConnector, cmdSendConnectorTestAlert,
                   cmdUpsertConnector,
-                }}
-              />
-              </Suspense>
-            )}
+                },
+              }}
+            />
           </div>
         </div>
 
-        {/* === DRAG-RESIZABLE BOTTOM DRAWER (NEEDS YOU / TERMINAL, extracted Wave 68) === */}
-        <WorkbenchBottomDrawer
-          open={!bottomCollapsed}
-          height={bottomHeight}
-          onResizeHeight={setBottomHeight}
-          dragging={draggingPane === 'bottom'}
-          activeTab={bottomTab}
-          busy={busy}
-          resolvedTheme={resolvedTheme}
-          activeSessionId={activeSession?.id}
-          focusedWorkspace={focusedWorkspace}
-          focusedRepoSlug={focusedRepo?.slug}
-          activeAttached={activeAttached}
-          approvalItems={approvalItems}
-          activeProcessCount={activeProcessCount}
-          sessionProcessList={sessionProcessList}
-          fleetProcessList={(fleetProcesses.data ?? []) as typeof sessionProcessList}
-          processScope={processScope}
-          serviceNameInput={serviceNameInput}
-          serviceCmdInput={serviceCmdInput}
-          servicePresets={servicePresets}
-          discoveredDbHooks={discoveredDbHooks}
-          discoveredPorts={discoveredPorts}
-          selectedLogProcId={selectedLogProcId}
-          procTelemetry={procTelemetry}
-          latestVerification={latestVerification ?? null}
-          visualDiffStatus={visualDiffStatus}
-          testRunReport={testRunReport}
-          testTargetFile={testTargetFile}
-          testRunning={testRunning}
-          terminalLogList={terminalLogList}
-          termCwdRel={focusedWorkspace ? (termCwdByWs[focusedWorkspace.id] ?? '') : ''}
-          termLocations={focusedWorkspace ? (termLocationsByWs[focusedWorkspace.id] ?? []) : []}
-          termCommand={termCommand}
-          terminalRunning={terminalRunning}
-          onStartResize={startResizeDrag('bottom')}
-          onResetHeight={() => setBottomHeight(240)}
-          onSelectTab={setBottomTab}
-          onHide={() => setBottomCollapsed(true)}
-          onSetProcessScope={setProcessScope}
-          onSyncServices={() => void handleSyncServices()}
-          onOpenPreviewPane={() => {
-            setMainTab('workspace');
-            setShowDiffPane(true);
-            setReviewPane('preview');
-          }}
-          onRunVerification={(seedPlan) => void handleRunVerification(seedPlan)}
-          onCaptureViewports={() => {
-            setMainTab('workspace');
-            setShowDiffPane(true);
-            setReviewPane('preview');
-            void handleCaptureViewports();
-          }}
-          onCompareVisualBaseline={(updateBaseline) => {
-            if (!activeSession) return;
-            void runAction(async () => {
-              const out = await cmdCompareVisualBaseline.run(
-                { id: activeSession.id },
-                { update_baseline: updateBaseline },
-              );
-              if (out.status === 'applied' && out.output) {
-                setVisualDiffStatus({
-                  matched: out.output.matched,
-                  baselineSaved: out.output.baseline_saved,
-                  diffPct: out.output.diff_pct,
-                  baselinePath: out.output.baseline_path,
-                  summary: out.output.summary,
-                  baselineDataUrl: out.output.baseline_data_url || undefined,
-                  currentDataUrl: out.output.current_data_url || undefined,
-                  diffOverlayDataUrl: out.output.diff_overlay_data_url || undefined,
-                });
-                notify(updateBaseline || out.output.matched ? 'good' : 'bad', out.output.summary);
-              }
-              return out;
-            });
-          }}
-          onCopyPrProof={(md) => {
-            void navigator.clipboard?.writeText(md);
-            notify('good', 'Copied Verification Proof Markdown table for your GitHub PR!');
-          }}
-          onApproveOne={(id) =>
-            void runAction(() => cmdApprove.run({ id }, { decision_note: 'Approved in Needs You queue' }))
-          }
-          onDenyOne={(id) =>
-            void runAction(() => cmdDeny.run({ id }, { decision_note: 'Denied in Needs You queue' }))
-          }
-          onAlwaysAllow={(approval) => {
-            if (!window.confirm(`Approve this request and switch “${approval.agentLabel ?? 'this session'}” to Auto for future tools? This applies to the entire session. Return to Ask in the composer.`)) return;
-            void runAction(() => cmdApprove.run({ id: Number(approval.id) }, {
-              decision_note: 'Approved and switched this session to Auto', always_allow: true,
-            }));
-          }}
-          onApproveAll={(ids) => {
-            void runAction(async () => {
-              const summary = await bulkApproveRequest.run(
-                ids.map((id) => ({ id: Number(id) })),
-                () => ({ decision_note: 'Batch approved in Needs You queue' }),
-              );
-              return { message: `Approved ${summary.succeeded}/${summary.total} pending request(s).` };
-            });
-          }}
-          onDenyAll={(ids) => {
-            void runAction(async () => {
-              const summary = await bulkDenyRequest.run(
-                ids.map((id) => ({ id: Number(id) })),
-                () => ({ decision_note: 'Batch denied in Needs You queue' }),
-              );
-              return { message: `Denied ${summary.succeeded}/${summary.total} pending request(s).` };
-            });
-          }}
-          onOpenCodeFile={(fp, line) => {
-            if (!focusedWorkspace) return;
-            setMainTab('workspace');
-            setShowDiffPane(true);
-            setReviewPane('code');
-            void loadWorkspaceFile(focusedWorkspace.id, fp);
-            if (typeof line === 'number') {
-              notify('info', `Opened ${fp}:${line} in code viewer.`);
-            }
-          }}
-          onServiceNameChange={setServiceNameInput}
-          onServiceCmdChange={setServiceCmdInput}
-          onStartService={(opts) => void handleStartService(opts)}
-          onStopService={(id) => void handleStopService(id)}
-          onDiscoverServices={() => void handleDiscoverServices()}
-          onRunDbHook={(hk) => {
-            if (!activeSession) return;
-            void runAction(() =>
-              cmdRunWorktreeDbHook.run({ id: activeSession.id }, { name: hk.name, command: hk.command }),
-            );
-          }}
-          onAdoptPort={(dp) => {
-            if (!activeSession) return;
-            void runAction(() =>
-              cmdAdoptDiscoveredPort.run(
-                { id: activeSession.id },
-                {
-                  port: dp.port,
-                  name: dp.processName,
-                  ...(dp.pid ? { pid: dp.pid } : {}),
-                },
-              ),
-            );
-          }}
-          onOpenProcessPreview={(proc, active) => {
-            setSelectedProcessId(proc.id);
-            setMainTab('workspace');
-            setShowDiffPane(true);
-            setReviewPane('preview');
-            if (active) {
-              void handleInspectPreview(proc.preview_url || `http://127.0.0.1:${proc.port}`);
-            }
-          }}
-          onToggleLogProc={setSelectedLogProcId}
-          onSendPromptToAgent={(prompt, toastMessage, switchToWorkspace) => {
-            setComposerText(prompt);
-            if (switchToWorkspace) setMainTab('workspace');
-            setShowChatPane(true);
-            notify('info', toastMessage);
-          }}
-          onTestTargetFileChange={setTestTargetFile}
-          onRunTestSuite={(tf) => void handleRunTestSuite(tf)}
-          onRunAutoRepairLoop={activeSession ? (tf) => void handleRunAutoRepairLoop(tf) : undefined}
-          autoRepairRunning={autoRepairRunning}
-          autoRepairDigest={autoRepairDigest}
-          onStopTerminal={() => void handleStopTerminal()}
-          onSwitchWorkspace={(wsId) => setScopedWorkspaceId(wsId)}
-          onTermCommandChange={setTermCommand}
-          onRunTerminal={(cmd) => void handleRunTerminal(cmd)}
-        />
-
-        {taskQuery !== undefined && <TaskFinder initial={taskQuery} search={searchTasks}
-          close={() => setTaskQuery(undefined)} open={id => {
-            setTaskQuery(undefined);
-            resumeSession(id, true);
-          }}/>}
-        {paletteOpen && <CommandPalette
-          open bindHotkey={false}
-          onOpenChange={setPaletteOpen}
-          emptyTitle="No quick match. Press Ctrl/⌘ + Enter to search all tasks."
-          items={[...paletteItems, { id: 'history:all', label: 'Search all tasks and transcripts', shortcut: 'Ctrl/⌘ ↵', group: 'History' }]}
-          onSelect={item => {
-            if (item.id !== 'history:all') return handlePaletteSelect(item);
-            setPaletteOpen(false);
-            setTaskQuery('');
-          }}
-        />}
-
-        {/* === LAZILY-MOUNTED WORKBENCH MODAL HOST (10 modals, extracted Wave 75) === */}
-        {(quickOpenOpen ||
-          doctorOpen ||
-          analyticsOpen ||
-          settingsOpen ||
-          shortcutsOpen ||
-          branchDrawerOpen ||
-          checkpointsOpen ||
-          worklistOpen ||
-          modal !== null) && (
-          <Suspense fallback={null}>
-            <LazyWorkbenchModalHost
-              busy={busy}
-            activeSession={activeSession}
-            focusedWorkspace={focusedWorkspace}
-            focusedRepo={focusedRepo}
-            isMultiRepoSession={isMultiRepoSession}
-            activeAttached={activeAttached}
-            repoList={repoList}
-            workspaceList={workspaceList}
-            sessionList={sessionList}
-            providerList={providerList.map(p => ({ ...p, tier: modelOptions.find(m => m.id === String(p.id))?.tier }))}
-            externalItemList={externalItemList}
-            githubPrList={githubPrList}
-            spendCapPolicy={spendCapPolicy}
-            spendBudget={spendBudget}
-            notify={notify}
-            runAction={runAction}
-            setSessionParam={showCreatedSession}
-            folderSession={canOpenFolder ? {
-              browse: async path => {
-                const result = await cmdBrowseFolders.run({}, { path }, { quiet: true });
-                if (result.status === 'applied' && result.output) return result.output;
-                throw new Error(result.status === 'refused' ? result.message : 'Could not read this folder.');
-              },
-              start: async path => {
-                const result = await cmdFolderSession.run({}, {
-                  path, title: sessTitle.trim() || undefined, agent_role: sessRole, permission_mode: sessMode,
-                  runtime_kind: runtimeForProvider(providerList.find(p => String(p.id) === sessProviderId)?.provider),
-                  provider_account_id: Number(sessProviderId),
-                }, { quiet: true });
-                if (result.status !== 'applied' || !result.output?.session_id) {
-                  throw new Error(result.status === 'refused' ? result.message : 'Check the session list before retrying.');
-                }
-                showCreatedSession(result.output.session_id);
-                setModal(null);
-              },
-            } : undefined}
-            setMainTab={setMainTab}
-            setShowChatPane={setShowChatPane}
-            setComposerText={setComposerText}
-            onOpenWorkspaceFile={(workspaceId, path) => {
-              setScopedWorkspaceId(workspaceId);
-              setMainTab('workspace');
-              setShowDiffPane(true);
-              setFilesRailOpen(true);
-              setReviewPane('code');
-              void loadWorkspaceFile(workspaceId, path);
-            }}
-            onUpsertContext={handleUpsertContext}
-            onSetScopedWorkspaceAll={() => setScopedWorkspaceId('all')}
-            quickOpenOpen={quickOpenOpen}
-            setQuickOpenOpen={setQuickOpenOpen}
-            quickOpenQuery={quickOpenQuery}
-            setQuickOpenQuery={setQuickOpenQuery}
-            quickOpenSymbols={quickOpenSymbols}
-            quickOpenFiles={quickOpenFiles}
-            onOpenQuickOpen={handleOpenQuickOpen}
-            doctorOpen={doctorOpen}
-            setDoctorOpen={setDoctorOpen}
-            onUseAgent={async accountId => {
-              if (!activeSession || busy) return;
-              const result = await runAction(() => cmdSwitchModel.run({ id: activeSession.id }, { provider_account_id: accountId }));
-              if (result?.status === 'applied') {
-                setSetupAccount(null);
-                setDoctorOpen(false);
-                focusSession(activeSession.id, { openChat: true, compose: true });
-              }
-            }}
-            doctorReport={doctorReport}
-            doctorLoading={doctorLoading}
-            signingInTarget={signingInTarget}
-            onRunDoctor={handleRunDoctor}
-            onLaunchCliSignIn={handleLaunchCliSignIn}
-            worktreeHygiene={worktreeHygiene}
-            hygieneLoading={hygieneLoading}
-            hygieneSweeping={hygieneSweeping}
-            onScanWorktrees={handleScanWorktrees}
-            onSweepSafeWorktrees={handleSweepSafeWorktrees}
-            analyticsOpen={analyticsOpen}
-            setAnalyticsOpen={setAnalyticsOpen}
-            analyticsReport={analyticsReport}
-            routingPolicy={routingPolicy}
-            analyticsDays={analyticsDays}
-            setAnalyticsDays={setAnalyticsDays}
-            analyticsLoading={analyticsLoading}
-            savingRoutingPolicy={savingRoutingPolicy}
-            onLoadWorkspaceAnalytics={loadWorkspaceAnalytics}
-            onSaveRoutingPolicy={handleSaveRoutingPolicy}
-            onDownloadDigest={handleDownloadDigest}
-            settingsOpen={settingsOpen}
-            setSettingsOpen={setSettingsOpen}
-            themePref={themePref}
-            setThemePref={setThemePref}
-            resolvedTheme={resolvedTheme}
-            accentPalette={accentPalette}
-            setAccentPalette={setAccentPalette}
-            densityPref={densityPref}
-            setDensityPref={setDensityPref}
-            diffStyle={diffStyle}
-            setDiffStyle={setDiffStyle}
-            chatPosition={chatPosition}
-            setChatPosition={setChatPosition}
-            autoWatchDiff={autoWatchDiff}
-            setAutoWatchDiff={setAutoWatchDiff}
-            compactChatMeta={compactChatMeta}
-            setCompactChatMeta={setCompactChatMeta}
-            expandReasoningByDefault={expandReasoningByDefault}
-            setExpandReasoningByDefault={setExpandReasoningByDefault}
-            reasoningEffort={reasoningEffort}
-            setReasoningEffort={setReasoningEffort}
-            onChangeSpendCapPolicy={(next) => {
-              setSpendCapPolicy(next);
-              saveSpendCapPolicy(next);
-            }}
-            notifyChimePref={notifyChimePref}
-            onChangeNotifyChimePref={(next) => {
-              setNotifyChimePref(next);
-              saveNotifyChimePref(next);
-            }}
-            repoPermissions={repoPermissions}
-            onSaveRepoPermissions={handleSaveRepoPermissions}
-            repoHooks={repoHooks}
-            onInstallHookPreset={handleInstallHookPreset}
-            onRemoveHook={handleRemoveHook}
-            onTestHooks={handleTestHooks}
-            externalSetup={externalSetup}
-            onImportExternalRules={handleImportExternalRules}
-            onImportCliSession={handleImportCliSession}
-            remoteRunnersState={remoteRunnersState}
-            onSaveRemoteRunner={(input) => void handleSaveRemoteRunner(input)}
-            onRemoveRemoteRunner={(name) => void handleRemoveRemoteRunner(name)}
-            onProbeRemoteRunner={(name) => void handleProbeRemoteRunner(name)}
-            isStandaloneApp={isStandaloneApp}
-            hasDeferredInstallPrompt={Boolean(deferredInstallPrompt)}
-            onOpenContextSkills={handleOpenContextSkills}
-            onOpenAsApp={handleOpenAsApp}
-            remoteCompanionInfo={remoteCompanionInfo}
-            remoteCompanionLoading={remoteCompanionLoading}
-            onRefreshRemoteCompanion={handleRefreshRemoteCompanion}
-            shortcutsOpen={shortcutsOpen}
-            setShortcutsOpen={setShortcutsOpen}
-            branchDrawerOpen={branchDrawerOpen}
-            setBranchDrawerOpen={setBranchDrawerOpen}
-            activeBranchSnapshot={activeBranchSnapshot}
-            branchDrawerLoading={branchDrawerLoading}
-            branchBusyOp={branchBusyOp}
-            previewStashRef={previewStashRef}
-            previewStashDiff={previewStashDiff}
-            onMultiRepoGitSync={handleMultiRepoGitSync}
-            onRunBranchStashOp={handleRunBranchStashOp}
-            checkpointsOpen={checkpointsOpen}
-            setCheckpointsOpen={setCheckpointsOpen}
-            checkpointsList={checkpointsList}
-            acpTurnsList={acpTurnsList}
-            checkpointsLoading={checkpointsLoading}
-            rewindingCheckpointId={rewindingCheckpointId}
-            selectedCheckpointId={selectedCheckpointId}
-            checkpointDiff={checkpointDiff}
-            loadingCheckpointDiff={loadingCheckpointDiff}
-            onInspectCheckpointDiff={handleInspectCheckpointDiff}
-            onOpenCheckpoints={handleOpenCheckpoints}
-            onRewindCheckpoint={handleRewindCheckpoint}
-            modal={modal}
-            onCloseModal={() => setModal(null)}
-            onProvisionWorkspace={() => {
-              const ws = workspaceList.find(w => w.id === Number(sessWsId));
-              if (ws) setWtRepoId(String(ws.repository_id));
-              setModal('worktree');
-            }}
-            onCreatedWorktree={(id) => { setSessWsId(String(id)); setSessMode('ask'); setModal('session'); }}
-            activeFilePath={loadedFile?.path ?? selectedDiffFile ?? 'SPEC.md'}
-            contextBudget={contextBudget}
-            sessionContextList={sessionContextList}
-            discoveredSkills={discoveredSkills}
-            discoveredPlugins={discoveredPlugins}
-            discoveredContextPacks={discoveredContextPacks}
-            promptInspector={promptInspector}
-            externalMcpProbes={externalMcpProbes}
-            probingMcp={probingMcp}
-            onProbeExternalMcp={handleProbeExternalMcp}
-            evalReport={evalReport}
-            runningEval={runningEval}
-            onRunEvalBenchmark={handleRunEvalBenchmark}
-            repoMemoryEntries={repoMemoryEntries}
-            setRepoMemoryEntries={setRepoMemoryEntries}
-            repoPersonas={repoPersonas}
-            setRepoPersonas={setRepoPersonas}
-            knowledgeDocs={knowledgeDocs}
-            setKnowledgeDocs={setKnowledgeDocs}
-            knowledgeCitations={knowledgeCitations}
-            setKnowledgeCitations={setKnowledgeCitations}
-            contextModalTab={contextModalTab}
-            onSyncSkills={handleSyncSkills}
-            onInspectPrompt={handleInspectPrompt}
-            onCompactHistory={handleCompactHistory}
-            onCompactAndContinue={handleCompactAndContinue}
-            renameTargetId={renameTargetId}
-            renameTitle={renameTitle}
-            renameRole={renameRole}
-            setRenameTitle={setRenameTitle}
-            setRenameRole={setRenameRole}
-            attachRepoId={attachRepoId}
-            attachWorkspaceId={attachWorkspaceId}
-            attachBranch={attachBranch}
-            attachAlias={attachAlias}
-            setAttachRepoId={setAttachRepoId}
-            setAttachWorkspaceId={setAttachWorkspaceId}
-            setAttachBranch={setAttachBranch}
-            setAttachAlias={setAttachAlias}
-            prMultiRepo={prMultiRepo}
-            prTitle={prTitle}
-            prBaseBranch={prBaseBranch}
-            prBody={prBody}
-            prDraft={prDraft}
-            prAutoCommit={prAutoCommit}
-            setPrMultiRepo={setPrMultiRepo}
-            setPrTitle={setPrTitle}
-            setPrBaseBranch={setPrBaseBranch}
-            setPrBody={setPrBody}
-            setPrDraft={setPrDraft}
-            setPrAutoCommit={setPrAutoCommit}
-            sessTitle={sessTitle}
-            sessWsId={sessWsId}
-            sessExtraRepoIds={sessExtraRepoIds}
-            sessRole={sessRole}
-            sessMode={sessMode}
-            sessRuntime={runtimeForProvider(providerList.find(p => String(p.id) === sessProviderId)?.provider)}
-            sessProviderId={sessProviderId}
-            setSessTitle={setSessTitle}
-            setSessWsId={setSessWsId}
-            setSessExtraRepoIds={setSessExtraRepoIds}
-            setSessRole={setSessRole}
-            setSessMode={setSessMode}
-            setSessProviderId={setSessProviderId}
-            wtRepoId={wtRepoId}
-            wtName={wtName}
-            wtBranch={wtBranch}
-            setWtRepoId={setWtRepoId}
-            setWtName={setWtName}
-            setWtBranch={setWtBranch}
-            subTitle={subTitle}
-            subRole={subRole}
-            subPrompt={subPrompt}
-            setSubTitle={setSubTitle}
-            setSubRole={setSubRole}
-            setSubPrompt={setSubPrompt}
-            forkTitle={forkTitle}
-            forkCreateWorktree={forkCreateWorktree}
-            forkBranch={forkBranch}
-            forkRuntime={forkRuntime}
-            forkMode={forkMode}
-            forkProviderId={forkProviderId}
-            setForkTitle={setForkTitle}
-            setForkCreateWorktree={setForkCreateWorktree}
-            setForkBranch={setForkBranch}
-            setForkRuntime={setForkRuntime}
-            setForkMode={setForkMode}
-            setForkProviderId={setForkProviderId}
-            commitMsg={commitMsg}
-            setCommitMsg={setCommitMsg}
-            stashCountByWs={stashCountByWs}
-            onGitWorktreeOp={handleGitWorktreeOp}
-            mergeWorkspaceId={mergeWorkspaceId}
-            mergeTargetBranch={mergeTargetBranch}
-            mergeCommitMsg={mergeCommitMsg}
-            setMergeTargetBranch={setMergeTargetBranch}
-            setMergeCommitMsg={setMergeCommitMsg}
-            raceTitle={raceTitle}
-            racePrompt={racePrompt}
-            setRaceTitle={setRaceTitle}
-            setRacePrompt={setRacePrompt}
-            patchPasteText={patchPasteText}
-            setPatchPasteText={setPatchPasteText}
-            patchCheckNote={patchCheckNote}
-            setPatchCheckNote={setPatchCheckNote}
-            onGitHunkOp={handleGitHunkOp}
-            worklistOpen={worklistOpen}
-            setWorklistOpen={setWorklistOpen}
-            worklistTasks={worklistTasks}
-            setWorklistTasks={setWorklistTasks}
-            worklistDigest={worklistDigest}
-            setWorklistDigest={setWorklistDigest}
-            onAddWorklistTask={handleAddWorklistTask}
-            onRemoveWorklistTask={handleRemoveWorklistTask}
-            onUpdateWorklistStatus={handleUpdateWorklistStatus}
-            onComposerSubmit={handleComposerSubmit}
-            commands={{
-              cmdManageKnowledgeBase,
-              cmdManageRepoMemory,
-              cmdManageRepoPersonas,
-              cmdSaveSessionContextPack,
-              cmdApplySessionContextPack,
-              cmdUpdateBudget,
-              cmdWriteMcpConfigToRepo,
-              cmdRenameSession,
-              cmdAttachWorkspace,
-              cmdCreateMultiRepoPRs,
-              cmdCreatePr,
-              cmdStartSession,
-              cmdCreateWorkspace,
-              cmdSpawnSubagent,
-              cmdForkSession,
-              cmdCommit,
-              cmdMergeWorkspace,
-              cmdLaunchRace,
-              cmdManageWorklistTasks,
-            }}
-          />
-          </Suspense>
-        )}
-        {/* === MOBILE / TABLET PWA BOTTOM NAV BAR (<= 900px, extracted Wave 57) === */}
-        <MobileWorkspaceNav
-          sidebarOpen={sidebarMode !== 'hidden'}
-          chatFocused={mainTab === 'workspace' && showChatPane && !showDiffPane}
-          diffFocused={mainTab === 'workspace' && showDiffPane && !showChatPane}
-          approvalsOpen={!bottomCollapsed && bottomTab === 'approvals'}
-          diffCount={multiRepoFilePatches.length}
-          approvalCount={approvalItems.length}
-          onToggleSessions={() => {
-            setMainTab('workspace');
-            setSidebarMode((m) => (m === 'hidden' ? 'wide' : 'hidden'));
-          }}
-          onFocusChat={() => {
-            setMainTab('workspace');
-            setSidebarMode('hidden');
-            setShowChatPane(true);
-            setShowDiffPane(false);
-          }}
-          onFocusDiff={() => {
-            setMainTab('workspace');
-            setSidebarMode('hidden');
-            setShowChatPane(false);
-            setShowDiffPane(true);
-          }}
-          onOpenApprovals={() => {
-            setBottomTab('approvals');
-            setBottomCollapsed(false);
+        {/* === DRAG-RESIZABLE BOTTOM DRAWER (extracted Wave 128A) === */}
+        <WorkbenchDrawerHost
+          ctx={{
+            bottomCollapsed, setBottomCollapsed, bottomHeight, setBottomHeight,
+            draggingPane, bottomTab, setBottomTab, busy, resolvedTheme, activeSession,
+            focusedWorkspace, focusedRepo, activeAttached, approvalItems,
+            activeProcessCount, sessionProcessList, fleetProcesses, processScope,
+            setProcessScope, serviceNameInput, setServiceNameInput, serviceCmdInput,
+            setServiceCmdInput, servicePresets, discoveredDbHooks, discoveredPorts,
+            selectedLogProcId, setSelectedLogProcId, procTelemetry, latestVerification,
+            visualDiffStatus, setVisualDiffStatus, testRunReport, testTargetFile,
+            setTestTargetFile, testRunning, terminalLogList, termCwdByWs,
+            termLocationsByWs, termCommand, setTermCommand, terminalRunning,
+            startResizeDrag, handleSyncServices, setMainTab, setShowDiffPane,
+            setReviewPane, handleRunVerification, handleCaptureViewports, runAction,
+            cmdCompareVisualBaseline, notify, cmdApprove, cmdDeny, bulkApproveRequest,
+            bulkDenyRequest, loadWorkspaceFile, handleStartService, handleStopService,
+            handleDiscoverServices, cmdRunWorktreeDbHook, cmdAdoptDiscoveredPort,
+            setSelectedProcessId, handleInspectPreview, setComposerText, setShowChatPane,
+            handleRunTestSuite, handleRunAutoRepairLoop, autoRepairRunning,
+            autoRepairDigest, handleStopTerminal, setScopedWorkspaceId, handleRunTerminal,
           }}
         />
 
-        {zenMode && (
-          <button
-            type="button"
-            className="tk-btn-secondary"
-            onClick={toggleZenMode}
-            style={{ position: 'fixed', right: 16, bottom: 16, zIndex: 60, fontSize: 11, fontFamily: 'var(--mono)', boxShadow: 'var(--tk-shadow-md)' }}
-            title="Exit Zen Focus Mode (⌘\)"
-          >
-            Exit Zen · ⌘\
-          </button>
-        )}
-
-        {/* Wave 50.2: Screen-reader ARIA live announcements for status & approvals */}
-        <div
-          role="status"
-          aria-live="polite"
-          style={{
-            position: 'absolute',
-            width: 1,
-            height: 1,
-            overflow: 'hidden',
-            clipPath: 'inset(50%)',
-            whiteSpace: 'nowrap',
+        {/* === OVERLAYS, PALETTE, MODALS & MOBILE NAV (extracted Wave 128A) === */}
+        <WorkbenchOverlaysHost
+          ctx={{
+            taskQuery, setTaskQuery, searchTasks, resumeSession,
+            paletteOpen, setPaletteOpen, paletteItems, handlePaletteSelect,
+            quickOpenOpen, doctorOpen, analyticsOpen, settingsOpen, shortcutsOpen,
+            branchDrawerOpen, checkpointsOpen, worklistOpen, modal,
+            busy, activeSession, focusedWorkspace, focusedRepo, isMultiRepoSession,
+            activeAttached, repoList, workspaceList, sessionList, providerList,
+            modelOptions, externalItemList, githubPrList, spendCapPolicy, spendBudget,
+            notify, runAction, showCreatedSession, canOpenFolder, cmdBrowseFolders,
+            cmdFolderSession, sessTitle, sessRole, sessMode, sessProviderId, setModal,
+            setMainTab, setShowChatPane, setComposerText, setScopedWorkspaceId,
+            setShowDiffPane, setFilesRailOpen, setReviewPane, loadWorkspaceFile,
+            handleUpsertContext, setQuickOpenOpen, quickOpenQuery, setQuickOpenQuery,
+            quickOpenSymbols, quickOpenFiles, handleOpenQuickOpen, setDoctorOpen,
+            cmdSwitchModel, setSetupAccount, focusSession, doctorReport, doctorLoading,
+            signingInTarget, handleRunDoctor, handleLaunchCliSignIn, worktreeHygiene,
+            hygieneLoading, hygieneSweeping, handleScanWorktrees, handleSweepSafeWorktrees,
+            setAnalyticsOpen, analyticsReport, routingPolicy, analyticsDays, setAnalyticsDays,
+            analyticsLoading, savingRoutingPolicy, loadWorkspaceAnalytics,
+            handleSaveRoutingPolicy, handleDownloadDigest, setSettingsOpen, themePref,
+            setThemePref, resolvedTheme, accentPalette, setAccentPalette, densityPref,
+            setDensityPref, diffStyle, setDiffStyle, chatPosition, setChatPosition,
+            autoWatchDiff, setAutoWatchDiff, compactChatMeta, setCompactChatMeta,
+            expandReasoningByDefault, setExpandReasoningByDefault, reasoningEffort,
+            setReasoningEffort, setSpendCapPolicy, notifyChimePref, setNotifyChimePref,
+            repoPermissions, handleSaveRepoPermissions, repoHooks, handleInstallHookPreset,
+            handleRemoveHook, handleTestHooks, externalSetup, handleImportExternalRules,
+            handleImportCliSession, remoteRunnersState, handleSaveRemoteRunner,
+            handleRemoveRemoteRunner, handleProbeRemoteRunner, isStandaloneApp,
+            deferredInstallPrompt, handleOpenContextSkills, handleOpenAsApp,
+            remoteCompanionInfo, remoteCompanionLoading, handleRefreshRemoteCompanion,
+            setShortcutsOpen, setBranchDrawerOpen, activeBranchSnapshot, branchDrawerLoading,
+            branchBusyOp, previewStashRef, previewStashDiff, handleMultiRepoGitSync,
+            handleRunBranchStashOp, setCheckpointsOpen, checkpointsList, acpTurnsList,
+            checkpointsLoading, rewindingCheckpointId, selectedCheckpointId, checkpointDiff,
+            loadingCheckpointDiff, handleInspectCheckpointDiff, handleOpenCheckpoints,
+            handleRewindCheckpoint, sessWsId, setWtRepoId, setSessWsId, setSessMode,
+            loadedFile, selectedDiffFile, contextBudget, sessionContextList,
+            discoveredSkills, discoveredPlugins, discoveredContextPacks, promptInspector,
+            externalMcpProbes, probingMcp, handleProbeExternalMcp, evalReport, runningEval,
+            handleRunEvalBenchmark, repoMemoryEntries, setRepoMemoryEntries, repoPersonas,
+            setRepoPersonas, knowledgeDocs, setKnowledgeDocs, knowledgeCitations,
+            setKnowledgeCitations, contextModalTab, handleSyncSkills, handleInspectPrompt,
+            handleCompactHistory, handleCompactAndContinue, renameTargetId, renameTitle,
+            renameRole, setRenameTitle, setRenameRole, attachRepoId, attachWorkspaceId,
+            attachBranch, attachAlias, setAttachRepoId, setAttachWorkspaceId,
+            setAttachBranch, setAttachAlias, prMultiRepo, prTitle, prBaseBranch, prBody,
+            prDraft, prAutoCommit, setPrMultiRepo, setPrTitle, setPrBaseBranch, setPrBody,
+            setPrDraft, setPrAutoCommit, sessExtraRepoIds, setSessTitle, setSessExtraRepoIds,
+            setSessRole, setSessProviderId, wtRepoId, wtName, wtBranch, setWtName,
+            setWtBranch, subTitle, subRole, subPrompt, setSubTitle, setSubRole, setSubPrompt,
+            forkTitle, forkCreateWorktree, forkBranch, forkRuntime, forkMode, forkProviderId,
+            setForkTitle, setForkCreateWorktree, setForkBranch, setForkRuntime, setForkMode,
+            setForkProviderId, commitMsg, setCommitMsg, stashCountByWs, handleGitWorktreeOp,
+            mergeWorkspaceId, mergeTargetBranch, mergeCommitMsg, setMergeTargetBranch,
+            setMergeCommitMsg, raceTitle, racePrompt, setRaceTitle, setRacePrompt,
+            patchPasteText, setPatchPasteText, patchCheckNote, setPatchCheckNote,
+            handleGitHunkOp, setWorklistOpen, worklistTasks, setWorklistTasks,
+            worklistDigest, setWorklistDigest, handleAddWorklistTask,
+            handleRemoveWorklistTask, handleUpdateWorklistStatus, handleComposerSubmit,
+            commands: {
+              cmdManageKnowledgeBase, cmdManageRepoMemory, cmdManageRepoPersonas,
+              cmdSaveSessionContextPack, cmdApplySessionContextPack, cmdUpdateBudget,
+              cmdWriteMcpConfigToRepo, cmdRenameSession, cmdAttachWorkspace,
+              cmdCreateMultiRepoPRs, cmdCreatePr, cmdStartSession, cmdCreateWorkspace,
+              cmdSpawnSubagent, cmdForkSession, cmdCommit, cmdMergeWorkspace,
+              cmdLaunchRace, cmdManageWorklistTasks,
+            },
+            sidebarMode, setSidebarMode, mainTab, showChatPane, showDiffPane,
+            bottomCollapsed, setBottomCollapsed, bottomTab, setBottomTab,
+            multiRepoFilePatches, approvalItems, zenMode, toggleZenMode, toast,
+            feedbackSummary,
           }}
-        >
-          {toast?.text ?? ''}
-        </div>
+        />
       </div>
     </AgentUiProvider>
   );

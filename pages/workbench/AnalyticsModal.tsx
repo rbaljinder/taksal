@@ -70,12 +70,15 @@ export interface WorkspaceAnalyticsView {
   }[];
 }
 
+import type { TurnFeedbackSummary } from '../../shared/agentCitations.ts';
+
 export interface AnalyticsModalProps {
   readonly report: WorkspaceAnalyticsView | null;
   readonly policy: SmartRoutingPolicyView | null;
   readonly days: number;
   readonly loading: boolean;
   readonly savingPolicy: boolean;
+  readonly feedbackSummary?: TurnFeedbackSummary | null;
   readonly onClose: () => void;
   readonly onChangeDays: (days: number) => void;
   readonly onRefresh: () => void;
@@ -103,6 +106,7 @@ export function AnalyticsModal({
   days,
   loading,
   savingPolicy,
+  feedbackSummary,
   onClose,
   onChangeDays,
   onRefresh,
@@ -246,6 +250,40 @@ export function AnalyticsModal({
                   warningThreshold: Math.min(0.95, Math.max(0.5, (policy?.budgetStepDownPct ?? 80) / 100)),
                 }}
               />
+            </div>
+          )}
+
+          {feedbackSummary && feedbackSummary.total > 0 && (
+            <div
+              style={{
+                border: '1px solid var(--line)',
+                borderRadius: 'var(--radius)',
+                background: 'var(--raised)',
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <strong style={{ fontSize: 12, color: 'var(--ink)' }}>Turn Quality Feedback</strong>
+                <span className="tk-num" style={{ fontSize: 11.5, fontFamily: 'var(--mono)', color: 'var(--status-good)' }}>
+                  {feedbackSummary.approvalRatePct}% positive · ↑{feedbackSummary.up} / ↓{feedbackSummary.down} ({feedbackSummary.total} rated)
+                </span>
+              </div>
+              {feedbackSummary.byModel.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {feedbackSummary.byModel.slice(0, 5).map((m) => (
+                    <span
+                      key={m.model}
+                      className="tk-badge tk-num"
+                      style={{ fontSize: 10.5, fontFamily: 'var(--mono)' }}
+                    >
+                      {m.model}: {m.approvalRatePct}% (↑{m.up} ↓{m.down})
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
